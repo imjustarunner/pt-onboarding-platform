@@ -34,6 +34,6 @@ export const revisionStatusLabel = status => ({
 }[status] || String(status || 'Status unavailable').replace(/_/g, ' '));
 
 export const revisionSignatureLabel = action => ({
-  initial_author_sign: 'Original author signature', initial_supervisor_sign: 'Original supervisor signature',
+  initial_author_sign: 'Original author signature', initial_covering_sign: 'Covering clinician attestation', initial_supervisor_sign: 'Original supervisor signature',
   author_sign: 'Original clinical author signature', supervisor_sign: 'Responsible supervisor signature', author_acknowledge: 'Original author acknowledgement'
 }[action] || 'Recorded signature');

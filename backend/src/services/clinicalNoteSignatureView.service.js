@@ -8,7 +8,7 @@ export async function clinicalNoteSignatureView(note,versions,providerSigner,sou
  const meta=object(note.metadata_json || note.metadata),effective=versions?.revisions?.find(row=>Number(row.id)===Number(versions.effectiveRevisionId));
  const amended=effective && Number(effective.id)!==Number(versions.originalRevisionId);
  const rows=amended?(effective.signatures || []).map(row=>({...row,role:row.action==='supervisor_sign'?'supervisor':row.action==='author_acknowledge'?'author_acknowledgement':'provider',evidence:row.attestation || {}})):[
-  {role:'provider',actorUserId:note.provider_signed_by_user_id,signedAt:note.provider_signed_at,evidence:meta.attestation || {},action:'initial_author_sign'},
+  {role:'provider',actorUserId:note.provider_signed_by_user_id,signedAt:note.provider_signed_at,evidence:meta.attestation || {},action:note.covering_rendered_by_user_id ? 'initial_covering_sign' : 'initial_author_sign'},
   {role:'supervisor',actorUserId:note.supervisor_cosigned_by_user_id,signedAt:note.supervisor_cosigned_at,evidence:meta.supervisorCosign || {},action:'initial_supervisor_sign'}
  ];
  const result=[];

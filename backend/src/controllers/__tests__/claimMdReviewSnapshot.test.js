@@ -61,6 +61,17 @@ it('shows an author the recorded submission review and resolves the actual revie
  expect(res.json.mock.calls[0][0].note.submissionReview).toMatchObject({status:expect.any(String),score:null});
  expect(res.json.mock.calls[0][0].note.reviewRequests[0].createdByName).toBe('Synthetic Supervisor');
 });
+it('limits open supervision comments to the author and responsible supervisor and omits closed comments and raw metadata',async()=>{
+ note.metadata_json.reviewRequests=[{id:'open',action:'changes_needed',message:'Internal synthetic correction'}, {id:'closed',acknowledgedAt:'2026-12-01',message:'Archived synthetic feedback'}];
+ for(const [id,expected] of [[7,['open']],[9,['open']],[12,[]]]){
+  const req={user:{id,role:'admin'},params:{noteId:'444'},query:{agencyId:'450'}},res=response(),next=vi.fn();
+  await getClinicalNoteById(req,res,next);
+  expect(next).not.toHaveBeenCalled();
+  const chart=res.json.mock.calls[0][0].note;
+  expect(chart.reviewRequests.map(r=>r.id)).toEqual(expected);
+  expect(chart.metadata.reviewRequests).toBeUndefined();
+ }
+});
 it('opens an existing signed H0002 with missing service times using matching endpoint snapshots', async () => {
   const pair = await readPair();
   expect(pair.chart.reviewSnapshotToken).toBe(pair.review.reviewSnapshotToken);

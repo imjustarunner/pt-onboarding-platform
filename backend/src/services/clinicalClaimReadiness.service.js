@@ -1,3 +1,4 @@
+import { noteServiceProviderId } from '../utils/clinicalNoteAttribution.js';
 import { clinicalBillingStageFromSummary, CLINICAL_APPROVAL_REQUIRED } from './billingClinicalApproval.service.js';
 import { evaluateClientDiagnosisPolicy } from './clinicalDiagnosisPolicy.service.js';
 import {clinicalNoteDiagnosisCodes} from './clinicalNoteDiagnosisSnapshot.js';
@@ -336,7 +337,7 @@ export async function evaluateClaimReadiness({
   });
 
   const approvedMetadata = typeof note?.metadata_json === 'string' ? JSON.parse(note.metadata_json) : note?.metadata_json || {};
-  const diagnosisPolicy = await evaluateClientDiagnosisPolicy({agencyId:agency,clientId:client,providerUserId:note?.provider_signed_by_user_id || note?.created_by_user_id || sessions[0]?.provider_user_id,serviceCode:note?.clinical_version_encounter_context?.serviceCode || approvedMetadata.serviceCode || sessions[0]?.service_code,dateOfService:checks.dateOfService,diagnosisCodes,note});
+  const diagnosisPolicy = await evaluateClientDiagnosisPolicy({agencyId:agency,clientId:client,providerUserId:noteServiceProviderId(note) || sessions[0]?.provider_user_id,serviceCode:note?.clinical_version_encounter_context?.serviceCode || approvedMetadata.serviceCode || sessions[0]?.service_code,dateOfService:checks.dateOfService,diagnosisCodes,note});
   blockers.push(...diagnosisPolicy.blockers);
   warnings.push(...diagnosisPolicy.warnings);
   checks.diagnosisPolicy = diagnosisPolicy.ready;

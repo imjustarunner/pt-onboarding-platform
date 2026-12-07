@@ -1,3 +1,4 @@
+import { noteServiceProviderId } from '../utils/clinicalNoteAttribution.js';
 import { withBookedServiceLocation } from '../services/bookedClinicalLocation.service.js';
 import {loadCurrentClinicalDiagnoses} from '../services/currentClinicalDiagnoses.service.js';
 import { chartDocumentationContext } from '../services/chartDocumentationContext.service.js';
@@ -1935,7 +1936,11 @@ export const getClinicalNoteById = async (req, res, next) => {
         submissionReview = submissionReviewDisplay(null).submissionReview;
       }
     }
-    const displayedReviewRequests = reviewRequestsForDisplay(metadata);
+    const isOriginalAuthor = Number(note.created_by_user_id) === Number(req.user.id);
+    const displayedReviewRequests = canSuperviseReview || isOriginalAuthor
+      ? reviewRequestsForDisplay(metadata).filter(row => !row.acknowledgedAt && !row.resolvedAt && !row.dismissedAt)
+      : [];
+    const {reviewRequests: internalReviewRequests, ...chartMetadata} = metadata;
     const reviewerIds = [...new Set(displayedReviewRequests.filter(request => !request.createdByName)
       .map(request => Number(request.createdByUserId)).filter(id => Number.isSafeInteger(id) && id > 0))];
     if (reviewerIds.length) {
@@ -1944,6 +1949,16 @@ export const getClinicalNoteById = async (req, res, next) => {
         const reviewer = reviewers.find(row => Number(row.id) === Number(request.createdByUserId));
         if (reviewer) request.createdByName = [reviewer.first_name, reviewer.last_name].filter(Boolean).join(' ');
       }
+    }
+    let coveringAuthority = null;
+    if (!note.provider_signed_at && note.clinical_session_id && (Number(note.created_by_user_id)!==Number(req.user.id) || Number(originalSession?.provider_user_id)!==Number(req.user.id)) &&
+        ['admin','super_admin','agency_admin'].includes(req.user.role)) {
+      try {
+        const {coveringNoteAuthority,coveringReviewToken}=await import('../services/coveringNoteAttestation.service.js');
+        const authority=await coveringNoteAuthority(req.user,note,originalSession);
+        coveringAuthority={...authority,reviewToken:coveringReviewToken(note,authority,signingToken)};
+      }
+      catch (failure) { if (![403,404,409].includes(failure.status)) console.warn('[clinical-note] Could not verify covering authority'); }
     }
     const clinicalSigner = CLINICAL_SIGNER_ROLES.has(String(req.user.role || req.user.effectiveRole || '').toLowerCase());
     let clientName = metadata.clientName || null;
@@ -1960,7 +1975,10 @@ export const getClinicalNoteById = async (req, res, next) => {
         clientName,
         canSuperviseReview,
         submissionReview,
-        canSignClinicalNote: clinicalSigner && !note.provider_signed_at && Number(note.created_by_user_id)===Number(req.user.id),
+        reviewProviderId: noteServiceProviderId(note),
+        coveringAuthority,
+        coveringAttestation: note.covering_rendered_by_user_id ? metadata.attestation?.covering || null : null,
+        canSignClinicalNote: clinicalSigner && !note.provider_signed_at && !note.covering_rendered_by_user_id && Number(note.created_by_user_id)===Number(req.user.id),
         canSignAddendum: clinicalSigner && !!note.provider_signed_at && (canSuperviseReview || Number(note.provider_signed_by_user_id || note.created_by_user_id)===Number(req.user.id)),
         signingToken,
         clinicalVersion: approvedContext.version,
@@ -1997,7 +2015,7 @@ export const getClinicalNoteById = async (req, res, next) => {
         createdAt: note.created_at,
         updatedAt: note.updated_at,
         outputJson,
-        metadata,
+        metadata: chartMetadata,
         structuredChart,
         sessionTiming,
         treatingClinician,
@@ -2270,7 +2288,15 @@ export const signClinicalNote = async (req, res, next) => {
     if (Number(req.body?.agencyId || req.medicalBillingAgencyId || note.agency_id)!==Number(note.agency_id)) throw Object.assign(new Error('Note not found in this agency.'),{status:404});
     await ClinicalEligibilityService.ensureAgencyAccess({ reqUser: req.user, agencyId: note.agency_id });
 
-    if (Number(note.created_by_user_id) !== Number(req.user.id)) {
+    let covering = null;
+    if (!note.provider_signed_at && req.body?.coveringAttestation) {
+      const {coveringNoteAuthority,coveringReviewToken,personalCoveringAttestation}=await import('../services/coveringNoteAttestation.service.js');
+      covering = personalCoveringAttestation(await coveringNoteAuthority(req.user,note,lockedSession),req.body.coveringAttestation);
+      if (req.body.coveringAttestation.reviewToken!==coveringReviewToken(note,covering,req.body.signingToken)) throw Object.assign(new Error('Reopen this exact note and review the service and writer before attesting.'),{status:409});
+      note.covering_rendered_by_user_id = covering.renderingUserId;
+    } else if (!note.provider_signed_at && note.covering_rendered_by_user_id) {
+      throw Object.assign(new Error('Review the note and record your own covering attestation and basis before signing.'),{status:403});
+    } else if (Number(note.provider_signed_by_user_id || note.created_by_user_id) !== Number(req.user.id)) {
       throw Object.assign(new Error('Only the note author can apply the provider signature'),{status:403});
     }
     const intakeWorkSession = {
@@ -2281,7 +2307,7 @@ export const signClinicalNote = async (req, res, next) => {
     };
     if (note.provider_signed_at) {
       await signingDb.commit();signingDb.release();signingDb=null;
-      try { const {onSignedNoteCopay}=await import('../services/familyLedger/copayAttendance.js'); await onSignedNoteCopay({agencyId:note.agency_id,noteId:note.id,providerUserId:req.user.id}); } catch { console.warn('[signClinicalNote] Copay attendance needs billing review'); }
+      try { const {onSignedNoteCopay}=await import('../services/familyLedger/copayAttendance.js'); await onSignedNoteCopay({agencyId:note.agency_id,noteId:note.id,providerUserId:note.covering_rendered_by_user_id || req.user.id}); } catch { console.warn('[signClinicalNote] Copay attendance needs billing review'); }
       await completeH0002Screening(note, new Date(note.provider_signed_at).toISOString());
       const retryMeta = typeof note.metadata_json === 'string' ? JSON.parse(note.metadata_json) : note.metadata_json;
       if (retryMeta?.source === H0002_SOURCE) await draftClaimAfterSignature(req, note);
@@ -2304,7 +2330,7 @@ export const signClinicalNote = async (req, res, next) => {
     let verifiedProgressDay;
     if(isProgressClinicalNote(note,sourceMeta) || fullProgressNoteRequiresSession({toolId:sourceMeta.toolId,
       serviceCode:sourceMeta.serviceCode || lockedSession?.service_code,noteKind:note.note_type || sourceMeta.noteType})) {
-      assertActualProgressSessionSnapshot(lockedSession,{providerUserId:req.user.id});
+      assertActualProgressSessionSnapshot(lockedSession,{providerUserId:covering?.renderingUserId || req.user.id});
       verifiedProgressDay = progressNoteServiceDate(lockedSession, sourceMeta);
     }
     if (!req.body?.signingToken || req.body.signingToken!==clinicalNoteSnapshotHash(note,lockedSession || {})) throw Object.assign(new Error('This draft or its service context changed. Reload and review the current version before signing.'),{status:409});
@@ -2357,7 +2383,7 @@ export const signClinicalNote = async (req, res, next) => {
         meta.treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({
           agencyId: note.agency_id,
           clientId: note.client_id,
-          providerUserId: note.created_by_user_id,
+          providerUserId: covering?.renderingUserId || note.created_by_user_id,
           dateOfService: verifiedProgressDay,
           referencePlanId: Number(meta.selectedTreatmentPlanId) || null,
           acknowledgePlanException: req.body?.acknowledgePlanException === true
@@ -2431,7 +2457,9 @@ export const signClinicalNote = async (req, res, next) => {
     }
 
     const signedAtIso = new Date().toISOString();
-    const attestationStatement = contentReviewOnly
+    const attestationStatement = covering
+      ? `${signerLabel || 'Covering clinician'} reviewed and signed this note for the encounter rendered by clinician #${covering.renderingUserId}. Original writer #${covering.writerUserId}. Basis for attestation: ${covering.basis}`
+      : contentReviewOnly
       ? `${signerLabel || 'Provider'} signed this clinical document and confirmed that the reviewed content is accurate and complete on ${formatAttestationClock(signedAtIso)}.`
       : signerLabel
       ? `${signerLabel}, signed this note and declared this information to be accurate and complete and marked the note as medically necessary on ${formatAttestationClock(signedAtIso)}.`
@@ -2439,6 +2467,7 @@ export const signClinicalNote = async (req, res, next) => {
 
     meta.attestation = {
       ...(meta.attestation || {}),
+      covering,
       accurateAndComplete: true,
       medicallyNecessary: !contentReviewOnly,
       contentReviewConfirmed: contentReviewOnly ? true : meta.attestation?.contentReviewConfirmed,
@@ -2451,19 +2480,23 @@ export const signClinicalNote = async (req, res, next) => {
     };
     const documentationPolicy = await resolveNoteDocumentationPolicy(note,pool,signingDb);
     const nonBillable = isNonBillableDocument(note);
-    if (!nonBillable) await assertClientDiagnosisPolicy({ progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.provider_signed_by_user_id || note.created_by_user_id || lockedSession?.provider_user_id, serviceCode: lockedSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(lockedSession?.metadata_json).serviceDate, note });
+    if (!nonBillable) await assertClientDiagnosisPolicy({ progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.covering_rendered_by_user_id || note.provider_signed_by_user_id || note.created_by_user_id || lockedSession?.provider_user_id, serviceCode: lockedSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(lockedSession?.metadata_json).serviceDate, note });
     if (!nonBillable && isProgressClinicalNote(note,meta)) {
       await saveProgressDiagnosisTiming({note,meta,actorUserId:req.user.id,db:signingDb});
     }
     const savedIntakeDiagnoses = await saveSignedIntakeDiagnoses({note,meta,session:lockedSession,actorUserId:req.user.id,db:signingDb});
     const mandatoryTypes = nonBillable ? await requiredDocumentReviewTypes(note.agency_id, note.client_id, note.created_at) : [];
-    const wantsReview = hasClinicalAmendments(note) || !nonBillable || mandatoryTypes.includes(normalizeNoteType(note.note_type || meta.noteType)) || documentationPolicy.nonBillableReview === 'all'
-      || (documentationPolicy.nonBillableReview === 'selected' && documentationPolicy.noteTypes.includes(normalizeNoteType(note.note_type || meta.noteType)));
+    const noteType = normalizeNoteType(note.note_type || meta.noteType);
+    const wantsReview = hasClinicalAmendments(note) || (nonBillable
+      ? mandatoryTypes.includes(noteType) || documentationPolicy.nonBillableReview === 'all' ||
+        (documentationPolicy.nonBillableReview === 'selected' && documentationPolicy.noteTypes.includes(noteType))
+      : documentationPolicy.cosignTiming !== 'clinical_optional');
     const supervisor = wantsReview && documentationPolicy.supervisorUserId ? { supervisor_id: documentationPolicy.supervisorUserId } : null;
     // Billability describes the service. Submission timing is evaluated separately for each payer.
     const isBillable = !nonBillable;
     meta.supervisionPolicyAtSignature = { version: documentationPolicy.version, supervisorUserId: documentationPolicy.supervisorUserId, cosignTiming: documentationPolicy.cosignTiming, cosignDueDays: documentationPolicy.cosignDueDays };
     if (supervisor) markSupervisorQueue(meta,note,supervisor.supervisor_id,'awaiting_supervisor');
+    else if (!nonBillable && documentationPolicy.cosignTiming === 'clinical_optional') delete meta.supervisorQueue;
     const [signedUpdate]=await signingDb.execute(
       `UPDATE clinical_notes
        SET provider_signed_at = NOW(),
@@ -2471,9 +2504,10 @@ export const signClinicalNote = async (req, res, next) => {
            provider_signed_by_user_id = ?,
            content_hash = ?,
            metadata_json = ?,
+           ${covering ? 'covering_rendered_by_user_id = ?,' : ''}
            updated_at = CURRENT_TIMESTAMP
        WHERE id = ? AND provider_signed_at IS NULL`,
-      [isBillable ? 1 : 0, req.user.id, hash, JSON.stringify(meta), noteId]
+      [isBillable ? 1 : 0, req.user.id, hash, JSON.stringify(meta), ...(covering ? [covering.renderingUserId] : []), noteId]
     );
     if (signedUpdate.affectedRows!==1) throw Object.assign(new Error('This version has already changed or been signed. Reload before continuing.'),{status:409});
     const [[persisted]]=await signingDb.execute('SELECT * FROM clinical_notes WHERE id=? AND agency_id=?',[note.id,note.agency_id]);
@@ -2555,7 +2589,7 @@ export const signClinicalNote = async (req, res, next) => {
     const terminationTodo = await completeNoteAidSigningWorkflow({ ...note, provider_signed_at: signedAtIso, metadata_json: meta });
     const intakePlanTodo = await createIntakePlanTodo({ ...persisted, ...intakeWorkSession });
     if (!nonBillable) await draftClaimAfterSignature(req, note);
-    try { const {onSignedNoteCopay}=await import('../services/familyLedger/copayAttendance.js'); await onSignedNoteCopay({agencyId:note.agency_id,noteId:note.id,providerUserId:req.user.id}); } catch { console.warn('[signClinicalNote] Copay attendance needs billing review'); }
+    try { const {onSignedNoteCopay}=await import('../services/familyLedger/copayAttendance.js'); await onSignedNoteCopay({agencyId:note.agency_id,noteId:note.id,providerUserId:note.covering_rendered_by_user_id || req.user.id}); } catch { console.warn('[signClinicalNote] Copay attendance needs billing review'); }
     try {
       const {reconcileClientEnrollmentStatus}=await import('../services/clientEnrollmentStatus.service.js');
       await reconcileClientEnrollmentStatus({clientId:note.client_id,agencyId:note.agency_id,actorUserId:req.user.id});
@@ -2601,7 +2635,7 @@ export const cosignClinicalNote = async (req, res, next) => {
     }
     await cosignDb.execute('SELECT id FROM clinical_notes WHERE id = ? AND agency_id = ? FOR UPDATE',[noteId,note.agency_id]);
     await cosignDb.execute('SELECT id FROM clinical_note_addenda WHERE clinical_note_id = ? AND agency_id = ? FOR UPDATE',[noteId,note.agency_id]);
-    const current = await loadReviewDocument({ agencyId:note.agency_id, providerUserId:note.provider_signed_by_user_id || note.created_by_user_id }, 'note', noteId, cosignDb);
+    const current = await loadReviewDocument({ agencyId:note.agency_id, providerUserId:noteServiceProviderId(note) }, 'note', noteId, cosignDb);
     Object.assign(note,current.row);
     const [[liveReviewSession]] = note.clinical_session_id ? await cosignDb.execute('SELECT * FROM clinical_sessions WHERE id=? AND agency_id=?',[note.clinical_session_id,note.agency_id]) : [[{}]];
     assertNoPendingClinicalServiceChange(liveReviewSession);
@@ -2695,7 +2729,7 @@ export const cosignClinicalNote = async (req, res, next) => {
     if (!nonBillable) {
       assertSigningLocation(note, reviewSession || {});
       assertServiceDetailsComplete(note, reviewSession || {});
-      await assertClientDiagnosisPolicy({ progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.provider_signed_by_user_id || note.created_by_user_id || reviewSession?.provider_user_id, serviceCode: reviewSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(reviewSession?.metadata_json).serviceDate, note });
+      await assertClientDiagnosisPolicy({ progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.covering_rendered_by_user_id || note.provider_signed_by_user_id || note.created_by_user_id || reviewSession?.provider_user_id, serviceCode: reviewSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(reviewSession?.metadata_json).serviceDate, note });
     }
     const cosignedAtIso = new Date().toISOString();
     const approvalPurpose = nonBillable ? 'clinical documentation' : 'clinical documentation and documented services for billing review';

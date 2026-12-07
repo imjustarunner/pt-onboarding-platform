@@ -32,7 +32,7 @@ export async function documentationScope(req, { write = false, supervisorOnly = 
     noteId = Number(activity?.note_id || 0);
   }
   if (noteId) {
-    const [[note]] = await clinicalPool.execute('SELECT * FROM clinical_notes WHERE id=? AND agency_id=? AND COALESCE(provider_signed_by_user_id,created_by_user_id)=? AND is_deleted=0', [noteId, agencyId, providerUserId]);
+    const [[note]] = await clinicalPool.execute('SELECT * FROM clinical_notes WHERE id=? AND agency_id=? AND COALESCE(covering_rendered_by_user_id,provider_signed_by_user_id,created_by_user_id)=? AND is_deleted=0', [noteId, agencyId, providerUserId]);
     if (!note) throw policyError(404, 'Note not found for this provider.');
     policy = await resolveNoteDocumentationPolicy(note);
   }

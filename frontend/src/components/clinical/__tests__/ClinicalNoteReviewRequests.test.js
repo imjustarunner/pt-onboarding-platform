@@ -52,7 +52,7 @@ describe('author review requests', () => {
   it('allows feedback to be dismissed without claiming acknowledgement is required', () => {
     const wrapper = mount(ClinicalNoteReviewRequests, { props: { requests: [request('feedback')] } });
     expect(wrapper.text()).toContain('No acknowledgement or new signature is required');
-    expect(wrapper.find('button').text()).toBe('Dismiss feedback');
+    expect(wrapper.find('button').text()).toBe('Mark feedback reviewed');
     wrapper.unmount();
   });
   it('retains requests after failure and ignores acknowledgement responses after switching notes', async () => {

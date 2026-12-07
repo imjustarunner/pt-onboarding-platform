@@ -147,9 +147,14 @@ export async function ensureOriginalRevision({ db, note, session = {}, actorUser
   if (!db || !note?.provider_signed_at) throw fail(409, 'A persisted original provider signature is required.');
   const existing = await heads(db, note.id, note.agency_id);
   if (existing) return revisionRow(db, note.id, note.agency_id, existing.original_revision_id);
-  const authorUserId = id(note.provider_signed_by_user_id || note.created_by_user_id);
+  const covered = !!note.covering_rendered_by_user_id;
+  const authorUserId = id(covered ? note.created_by_user_id : note.provider_signed_by_user_id || note.created_by_user_id);
+  const signingUserId = id(note.provider_signed_by_user_id || authorUserId);
+  const covering = object(note.metadata_json).attestation?.covering;
+  if (covered && (id(covering?.signerUserId)!==signingUserId || id(covering?.writerUserId)!==authorUserId ||
+      id(covering?.renderingUserId)!==id(note.covering_rendered_by_user_id) || !covering?.basis?.trim())) throw fail(409,'The covering signature attribution is incomplete.');
   if (!authorUserId) throw fail(409, 'The original clinical author cannot be determined.');
-  if (signatureEvent && id(actorUserId) !== authorUserId) throw fail(403, 'Only the original author may sign the original clinical note.');
+  if (signatureEvent && id(actorUserId) !== signingUserId) throw fail(403, 'Only the original author may sign the original clinical note.');
   const snapshot = clinicalNoteSnapshot(note, session);
   const [addenda] = await db.execute('SELECT * FROM clinical_note_addenda WHERE clinical_note_id=? AND agency_id=? ORDER BY id', [note.id, note.agency_id]);
   snapshot.addenda = addenda.map(clone);
@@ -164,11 +169,11 @@ export async function ensureOriginalRevision({ db, note, session = {}, actorUser
   };
   const [result] = await db.execute(`INSERT INTO clinical_note_revisions
     (clinical_note_id,agency_id,revision_number,origin,reason,proposed_by_user_id,original_author_user_id,responsible_supervisor_user_id,requires_supervisor_cosign,snapshot_json,provenance_json,content_hash)
-    VALUES(?,?,1,'original',?,?,?,?,?,?,?,?)`, [note.id, note.agency_id, signatureEvent ? 'Original author-signed clinical note' : 'Legacy signed record observed without new signature evidence',
+    VALUES(?,?,1,'original',?,?,?,?,?,?,?,?)`, [note.id, note.agency_id, signatureEvent ? (covered ? 'Original clinical note attested by covering clinician' : 'Original author-signed clinical note') : 'Legacy signed record observed without new signature evidence',
     signatureEvent ? actorUserId : null, authorUserId, id(responsibleSupervisorUserId || supervisorUserId), requiresSupervisorCosign ? 1 : 0,
     JSON.stringify(snapshot), JSON.stringify(provenance), contentHash]);
   const revision = { id: Number(result.insertId), clinical_note_id: note.id, agency_id: note.agency_id, content_hash: contentHash };
-  if (signatureEvent) await insertSignature(db, revision, authorUserId, 'initial_author_sign', { ...originalRequestEvidence(note,'attestation'), originalSignedAt: iso(note.provider_signed_at) });
+  if (signatureEvent) await insertSignature(db, revision, signingUserId, covered ? 'initial_covering_sign' : 'initial_author_sign', { ...originalRequestEvidence(note,'attestation'), ...(covered ? {covering} : {}), originalSignedAt: iso(note.provider_signed_at) });
   await db.execute('INSERT INTO clinical_note_revision_heads(clinical_note_id,agency_id,original_revision_id,effective_revision_id) VALUES(?,?,?,?)', [note.id, note.agency_id, revision.id, revision.id]);
   return revisionRow(db, note.id, note.agency_id, revision.id);
 }

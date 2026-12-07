@@ -98,6 +98,7 @@ describe('supervised billing policy',()=>{
     const p={payerId:'COCHA',planType:'Medicaid',rules:[rule()]};expect(normalizePayerPolicy(p).rules).toHaveLength(1);
     expect(()=>normalizePayerPolicy({...p,rules:[rule(),rule()]})).toThrow(/overlap/);
     expect(()=>normalizePayerPolicy({...p,rules:[{...rule(),effectiveFrom:'2026-02-30'}]})).toThrow(/dates/);
+    expect(normalizeSupervisionPolicy({cosignTiming:'clinical_optional',nonBillableReview:'none',noteTypes:[],cosignDueDays:7}).cosignTiming).toBe('clinical_optional');
     expect(()=>normalizeSupervisionPolicy({cosignTiming:'never',nonBillableReview:'none',noteTypes:[],cosignDueDays:7})).toThrow();
   });
   it('AI-generated metadata cannot pass a content checklist',()=>{

@@ -39,10 +39,6 @@
       <h4 class="ccn-block-title">Supervision comment</h4>
       <p>{{ linkedReview.message }}</p>
     </section>
-    <details v-if="archivedSupervisorComments.length" data-internal-review-only class="ccn-block">
-      <summary>Acknowledged supervision comments</summary>
-      <ClinicalNoteReviewRequests :requests="archivedSupervisorComments" />
-    </details>
     <InternalDiagnosticCriteriaReview :agency-id="note.agencyId" :client-id="note.clientId" :note-id="note.id" />
     <ClinicalNoteVersionHistory ref="versionHistory" v-if="note.providerSignedAt && note.id && note.agencyId" :note-id="note.id" :agency-id="note.agencyId" :legacy-pending-service-details="note.pendingServiceDetails" :legacy-amendment="legacyPendingAmendment" prefer-pending :client-id="note.clientId" @changed="onVersionChanged" />
 
@@ -405,6 +401,7 @@
       <p v-else class="ccn-field-hint">Clinical additions require the clinical author’s own signature. Billing changes can be proposed through Create amendment in Note versions.</p>
     </section>
 
+    <CoveringNoteSignature v-if="note.coveringAuthority || note.coveringAttestation" :note="note" @signed="emit('amended', $event)" />
     <ConfidentialClinicalEntries data-note-section="Confidential addendums" v-if="!compact && note.id && note.clientId && note.agencyId && (note.canSignClinicalNote || Number(note.providerSignedByUserId) === Number(authStore.user?.id))" attached :note-id="note.id" :agency-id="note.agencyId" :client-id="note.clientId" />
     <SessionSupportingMaterials v-if="!compact && note.clinicalSessionId" :key="note.clinicalSessionId" :clinical-session-id="note.clinicalSessionId" />
 
@@ -416,8 +413,8 @@
 </template>
 
 <script setup>
+import CoveringNoteSignature from './CoveringNoteSignature.vue';
 import { clinicalClientPresent, mentalStatusOmissionReason } from '../../utils/clinicalEncounterRequirements.js';
-import ClinicalNoteReviewRequests from './ClinicalNoteReviewRequests.vue';
 import InternalDiagnosticCriteriaReview from './InternalDiagnosticCriteriaReview.vue';
 import { canAccessMedicalBilling } from '../../config/medicalBillingAccess.js';
 import ConfidentialClinicalEntries from './ConfidentialClinicalEntries.vue';
@@ -456,10 +453,6 @@ const copiedFull = ref(false);
 const showProviderSigMeta = ref(false);
 const showSupervisorSigMeta = ref(false);
 const linkedReview = computed(()=>props.linkedReviewId && props.note?.reviewRequests?.find(item=>item.id===props.linkedReviewId && item.source==='supervisor'));
-const archivedSupervisorComments = computed(() => Number(props.note?.providerSignedByUserId)===Number(authStore.user?.id)
-  ? (props.note?.reviewRequests || []).filter(item=>item.action==='review_acknowledge' && item.source==='supervisor' && item.acknowledgedAt)
-    .map(item=>({...item,status:item.action,agencyId:props.note.agencyId,clinicalNoteId:props.note.id}))
-  : []);
 const addendumDraft = ref('');
 const addendumOpen = ref(false);
 const entryKind = ref('addendum');

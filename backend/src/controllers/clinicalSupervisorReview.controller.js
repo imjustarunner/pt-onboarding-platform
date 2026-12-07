@@ -116,7 +116,7 @@ export async function addNoteReviewToSupervisionAgenda(req,res,next) {
   let db;
   try {
     const note=await noteScope(req);
-    const request=(parseObject(note.metadata_json).reviewRequests || []).find(item=>item.id===req.params.requestId && item.action==='review_acknowledge' && item.source==='supervisor');
+    const request=(parseObject(note.metadata_json).reviewRequests || []).find(item=>item.id===req.params.requestId && ['review_acknowledge','feedback'].includes(item.action) && item.source==='supervisor');
     if (!request || !/^[a-f0-9-]{36}$/i.test(request.id) || Number(req.user.id)!==noteAuthorId(note)) {
       throw policyError(404,'Supervision comment not found for this note.');
     }

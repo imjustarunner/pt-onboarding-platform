@@ -10,7 +10,8 @@
       <p>Supervisor assignments do not grant access to claims, payments, or financial reports.</p>
       <form @submit.prevent="savePolicy">
         <fieldset :disabled="busy || !canManage">
-          <label>Billable note cosign timing<select v-model="policy.cosignTiming"><option value="before_submission">Cosign before claim submission</option><option value="after_submission">Cosign may follow submission where permitted</option></select></label>
+          <label>Billable note cosign timing<select v-model="policy.cosignTiming"><option value="before_submission">Cosign before claim submission</option><option value="after_submission">Cosign may follow submission where permitted</option><option value="clinical_optional">Provider signature completes the original clinical note</option></select></label>
+          <p v-if="policy.cosignTiming==='clinical_optional'">Payer submission requirements, service-specific supervision and signed amendments keep their own approval rules.</p>
           <p>Payer and credential requirements still apply. Deferred cosign leaves an outstanding task; it does not remove supervision.</p>
           <label>Cosign follow-up within <input v-model.number="policy.cosignDueDays" type="number" min="1" max="30" required /> days</label>
           <label>Review non-billable documents<select v-model="policy.nonBillableReview"><option value="all">All types</option><option value="selected">Selected types</option><option value="none">No discretionary review</option></select></label>

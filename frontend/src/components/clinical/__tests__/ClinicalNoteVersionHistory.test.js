@@ -13,6 +13,18 @@ const field = (w, id) => w.get(`[data-testid="${id}"]`);
 beforeEach(() => { vi.resetAllMocks(); response = summary(); api.get.mockImplementation(async url => ({ data: url.includes('service-locations') ? { items: [{ id: 5, name: 'DEMO QA Office', place_of_service: '11', is_active: 1 }, { id: 6, name: 'DEMO QA School', place_of_service: '03', is_active: 1 }, { id: 7, name: 'DEMO QA Inactive', place_of_service: '11', is_active: 0 }] } : response })); });
 
 describe('immutable signed note version history', () => {
+  it('compares the original with a saved amendment, including removed and added sections', async () => {
+    const amended=revision({parentRevisionId:10,snapshot:{...original().snapshot,notePayload:{sections:{Plan:'Amended plan',Assessment:'New assessment'}}}});
+    response=summary(amended);
+    const w=mountHistory(); await flushPromises();
+    const table=w.get('details.comparison table');
+    expect(table.text()).toContain('Version 1'); expect(table.text()).toContain('Version 2');
+    const rows=table.findAll('tbody tr').map(row=>row.text());
+    expect(rows.some(text=>text.includes('Original plan') && text.includes('Amended plan'))).toBe(true);
+    expect(rows.some(text=>text.includes('DEMO QA original narrative') && text.includes('Not recorded'))).toBe(true);
+    expect(rows.some(text=>text.includes('New assessment') && text.includes('Not recorded'))).toBe(true);
+    w.unmount();
+  });
   it('uses the verified raw telehealth location name when saving a correction', async () => {
     response=summary(null,{canCreateProvider:true});
     api.get.mockImplementation(async url=>({data:url.includes('service-locations')?{items:[{id:5,name:'Online - client at home',place_of_service:'10',is_active:1}]}:response}));

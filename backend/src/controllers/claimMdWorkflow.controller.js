@@ -1,3 +1,4 @@
+import { noteServiceProviderId } from '../utils/clinicalNoteAttribution.js';
 import { assignedServiceScopeBlockers } from '../services/clientPayerServiceEligibility.service.js';
 import {requireTestingEligibility} from '../services/testingEligibility.service.js';
 import {requiresTestingRole} from '../content/testingServicePolicy.js';
@@ -178,7 +179,7 @@ export async function prepareClaimReview(agencyId, claimId) {
     supervision.payerCredentialEligibility = await checkSuperviseePayerEligibility({ agencyId, supervisorId: policy.supervisorUserId, payerId: insurance?.primary?.payerId });
     if (!supervision.payerCredentialEligibility.allowed) supervision.blockers.push(supervision.payerCredentialEligibility.reason);
   }
-  if (Number(documentation.note.provider_signed_by_user_id || documentation.note.created_by_user_id) !== providerId) supervision.blockers.push('The signed note author does not match the treating service provider');
+  if (Number(noteServiceProviderId(documentation.note)) !== providerId) supervision.blockers.push('The signed note author does not match the treating service provider');
   // Older notes used is_billable=0 to represent a cosign hold. Policy now owns that hold.
   if (documentation.note.provider_signed_at && !isNonBillableDocument(documentation.note) && policy.supervisorUserId) readiness.blockers = readiness.blockers.filter(b=>b!=='Note requires supervisor approval or is non-billable');
   const overrides = await applyBillingClaimOverrides({ agencyId, clientId: claim.client_id, claimId,
