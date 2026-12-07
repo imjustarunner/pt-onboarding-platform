@@ -29,7 +29,7 @@ export async function recordMessageViews(req, res, next) {
     const ids = [...new Set(rawIds.map(Number))];
     // The server supplies the viewer and timestamp. Cross-thread, hidden, and
     // outbound messages cannot become receipts through this endpoint.
-    await pool.execute(
+    const [receipt] = await pool.execute(
       `INSERT IGNORE INTO chat_message_views (message_id, user_id)
        SELECT m.id, ? FROM chat_messages m
        JOIN chat_threads t ON t.id = m.thread_id AND t.message_channel = 'internal'
@@ -40,7 +40,7 @@ export async function recordMessageViews(req, res, next) {
       [req.user.id, req.user.id, req.user.id, threadId, ...ids, req.user.id]
     );
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true });
+    res.json({ ok: true, recordedViews: Number(receipt?.affectedRows || 0) });
   } catch (error) { next(error); }
 }
 

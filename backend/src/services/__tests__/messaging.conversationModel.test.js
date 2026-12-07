@@ -46,24 +46,43 @@ describe('conversation persistence', () => {
     expect(params.slice(-3)).toEqual([new Date(cursor.at), new Date(cursor.at), 200]);
     expect(sql).toContain('LIMIT 81 OFFSET 0');
   });
-  it('filters claimed ticket notices by the ticket claimant and the personal unread policy before pagination', async () => {
+  it('keeps claimed email work independent of unread state before pagination', async () => {
     pool.execute.mockResolvedValueOnce([[]]);
     await Conversation.list({ agencyId: 2, userId: 3, category: 'claimed_ticket_notices', filter: 'all' });
     const sql = pool.execute.mock.calls[0][0];
     expect(sql).toContain("(c.channel='email' AND t.id IS NOT NULL AND t.claimed_by_user_id IS NOT NULL)");
-    expect(sql.indexOf('AND (EXISTS (SELECT 1 FROM communication_conversation_reads')).toBeLessThan(sql.lastIndexOf('LIMIT'));
-    expect(sql).toContain("c.snoozed_until <= ?");
+    const beforePage = sql.slice(sql.indexOf('authorized_conversations AS'),sql.indexOf('inbox_policy_conversations AS'));
+    expect(beforePage).not.toContain('communication_conversation_reads');
+    expect(beforePage).not.toContain('c.snoozed_until <= ?');
     expect(sql).toContain("'correspondence'");
   });
 
-  it('counts claimed notices within the same mailbox access and unread totals', async () => {
+  it('counts claimed work separately from personal unread totals', async () => {
     pool.execute.mockResolvedValueOnce([[{ channel: 'group', inbox_id: 7, claimed_ticket_notices: 2, unread_count: 3 }]])
       .mockResolvedValueOnce([[]]);
     const summary = await Conversation.attentionSummary({ agencyId: 2, userId: 3 });
     expect(summary.unread).toBe(3);
     expect(summary.claimedTicketNoticesByChannel).toEqual({group:2});
     expect(summary.claimedTicketNoticesByInbox).toEqual({7:2});
-    expect(pool.execute.mock.calls[0][0]).toContain('SUM(is_unread AND claimed_ticket AND NOT unknown_sender)');
+    expect(pool.execute.mock.calls[0][0]).toContain('SUM(claimed_ticket AND NOT unknown_sender)');
+  });
+
+  it('keeps unknown senders outside ordinary feeds even for managers', async () => {
+    pool.execute.mockResolvedValueOnce([[]]);
+    await Conversation.list({ agencyId:2,userId:3,isAdminViewer:true,canReviewUnknown:true });
+    expect(pool.execute.mock.calls[0][0]).toContain('COALESCE(c.is_unknown_sender, 0) = 0');
+  });
+  it('rejects an unauthorized unknown-review list before querying message data', async () => {
+    await expect(Conversation.list({agencyId:2,userId:3,filter:'unknown'})).rejects.toMatchObject({status:403});
+    expect(pool.execute).not.toHaveBeenCalled();
+  });
+  it('filters routing holds before pagination and counts for nonreviewers', async () => {
+    pool.execute.mockResolvedValue([[]]);
+    await Conversation.list({agencyId:2,userId:3});
+    await Conversation.attentionSummary({agencyId:2,userId:3});
+    for (const [sql] of pool.execute.mock.calls) {
+      expect(sql).toContain('routing_hold.agency_id=c.agency_id AND routing_hold.needs_review=1');
+    }
   });
   it('preserves a draft while attachments are still being prepared', async () => {
     pool.execute.mockResolvedValueOnce([{ insertId: 2 }]);

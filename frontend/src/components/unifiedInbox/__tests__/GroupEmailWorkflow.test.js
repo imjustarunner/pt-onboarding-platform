@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mount, shallowMount } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount, shallowMount } from '@vue/test-utils';
 import Sidebar from '../UnifiedInboxSidebar.vue';
 import List from '../UnifiedConversationList.vue';
 import Thread from '../UnifiedConversationThread.vue';
 import { isTicketedGroup } from '../../../utils/groupEmailPresentation';
+import api from '../../../services/api';
 
 vi.mock('../../../services/api', () => ({ default: { post: vi.fn(), get: vi.fn() } }));
 vi.mock('../../../store/agency', () => ({ useAgencyStore: () => ({ currentAgency: { id: 2 }, userAgencies: [] }) }));
@@ -11,6 +12,7 @@ vi.mock('../../../store/agency', () => ({ useAgencyStore: () => ({ currentAgency
 const payroll = { id: 21, kind: 'shared', is_ticketed_group: true, group_key: 'payroll', display_name: 'Payroll', from_email: 'payroll@example.org' };
 const personal = { id: 31, kind: 'personal', identity_key: 'personal_5', display_name: 'My inbox', from_email: 'sam@example.org' };
 let wrapper;
+beforeEach(() => vi.clearAllMocks());
 afterEach(() => wrapper?.unmount());
 
 describe('Group Email ownership workflow', () => {
@@ -25,6 +27,7 @@ describe('Group Email ownership workflow', () => {
     expect(wrapper.emitted('update:selectedInboxId')).toEqual([[21]]);
     expect(isTicketedGroup({ ...personal, is_ticketed_group: true })).toBe(false);
     expect(isTicketedGroup({ ...payroll, is_ticketed_group: '0' })).toBe(false);
+    expect(wrapper.findAll('button').some(button => /^Tickets$|^My tickets$/i.test(button.text()))).toBe(false);
   });
 
   it('preserves separate department tickets for the same provider thread', () => {
@@ -38,20 +41,31 @@ describe('Group Email ownership workflow', () => {
     expect(wrapper.text()).toContain('Available to claim');
   });
 
-  it('offers a claim and an agency-scoped ticket link while keeping email read only', async () => {
+  it('assigns the same email through shared work controls and opens its canonical reply composer', async () => {
     const conversation = { ...payroll, id: 41, agency_id: 2, channel: 'email', support_ticket_id: 7, can_claim_ticket: true, ticket_status: 'open', inbox_from_email: payroll.from_email };
-    wrapper = mount(Thread, { props: { detail: { conversation, messages: [], context: {} }, agencyId: 2, organizationSlug: 'agency-two' } });
+    const work = { conversationId: 41, ticketId: 7, ownerUserId: null, status: 'needs_reply', activityId: '90', revision: 'a'.repeat(64),
+      allowedStatuses: ['needs_reply','waiting_on_them','resolved'], canClaim: true, canAssign: true, canResolve: true, canReview: true,
+      review: { isCurrent: false, reviewedAt: null } };
+    api.get.mockResolvedValue({ data: { work, assignees: [{ id: 5, name: 'Synthetic reviewer' }] } });
+    api.post.mockResolvedValue({ data: { work: { ...work, ownerUserId: 5, canClaim: false, revision: 'b'.repeat(64) },
+      assignees: [{ id: 5, name: 'Synthetic reviewer' }] } });
+    wrapper = mount(Thread, { props: { detail: { conversation, messages: [], context: {}, emailWorkActivityId: '90' }, agencyId: 2,
+      viewerId: 5, organizationSlug: 'agency-two' } });
+    await flushPromises();
     expect(wrapper.find('textarea').exists()).toBe(false);
-    expect(wrapper.text()).toContain('reading does not take ownership');
+    expect(wrapper.text()).toContain('Personal review is separate from read state, assignment, and response status.');
+    expect(api.post).not.toHaveBeenCalled();
     expect(wrapper.findAll('button').some(button => ['Archive', 'Snooze'].includes(button.text()))).toBe(false);
-    await wrapper.findAll('button').find(button => button.text() === 'Claim ticket').trigger('click');
-    expect(wrapper.emitted('claim-ticket')).toHaveLength(1);
-    expect(wrapper.get('a').attributes('href')).toBe('/agency-two/tickets?ticketId=7&agencyId=2');
-    await wrapper.get('a').trigger('click');
+    await wrapper.findAll('button').find(button => button.text() === 'Assign to me').trigger('click');
+    await flushPromises();
+    expect(api.post).toHaveBeenCalledExactlyOnceWith('/communications/conversations/41/work',
+      { action: 'claim', expectedRevision: 'a'.repeat(64) }, { skipGlobalLoading: true });
+    expect(wrapper.emitted('refresh')).toHaveLength(1);
+    await wrapper.findAll('button').find(button => button.text() === 'Reply to email').trigger('click');
     expect(wrapper.emitted('open-ticket')).toEqual([[7]]);
-    await wrapper.setProps({ detail: { conversation: { ...conversation, ticket_claimed_by_user_id: 5, ticket_replied: true }, messages: [], context: {} } });
     expect(wrapper.findAll('button').some(button => button.text() === 'Claim ticket')).toBe(false);
-    expect(wrapper.text()).toContain('Replied');
+    expect(wrapper.text()).toContain('Assigned to you');
+    expect(conversation.support_ticket_id).toBe(7);
     await wrapper.findAll('button').find(button => button.text() === 'Mark unread').trigger('click');
     expect(wrapper.emitted('patch')).toEqual([[{ markUnread: true }]]);
   });

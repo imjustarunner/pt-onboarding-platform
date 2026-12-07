@@ -1,3 +1,5 @@
+import { getPersonalChatArchive, postPersonalChatArchive } from '../controllers/conversaChatArchive.controller.js';
+import { postSecureMessageRead } from '../controllers/conversaMessageRead.controller.js';
 import { familyMessageVisibilitySql } from '../services/familySecureMessageAccess.service.js';
 import { refreshClientSecureAccess } from '../services/clientSecureConversation.service.js';
 import pool from '../config/database.js';
@@ -123,6 +125,9 @@ router.get('/threads/:threadId/secure-events', async (req, res, next) => {
 });
 
 router.get('/attachments/:attachmentId', downloadChatAttachment);
+router.get('/archive', getPersonalChatArchive);
+router.post('/archive/search', getPersonalChatArchive);
+router.post('/threads/:threadId/archive', postPersonalChatArchive);
 router.get('/threads', listMyThreads);
 router.post('/threads/direct', createOrGetDirectThread);
 router.post('/threads/group', createGroupThread);
@@ -136,6 +141,7 @@ router.post('/threads/:threadId/messages/delete-for-me', bulkDeleteForMe);
 router.delete('/threads/:threadId/messages/:messageId', unsendMessage);
 router.post('/threads/:threadId/messages/:messageId/delete-for-me', deleteForMe);
 router.post('/threads/:threadId/read', markRead);
+router.post('/threads/:threadId/read-messages', postSecureMessageRead);
 router.post('/threads/:threadId/unread', markUnread);
 router.post('/threads/:threadId/start-meeting', startMeetingFromThread);
 

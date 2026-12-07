@@ -1,3 +1,10 @@
+import { visibleSmsReadPosition } from './conversaSmsReadState.service.js';
+import { captureReadEpoch } from './conversaReadEpoch.service.js';
+import { visibleCommunicationReadPosition } from './conversaReadState.service.js';
+import { isCommunicationReviewerRole } from '../utils/communicationReviewerPolicy.js';
+import { displayedEmailWorkActivity, EMAIL_WORK_STATUSES } from './emailWorkPolicy.js';
+import { captureNativeEmailWork, applyNativeEmailWorkCompletion } from './emailWorkCompletion.service.js';
+import { changeEmailWork } from './emailWork.service.js';
 import { departmentalGroupKeysForUser } from './departmentalGroupPolicy.js';
 import { describeSmsConversations } from './smsConversationPresentation.service.js';
 import {groupEmailIdentity} from './groupEmailIdentity.js';
@@ -30,7 +37,7 @@ import { encryptSupportEmailText } from './supportEmailEncryption.js';
 import { supportEmailError } from './supportTicketEmailPolicy.js';
 import { groupKeyForIdentity, listUserDepartmentalGroupKeys } from './departmentalGroupAccess.service.js';
 import { INBOX_REVIEW_CATEGORIES } from './messageInboxPolicy.js';
-import { markSupportTicketRead } from './supportTicketRead.service.js';
+import { markSupportTicketReadOrdered } from './supportTicketRead.service.js';
 import { resolveConversationEmailTicket } from './conversationTicketAssociation.service.js';
 import { assertConversaIntentScope } from './conversaSendIntent.service.js';
 
@@ -260,7 +267,7 @@ export async function listConversations(opts) {
   // serialize every reader behind an agency-wide reconciliation.
   if (syncTickets && agencyId) requestInboxReconciliation(agencyId, channel);
   const scope = await loadGroupEmailInboxScope({ agencyId, userId, viewer });
-  const rows = await CommunicationConversation.list({ ...opts, ...scope });
+  const rows = await CommunicationConversation.list({ ...opts, ...scope, canReviewUnknown: isCommunicationReviewerRole(viewer?.role) });
   const visible = rows.map(row => withGroupEmailMetadata(row, userId, scope.managedGroups));
   return describeSmsConversations(await addSchoolGroupIdentity(visible));
 }
@@ -271,13 +278,15 @@ export async function getAttentionSummary({ agencyId, userId, scopeToUserId = nu
   const summary = await CommunicationConversation.attentionSummary({
     agencyId,
     userId,
-    scopeToUserId, ...scope, ...filters
+    scopeToUserId, ...scope, ...filters, canReviewUnknown: isCommunicationReviewerRole(viewer?.role)
   });
   const responseTime = includeResponseTime ? await computeResponseTimeMetrics({ agencyId, days: 7 }).catch(() => null) : null;
-  return { ...summary, responseTime };
+  return {...summary,responseTime,canReviewUnknown:isCommunicationReviewerRole(viewer?.role)};
 }
 
 export async function getConversationDetail(conversationId, { userId, markRead = true } = {}) {
+  const readEpoch = userId ? await captureReadEpoch(userId) : null;
+  let readAcknowledged = false;
   let conv = await CommunicationConversation.findById(conversationId);
   if (!conv) return null;
   const emailWorkTicket = await resolveConversationEmailTicket(conv, pool);
@@ -310,28 +319,41 @@ export async function getConversationDetail(conversationId, { userId, markRead =
     });
   }
   if (markRead && userId) {
-    const readTicketId = emailWorkTicket?.id || (conv.channel !== 'email' ? conv.support_ticket_id : null);
-    if (readTicketId) await markSupportTicketRead({ ticketId: readTicketId, userId });
-    else if (conv.channel === 'sms' && hydrated && !/^sms:(client|contact):\d+$/.test(conv.external_thread_id || '')) {
-      const lastInbound = messages.findLast(message => message.direction === 'inbound' && !message.is_internal_note);
-      const messageLogId = String(lastInbound?.id || '').match(/^sms-log-(\d+)$/)?.[1];
-      if (messageLogId) await CommunicationConversation.markSmsReadThrough(conversationId, userId, Number(messageLogId));
-    } else await CommunicationConversation.markRead(conversationId, userId);
+    let receipt;
+    if (conv.channel==='sms' && hydrated && !/^sms:(client|contact):\d+$/.test(conv.external_thread_id||'')) {
+      const messageLogId=visibleSmsReadPosition(messages);
+      if(messageLogId)receipt=await CommunicationConversation.markSmsReadThrough(conversationId,userId,messageLogId,{observedReadEpoch:readEpoch});
+    } else if (emailWorkTicket) receipt=await markSupportTicketReadOrdered({ticketId:emailWorkTicket.id,userId,
+      messageId:visibleCommunicationReadPosition(messages,{ticket:true}),observedReadEpoch:readEpoch});
+    else receipt=await CommunicationConversation.markRead(conversationId,userId,{
+      messageId:visibleCommunicationReadPosition(messages),observedReadEpoch:readEpoch});
+    readAcknowledged=receipt?.applied===true;
   }
-  return { conversation: conv, messages, context, ticketThreadRevision, nextBeforeId: messages.length === 200 ? Math.min(...messages.map(m => Number(m.id))) : null };
+  return { conversation: conv, messages, context, ticketThreadRevision, readEpoch, readAcknowledged,
+    emailWorkActivityId: conv.channel === 'email' ? displayedEmailWorkActivity(messages, !!emailWorkTicket) : null, nextBeforeId: messages.length === 200 ? Math.min(...messages.map(m => Number(m.id))) : null };
 }
 
-export async function updateConversation(conversationId, patch, { userId } = {}) {
+export async function updateConversation(conversationId, patch, { userId, user = null } = {}) {
   const existing = await CommunicationConversation.findById(conversationId);
+  let personalReceipt;
+  if (existing?.channel === 'email' && (patch.status !== undefined || patch.ownerUserId !== undefined)) {
+    if (patch.status !== undefined && patch.ownerUserId !== undefined) throw supportEmailError('Update email ownership and status separately.', 400, 'EMAIL_WORK_INVALID');
+    const allowed = new Set(['status', 'ownerUserId', 'expectedRevision', 'expectedActivityId']);
+    if (Object.keys(patch).some(key => !allowed.has(key))) throw supportEmailError('Update email work separately from personal read or draft state.', 400, 'EMAIL_WORK_INVALID');
+    await changeEmailWork({ conversationId, user: user || { id: userId },
+      action: patch.ownerUserId !== undefined ? 'assign' : 'status', ownerUserId: patch.ownerUserId,
+      status: patch.status, expectedRevision: patch.expectedRevision, expectedActivityId: patch.expectedActivityId });
+    return CommunicationConversation.findById(conversationId);
+  }
   const emailWorkTicket = await resolveConversationEmailTicket(existing, pool);
   const workTicketId = emailWorkTicket?.id || (existing?.channel !== 'email' ? existing?.support_ticket_id : null);
   if (existing && withGroupEmailMetadata({ ...existing, support_ticket_id: workTicketId }, userId).is_ticketed_group) {
-    if (Object.keys(patch).some(key => !['markRead', 'markUnread'].includes(key))) {
+    if (Object.keys(patch).some(key => !['markRead','markUnread','messageId','ticketMessageId','smsMessageLogId','observedReadEpoch'].includes(key))) {
       throw supportEmailError('Manage this group message in its linked ticket.', 409, 'GROUP_EMAIL_READ_ONLY');
     }
   }
-  if (workTicketId && (patch.markRead || patch.markUnread)) {
-    await markSupportTicketRead({ ticketId: workTicketId, userId, unread: !!patch.markUnread });
+  if (emailWorkTicket && (patch.markRead || patch.markUnread)) {
+    personalReceipt = await markSupportTicketReadOrdered({ticketId:emailWorkTicket.id,userId,unread:!!patch.markUnread,messageId:patch.ticketMessageId,observedReadEpoch:patch.observedReadEpoch});
   }
   const updates = {};
   if (patch.status !== undefined) updates.status = patch.status;
@@ -370,22 +392,23 @@ export async function updateConversation(conversationId, patch, { userId } = {})
     updates.draftUpdatedAt = new Date();
   }
   if (patch.isSpam !== undefined) updates.isSpam = !!patch.isSpam;
-  if (patch.markUnread && userId) {
-    await CommunicationConversation.markUnread(conversationId, userId);
+  if (patch.markUnread && userId && !emailWorkTicket) {
+    personalReceipt = await CommunicationConversation.markUnread(conversationId, userId);
   }
   // Snooze leaves Unread: mark read now; wakeExpiredSnoozes restores unread later.
-  if ((patch.markRead || applyingSnooze) && userId) {
+  if ((patch.markRead || applyingSnooze) && userId && !emailWorkTicket) {
     if (patch.smsMessageLogId != null && !applyingSnooze) {
       const messageLogId = Number(patch.smsMessageLogId);
       if (existing?.channel !== 'sms' || !Number.isSafeInteger(messageLogId) || messageLogId < 1) {
         throw supportEmailError('Choose a message in this text conversation.', 400);
       }
-      await CommunicationConversation.markSmsReadThrough(conversationId, userId, messageLogId);
+      personalReceipt = await CommunicationConversation.markSmsReadThrough(conversationId,userId,messageLogId,{observedReadEpoch:patch.observedReadEpoch});
     } else {
-      await CommunicationConversation.markRead(conversationId, userId);
+      personalReceipt = await CommunicationConversation.markRead(conversationId,userId,{messageId:patch.messageId,observedReadEpoch:patch.observedReadEpoch});
     }
   }
-  return CommunicationConversation.update(conversationId, updates);
+  const result = await CommunicationConversation.update(conversationId,updates);
+  return personalReceipt ? {...result,readAcknowledged:personalReceipt.applied,readEpoch:personalReceipt.readEpoch} : result;
 }
 
 export async function reviewInboxNotices({ agencyId, userId, category, conversationIds = [], viewer = null }) {
@@ -488,6 +511,11 @@ export async function replyToConversation(conversationId, payload, { userId, int
     return { ...result, ticketMessageId: result.messageId };
   }
 
+  if (conv.channel === 'email' && payload.setStatus && !EMAIL_WORK_STATUSES.includes(payload.setStatus)) {
+    throw supportEmailError('Choose an email work status before sending.', 400, 'EMAIL_WORK_INVALID');
+  }
+  const nativeWorkSnapshot = conv.channel === 'email' && mode !== 'forward' && (!isInternal || payload.setStatus)
+    ? await captureNativeEmailWork(conv) : null;
   if (isInternal) {
     const msgId = await CommunicationConversation.addMessage({
       conversationId,
@@ -500,7 +528,8 @@ export async function replyToConversation(conversationId, payload, { userId, int
       sentAt: new Date()
     });
     if (payload.setStatus) {
-      await CommunicationConversation.update(conversationId, { status: payload.setStatus });
+      if (nativeWorkSnapshot) await applyNativeEmailWorkCompletion(nativeWorkSnapshot, payload.setStatus);
+      else await CommunicationConversation.update(conversationId, { status: payload.setStatus });
     }
     return { messageId: msgId, sent: false, internal: true };
   }
@@ -616,12 +645,13 @@ export async function replyToConversation(conversationId, payload, { userId, int
       undoExpiresAt: when,
       sentAt: null
     });
-    if (intentContext) await intentContext.linkReference({ conversationId, messageId: msgId });
+    if (intentContext) await intentContext.linkReference({ conversationId: conv.id, messageId: msgId });
     await prepareMessageAttachments(msgId, payload.attachments);
     await recordEmailDeliveryChoice(msgId, userId, deliveryPlan);
     await CommunicationConversation.updateMessage(msgId, { sendStatus: 'scheduled' });
     const nextStatus = payload.setStatus || 'waiting_on_them';
-    await CommunicationConversation.update(conversationId, { status: nextStatus });
+    if (nativeWorkSnapshot) await applyNativeEmailWorkCompletion(nativeWorkSnapshot, nextStatus);
+    else await CommunicationConversation.update(conversationId, { status: nextStatus });
     return {
       messageId: msgId,
       sent: false,
@@ -649,7 +679,7 @@ export async function replyToConversation(conversationId, payload, { userId, int
     sentAt: null
   });
 
-  if (intentContext) await intentContext.linkReference({ conversationId, messageId: msgId });
+  if (intentContext) await intentContext.linkReference({ conversationId: conv.id, messageId: msgId });
   await prepareMessageAttachments(msgId, payload.attachments);
   await recordEmailDeliveryChoice(msgId, userId, deliveryPlan);
   const sendResult = await deliverPreparedMessage(msgId, () => deliverOutboundEmail({
@@ -672,7 +702,8 @@ export async function replyToConversation(conversationId, payload, { userId, int
   const undoExpiresAt = new Date(Date.now() + UNDO_WINDOW_MS);
   await CommunicationConversation.updateMessage(msgId, { sendStatus: 'sent', sentAt: new Date(), internetMessageId: sendResult.internetMessageId || sendResult.id });
   const nextStatus = payload.setStatus || 'waiting_on_them';
-  await CommunicationConversation.update(conversationId, { status: nextStatus });
+  if (nativeWorkSnapshot) await applyNativeEmailWorkCompletion(nativeWorkSnapshot, nextStatus);
+  else await CommunicationConversation.update(conversationId, { status: nextStatus });
 
   return { messageId: msgId, sent: true, provider: sendResult, undoExpiresAt };
 }

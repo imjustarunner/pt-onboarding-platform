@@ -1,3 +1,4 @@
+import { captureReadEpoch, requireBodyReceiptEpoch } from '../services/conversaReadEpoch.service.js';
 import { supportTicketReplyRole } from '../services/supportTicketEmail.service.js';
 import { conversaAgencyMemberships, readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
 import {listAgencyForwardProviders,forwardTicketToProviderInboxes,ticketForwardHistory} from '../services/ticketForwarding.service.js';
@@ -27,7 +28,7 @@ import pool from '../config/database.js';
 import { normalizeTicketQueueSort, ticketActivitySql, ticketQueueOrderSql } from '../utils/supportTicketQueueSort.js';
 import {canWorkPlotlineSupport} from '../services/plotlineSupportAccess.service.js';
 import {PLOTLINE_SUPPORT_SOURCE} from '../utils/plotlineSupport.js';
-import { markSupportTicketRead, ticketUnreadSql } from '../services/supportTicketRead.service.js';
+import { markSupportTicketReadOrdered, ticketUnreadSql } from '../services/supportTicketRead.service.js';
 import User from '../models/User.model.js';
 import Agency from '../models/Agency.model.js';
 import OrganizationAffiliation from '../models/OrganizationAffiliation.model.js';
@@ -2494,13 +2495,16 @@ export const markSupportTicketReadForViewer = async (req, res, next) => {
     const requestedBefore = new Date(req.body?.readBefore || now);
     const readBefore = Number.isFinite(requestedBefore.getTime()) && requestedBefore <= now ? requestedBefore : now;
     const unread = req.body?.markUnread === true;
-    await markSupportTicketRead({ ticketId, userId: req.user.id, unread, readBefore });
-    res.json({ ticketId, is_unread: unread });
+    if(!unread)requireBodyReceiptEpoch(req.body);
+    const receipt = await markSupportTicketReadOrdered({ticketId,userId:req.user.id,unread,readBefore,
+      messageId:req.body?.lastReadMessageId,observedReadEpoch:req.body?.observedReadEpoch});
+    res.json({ticketId,is_unread:unread || !receipt.applied,readAcknowledged:receipt.applied,readEpoch:receipt.readEpoch});
   } catch (e) { next(e); }
 };
 
 export const listSupportTicketMessages = async (req, res, next) => {
   try {
+    const readEpoch = await captureReadEpoch(req.user.id);
     const readBefore = new Date();
     const ticketId = parseInt(req.params.id, 10);
     if (!ticketId) return res.status(400).json({ error: { message: 'Invalid ticket id' } });
@@ -2583,6 +2587,8 @@ export const listSupportTicketMessages = async (req, res, next) => {
     res.json({
       ticket: { ...(await ticketForViewer(req,ticket)), fax_source: faxSource },
       readBefore: readBefore.toISOString(),
+      readEpoch,
+      lastVisibleMessageId: Math.max(0,...normalized.filter(m=>!m.is_deleted && Number(m.ticket_id)===ticketId).map(m=>Number(m.id))),
       messages: normalized.map((m) => ({ ...m, email_delivery: deliveryByMessage.get(Number(m.id)) || null })),
       emailReply: res.locals.emailReply || res.locals.websiteEmailReply || null,
       senderOptions,

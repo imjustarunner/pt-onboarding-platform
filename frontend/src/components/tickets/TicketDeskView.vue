@@ -2029,10 +2029,10 @@ async function loadMessages(ticketId, { quiet = false } = {}) {
     }
     lastMessageId.value = revision;
     draftWarnings.value = r.data?.draftWarnings || [];
-    if (!quiet) emit('loaded', { ticketId, readBefore: r.data?.readBefore });
     if (canAnswer.value) loadTicketActions(ticketId);
     void maybeAutoPrepareDraftOnOpen(selected.value);
     await nextTick();
+    if (current() && !quiet && document.visibilityState === 'visible' && document.hasFocus()) emit('loaded', {ticketId,readBefore:r.data?.readBefore,lastReadMessageId:r.data?.lastVisibleMessageId,observedReadEpoch:r.data?.readEpoch});
     if (current() && !quiet && conversationScroller.value) {
       const scroller = conversationScroller.value;
       scroller.scrollTop = newestFirst.value ? 0 : scroller.scrollHeight;

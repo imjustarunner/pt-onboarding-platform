@@ -79,13 +79,18 @@ it('keeps an email composer for a historical app-ticket relationship without rew
   expect(value.conversation.support_ticket_id).toBe(20);
 });
 
-it.each([undefined, 'email_workflow'])('preserves authoritative ticket controls when relationship is %s', relationship => {
+it.each([undefined, 'email_workflow'])('opens the existing canonical reply controls when relationship is %s', async relationship => {
   const value = detail();
   Object.assign(value.conversation, { support_ticket_id: 20, ticket_relationship: relationship });
   wrapper = mount(Thread, { props: { detail: value, agencyId: 2 },
     global: { stubs: { DirectoryRecipientInput: recipients } } });
   expect(wrapper.find('.uc-composer').exists()).toBe(false);
   expect(wrapper.find('.uc-ticket-summary').exists()).toBe(true);
-  expect(wrapper.text()).toContain('Open ticket #20');
+  expect(button('Reply to email')).toBeTruthy();
+  expect(wrapper.findAll('button').some(item => /Create.*ticket|Claim ticket/.test(item.text()))).toBe(false);
+  expect(api.post).not.toHaveBeenCalled();
+  await button('Reply to email').trigger('click');
+  expect(wrapper.emitted('open-ticket')).toEqual([[20]]);
+  expect(value.conversation.support_ticket_id).toBe(20);
   expect(api.post).not.toHaveBeenCalled();
 });

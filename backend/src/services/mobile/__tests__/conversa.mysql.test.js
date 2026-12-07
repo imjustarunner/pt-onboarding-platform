@@ -1,5 +1,6 @@
 import {beforeAll,afterAll,beforeEach,describe,expect,it,vi} from 'vitest';
 import mysql from 'mysql2/promise';import {readFile} from 'node:fs/promises';
+import {applyConversaPackageMigrations} from '../../__tests__/fixtures/conversaPackageMigrations.js';
 vi.mock('../../../config/database.js',()=>({default:{execute:vi.fn()},onTableWrite:vi.fn()}));
 import {reserveSecureDelivery} from '../secureInvitation.service.js';
 import {createMobileConversaStore,mobileThreadItem,normalizeMobilePreferences,requireMobileThreadMembership} from '../conversa.service.js';
@@ -38,7 +39,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
     CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN DEFAULT 1);
     CREATE TABLE communication_inboxes(id INT PRIMARY KEY,agency_id INT DEFAULT 10,identity_key VARCHAR(60),kind VARCHAR(20),display_name VARCHAR(255),owner_user_id INT,from_email VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci);
     CREATE TABLE communication_conversations(id INT PRIMARY KEY,agency_id INT,inbox_id INT,owner_user_id INT,channel VARCHAR(20),subject VARCHAR(100),status ENUM('new','needs_reply','waiting_on_them','follow_up','resolved'),last_message_preview TEXT,last_message_at DATETIME,created_at DATETIME,archived_at DATETIME,is_spam BOOLEAN DEFAULT 0,support_ticket_id INT NULL,is_unknown_sender BOOLEAN DEFAULT 0,external_thread_id VARCHAR(80),snoozed_until DATETIME);
-    CREATE TABLE communication_messages(id INT PRIMARY KEY,author_user_id INT,conversation_id INT,direction VARCHAR(20),is_internal_note BOOLEAN DEFAULT 0,send_status VARCHAR(20),sent_at DATETIME,created_at DATETIME,from_json JSON,to_json JSON,cc_json JSON,auto_reply_kind VARCHAR(60),subject VARCHAR(100),internet_message_id VARCHAR(255),in_reply_to VARCHAR(255));
+    CREATE TABLE communication_messages(id INT PRIMARY KEY,is_auto_reply BOOLEAN DEFAULT 0,author_user_id INT,conversation_id INT,direction VARCHAR(20),is_internal_note BOOLEAN DEFAULT 0,send_status VARCHAR(20),sent_at DATETIME,created_at DATETIME,from_json JSON,to_json JSON,cc_json JSON,auto_reply_kind VARCHAR(60),subject VARCHAR(100),internet_message_id VARCHAR(255),in_reply_to VARCHAR(255));
     CREATE TABLE communication_conversation_reads(conversation_id INT,user_id INT,forced_unread BOOLEAN DEFAULT 0,last_read_at DATETIME);
     CREATE TABLE communication_participants(id INT PRIMARY KEY,conversation_id INT,is_primary BOOLEAN,email VARCHAR(100),display_name VARCHAR(100));
     CREATE TABLE managed_workspace_groups(id INT PRIMARY KEY,agency_id INT DEFAULT 10,chat_thread_id INT,label VARCHAR(255),email VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci);CREATE TABLE email_sender_identities(id INT PRIMARY KEY,from_email VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,is_active BOOLEAN DEFAULT 1);
@@ -48,7 +49,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
     ALTER TABLE users ADD first_name VARCHAR(50),ADD last_name VARCHAR(50),ADD phone_number VARCHAR(20),ADD personal_phone VARCHAR(20),ADD work_phone VARCHAR(20),ADD is_active BOOLEAN DEFAULT 1;
     ALTER TABLE users ADD username VARCHAR(100), ADD is_archived BOOLEAN DEFAULT 0, ADD is_assistant_account BOOLEAN DEFAULT 0, ADD status VARCHAR(40) DEFAULT NULL;
     ALTER TABLE email_sender_identities ADD agency_id INT;
-    CREATE TABLE user_communications(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,template_type VARCHAR(60),subject VARCHAR(100),metadata JSON);
+    CREATE TABLE user_communications(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,channel VARCHAR(20),delivery_status VARCHAR(30),template_type VARCHAR(60),subject VARCHAR(100),metadata JSON);
     CREATE TABLE support_ticket_email_messages(ticket_id INT,direction VARCHAR(10),from_email VARCHAR(100),from_name VARCHAR(100),internet_message_id VARCHAR(255));
     CREATE TABLE communication_links(conversation_id INT,entity_type VARCHAR(30),entity_id INT);
     CREATE TABLE twilio_numbers(id INT,agency_id INT,phone_number VARCHAR(20));
@@ -56,7 +57,17 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
   await db.query(`CREATE TABLE IF NOT EXISTS support_tickets(id INT PRIMARY KEY,agency_id INT,status VARCHAR(40),claimed_by_user_id INT,source_channel VARCHAR(30),subject VARCHAR(100),source_email_from VARCHAR(100),source_email_recipients VARCHAR(100));
     CREATE TABLE IF NOT EXISTS user_communication_contacts(id INT PRIMARY KEY,owner_user_id INT,agency_id INT,email VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,trust_status VARCHAR(20));`);
   await db.query(await readFile(new URL('../../../../../database/migrations/1925_inbox_evidence_lookup_indexes.sql',import.meta.url),'utf8'));
-  await db.query(await readFile(new URL('../../../../../database/migrations/1769_mobile_conversa_preferences.sql',import.meta.url),'utf8'));await db.query(await readFile(new URL('../../../../../database/migrations/1779_mobile_secure_delivery.sql',import.meta.url),'utf8'));store=createMobileConversaStore(db);
+  await db.query(await readFile(new URL('../../../../../database/migrations/1769_mobile_conversa_preferences.sql',import.meta.url),'utf8'));await db.query(await readFile(new URL('../../../../../database/migrations/1779_mobile_secure_delivery.sql',import.meta.url),'utf8'));
+  await db.query(`ALTER TABLE support_tickets ADD created_at DATETIME DEFAULT CURRENT_TIMESTAMP;
+    CREATE TABLE support_ticket_messages(id INT PRIMARY KEY,ticket_id INT,author_user_id INT,is_deleted BOOLEAN DEFAULT 0,created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE support_ticket_reads(ticket_id INT,user_id INT,last_read_at DATETIME,forced_unread BOOLEAN DEFAULT 0,PRIMARY KEY(ticket_id,user_id));
+    ALTER TABLE chat_threads ADD thread_type VARCHAR(20) DEFAULT 'direct',ADD company_event_id INT;
+    ALTER TABLE chat_messages ADD created_at DATETIME DEFAULT CURRENT_TIMESTAMP;
+    CREATE TABLE family_shared_conversations(thread_id INT PRIMARY KEY);
+    CREATE TABLE dependent_portal_threads(thread_id INT PRIMARY KEY);
+    CREATE TABLE dependent_private_conversations(thread_id INT PRIMARY KEY);`);
+  await applyConversaPackageMigrations(db);
+  store=createMobileConversaStore(db);
  });
  afterAll(async()=>{await db?.end();if(admin){await admin.query(`DROP DATABASE IF EXISTS ${name}`);await admin.end();}});
  beforeEach(async()=>{
@@ -71,17 +82,18 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
   await db.execute(`INSERT INTO communication_messages(id,conversation_id,direction,send_status,sent_at,created_at,from_json)VALUES(?,?,'inbound','sent','2026-11-06 12:00:00','2026-11-06 12:00:00',?)`,[id,id,JSON.stringify({name:'Fixture sender',email})]);
   await db.execute('INSERT INTO communication_participants(id,conversation_id,is_primary,email,display_name)VALUES(?,?,1,?,?)',[id,id,email,'Fixture sender']);
  }
- it('keeps explicit recipient spam separate from All and other recipients, including future mail',async()=>{
-  await mail(1,{unknown:true});await mail(2,{unknown:true});await db.query("INSERT INTO user_communication_contacts VALUES(1,1,10,'OUTSIDE@example.invalid','blocked')");
+ it('keeps known recipient spam personal and excludes unknown mail even from device folders',async()=>{
+  await mail(1);await mail(2);await db.query("INSERT INTO user_communication_contacts VALUES(1,1,10,'OUTSIDE@example.invalid','blocked')");
   expect(await store.emails(1,{suite:'all'})).toHaveLength(0);expect(await store.emails(1,{suite:'unknown'})).toHaveLength(0);expect(await store.emails(1,{suite:'spam'})).toHaveLength(2);expect((await store.emailCounts(1)).find(row=>row.category==='spam').total).toBe(2);
-  await mail(3,{owner:2,inbox:2,unknown:true});expect(await store.emails(2,{suite:'spam'})).toHaveLength(0);expect(await store.emails(2,{suite:'unknown'})).toHaveLength(1);
-  await mail(4,{unknown:true});expect(await store.emails(1,{suite:'spam'})).toHaveLength(3);
+  await mail(3,{owner:2,inbox:2,unknown:true});expect(await store.emails(2,{suite:'spam'})).toHaveLength(0);expect(await store.emails(2,{suite:'unknown'})).toHaveLength(0);
+  await mail(4);expect(await store.emails(1,{suite:'spam'})).toHaveLength(3);
  });
  it('shows trusted canonical spam even when archived, without making it active mail',async()=>{await mail(1);await db.query('UPDATE communication_conversations SET is_spam=1,archived_at=NOW() WHERE id=1');expect(await store.emails(1,{suite:'all'})).toHaveLength(0);expect(await store.emails(1,{suite:'spam'})).toHaveLength(1);});
- it('makes all mail from a saved safe address known for its owner only',async()=>{
+ it('does not turn a personal Safe contact into support review clearance',async()=>{
   await mail(1,{unknown:true});await mail(2,{unknown:true});
-  await db.query("INSERT INTO user_communication_contacts VALUES(1,2,10,'outside@example.invalid','safe')");expect(await store.emails(1,{suite:'unknown'})).toHaveLength(2);
-  await db.query("INSERT INTO user_communication_contacts VALUES(2,1,10,'OUTSIDE@example.invalid','safe')");expect(await store.emails(1,{suite:'unknown'})).toHaveLength(0);expect(await store.emails(1,{suite:'email'})).toHaveLength(2);
+  await db.query("INSERT INTO user_communication_contacts VALUES(1,2,10,'outside@example.invalid','safe')");expect(await store.emails(1,{suite:'unknown'})).toHaveLength(0);
+  await db.query("INSERT INTO user_communication_contacts VALUES(2,1,10,'OUTSIDE@example.invalid','safe')");expect(await store.emails(1,{suite:'unknown'})).toHaveLength(0);expect(await store.emails(1,{suite:'email'})).toHaveLength(0);
+  await db.query('UPDATE communication_conversations SET is_unknown_sender=0 WHERE id=1');expect((await store.emails(1,{suite:'email'})).map(item=>item.id)).toEqual([1]);
  });
  it('counts unread shared mail by the same personal read markers as the web inbox',async()=>{
   await db.query("INSERT INTO communication_inboxes(id,agency_id,kind,identity_key,display_name,from_email) VALUES(5,10,'shared','support','Support','support@example.invalid')");
@@ -91,17 +103,18 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
   await db.execute('UPDATE support_tickets SET claimed_by_user_id=2 WHERE id=1');expect(await grouped.emails(1,{suite:'groups',filter:'unread'})).toHaveLength(4);
   await db.execute('UPDATE communication_conversations SET is_unknown_sender=1 WHERE id=4');
   expect((await grouped.emails(1,{suite:'groups',filter:'unread'})).map(item=>item.id)).toEqual([3,2,1]);
-  expect((await grouped.emails(1,{suite:'unknown'}))[0]).toMatchObject({id:4,unknown:true});
+  expect(await grouped.emails(1,{suite:'unknown'})).toEqual([]);
   expect((await grouped.emailCounts(1)).filter(row=>row.category==='groups')).toEqual(expect.arrayContaining([
-    expect.objectContaining({unread:3,unknown:false}),expect.objectContaining({unread:1,unknown:true})
+    expect.objectContaining({unread:3,unknown:false})
   ]));
+  expect((await grouped.emailCounts(1)).some(row=>row.unknown)).toBe(false);
 
  });
  it('keeps combined lists and badges identical to independent reads across folders, filters and empty pages',async()=>{
   for(const [id,options] of [[1,{}],[2,{status:'resolved'}],[3,{unknown:true}],[4,{channel:'sms'}],[5,{owner:2,inbox:2}]])await mail(id,options);
   await db.query("INSERT INTO communication_inboxes(id,agency_id,kind,identity_key,display_name,from_email) VALUES(5,10,'shared','support','Support','support@example.invalid')");
   await mail(6,{inbox:5});await mail(7);await db.query('UPDATE communication_conversations SET is_spam=1 WHERE id=7');
-  await db.query("UPDATE communication_messages SET direction='outbound',author_user_id=1 WHERE id=2;INSERT INTO communication_conversation_reads VALUES(1,1,0,'2026-11-07')");
+  await db.query("UPDATE communication_messages SET direction='outbound',author_user_id=1 WHERE id=2;INSERT INTO communication_conversation_reads(conversation_id,user_id,forced_unread,last_read_at) VALUES(1,1,0,'2026-11-07')");
   const grouped=createMobileConversaStore(db,{listAgencies:async()=>({agencies:[{id:10}]}),groupAccess:async()=>true});
   const sorted=rows=>rows.toSorted((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
   for(const suite of ['all','email','sms','groups','notices','spam','unknown'])for(const filter of ['all','unread','sent','needs']){
@@ -177,37 +190,34 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
   await mail(1);await store.archive(1,'email',1,true);expect(await store.emails(1)).toHaveLength(0);expect((await store.emails(1,{includeArchived:true}))[0].archived).toBe(true);
   expect((await store.archives(2)).size).toBe(0);await store.archive(1,'email',1,false);expect(await store.emails(1)).toHaveLength(1);
  });
- it('recognizes exact app users and managed group emails in old unknown mail',async()=>{
+ it('keeps historical unknown mail out of device previews despite an app-user or group address match',async()=>{
   await db.query("INSERT INTO managed_workspace_groups(id,email) VALUES(1,'group@example.invalid')");
   await mail(1,{unknown:true,email:'group@example.invalid'});await mail(2,{unknown:true,email:'personal@example.invalid'});await mail(3,{unknown:true,email:'unregistered@example.invalid'});
-  const rows=await store.emails(1);expect(rows.find(item=>item.id===1).unknown).toBe(false);expect(rows.find(item=>item.id===2).unknown).toBe(false);expect(rows.some(item=>item.id===3)).toBe(false);expect((await store.emails(1,{suite:'unknown'}))[0]).toMatchObject({id:3,unknown:true});
-  const counts=await store.emailCounts(1);expect(counts.find(c=>c.unknown).total).toBe(1);expect(counts.find(c=>!c.unknown).total).toBe(2);
+  expect(await store.emails(1)).toEqual([]);expect(await store.emails(1,{suite:'unknown'})).toEqual([]);
+  expect(await store.emailCounts(1)).toEqual([]);
  });
- it('recognizes every registered address with mixed historical column collations',async()=>{
+ it('does not override stored review state using global directories with mixed historical collations',async()=>{
   await db.query("UPDATE users SET work_email=' work@example.invalid ' WHERE id=2; INSERT INTO managed_workspace_groups(id,email) VALUES(1,' GROUP@EXAMPLE.INVALID '); INSERT INTO email_sender_identities(id,from_email,is_active) VALUES(1,' IDENTITY@EXAMPLE.INVALID ',1); INSERT INTO communication_inboxes(id,kind,owner_user_id,from_email) VALUES(3,'shared',NULL,' MAILBOX@EXAMPLE.INVALID ');");
   const known=['staff@example.invalid','work@example.invalid','personal@example.invalid','group@example.invalid','identity@example.invalid','mailbox@example.invalid'];
   for(const [i,email] of known.entries())await mail(i+1,{unknown:true,email});
   await mail(99,{unknown:true,email:'unregistered@example.invalid'});await mail(100,{unknown:true,email:'work@example.invalid.evil.invalid'});
-  const rows=await store.emails(1);for(const id of [1,2,3,4,5,6])expect(rows.find(row=>row.id===id).unknown).toBe(false);
-  for(const id of [99,100])expect(rows.some(row=>row.id===id)).toBe(false);
-  expect((await store.emails(1,{suite:'email'})).map(row=>row.id).sort()).toEqual([1,2,3,4,5,6]);
-  expect((await store.emails(1,{suite:'unknown'})).map(row=>row.id).sort()).toEqual([100,99]);
-  expect(await store.emailCounts(1)).toEqual(expect.arrayContaining([{category:'email',unknown:false,total:6,unread:6,needs:6,sent:0},{category:'email',unknown:true,total:2,unread:2,needs:2,sent:0}]));
+  expect(await store.emails(1)).toEqual([]);expect(await store.emails(1,{suite:'email'})).toEqual([]);
+  expect(await store.emails(1,{suite:'unknown'})).toEqual([]);expect(await store.emailCounts(1)).toEqual([]);
  });
  it('computes counts beyond a visible page and filters before pagination',async()=>{
   await seedMailRange(1,106,{statusFor:id=>id<=3?'resolved':'new'});
   expect(await store.emails(1)).toHaveLength(101);expect((await store.emailCounts(1))[0]).toMatchObject({total:105,unread:105,needs:102});
-  await db.execute("INSERT INTO communication_conversation_reads VALUES(105,1,0,'2026-11-06 13:00:00')");expect((await store.emails(1,{filter:'unread'})).some(item=>item.id===105)).toBe(false);
+  await db.execute("INSERT INTO communication_conversation_reads(conversation_id,user_id,forced_unread,last_read_at) VALUES(105,1,0,'2026-11-06 13:00:00')");expect((await store.emails(1,{filter:'unread'})).some(item=>item.id===105)).toBe(false);
   expect((await store.emailCounts(1))[0].unread).toBe(104);
   const next=await store.emails(1,{beforeAt:'2026-11-06T12:00:00Z',beforeKey:`email:${String(56).padStart(20,'0')}`});expect(next).toHaveLength(55);expect(next.at(-1).id).toBe(1);
  });
  it('counts a sent reply in the middle of a thread rather than only the newest sender',async()=>{
-  await db.query('INSERT INTO chat_messages VALUES(100,10,NULL,2),(101,10,100,1),(102,10,100,2)');
+  await db.query('INSERT INTO chat_messages(id,thread_id,parent_message_id,sender_user_id) VALUES(100,10,NULL,2),(101,10,100,1),(102,10,100,2)');
   expect((await store.extraCounts(1,[10])).threads.sent).toBe(1);
   await db.query('INSERT INTO chat_message_deletes VALUES(101,1)');expect((await store.extraCounts(1,[10])).threads.sent).toBe(0);
  });
  it('counts only authorized threads and leaves messages above unread until actually viewed',async()=>{
-  await db.query(`INSERT INTO chat_messages VALUES(100,10,NULL,1),(101,10,100,2),(200,20,NULL,1),(201,20,200,2);
+  await db.query(`INSERT INTO chat_messages(id,thread_id,parent_message_id,sender_user_id) VALUES(100,10,NULL,1),(101,10,100,2),(200,20,NULL,1),(201,20,200,2);
     INSERT INTO chat_message_mentions VALUES(101,1),(201,1);INSERT INTO chat_message_attachments VALUES(1,101),(2,201);`);
   expect(await store.extraCounts(1,[10])).toEqual({threads:{total:1,unread:1,needs:1,sent:1},mentions:{total:1,unread:1,needs:1,sent:0},files:{total:1,unread:1,needs:0,sent:0}});
   await db.execute('INSERT INTO chat_message_views VALUES(101,1)');expect((await store.extraCounts(1,[10])).threads.unread).toBe(0);
@@ -240,7 +250,8 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
  });
  it('orders mixed source kinds consistently when a timestamp has more than a page',async()=>{
   await seedMailRange(1000,1105);
-  await mail(1,{channel:'sms',unknown:true});const rows=await store.emails(1);expect(rows[0]).toMatchObject({id:1,category:'sms',unknown:false});
+  await mail(1,{channel:'sms'});const rows=await store.emails(1);expect(rows[0]).toMatchObject({id:1,category:'sms',unknown:false});
+  await db.execute('UPDATE communication_conversations SET is_unknown_sender=1 WHERE id=1');expect((await store.emails(1)).some(row=>row.id===1)).toBe(false);
  });
  it('uses the signed-in author and incoming replies for SMS folders, and shows the guardian',async()=>{
   await mail(1,{channel:'sms'});await mail(2,{channel:'sms'});await mail(3,{channel:'sms'});
@@ -260,7 +271,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({id:1,title:'Casey Example',hasSent:true,unread:true,sms:{relationship:'Parent',clientName:'Child Example',organizationName:'Example clinic'}});
   expect(counts.find(row=>row.category==='sms')).toMatchObject({total:3,unread:1,sent:1});
-  await db.query("INSERT INTO communication_conversation_reads VALUES(1,1,0,'2026-11-06 12:01:00')");
+  await db.query("INSERT INTO communication_conversation_reads(conversation_id,user_id,forced_unread,last_read_at) VALUES(1,1,0,'2026-11-06 12:01:00')");
   expect(await store.emails(1,{suite:'sms',filter:'unread'})).toEqual([]);
  });
  it('shows a mailbox-less SMS in every matching folder even with group access',async()=>{
@@ -273,8 +284,12 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
  });
  it('moves trusted review notices out of the normal unread count without hiding them',async()=>{
   await mail(1,{email:'school@example.invalid'});
-  await mail(2);
-  await db.query("INSERT INTO email_sender_identities(id,agency_id,from_email) VALUES(1,10,'school@example.invalid'); UPDATE communication_conversations SET subject='Provider assignment notice' WHERE id=1");
+  await mail(2,{email:'school@example.invalid'});
+  await db.query("INSERT INTO email_sender_identities(id,agency_id,from_email) VALUES(1,10,'school@example.invalid'); UPDATE communication_conversations SET subject='Provider assignment notice' WHERE id IN (1,2)");
+  // The same sender and subject on a human email cannot suppress it. Only
+  // the exact automated notification has application provenance.
+  await db.query("UPDATE communication_messages SET internet_message_id='<assignment-1@example.invalid>' WHERE id=1");
+  await db.query("INSERT INTO user_communications(agency_id,channel,delivery_status,template_type,metadata) VALUES(10,'email','sent','client_assigned',JSON_OBJECT('internetMessageId','<assignment-1@example.invalid>'))");
   expect((await store.emails(1,{filter:'unread'})).map(i=>i.id)).toEqual([2]);
   expect((await store.emails(1,{suite:'notices'})).map(i=>i.id)).toEqual([1]);
   const counts=await store.emailCounts(1);

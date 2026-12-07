@@ -1,9 +1,10 @@
 <script setup>
 import ConversaBrand from '../../components/conversa/ConversaBrand.vue';
 import { Search } from '@lucide/vue';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
+import { conversationBodyReadReceipt } from '../../utils/conversaMessageReceipt.js';
 import { useAgencyStore } from '../../store/agency';
 import { useAuthStore } from '../../store/auth';
 import { useSessionLockStore } from '../../store/sessionLock';
@@ -239,7 +240,9 @@ async function loadConversations() {
 }
 
 async function openConversation(id, { markRead = true } = {}) {
-  const requestId = ++detailRequestId;
+  const requestId=++detailRequestId;
+  const actorId=authStore.user?.id,actorRole=authStore.user?.role,requestedAgency=resolvedAgencyId.value;
+  const current=()=>requestId===detailRequestId && !disposed && actorId===authStore.user?.id && actorRole===authStore.user?.role && requestedAgency===resolvedAgencyId.value && props.active && !sessionLock.isLocked && !sessionLock.warningActive;
   if (!id) {
     selectedId.value = null;
     detail.value = null;
@@ -251,16 +254,25 @@ async function openConversation(id, { markRead = true } = {}) {
   detailLoading.value = !detail.value;
   try {
     const { data } = await api.get(`/communications/conversations/${id}`, {
-      params: { agencyId: resolvedAgencyId.value, ...(markRead ? {} : { markRead: 0 }) },
+      params: { agencyId: requestedAgency, markRead: 0 },
       skipGlobalLoading: true
     });
-    if (requestId !== detailRequestId) return;
+    if (!current()) return;
     detail.value = data;
-    const row = conversations.value.find((c) => c.id === id);
-    if (row && markRead) row.is_unread = false;
-    void loadAttention().catch(() => {});
+    await nextTick();
+    const receipt=conversationBodyReadReceipt(data);
+    if(markRead && receipt && current() && document.visibilityState==='visible' && document.hasFocus()){
+      // Rendering is complete before the personal receipt; the body remains
+      // usable even if its acknowledgment is delayed or rejected as stale.
+      void api.patch(`/communications/conversations/${id}`,receipt,{skipGlobalLoading:true}).then(({data:ack})=>{
+        if(!current() || ack?.readAcknowledged!==true)return;
+        const row=conversations.value.find(c=>Number(c.id)===Number(id));
+        if(row)row.is_unread=false;
+        void loadAttention().catch(()=>{});
+      }).catch(()=>{});
+    }
   } catch (e) {
-    if (requestId !== detailRequestId) return;
+    if (!current()) return;
     error.value = e?.response?.data?.error?.message || e?.message || 'Failed to open conversation';
   } finally {
     if (requestId === detailRequestId) detailLoading.value = false;
@@ -420,7 +432,7 @@ async function onContextRefresh(data) {
       context: data.context || detail.value?.context
     };
   } else if (selectedId.value) {
-    await openConversation(selectedId.value);
+    await openConversation(selectedId.value, { markRead: false });
   }
   await Promise.all([loadConversations(), loadAttention()]);
 }
@@ -492,7 +504,7 @@ watch(
   }
 );
 
-watch([resolvedAgencyId, () => authStore.user?.id], () => {
+watch([resolvedAgencyId, () => authStore.user?.id, () => authStore.user?.role], () => {
   clearArchiveReceipts();
   clearUnifiedInboxCache(); viewLists.clear(); displayedListKey = null;
   activeListRequest?.controller.abort(); activeListRequest = null;
@@ -507,6 +519,9 @@ watch([resolvedAgencyId, () => authStore.user?.id], () => {
   inboxes.value = [];
   attention.value = {};
   refreshAll();
+  // Auth and agency hydration can finish after the initial route lookup.
+  // Reopen only the current URL through fresh scoped authorization.
+  if (props.active && !sessionLock.isLocked && !sessionLock.warningActive) openRouteConversation(route.query.conversationId);
 });
 
 watch([selectedInboxId, channel, listFilter, noticeCategory, searchFrom, searchHasAttachment, searchDateFrom, searchDateTo], () => {
@@ -529,7 +544,7 @@ function openRouteConversation(value) {
   if(agencyId>0&&agencyId!==Number(resolvedAgencyId.value))return;
   void openConversation(id);
 }
-watch(()=>route.query.conversationId,openRouteConversation);
+watch(() => [route.query.conversationId, route.query.agencyId], ([id]) => openRouteConversation(id));
 let mailboxPoll = null;
 let pollBusy = false;
 let lastRefreshAt = 0;
@@ -548,9 +563,17 @@ async function refreshSharedState() {
     await Promise.allSettled(requests);
   } finally { pollBusy = false; }
 }
-watch(() => props.active, active => { if (active) refreshSharedState(); });
+watch(() => props.active, active => {
+  if (active) {
+    if (!detail.value) openRouteConversation(route.query.conversationId);
+    refreshSharedState();
+  }
+});
 watch(() => sessionLock.isLocked || sessionLock.warningActive, (locked, wasLocked) => {
-  if (wasLocked && !locked) refreshAll();
+  if (wasLocked && !locked) {
+    refreshAll();
+    if (props.active && !detail.value) openRouteConversation(route.query.conversationId);
+  }
 });
 onMounted(() => {
   refreshAll();

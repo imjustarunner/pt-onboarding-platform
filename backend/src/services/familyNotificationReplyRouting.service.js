@@ -45,19 +45,10 @@ export function createFamilyNotificationReplyRouter({ db = pool, candidates = em
     const [[inbox]] = await db.execute(`SELECT i.id FROM communication_inboxes i JOIN email_sender_identities s ON s.id=i.sender_identity_id
       WHERE i.agency_id=? AND s.agency_id=i.agency_id AND s.identity_key='messages' AND s.is_active=1 AND i.is_active=1 LIMIT 1`, [delivery.agency_id]);
     if (!inbox) throw new Error('Configure the agency Messages inbox before processing family replies.');
-    const [[provider]] = appointmentId ? await db.execute(`SELECT a.provider_user_id AS id FROM appointments a
-      JOIN appointment_participants p ON p.appointment_id=a.id AND p.client_id=?
-      JOIN users u ON u.id=a.provider_user_id AND u.is_active=1 AND COALESCE(u.is_archived,0)=0 AND u.terminated_at IS NULL
-        AND (u.status_expires_at IS NULL OR u.status_expires_at>UTC_TIMESTAMP())
-      JOIN user_agencies ua ON ua.user_id=a.provider_user_id AND ua.agency_id=a.agency_id AND ua.is_active=1
-      WHERE a.id=? AND a.agency_id=? LIMIT 1`, [delivery.client_id, appointmentId, delivery.agency_id]) : await db.execute(`SELECT c.provider_id AS id FROM clients c
-        JOIN users u ON u.id=c.provider_id AND u.is_active=1 AND COALESCE(u.is_archived,0)=0 AND u.terminated_at IS NULL
-          AND (u.status_expires_at IS NULL OR u.status_expires_at>UTC_TIMESTAMP())
-        JOIN user_agencies ua ON ua.user_id=c.provider_id AND ua.agency_id=c.agency_id AND ua.is_active=1
-        WHERE c.id=? AND c.agency_id=? LIMIT 1`,[delivery.client_id,delivery.agency_id]);
     const body=stripQuotedEmailTail(String(input.bodyText || ''),{minimumReplyLength:0}).trim();
     const result = await persist({ inboxId: inbox.id, agencyId: delivery.agency_id, deliveryId: messageId,
-      ownerUserId: provider?.id || null, fromEmail, subject: input.subject,
+      routingContext: {clientId:Number(delivery.client_id),appointmentId,sourceCommunicationId:Number(delivery.id)},
+      fromEmail, subject: input.subject,
       bodyText: body,
       bodyHtml: await html(gmailPayload, { gmail: input.gmail, gmailMessageId: input.gmailMessageId }),
       inReplyTo, referencesHeader,

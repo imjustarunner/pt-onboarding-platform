@@ -1,4 +1,6 @@
+import { getUnifiedEmailWork, postUnifiedEmailWork, postUnifiedEmailReview } from '../controllers/unifiedInbox.controller.js';
 import { changeSharedInboxTicketArchive } from '../services/sharedInboxTicketArchive.service.js';
+import { getConversaUnreadSummary } from '../controllers/conversaUnread.controller.js';
 import {guardianContactContext,emailFilingOptions} from '../services/guardianContactContext.service.js';
 import { guardianCommunications } from '../services/guardianCommunications.service.js';
 import clinicalMessagingBridge from './clinicalMessagingBridge.routes.js';
@@ -107,6 +109,7 @@ router.get('/client-filing-options',async(req,res,next)=>{try{res.set('Cache-Con
 router.get('/inboxes', getUnifiedInboxes);
 router.post('/inboxes/personal/ensure', postEnsurePersonalInbox);
 router.get('/attention-summary', getUnifiedAttentionSummary);
+router.get('/unread-summary', getConversaUnreadSummary);
 router.post('/review-notices', postReviewInboxNotices);
 router.get('/prefs', getUnifiedPrefs);
 router.patch('/prefs', patchUnifiedPrefs);
@@ -169,6 +172,9 @@ router.get('/conversations/:id/messages', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 router.get('/conversations/:id/messages/:messageId/delivery', async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');res.json({message:await getEmailDeliveryReceipt(req.user,req.params.id,req.params.messageId)});}catch(e){next(e);}});
+router.get('/conversations/:id/work', getUnifiedEmailWork);
+router.post('/conversations/:id/work', postUnifiedEmailWork);
+router.post('/conversations/:id/work/review', postUnifiedEmailReview);
 router.get('/conversations/:id', getUnifiedConversation);
 router.patch('/conversations/:id', patchUnifiedConversation);
 router.post('/conversations/:id/reply', postUnifiedReply);

@@ -1,4 +1,8 @@
+import { requireBodyReceiptEpoch } from '../services/conversaReadEpoch.service.js';
+import { resolveConversationEmailTicket } from '../services/conversationTicketAssociation.service.js';
+import { markSupportTicketReadOrdered } from '../services/supportTicketRead.service.js';
 import { clinicalClientAssignmentSql } from '../utils/clinicalClientAssignmentSql.js';
+import { recordPersonalMessageReads } from '../services/conversaMessageRead.service.js';
 import { describeFamilySecureThread, familyMessageVisibilitySql } from '../services/familySecureMessageAccess.service.js';
 import {mobileAgencyIcon} from '../services/mobile/agencyBrand.service.js';
 import pool from '../config/database.js';
@@ -49,7 +53,7 @@ export const getMobileInbox=mobile(async(req,res)=>{
   }
   const needsChatRows=['all','direct','groups','channels','secure','threads','mentions','files'].includes(suite),needsEmailRows=['all','email','sms','groups','notices','unknown','spam'].includes(suite);
   const [rawThreads,[emails,emailCounts],archives]=await Promise.all([
-    includeCounts || needsChatRows?invoke(qvListChatThreads,req,{agencyId:qaAgencyId || 'all'}):[],
+    includeCounts || needsChatRows?invoke(qvListChatThreads,req,{agencyId:qaAgencyId || 'all',archive:includeArchived?'all':'active'}):[],
     !countsOnly && needsEmailRows?mobileConversaStore.emailInbox(userId,{includeArchived,beforeAt:cursor?.at,beforeKey:cursor?.key,suite,filter,agencyId:qaAgencyId,includeCounts}):includeCounts?mobileConversaStore.emailCounts(userId,includeArchived,qaAgencyId).then(counts=>[[],counts]):[[],[]],
     includeCounts || needsChatRows?mobileConversaStore.archives(userId):new Map()
   ]);
@@ -87,7 +91,7 @@ export const getMobileInbox=mobile(async(req,res)=>{
       return {...thread,...item,id:item.id || item.root_message_id || item.message_id,key:`${suite}:${item.id || item.root_message_id || item.message_id}`,threadId:Number(item.thread_id),kind:suite,title:name || thread.title,hasSent:suite==='threads'?!!item.has_sent:Number(item.sender?.id)===Number(userId),
         sender:suite==='files'?[item.sender?.first_name,item.sender?.last_name].filter(Boolean).join(' '):thread.title,
         preview:suite==='threads'?item.latest_reply?.body || item.root_body:suite==='files'?item.body_preview:item.body,
-        at:item.latest_reply?.created_at || item.mentioned_at || item.created_at || thread.at,unread:suite==='threads'?Number(item.unread_reply_count)>0:!viewed.has(Number(item.message_id)) && !item.is_read && Number(item.message_id)>thread.lastReadMessageId && Number(item.sender?.id)!==Number(userId),needsReply:suite==='files'?false:suite==='threads'?Number(item.latest_reply?.sender?.id)!==Number(userId):!viewed.has(Number(item.message_id)) && !item.is_read && Number(item.message_id)>thread.lastReadMessageId};
+        at:item.latest_reply?.created_at || item.mentioned_at || item.created_at || thread.at,unread:suite==='threads'?Number(item.unread_reply_count)>0:(thread.forcedUnread || !viewed.has(Number(item.message_id))) && !item.is_read && Number(item.message_id)>thread.lastReadMessageId && Number(item.sender?.id)!==Number(userId),needsReply:suite==='files'?false:suite==='threads'?Number(item.latest_reply?.sender?.id)!==Number(userId):(thread.forcedUnread || !viewed.has(Number(item.message_id))) && !item.is_read && Number(item.message_id)>thread.lastReadMessageId};
     });
     items=items.filter(i=>matches(i,filter));
   }
@@ -134,25 +138,31 @@ export const getMobileFile=mobile(async(req,res,next)=>{
 
 export const patchMobileMessageState=mobile(async(req,res,next)=>{
   const id=Number(req.params.id),kind=req.params.kind;if(!Number.isSafeInteger(id)||id<=0 || !['chat','email','sms'].includes(kind))throw fail(400,'Invalid conversation.');
+  if(req.body.read!==false)requireBodyReceiptEpoch(req.body,['lastReadMessageId','messageId','ticketMessageId','smsMessageLogId']);
   if(kind==='chat'){
     await assertMobileQaThread(req,id);
     await assertThreadAccess(req.quickView.userId,id,{requireActiveAgency:true});req.params.threadId=String(id);req.user={id:req.quickView.userId};
-    if(req.body.read===false)await pool.execute('DELETE v FROM chat_message_views v JOIN chat_messages m ON m.id=v.message_id WHERE m.thread_id=? AND v.user_id=?',[id,req.quickView.userId]);
     return (req.body.read===false?markUnread:markRead)(req,res,next);
   }
   const conversation=assertMobileQaConversation(req,await requireConversationAccess({id:req.quickView.userId,role:'provider',mobileDevice:true},id,{restrictBroadMailboxRole:true}));
   if(conversation.channel!==kind)throw fail(400,'Conversation does not match this category.');
-  // Mobile personal read state never mutates a group's canonical ticket.
-  await Conversation[req.body.read===false?'markUnread':'markRead'](id,req.quickView.userId);
-  res.json({ok:true});
+  // The canonical email owns personal receipts, independently of its work status.
+  const ticket=await resolveConversationEmailTicket(conversation,pool);
+  let receipt;
+  if(ticket)receipt=await markSupportTicketReadOrdered({ticketId:ticket.id,userId:req.quickView.userId,
+    unread:req.body.read===false,messageId:req.body.ticketMessageId,observedReadEpoch:req.body.observedReadEpoch});
+  else if(req.body.read===false)receipt=await Conversation.markUnread(id,req.quickView.userId);
+  else if(kind==='sms' && req.body.smsMessageLogId!=null)receipt=await Conversation.markSmsReadThrough(id,req.quickView.userId,req.body.smsMessageLogId,{observedReadEpoch:req.body.observedReadEpoch});
+  else receipt=await Conversation.markRead(id,req.quickView.userId,{messageId:req.body.messageId,observedReadEpoch:req.body.observedReadEpoch});
+  res.json({ok:true,readAcknowledged:receipt.applied,readEpoch:receipt.readEpoch});
 });
 export const postMobileViewed=mobile(async(req,res)=>{
   const threadId=Number(req.params.threadId),ids=req.body.messageIds;
   if(!Number.isSafeInteger(threadId)||threadId<=0 || !Array.isArray(ids)||ids.length>200 || !ids.length || ids.some(id=>!Number.isSafeInteger(id)||id<=0))throw fail(400,'Valid message IDs are required.');
   await assertMobileQaThread(req,threadId);
   await assertThreadAccess(req.quickView.userId,threadId,{requireActiveAgency:true});
-  await pool.execute(`INSERT IGNORE INTO chat_message_views(message_id,user_id) SELECT m.id,? FROM chat_messages m WHERE m.thread_id=? AND ${familyMessageVisibilitySql(req.quickView.userId)} AND m.id IN(${ids.map(()=>'?').join(',')}) AND m.sender_user_id<>? AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?)`,[req.quickView.userId,threadId,...ids,req.quickView.userId,req.quickView.userId]);
-  res.json({ok:true});
+  res.json(await recordPersonalMessageReads({ userId:req.quickView.userId,threadId,messageIds:ids,
+    observedReadEpoch:req.body.observedReadEpoch,requireActiveAgency:true,strictAgencyId:mobileQaAgencyId(req) }));
 });
 
 export const getMobileMyWork=mobile(async(req,res)=>res.json(await getMobileDocumentationQueue(req)));

@@ -57,7 +57,7 @@ describe('shared Conversa Pulse', () => {
   it('records only the authenticated viewer, preserves first view, and constrains message ownership and visibility', async () => {
     pool.execute.mockResolvedValueOnce([[{ id: 10 }]]).mockResolvedValueOnce([{ affectedRows: 1 }]);
     const { res, next } = await invoke(recordMessageViews, request({ body: { messageIds: [20, '20', 21], userId: 99, firstSeenAt: '2000-01-01' } }));
-    expect(next).not.toHaveBeenCalled(); expect(res.json).toHaveBeenCalledWith({ ok: true });
+    expect(next).not.toHaveBeenCalled(); expect(res.json).toHaveBeenCalledWith({ ok: true, recordedViews: 1 });
     const [sql, params] = pool.execute.mock.calls[1];
     expect(sql).toContain('INSERT IGNORE');
     expect(sql).toContain('p.user_id = ?');

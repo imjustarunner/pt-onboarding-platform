@@ -42,16 +42,27 @@ it('still creates an intentional nonemail support ticket through the existing au
   expect(wrapper.text()).toContain('Ticket #20 created');
 });
 
-it('keeps genuine email ticket controls in the existing ticket while allowing legacy related email status changes', async () => {
+it('directs email status to shared Email work and preserves canonical and historical ticket relationships', async () => {
   wrapper = mount(Panel, { props: { detail: detail('email', { support_ticket_id: 20, ticket_relationship: 'email_workflow' },
     { id: 20, status: 'open', relationship: 'email_workflow' }), agencyId: 2 } });
   expect(wrapper.findAll('select').every(select => select.element.disabled)).toBe(true);
   expect(button('Open Ticket')).toBeTruthy();
+  expect(wrapper.text()).toContain('Use Email work in the conversation');
+  expect(wrapper.findAll('label').some(label => label.find('span').exists() && label.get('span').text() === 'Status')).toBe(false);
   await wrapper.setProps({ detail: detail('email', { support_ticket_id: 21, ticket_relationship: 'related_followup' },
     { id: 21, status: 'open', relationship: 'related_followup' }) });
   expect(wrapper.findAll('select').every(select => !select.element.disabled)).toBe(true);
-  await wrapper.find('select').setValue('resolved');
-  expect(wrapper.emitted('patch').at(-1)).toEqual([{ status: 'resolved' }]);
+  expect(wrapper.findAll('label').some(label => label.find('span').exists() && label.get('span').text() === 'Status')).toBe(false);
+  await wrapper.find('select').setValue('high');
+  expect(wrapper.emitted('patch').at(-1)).toEqual([{ priority: 'high' }]);
   expect(wrapper.text()).toContain('Related ticket');
   expect(button('Create Support Ticket')).toBeUndefined();
+});
+
+it('preserves the nonemail status control without routing it through email work', async () => {
+  wrapper = mount(Panel, { props: { detail: detail('sms'), agencyId: 2 } });
+  const status = wrapper.findAll('label').find(label => label.find('span').exists() && label.get('span').text() === 'Status');
+  await status.get('select').setValue('resolved');
+  expect(wrapper.emitted('patch')).toEqual([[{ status: 'resolved' }]]);
+  expect(wrapper.text()).not.toContain('Use Email work in the conversation');
 });

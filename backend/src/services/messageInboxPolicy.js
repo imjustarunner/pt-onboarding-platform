@@ -1,11 +1,28 @@
 // One classification for lists, badges, and historical records. Source messages
 // and audit events are retained; operational notices have their own review queue.
-// This view overlaps correspondence. Claimed unread mail stays in the ordinary inbox.
+// Legacy category URLs remain valid as an ownership view, independent of read state.
 export const CLAIMED_TICKET_NOTICE_CATEGORY = 'claimed_ticket_notices';
 export const claimedTicketEmailSql = "(c.channel='email' AND t.id IS NOT NULL AND t.claimed_by_user_id IS NOT NULL)";
 export const INBOX_REVIEW_CATEGORIES = Object.freeze(['provider_assignments', 'enrollment_packets', 'email_notifications']);
 export const RACHEL_SCHOOL_EMAIL = 'rachel@itsco.health';
 const ids = values => [...new Set((values || []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))];
+// The exact stored message's application provenance establishes automation.
+// Registered sender addresses and subject words alone cannot suppress a human.
+export function automatedInboxMessageSql(messageAlias = 'pm', conversationAlias = 'c') {
+  if (![messageAlias, conversationAlias].every(value => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value))) throw new Error('Invalid automation evidence alias');
+  return `(COALESCE(${messageAlias}.is_auto_reply,0)=1 OR NULLIF(${messageAlias}.auto_reply_kind,'') IS NOT NULL
+    OR EXISTS (SELECT 1 FROM user_communications notice_source
+      WHERE notice_source.agency_id=${conversationAlias}.agency_id
+        AND notice_source.channel='email' AND notice_source.delivery_status IN ('sent','delivered')
+        AND notice_source.template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview','client_assigned',
+          'client_exchange_assigned','school_provider_assignment','school_enrollment_packet_status',
+          'intake_packet_completion','enrollment_submission_confirmation','payroll_bonus_applied','payroll_time_claim_added')
+        AND ${messageAlias}.internet_message_id IS NOT NULL
+        AND notice_source.inbox_message_key=${messageEvidenceKeySql(messageAlias + '.internet_message_id')}
+        AND JSON_UNQUOTE(JSON_EXTRACT(notice_source.metadata,'$.internetMessageId')) COLLATE utf8mb4_unicode_ci
+          =${messageAlias}.internet_message_id COLLATE utf8mb4_unicode_ci))`;
+}
+
 
 export function ticketMailVisibilitySql(alias = 't') {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(alias)) throw new Error('Invalid ticket alias');
@@ -55,6 +72,11 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
     SELECT DISTINCT ps.agency_id,LOWER(ps.from_email) COLLATE utf8mb4_unicode_ci AS address
     FROM email_sender_identities ps
     WHERE ps.agency_id IN (SELECT agency_id FROM inbox_policy_conversations)
+  ),inbox_policy_message_provenance AS (
+    SELECT pm.conversation_id,pm.direction,pm.is_internal_note,pm.subject,pm.from_json,pm.to_json,pm.cc_json,
+      ${automatedInboxMessageSql()} AS verified_automation
+    FROM inbox_policy_conversations c JOIN communication_messages pm ON pm.conversation_id=c.id
+    LIMIT 18446744073709551615
   ),inbox_policy_message_flags AS (
     SELECT c.id AS conversation_id,
       MAX(CASE WHEN pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
@@ -63,13 +85,14 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
         THEN LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP 'provider assignment|provider assigned|clinician assigned|new client has been added to your caseload' ELSE 0 END) AS trusted_assignment,
       MAX(CASE WHEN pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
         THEN LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP '(digital|paper) enrollment packet|^new packet uploaded|^registration packet$' ELSE 0 END) AS trusted_enrollment,
-      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND pm.in_reply_to IS NOT NULL
-        AND ps.address IS NULL) AS human_reply,
+      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0
+        AND NOT pm.verified_automation) AS human_reply,
+      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND pm.verified_automation) AS automated_message,
       MAX(CASE WHEN ps.address IS NOT NULL THEN LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.name')),
         JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].name')),'')) REGEXP '^client exchange.*demo testing$' ELSE 0 END) AS trusted_demo_name,
       MAX(CASE WHEN LOCATE('testing',LOWER(CONCAT_WS(' ',pm.from_json,pm.to_json,pm.cc_json)))>0
         THEN LOWER(CONCAT_WS(' ',pm.from_json,pm.to_json,pm.cc_json)) REGEXP '(^|[^a-z0-9._%+-])testing([+][^@[:space:]]+){0,1}@' ELSE 0 END) AS testing_address
-    FROM inbox_policy_conversations c JOIN communication_messages pm ON pm.conversation_id=c.id
+    FROM inbox_policy_conversations c JOIN inbox_policy_message_provenance pm ON pm.conversation_id=c.id
     LEFT JOIN inbox_policy_senders ps ON ps.agency_id=c.agency_id
       AND ps.address=LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.email')),
         JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].email')),'')) COLLATE utf8mb4_unicode_ci
@@ -111,7 +134,7 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
       COALESCE(MAX(template_type IN ('school_enrollment_packet_status','intake_packet_completion','enrollment_submission_confirmation')),0) AS enrollment_template,
       COALESCE(MAX(template_type IN ('payroll_bonus_applied','payroll_time_claim_added')),0) AS bonus_template,
       MAX(mf.trusted_demo) AS trusted_demo,MAX(mf.trusted_assignment) AS trusted_assignment,
-      MAX(mf.trusted_enrollment) AS trusted_enrollment,MAX(mf.human_reply) AS human_reply,
+      MAX(mf.trusted_enrollment) AS trusted_enrollment,MAX(mf.human_reply) AS human_reply,MAX(mf.automated_message) AS automated_message,
       MAX(mf.trusted_demo_name) AS trusted_demo_name,MAX(mf.testing_address) AS testing_address
     FROM inbox_policy_conversations policy_conversation LEFT JOIN (
       SELECT c.id AS conversation_id,pu.template_type FROM inbox_policy_conversations c
@@ -150,8 +173,9 @@ export function messageInboxPolicySql({ userId, schoolGroupInboxIds = [], materi
     AND pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ${trustedSender}
     AND LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP '${pattern}')`;
   const humanReply = materializedEvidence ? `COALESCE(inbox_policy.human_reply,0)` : `EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id
-    AND pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND pm.in_reply_to IS NOT NULL
-    AND NOT (${trustedSender}))`;
+    AND pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0
+    AND NOT ${automatedInboxMessageSql()})`;
+  const automatedMessage = materializedEvidence ? `COALESCE(inbox_policy.automated_message,0)` : `EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id AND pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ${automatedInboxMessageSql()})`;
   const demo = `(${trustedSubject('^(demo only:|qa:|demo:)|client exchange.*demo testing','trusted_demo')}
     OR ${loggedTemplate(['client_exchange_demo_audit','client_exchange_demo_preview'])}
     OR ${materializedEvidence ? 'COALESCE(inbox_policy.trusted_demo_name,0)' : `EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id AND ${trustedSender}
@@ -166,10 +190,9 @@ export function messageInboxPolicySql({ userId, schoolGroupInboxIds = [], materi
     WHEN ${demo} THEN 'demo'
     WHEN ${humanReply} THEN 'correspondence'
     WHEN ${loggedTemplate(['payroll_bonus_applied', 'payroll_time_claim_added'])} THEN 'email_notifications'
-    WHEN (${loggedTemplate(['client_assigned', 'client_exchange_assigned', 'school_provider_assignment'])}
-      OR ${trustedSubject('provider assignment|provider assigned|clinician assigned|new client has been added to your caseload','trusted_assignment')}) THEN 'provider_assignments'
-    WHEN (${loggedTemplate(['school_enrollment_packet_status', 'intake_packet_completion', 'enrollment_submission_confirmation'])}
-      OR ${trustedSubject('(digital|paper) enrollment packet|^new packet uploaded|^registration packet$','trusted_enrollment')}) THEN 'enrollment_packets'
+    WHEN ${loggedTemplate(['client_assigned', 'client_exchange_assigned', 'school_provider_assignment'])} THEN 'provider_assignments'
+    WHEN ${loggedTemplate(['school_enrollment_packet_status', 'intake_packet_completion', 'enrollment_submission_confirmation'])} THEN 'enrollment_packets'
+    WHEN ${automatedMessage} THEN 'email_notifications'
     ELSE 'correspondence' END)`;
   const schoolAutoRead = schools.length && uid ? `(COALESCE(c.inbox_id,0) IN (${schools.join(',')}) AND EXISTS
     (SELECT 1 FROM users pr JOIN user_agencies pra ON pra.user_id=pr.id AND pra.agency_id=c.agency_id AND pra.is_active=1

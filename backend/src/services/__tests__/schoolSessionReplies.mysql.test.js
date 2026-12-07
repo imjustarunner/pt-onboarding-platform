@@ -45,6 +45,22 @@ beforeAll(async()=>{
  INSERT INTO communication_inboxes VALUES(1,2,1,1);
  INSERT INTO user_communications VALUES(51,2,7,'parent@example.test','session_change','email','sent',JSON_OBJECT('internetMessageId','<notice@example.test>','familyNotification',JSON_OBJECT('appointmentId',20),'cancellationReceiptId',30));
  INSERT INTO cancellation_email_receipts VALUES(30,2,7,51,'sent',NULL);`);
+ await state.db.query(`ALTER TABLE communication_conversations ADD support_ticket_id INT;
+    CREATE TABLE agencies(id INT PRIMARY KEY,is_active BOOLEAN,is_archived BOOLEAN);
+    INSERT INTO agencies VALUES(2,1,0);
+    ALTER TABLE users ADD role VARCHAR(40) DEFAULT 'provider', ADD status VARCHAR(40) DEFAULT 'active_employee',
+      ADD sees_clients BOOLEAN DEFAULT 1, ADD has_provider_access BOOLEAN DEFAULT 0;
+    ALTER TABLE clients ADD organization_id INT, ADD status VARCHAR(30) DEFAULT 'ACTIVE';
+    ALTER TABLE user_agencies ADD agency_role VARCHAR(40);
+    ALTER TABLE appointments ADD business_type VARCHAR(40) DEFAULT 'mental_health', ADD learning_context_json JSON, ADD service_location_id INT;
+    CREATE TABLE service_locations(id INT PRIMARY KEY,school_organization_id INT);
+    CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_active BOOLEAN);
+    CREATE TABLE client_service_enrollments(id INT PRIMARY KEY,client_id INT,agency_id INT,provider_user_id INT,organization_id INT,service_kind VARCHAR(40),service_status VARCHAR(40),is_active BOOLEAN);
+    CREATE TABLE client_provider_assignments(client_id INT,provider_user_id INT,organization_id INT,is_active BOOLEAN);
+    CREATE TABLE organization_affiliations(agency_id INT,organization_id INT,is_active BOOLEAN);
+    CREATE TABLE provider_public_profiles(user_id INT PRIMARY KEY,public_details_json JSON);
+    CREATE TABLE provider_public_service_enrollments(user_id INT,agency_id INT,is_active BOOLEAN);`);
+ await state.db.query(await readFile(new URL('../../../../database/migrations/1943_conversa_routing_provenance.sql',import.meta.url),'utf8'));
 },30000);
 afterAll(async()=>{if(state.db)await state.db.end();if(admin){await admin.query(`DROP DATABASE ${name}`);await admin.end();}});
 it.skipIf(!enabled)('serializes simultaneous attendance updates and preserves one strike for a retried visit',async()=>{

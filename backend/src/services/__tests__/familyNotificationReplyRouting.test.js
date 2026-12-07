@@ -19,9 +19,10 @@ beforeEach(()=>{
 it.each(['itsco.health','nextleveluplcc.com','innerstrengthin.com'])('uses the Messages reply mailbox for both old SSO and new portal charts at %s',domain=>{
  expect(familyNotificationReplyTo({domain,tenant:{id:2}})).toBe(`messages@${domain}`);
 });
-it('binds a reply to the exact chart among siblings and assigns the current appointment provider',async()=>{
+it('binds a reply to the exact chart and defers current ownership to the persistence transaction',async()=>{
  expect(await route(reply)).toMatchObject({ingested:true});
- expect(persist).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,inboxId:9,ownerUserId:12,deliveryId:reply.messageId,bodyText:'Thanks, I received this.'}));
+ expect(persist).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,inboxId:9,routingContext:{clientId:7,appointmentId:20,sourceCommunicationId:51},deliveryId:reply.messageId,bodyText:'Thanks, I received this.'}));
+ expect(persist.mock.calls[0][0]).not.toHaveProperty('ownerUserId');
  expect(link).toHaveBeenCalledWith(44,[7]);
  expect(confirmReceipt).toHaveBeenCalledWith({database:db,receiptId:30,agencyId:2,clientId:7,communicationId:51,method:'authenticated_email_reply'});
 });

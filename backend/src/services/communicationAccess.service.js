@@ -9,6 +9,7 @@ import { individualMailboxSql, inferredMailboxOwnerSql, privateMailboxVisibility
 import { resolveCommunicationResourcePrincipal } from './communicationResourcePrincipal.service.js';
 import { runWithAgencyAccess } from '../utils/agencyAccessContext.js';
 import { departmentalGroupKeysForUser } from './departmentalGroupPolicy.js';
+import { isCommunicationReviewerRole } from '../utils/communicationReviewerPolicy.js';
 
 async function authorizeConversation(user, conversationId, options) {
   const id = Number(conversationId);
@@ -16,7 +17,9 @@ async function authorizeConversation(user, conversationId, options) {
   const [rows] = await pool.execute(
     `SELECT c.*, CASE WHEN ${individualMailboxSql('i')} THEN 'personal' ELSE i.kind END AS inbox_kind,
       COALESCE(i.owner_user_id,${inferredMailboxOwnerSql('i')}) AS inbox_owner_user_id,
-      i.identity_key AS inbox_identity_key,i.from_email AS inbox_from_email
+      i.identity_key AS inbox_identity_key,i.from_email AS inbox_from_email,
+      EXISTS (SELECT 1 FROM communication_routing_assignments routing
+        WHERE routing.conversation_id=c.id AND routing.agency_id=c.agency_id AND routing.needs_review=1) AS routing_review_required
      FROM communication_conversations c LEFT JOIN communication_inboxes i ON i.id = c.inbox_id
      WHERE c.id = ? AND ${privateMailboxVisibilitySql(user?.id, 'i')} LIMIT 1`, [id]
   );
@@ -28,6 +31,9 @@ async function authorizeConversation(user, conversationId, options) {
   }
   const resolved = await resolveCommunicationResourcePrincipal(user, c.agency_id, options);
   const role = String(resolved.principal.role || '').toLowerCase();
+  if ((Number(c.is_unknown_sender) === 1 || Number(c.routing_review_required) === 1) && !isCommunicationReviewerRole(role)) {
+    throw Object.assign(new Error('Conversation not found'), { status: 404 });
+  }
   const allowed = () => ({ conversation: c, ...resolved });
   const groupKey = groupKeyForIdentity({ kind: c.inbox_kind, identity_key: c.inbox_identity_key,
     from_email: c.inbox_from_email, owner_user_id: c.inbox_owner_user_id });

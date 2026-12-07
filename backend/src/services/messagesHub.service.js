@@ -1,4 +1,7 @@
+import { withReadEpoch, markUnreadEpoch } from './conversaReadEpoch.service.js';
 import { currentChatCollectionFilterSql } from './chatResourceAccess.service.js';
+import { chatUnreadPredicate } from './conversaReadState.service.js';
+import { personalChatArchiveSql } from './conversaChatArchive.service.js';
 import { resolveCommunicationResourcePrincipal } from './communicationResourcePrincipal.service.js';
 import { messageFeedBoundary, messageFeedPosition } from '../utils/messageFeedCursor.js';
 import { pruneUserCompanyEventConversations } from './companyEventConversation.service.js';
@@ -2420,126 +2423,54 @@ export async function loadEmailTimeline({ agencyId, actorUserId, email, limit = 
 /**
  * Mark a chat thread read through its latest message for this user.
  */
-export async function markChatThreadReadToLatest({ threadId, userId } = {}) {
-  const tid = Number(threadId || 0);
-  const uid = Number(userId || 0);
-  if (!tid || !uid) return false;
-  await assertThreadAccess(uid, tid);
-  const [rows] = await pool.execute(
-    `SELECT MAX(m.id) AS max_id FROM chat_messages m WHERE thread_id = ? AND ${familyMessageVisibilitySql(uid)}`,
-    [tid]
-  );
-  const maxId = Number(rows[0]?.max_id || 0);
-  if (!maxId) return false;
-  await pool.execute(
-    `INSERT INTO chat_thread_reads (thread_id, user_id, last_read_message_id, last_read_at)
-     VALUES (?, ?, ?, NOW())
-     ON DUPLICATE KEY UPDATE
-       last_read_message_id = GREATEST(COALESCE(last_read_message_id, 0), VALUES(last_read_message_id)),
-       last_read_at = NOW()`,
-    [tid, uid, maxId]
-  );
-  return true;
+export async function markChatThreadReadToLatest({ threadId, userId, messageId, observedReadEpoch } = {}) {
+  const tid=Number(threadId||0),uid=Number(userId||0),mid=Number(messageId||0);
+  if (![tid,uid,mid].every(value=>Number.isSafeInteger(value)&&value>0)) return false;
+  await assertThreadAccess(uid,tid);
+  const receipt=await withReadEpoch(uid,observedReadEpoch,async db=>{
+    const [[message]]=await db.execute(`SELECT m.id FROM chat_messages m WHERE m.thread_id=? AND m.id=?
+      AND ${familyMessageVisibilitySql(uid)} AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?)`,[tid,mid,uid]);
+    if(!message)return false;
+    await db.execute(`INSERT INTO chat_thread_reads(thread_id,user_id,last_read_message_id,last_read_at,forced_unread)
+      VALUES(?,?,?,NOW(),0) ON DUPLICATE KEY UPDATE
+        last_read_message_id=GREATEST(COALESCE(last_read_message_id,0),VALUES(last_read_message_id)),last_read_at=NOW(),forced_unread=0`,[tid,uid,mid]);
+    return true;
+  });
+  return receipt.applied && receipt.value===true;
 }
 
-/**
- * Opening or sending in Hub means you saw the thread.
- * Marks direct chat with this person + email conversations with their address as read.
- */
-export async function markHubPersonRead({ agencyId, userId, person, includeEmail = true, channel = 'internal' } = {}) {
-  const uid = Number(userId || 0);
-  if (!uid || !person) return { chat: 0, email: 0 };
-  const aid = Number(person.agencyId || agencyId || 0);
-  if (!Number.isSafeInteger(aid) || aid < 1) throw Object.assign(new Error('Choose an organization for this conversation'), { status: 400 });
-  let chat = 0;
-  let email = 0;
-
-  if (person.userId) {
-    try {
-      const currentAccess = await currentChatCollectionFilterSql(uid, 't', { strictAgencyId: aid });
-      const [threadRows] = await pool.execute(
-        `SELECT t.id AS thread_id
-         FROM chat_threads t
-         INNER JOIN chat_thread_participants p_me
-           ON p_me.thread_id = t.id AND p_me.user_id = ?
-         INNER JOIN chat_thread_participants p_other
-           ON p_other.thread_id = t.id AND p_other.user_id = ?
-         WHERE t.thread_type = 'direct' AND t.message_channel = ? AND t.agency_id = ? AND ${currentAccess}`,
-        [uid, Number(person.userId), channel, aid]
-      );
-      for (const row of threadRows || []) {
-        const ok = await markChatThreadReadToLatest({ threadId: row.thread_id, userId: uid });
-        if (ok) chat += 1;
-      }
-    } catch (e) {
-      console.warn('[markHubPersonRead] chat:', e?.message || e);
-    }
+/** Acknowledge the returned ordinary chat body; secure subjects use exact-message receipts. */
+export async function markHubPersonRead({ userId, channel = 'internal', visibleItems = [], observedReadEpoch } = {}) {
+  const uid=Number(userId||0);
+  if(!uid || channel!=='internal')return {chat:0,email:0};
+  const positions=new Map();
+  for(const item of visibleItems){
+    const tid=Number(item?.meta?.threadId),mid=Number(item?.meta?.messageId);
+    if(item?.channel!==channel || ![tid,mid].every(value=>Number.isSafeInteger(value)&&value>0))continue;
+    positions.set(tid,Math.max(positions.get(tid)||0,mid));
   }
-
-  const addr = String(person.email || '').trim().toLowerCase();
-  if (addr && includeEmail) {
-    try {
-      const groupScope = await hubDepartmentEmailScope({ agencyId: aid, userId: uid });
-      const CommunicationConversation = (await import('../models/CommunicationConversation.model.js'))
-        .default;
-      const params = [addr, uid, uid];
-      const agencyClause = aid ? 'AND c.agency_id = ?' : '';
-      if (aid) params.push(aid);
-      const [convs] = await pool.execute(
-        `SELECT DISTINCT c.id
-         FROM communication_conversations c
-         WHERE c.channel = 'email'
-           AND NOT (${groupScope.isGroup})
-           AND ${groupScope.access}
-           AND c.archived_at IS NULL
-           AND EXISTS (
-             SELECT 1 FROM communication_participants p
-             WHERE p.conversation_id = c.id
-               AND LOWER(COALESCE(p.email, '')) = ?
-           )
-           AND ${HUB_EMAIL_CONV_ACTOR_SCOPE_SQL}
-           ${agencyClause}`,
-        params
-      );
-      for (const row of convs || []) {
-        await CommunicationConversation.markRead(row.id, uid);
-        email += 1;
-      }
-    } catch (e) {
-      console.warn('[markHubPersonRead] email:', e?.message || e);
-    }
-  }
-
-  return { chat, email };
+  let chat=0;
+  for(const [threadId,messageId] of positions) if(await markChatThreadReadToLatest({threadId,userId:uid,messageId,observedReadEpoch}))chat++;
+  return {chat,email:0};
 }
 
-/**
- * Rewind a chat thread so the latest inbound is unread again.
- */
+/** Rewind only the viewer's latest visible incoming message. */
 export async function markChatThreadUnread({ threadId, userId } = {}) {
-  const tid = Number(threadId || 0);
-  const uid = Number(userId || 0);
-  if (!tid || !uid) return false;
-  await assertThreadAccess(uid, tid);
-  const [rows] = await pool.execute(
-    `SELECT MAX(m.id) AS last_inbound
-     FROM chat_messages m
-     WHERE thread_id = ? AND ${familyMessageVisibilitySql(uid)}
-       AND sender_user_id <> ?`,
-    [tid, uid]
-  );
-  const lastInbound = Number(rows[0]?.last_inbound || 0);
-  if (!lastInbound) return false;
-  const cursor = Math.max(0, lastInbound - 1);
-  await pool.execute(
-    `INSERT INTO chat_thread_reads (thread_id, user_id, last_read_message_id, last_read_at)
-     VALUES (?, ?, ?, NOW())
-     ON DUPLICATE KEY UPDATE
-       last_read_message_id = VALUES(last_read_message_id),
-       last_read_at = NOW()`,
-    [tid, uid, cursor]
-  );
-  return true;
+  const tid=Number(threadId||0),uid=Number(userId||0);
+  if(!tid || !uid)return false;
+  await assertThreadAccess(uid,tid);
+  const receipt=await markUnreadEpoch(uid,async db=>{
+    const [[last]]=await db.execute(`SELECT MAX(m.id) AS last_inbound FROM chat_messages m WHERE thread_id=?
+      AND ${familyMessageVisibilitySql(uid)} AND sender_user_id<>?
+      AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?)`,[tid,uid,uid]);
+    const lastInbound=Number(last?.last_inbound||0);
+    if(!lastInbound)return false;
+    await db.execute(`INSERT INTO chat_thread_reads(thread_id,user_id,last_read_message_id,last_read_at,forced_unread)
+      VALUES(?,?,?,NOW(),1) ON DUPLICATE KEY UPDATE last_read_message_id=VALUES(last_read_message_id),last_read_at=NOW(),forced_unread=1`,[tid,uid,Math.max(0,lastInbound-1)]);
+    await db.execute('DELETE FROM chat_message_views WHERE user_id=? AND message_id=?',[uid,lastInbound]);
+    return true;
+  });
+  return receipt.value===true;
 }
 
 /**
@@ -3324,7 +3255,7 @@ async function listHubChatGroups({ agencyIds, userId, limit = 8, q = '' } = {}) 
       `SELECT t.id, t.name, t.agency_id, t.thread_type, COUNT(DISTINCT p.user_id) AS member_count,
        EXISTS (SELECT 1 FROM chat_messages gm WHERE gm.thread_id=t.id AND ${familyMessageVisibilitySql(userId, 'gm')} AND NOT EXISTS (SELECT 1 FROM chat_message_deletes hd WHERE hd.message_id=gm.id AND hd.user_id=${Number(userId) || 0})) AS has_messages,
        (SELECT COUNT(*) FROM chat_messages gm LEFT JOIN chat_thread_reads gr ON gr.thread_id=gm.thread_id AND gr.user_id=${Number(userId) || 0}
-         WHERE gm.thread_id=t.id AND ${familyMessageVisibilitySql(userId, 'gm')} AND gm.sender_user_id<>${Number(userId) || 0} AND gm.id>COALESCE(gr.last_read_message_id,0)
+         WHERE gm.thread_id=t.id AND ${familyMessageVisibilitySql(userId, 'gm')} AND ${chatUnreadPredicate({ messageAlias: 'gm', readAlias: 'gr', userId })}
            AND NOT EXISTS (SELECT 1 FROM chat_message_deletes gd WHERE gd.message_id=gm.id AND gd.user_id=${Number(userId) || 0})) AS unread_count
        FROM chat_threads t
        INNER JOIN chat_thread_participants me ON me.thread_id = t.id AND me.user_id = ?
@@ -3332,7 +3263,7 @@ async function listHubChatGroups({ agencyIds, userId, limit = 8, q = '' } = {}) 
        LEFT JOIN chat_thread_deletes td ON td.thread_id=t.id AND td.user_id=${Number(userId) || 0}
        WHERE t.thread_type IN ('group', 'channel', 'team')
          AND ${currentAccess} AND ${chatInboxVisibilitySql(userId)}
-         AND td.deleted_at IS NULL
+         AND td.deleted_at IS NULL AND NOT ${personalChatArchiveSql({ userId })}
          AND t.archived_at IS NULL
          AND (t.agency_id IN (${ph}) OR t.agency_id IS NULL OR (t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal'))
          ${like ? 'AND t.name LIKE ?' : ''}
@@ -4101,7 +4032,7 @@ export async function listHubConversationFeed({
   const lim = Math.min(Math.max(Number(limit) || 60, 1), 120);
   const sortNewest = String(sort || 'newest').toLowerCase() !== 'oldest';
   const claimedTicketNotices = category === CLAIMED_TICKET_NOTICE_CATEGORY;
-  const unreadOnly = claimedTicketNotices || String(mode || 'inbox').toLowerCase() === 'unread';
+  const unreadOnly = String(mode || 'inbox').toLowerCase() === 'unread';
   const assignedOnly = String(mode || '').toLowerCase() === 'assigned';
   if (!uid) {
     return {
@@ -4252,8 +4183,11 @@ export async function listHubConversationFeed({
 
   // Chat threads (direct + channels / team / club)
   if (!['email', 'sms', 'calls'].includes(channelFilter) && !(inboxId || category || claimState)) try {
-    const currentAccess = await currentChatCollectionFilterSql(uid, 't', { strictAgencyId, scopeAgencyId: aid, includeCrossAgencyEvents: true });
-    const agencyClause = aid ? "AND (t.agency_id = ? OR (t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal'))" : '';
+    const currentAccess = await currentChatCollectionFilterSql(uid, 't', { strictAgencyId, scopeAgencyId: aid, includeCrossAgencyEvents: includeGlobal });
+    const globalEvent = "(t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal')";
+    const agencyClause = aid ? (strictAgencyId != null ? 'AND t.agency_id = ?' : includeGlobal
+      ? `AND (t.agency_id = ? OR ${globalEvent})`
+      : `AND t.agency_id = ? AND NOT ${globalEvent}`) : '';
     // unread(2) + other(1) + tp/r/td(3) + lm delete(1) + ou(1) [+ agency]
     // For inbox, last message is any sender; for unread, prefer unread inbound preview.
     const params = unreadOnly
@@ -4279,7 +4213,7 @@ export async function listHubConversationFeed({
            WHERE m.thread_id = t.id AND ${familyMessageVisibilitySql(uid)}
              AND d.message_id IS NULL
              AND m.sender_user_id <> ?
-             AND (r.last_read_message_id IS NULL OR m.id > r.last_read_message_id)
+             AND ${chatUnreadPredicate({ messageAlias: 'm', readAlias: 'r', userId: uid })}
            ORDER BY m.id DESC
            LIMIT 1
          )`
@@ -4313,7 +4247,7 @@ export async function listHubConversationFeed({
                 SELECT COUNT(*)
                 FROM chat_messages m2
                 WHERE m2.thread_id = t.id AND ${familyMessageVisibilitySql(uid, 'm2')}
-                  AND (r.last_read_message_id IS NULL OR m2.id > r.last_read_message_id)
+                  AND ${chatUnreadPredicate({ messageAlias: 'm2', readAlias: 'r', userId: uid })}
                   AND m2.sender_user_id <> ?
                   AND NOT EXISTS (
                     SELECT 1 FROM chat_message_deletes d2
@@ -4343,7 +4277,7 @@ export async function listHubConversationFeed({
          ORDER BY tp2.user_id ASC
          LIMIT 1
        )
-       WHERE td.deleted_at IS NULL AND ${currentAccess}
+       WHERE td.deleted_at IS NULL AND ${currentAccess} AND NOT ${personalChatArchiveSql({ userId: uid })}
          AND ${inboxId || category || claimState ? '0=1' : chatInboxVisibilitySql(uid)}
          ${agencyClause} ${chatFilter} ${boundary.sql}
        ${havingClause}
@@ -4538,14 +4472,19 @@ export async function listHubInboxFeed(opts = {}) {
 /**
  * Count unread chat threads only (for Hub badge merge with email unread).
  */
-export async function countHubChatUnreadThreads({ agencyId, userId, byChannel = false, strictAgencyId = null } = {}) {
+export async function countHubChatUnreadThreads({ agencyId, userId, byChannel = false, strictAgencyId = null, includeGlobal = true } = {}) {
   const aid = Number(agencyId || 0) || null;
   const uid = Number(userId || 0);
   if (!uid) return byChannel ? {} : 0;
   try {
     await pruneUserCompanyEventConversations(uid);
-    const agencyClause = aid ? "AND (t.agency_id = ? OR (t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal'))" : '';
-    const currentAccess=await currentChatCollectionFilterSql(uid, 't', { strictAgencyId, scopeAgencyId: aid, includeCrossAgencyEvents: true });
+    const globalEvent = "(t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal')";
+    // Global event conversations are counted in one organization partition only,
+    // even when the same event also carries that later organization's agency ID.
+    const agencyClause = aid ? (strictAgencyId != null ? 'AND t.agency_id = ?' : includeGlobal
+      ? `AND (t.agency_id = ? OR ${globalEvent})`
+      : `AND t.agency_id = ? AND NOT ${globalEvent}`) : '';
+    const currentAccess=await currentChatCollectionFilterSql(uid, 't', { strictAgencyId, scopeAgencyId: aid, includeCrossAgencyEvents: includeGlobal });
     const params = [uid, uid, uid, uid, uid];
     if (aid) params.push(aid);
     const [rows] = await pool.execute(
@@ -4557,7 +4496,7 @@ export async function countHubChatUnreadThreads({ agencyId, userId, byChannel = 
                   SELECT COUNT(*)
                   FROM chat_messages m2
                   WHERE m2.thread_id = t.id AND ${familyMessageVisibilitySql(uid, 'm2')}
-                    AND (r.last_read_message_id IS NULL OR m2.id > r.last_read_message_id)
+                    AND ${chatUnreadPredicate({ messageAlias: 'm2', readAlias: 'r', userId: uid })}
                     AND m2.sender_user_id <> ?
                     AND NOT EXISTS (
                       SELECT 1 FROM chat_message_deletes d2
@@ -4568,7 +4507,7 @@ export async function countHubChatUnreadThreads({ agencyId, userId, byChannel = 
          JOIN chat_thread_participants tp ON tp.thread_id = t.id AND tp.user_id = ?
          LEFT JOIN chat_thread_reads r ON r.thread_id = t.id AND r.user_id = ?
          LEFT JOIN chat_thread_deletes td ON td.thread_id = t.id AND td.user_id = ?
-         WHERE td.deleted_at IS NULL AND ${currentAccess} AND ${chatInboxVisibilitySql(userId)}
+         WHERE td.deleted_at IS NULL AND ${currentAccess} AND ${chatInboxVisibilitySql(userId)} AND NOT ${personalChatArchiveSql({ userId: uid })}
            ${agencyClause}
          HAVING unread_count > 0
        ) x GROUP BY channel`,

@@ -1,3 +1,4 @@
+import { isCorrespondenceIntake } from './emailWorkPolicy.js';
 import { applySchoolGmailOwnership } from './schoolGmailOwnership.service.js';
 import pool from '../config/database.js';
 import { inboundSupportTargetScope } from './sharedSupportEmailAccess.service.js';
@@ -91,6 +92,7 @@ export async function ingestSupportTicketEmail(input, dependencies = {}) {
   const { agencyId, schoolOrganizationId: requestedSchoolOrganizationId, threadId = null, inReplyTo = null, referencesHeader = null,
     gmailMessageId = null, gmail = null, payload = null, receivedAt = new Date(),
     staffCopy = false, staffUserId = null, createIfMissing = true, generateDraft = true, preserveTicketState = false } = input;
+  let correspondence = isCorrespondenceIntake({ headers: input.headers, isAutoReply: input.isAutoReply, autoReplyKind: input.autoReplyKind });
   const from = emailKey(input.fromEmail);
   let schoolOrganizationId = requestedSchoolOrganizationId;
   const messageId = String(input.messageId || (gmailMessageId ? `gmail:${gmailMessageId}` : '')).trim();
@@ -112,6 +114,7 @@ export async function ingestSupportTicketEmail(input, dependencies = {}) {
     }
     const [[receipt]] = await db.execute('SELECT * FROM support_ticket_email_messages WHERE agency_id=? AND internet_message_id_hash=?', [agencyId, emailHash(messageId)]);
     if (receipt) {
+      if (Number(receipt.is_automated_notice) === 1) correspondence = false;
       [[ticket]] = await db.execute('SELECT * FROM support_tickets WHERE id=?', [receipt.ticket_id]);
       if (input.credentialingCaseEmailId) {
         const [[linked]] = await db.execute('SELECT ticket_id FROM credentialing_email_tickets WHERE ticket_id=? AND case_email_id=?', [receipt.ticket_id, input.credentialingCaseEmailId]);
@@ -180,13 +183,13 @@ export async function ingestSupportTicketEmail(input, dependencies = {}) {
         if (!input.credentialingCaseEmailId) await preserveSupportTicketEmailCanonical(ticket, db);
         await db.execute(`INSERT INTO support_ticket_email_messages
           (ticket_id,ticket_message_id,agency_id,direction,send_status,from_email,from_name,to_json,cc_json,subject,
-           internet_message_id,internet_message_id_hash,in_reply_to,references_header,gmail_message_id,gmail_thread_id,sent_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           internet_message_id,internet_message_id_hash,in_reply_to,references_header,gmail_message_id,gmail_thread_id,sent_at,is_automated_notice)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [ticket.id, ticketMessageId, agencyId, staffCopy ? 'outbound' : 'inbound', staffCopy ? 'sent' : 'received', from,
           input.fromDisplayName || null, JSON.stringify(input.recipients || []), JSON.stringify(input.cc || []),
           String(input.subject || '').slice(0, 998), messageId, emailHash(messageId), inReplyTo, referencesHeader,
-          gmailMessageId, threadId, receivedAt]);
-        if (!staffCopy && !preserveTicketState) {
+          gmailMessageId, threadId, receivedAt, !staffCopy && !correspondence ? 1 : 0]);
+        if (!staffCopy && !preserveTicketState && correspondence) {
           // Keep the person who claimed the conversation across follow-ups/reopens.
           await db.execute(`UPDATE support_tickets SET status='open',updated_at=CURRENT_TIMESTAMP,
             ai_draft_response=NULL,ai_draft_status='needs_review',ai_draft_review_state='pending',
@@ -233,7 +236,7 @@ export async function ingestSupportTicketEmail(input, dependencies = {}) {
     if (attachments?.complete === true && !staffCopy && !preserveTicketState) {
       await markTicketInboundAttachmentsComplete({ ticketId: ticket.id, ticketMessageId, gmailMessageId }, database);
     }
-  } else if (!staffCopy && !appOriginReceipt && generateDraft) {
+  } else if (!staffCopy && !appOriginReceipt && correspondence && generateDraft) {
     throw supportEmailError('The current email attachment inventory is unavailable. Retry before drafting.', 503, 'SUPPORT_EMAIL_ATTACHMENTS_PENDING');
   }
   if (staffCopy && !appOriginReceipt) {
@@ -254,7 +257,7 @@ export async function ingestSupportTicketEmail(input, dependencies = {}) {
       messageId,receivedAt}, {database});
     if(packetReceipt?.uploaded)await database.execute(`UPDATE support_tickets t SET ai_draft_metadata_json=JSON_SET(COALESCE(ai_draft_metadata_json,JSON_OBJECT()),'$.emailPacketReceiptId',?,'$.emailPacketUploaded',CAST('true' AS JSON)) WHERE id=? AND agency_id=?`,[packetReceipt.receiptId,ticket.id,agencyId]);
   }
-  if (!staffCopy && !appOriginReceipt && generateDraft && !(packetReceipt?.ackSent && !packetReceipt.needsReply)) {
+  if (!staffCopy && !appOriginReceipt && correspondence && generateDraft && !(packetReceipt?.ackSent && !packetReceipt.needsReply)) {
     const generate = dependencies.generateDraft || generateInboundSupportDraft;
     await generate({ ticketId: ticket.id, sourceMessageId: ticketMessageId, agencyId, intakeComplete: true });
   }
@@ -264,12 +267,12 @@ export async function ingestSupportTicketEmail(input, dependencies = {}) {
     await syncEmailTicketsToInbox({ agencyId, ticketId: ticket.id, limit: 1, forceRefresh: true });
   });
   await sync().catch((error) => console.warn('[support email] inbox mirror pending:', error?.code || 'sync_failed'));
-  if (!appOriginReceipt && !preserveTicketState) {
+  if (!appOriginReceipt && !preserveTicketState && correspondence) {
     const notify = dependencies.notifySchoolReply || (await import('./schoolTicketReplyNotifications.service.js')).notifySchoolTicketReply;
     await notify({agencyId,ticketId:ticket.id,ticketMessageId}, {database}).catch(error =>
       console.warn('[support email] school reply notification pending:',error?.code || 'notification_failed'));
   }
-  if (!staffCopy && !duplicate && !appOriginReceipt && !preserveTicketState
+  if (!staffCopy && !duplicate && !appOriginReceipt && !preserveTicketState && correspondence
       && (input.recipients || []).some(address => /^support@/i.test(String(address || '')))) {
     const notify = dependencies.notifySupport || (await import('./referralSupportNotifications.service.js')).notifyReferralSupport;
     await notify({agencyId,ticketId:ticket.id,title:'Support email received',shareWithPlatform:ticket.target_scope==='platform'}).catch(error =>

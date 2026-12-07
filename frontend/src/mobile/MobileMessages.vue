@@ -15,6 +15,7 @@ import SecureFamilyAudience from '../components/session-comments/SecureFamilyAud
 import SecureSessionCommentHistory from '../components/session-comments/SecureSessionCommentHistory.vue';
 import {dispatchFamilySharingNoticeRequired} from '../utils/familySharingNotice.js';
 import {trapDialogKey} from '../components/session-comments/dialogFocus.js';
+import { responseReadEpoch, earliestReadEpoch } from '../utils/conversaMessageReceipt.js';
 
 const invitationInput = ref(null);
 const replyInput = ref(null);
@@ -26,6 +27,7 @@ const inboxReady=ref(false),inboxFailed=ref(false);let inboxScope='';
 // Bounded component memory only; the device session owns and clears this cache.
 const inboxCache=new Map(),inboxFlights=new Map(),chatCache=new Map();
 let inboxRevision=0,countsFlight=null,lastCountsAt=0;
+const messageReadEpochs=new Map(),completedViewReceipts=new Set(),pendingViewReceipts=new Set();
 function rememberInbox(scope,value){inboxCache.set(scope,value);if(inboxCache.size>12)inboxCache.delete(inboxCache.keys().next().value);}
 function cacheInbox(touch=true){if(!inboxScope || !inboxReady.value)return;const previous=inboxCache.get(inboxScope);if(!touch && !previous)return;rememberInbox(inboxScope,{items:items.value.map(item=>({...item})),cursor:cursor.value,counts:{...counts.value},partial:previous?.partial || false,at:touch?Date.now():previous?.at || 0});}
 function invalidateInbox(){++inboxRevision;++inboxRequest;inboxCache.clear();inboxFlights.clear();countsFlight=null;lastCountsAt=0;}
@@ -112,7 +114,7 @@ const categoryNav=ref(null),filterNav=ref(null);let categoryLeft=0,filterLeft=0;
 function rememberTabs(){if(categoryNav.value)categoryLeft=categoryNav.value.scrollLeft;if(filterNav.value)filterLeft=filterNav.value.scrollLeft;}
 async function restoreTabs(reveal=false){await nextTick();for(const [node,left] of [[categoryNav.value,categoryLeft],[filterNav.value,filterLeft]]){if(!node)continue;node.scrollLeft=left;if(reveal){const selected=node.querySelector('[aria-pressed=true]');if(selected){const a=selected.getBoundingClientRect(),b=node.getBoundingClientRect();if(a.left<b.left)node.scrollLeft-=b.left-a.left;else if(a.right>b.right)node.scrollLeft+=a.right-b.right;}}}rememberTabs();}
 const filePreview=ref(null),fileUrl=ref(''),fileData=ref(null),fileBusy=ref(false),drafts=new Map(),scrollPositions=new Map();
-const baseCategories=[['all','All',MessageSquare],['email','Email',Mail],['direct','Direct',MessageSquare],['groups','Groups',Users],['channels','Channels',Hash],['secure','Secure',LockKeyhole],['sms','SMS',MessageSquare],['threads','Threads',MessageSquare],['mentions','Mentions',MessageSquare],['files','Files',Paperclip],['unknown','Unknown senders',Mail],['spam','Spam',Mail]];
+const baseCategories=[['all','All',MessageSquare],['email','Email',Mail],['direct','Direct',MessageSquare],['groups','Groups',Users],['channels','Channels',Hash],['secure','Secure',LockKeyhole],['sms','SMS',MessageSquare],['threads','Threads',MessageSquare],['mentions','Mentions',MessageSquare],['files','Files',Paperclip],['spam','Spam',Mail]];
 // Freeze the category order for this mounted workspace. Quiet count refreshes
 // never move a target under a finger; the next visit promotes unread categories.
 const categoryOrder=ref(null);
@@ -131,7 +133,7 @@ function maybeShowSwipeGuide(){
 watch([inboxReady,()=>props.visible],()=>nextTick(maybeShowSwipeGuide));
 const categories=computed(()=>categoryOrder.value || baseCategories);
 function orderCategories(){if(categoryOrder.value)return;categoryOrder.value=[baseCategories[0],...baseCategories.slice(1).sort((a,b)=>Number((counts.value[b[0]]?.unread||0)>0)-Number((counts.value[a[0]]?.unread||0)>0))];}
-const suite=computed(()=>String(route.query.suite || 'all'));
+const suite=computed(()=>route.query.suite==='unknown'?'email':String(route.query.suite||'all'));
 const filter=computed(()=>suite.value==='drafts'?'drafts':(route.query.filter==='needs'?'unread':String(route.query.filter || 'all')));
 const showingDrafts=computed(()=>filter.value==='drafts');
 const includeArchived=computed(()=>route.query.archived==='1');
@@ -177,7 +179,7 @@ const clean=query=>Object.fromEntries(Object.entries(query).filter(([,value])=>v
 function go(query,{replace=false}={}) {return router[replace?'replace':'push']({path:'/mobile/workspace',query:clean(query)});}
 function rememberDraft(){if(!threadId.value)return;drafts.set(draftKey(),{text:reply.value,files:chatFiles.value,threadId:threadId.value,parentId:parentId.value,title:chatTitle.value,secure:secure.value,category:secure.value?'secure':chat.value?.thread_type==='channel'?'channels':chat.value?.thread_type==='direct'?'direct':'groups',agencyLogoUrl:chat.value?.agencyLogoUrl,at:new Date().toISOString()});for(const key of inboxCache.keys())if(key.startsWith('drafts:') || key.split(':')[1]==='drafts')inboxCache.delete(key);}
 function clearFile(){if(fileUrl.value)URL.revokeObjectURL(fileUrl.value);fileUrl.value='';fileData.value=null;filePreview.value=null;}
-function clearChat(){++chatRequest;chatLoading.value=false;hasOlder.value=false;observer?.disconnect();chat.value=null;messages.value=[];secureOpen.value=false;revealNames.value=false;revealedMessages.value=new Set();firstUnreadId.value=null;unreadAbove.value=false;reply.value='';chatFiles.value=[];clearFile();}
+function clearChat(){++chatRequest;messageReadEpochs.clear();completedViewReceipts.clear();pendingViewReceipts.clear();chatLoading.value=false;hasOlder.value=false;observer?.disconnect();chat.value=null;messages.value=[];secureOpen.value=false;revealNames.value=false;revealedMessages.value=new Set();firstUnreadId.value=null;unreadAbove.value=false;reply.value='';chatFiles.value=[];clearFile();}
 async function changeSuite(value){rememberTabs();rememberListScroll();await go({view:'home',suite:value,filter:'all',archived:includeArchived.value?'1':undefined});}
 async function changeFilter(value){rememberTabs();rememberListScroll();await go({view:'home',suite:suite.value,filter:value,archived:includeArchived.value?'1':undefined});}
 function rememberListScroll(){const pane=document.getElementById('qv-workspace');if(pane)scrollPositions.set(`${suite.value}:${filter.value}`,pane.scrollTop);}
@@ -239,19 +241,30 @@ async function archive(item,active=!item.archived){
   catch(e){error.value=e.response?.data?.error?.message || 'Could not update this conversation.';}
 }
 const pendingRead=new Set();
-async function markRead(item,read=true){
-  const kind=['email','sms'].includes(item.kind)?item.kind:'chat',id=item.threadId || item.thread_id || item.id;
-  if(pendingRead.has(item.key))return;pendingRead.add(item.key);++inboxRequest;
-  const previous={unread:item.unread,unreadCount:item.unreadCount},previousItems=[...items.value],previousCounts=structuredClone(JSON.parse(JSON.stringify(counts.value))),scope=inboxScope;let failure='';loading.value=false;
-  notice.value=read?'Marked as read':'Marked as unread';
-  const delta=(read?0:1)-(item.unread?1:0);item.unread=!read;item.unreadCount=read?0:1;
-  invalidateInbox();
-  for(const key of new Set([...(item.unknown || ['notices','spam'].includes(item.category)?[]:['all']),item.unknown?'unknown':item.category]))if(counts.value[key])counts.value[key]={...counts.value[key],unread:Math.max(0,Number(counts.value[key].unread||0)+delta)};
-  if(filter.value==='unread' && read)items.value=items.value.filter(row=>row.key!==item.key);cacheInbox();emit('counts',counts.value);
-  try{await axios.patch(`${props.apiBase}/messages/${kind}/${id}/state`,{read},config());}
-  catch(e){if([401,403].includes(e.response?.status)){inboxCache.clear();inboxFlights.clear();items.value=[];counts.value={};cursor.value=null;inboxReady.value=false;emit('counts',counts.value);emit('access-denied');}else if(scope===inboxScope){items.value=previousItems;Object.assign(item,previous);counts.value=previousCounts;emit('counts',counts.value);}failure=e.response?.data?.error?.message || 'Could not update read status.';notice.value='';}
-  finally{pendingRead.delete(item.key);invalidateInbox();cacheInbox();if(props.visible && !threadId.value)await loadInbox({quiet:true,force:true});if(failure)error.value=failure;}
-
+async function markRead(item,read=true,receiptOptions={}) {
+  const kind=['email','sms'].includes(item.kind)?item.kind:'chat',id=item.threadId||item.thread_id||item.id;
+  if(pendingRead.has(item.key))return false;
+  pendingRead.add(item.key);
+  const scope=inboxScope,actor=props.userId,session=props.sessionToken;
+  const current=()=>actor===props.userId && session===props.sessionToken;
+  try {
+    const {data}=await axios.patch(`${props.apiBase}/messages/${kind}/${id}/state`,{read,...receiptOptions},config());
+    if(!current() || data?.readAcknowledged===false)return false;
+    if(scope===inboxScope){
+      const delta=(read?0:1)-(item.unread?1:0);item.unread=!read;item.unreadCount=read?0:1;
+      for(const key of new Set([...(item.unknown||['notices','spam'].includes(item.category)?[]:['all']),item.unknown?'unknown':item.category]))if(counts.value[key])counts.value[key]={...counts.value[key],unread:Math.max(0,Number(counts.value[key].unread||0)+delta)};
+      if(filter.value==='unread' && read)items.value=items.value.filter(row=>row.key!==item.key);
+      notice.value=read?'Marked as read':'Marked as unread';emit('counts',counts.value);
+    }
+    return true;
+  } catch(e) {
+    if(!current())return false;
+    if([401,403].includes(e.response?.status)){inboxCache.clear();inboxFlights.clear();items.value=[];counts.value={};cursor.value=null;inboxReady.value=false;emit('counts',counts.value);emit('access-denied');}
+    error.value=e.response?.data?.error?.message||'Could not confirm read status.';notice.value='';return false;
+  } finally {
+    pendingRead.delete(item.key);
+    if(current()){invalidateInbox();cacheInbox();if(props.visible&&!threadId.value)await loadInbox({quiet:true,force:true});}
+  }
 }
 let bulkRequest=0;
 const selectionMode=ref(false),selectedRows=ref(new Map()),rowMenu=ref(null),bulkBusy=ref(false);
@@ -314,11 +327,39 @@ async function jumpUnread(){
   for(let page=0;page<20 && firstUnreadId.value && !messages.value.some(m=>Number(m.id)===Number(firstUnreadId.value)) && hasOlder.value;page++)await loadChat({older:true});
   await nextTick();const node=timeline.value?.querySelector(`[data-message-id="${firstUnreadId.value}"]`);node?.scrollIntoView?.({block:'start',behavior:'smooth'});updateUnreadArrow();
 }
+async function acknowledgeVisibleMessages(rawIds){
+  const id=threadId.value,token=props.sessionToken,request=chatRequest;
+  if(!id || !props.visible || document.visibilityState!=='visible' || !document.hasFocus())return;
+  const ids=[...new Set(rawIds.map(Number))].filter(mid=>Number.isSafeInteger(mid)&&mid>0
+    && Number(messages.value.find(message=>Number(message.id)===mid)?.sender_user_id)!==Number(props.userId)
+    && (!secure.value || secureOpen.value && revealedMessages.value.has(mid))
+    && messageReadEpochs.get(mid)!=null && !completedViewReceipts.has(`${messageReadEpochs.get(mid)}:${mid}`)
+    && !pendingViewReceipts.has(`${messageReadEpochs.get(mid)}:${mid}`));
+  if(!ids.length)return;
+  const observedReadEpoch=earliestReadEpoch(ids.map(mid=>messageReadEpochs.get(mid)));
+  const keys=ids.map(mid=>`${messageReadEpochs.get(mid)}:${mid}`);keys.forEach(key=>pendingViewReceipts.add(key));
+  const current=()=>id===threadId.value&&token===props.sessionToken&&request===chatRequest;
+  try{
+    for(let start=0;start<ids.length;start+=200){
+      if(!current())return;
+      const {data}=await axios.post(`${props.apiBase}/messages/chat/${id}/viewed`,{messageIds:ids.slice(start,start+200),observedReadEpoch},config());
+      // A stale epoch is terminal for these captured bodies; never retry it
+      // with a newer version obtained after a deliberate Mark unread.
+      if(!current())return;
+      if(data?.readAcknowledged!==true){keys.forEach(key=>completedViewReceipts.add(key));return;}
+      keys.slice(start,start+200).forEach(key=>completedViewReceipts.add(key));
+      if(data?.readStateChanged!==false){invalidateInbox();void loadInbox({quiet:true,force:true});}
+    }
+  }catch{/* A failed receipt leaves the message readable and unread state unchanged. */}
+  finally{keys.forEach(key=>pendingViewReceipts.delete(key));}
+}
 function observeMessages(){
   observer?.disconnect();if(typeof IntersectionObserver==='undefined' || !timeline.value)return;
+  const id=threadId.value,request=chatRequest,token=props.sessionToken;
   observer=new IntersectionObserver(entries=>{
+    if(id!==threadId.value || request!==chatRequest || token!==props.sessionToken)return;
     const ids=entries.filter(entry=>entry.isIntersecting && entry.intersectionRatio>=.55).map(entry=>Number(entry.target.dataset.messageId)).filter(id=>Number(messages.value.find(m=>Number(m.id)===id)?.sender_user_id)!==Number(props.userId));
-    if(!ids.length)return;axios.post(`${props.apiBase}/messages/chat/${threadId.value}/viewed`,{messageIds:ids},config()).catch(()=>{});
+    if(ids.length)void acknowledgeVisibleMessages(ids);
   },{root:timeline.value,threshold:.55});
   timeline.value.querySelectorAll('[data-message-id]').forEach(node=>observer.observe(node));
 }
@@ -331,6 +372,7 @@ async function loadChat({older=false,quiet=false,restore=false}={}){
     const [context,result]=await Promise.all([chat.value?Promise.resolve({data:chat.value}):axios.get(`${props.apiBase}/messages/chat/${id}`,config()),axios.get(`${props.apiBase}/chat/threads/${id}/messages`,{...config(),params:{parentMessageId:pid || undefined,beforeId:older?Math.min(...timelineMessages.value.map(m=>Number(m.id))):Number(route.query.messageId)>0?Number(route.query.messageId)+1:undefined}})]);
     if(request!==chatRequest || id!==threadId.value || pid!==parentId.value)return;
     chat.value=context.data;if(context.data.message_channel==='secure')secureOpen.value=true;const data=result.data,rows=Array.isArray(data)?data:data.messages || [];
+    const epoch=responseReadEpoch(result);for(const row of rows)messageReadEpochs.set(Number(row.id),epoch);
     if(quiet || older){const map=new Map(messages.value.map(m=>[m.id,m]));rows.forEach(m=>map.set(m.id,m));messages.value=[...map.values()].sort((a,b)=>Number(a.id)-Number(b.id));}else messages.value=rows;
     if(!quiet)hasOlder.value=!!data.hasOlder;
     if(!quiet && !older)firstUnreadId.value=pid?null:data.firstUnreadId || null;
@@ -347,7 +389,8 @@ async function loadChat({older=false,quiet=false,restore=false}={}){
 async function openReplies(message){rememberDraft();saveScroll();await go({...route.query,parentId:String(message.id)});}
 function lockSecure(){rememberDraft();clearChat();notice.value='Secure conversation locked';}
 async function unlockSecure(){secureOpen.value=true;const draft=drafts.get(draftKey());reply.value=draft?.text || '';chatFiles.value=draft?.files || [];await loadChat();}
-function toggleMessage(id){const next=new Set(revealedMessages.value);if(next.has(id))next.delete(id);else next.add(id);revealedMessages.value=next;}
+async function toggleMessage(id){const next=new Set(revealedMessages.value);if(next.has(id))next.delete(id);else next.add(id);revealedMessages.value=next;
+  if(next.has(id)){await nextTick();void acknowledgeVisibleMessages([id]);}}
 async function send(){
   if(chatBusy.value || uploading.value || !reply.value.trim() && !chatFiles.value.length)return;
   const id=threadId.value,pid=parentId.value,key=draftKey(),token=props.sessionToken;chatBusy.value=true;error.value='';
@@ -382,6 +425,7 @@ async function syncRoute(){
   composeMenu.value=false;smsComposeOpen.value=false;closeRecipients();
   if(route.query.view && route.query.view!=='home')return;
   const key=`${threadId.value || ''}:${parentId.value || ''}:${suite.value}:${filter.value}:${includeArchived.value}:${route.query.messageId || ''}`;if(key===routeKey)return;routeKey=key;
+  messageReadEpochs.clear();completedViewReceipts.clear();pendingViewReceipts.clear();
   clearFile();error.value='';notice.value='';
   if(threadId.value){rememberTabs();const draft=drafts.get(draftKey());reply.value=draft?.text || '';chatFiles.value=draft?.files || [];const previous=chat.value?.id;chat.value=null;messages.value=[];revealNames.value=false;revealedMessages.value=new Set();secureOpen.value=route.query.secure==='1';
     const cached=!secure.value && chatCache.get(`${threadId.value}:${parentId.value || 0}:${route.query.messageId || ''}`),fresh=cached && Date.now()-cached.at<60000;
@@ -392,7 +436,19 @@ async function syncRoute(){
 }
 watch(()=>route.fullPath,syncRoute);
 watch(()=>props.visible,async visible=>{if(visible){await restoreTabs(true);if(threadId.value){if(!chat.value)await syncRoute();else await loadChat({quiet:true});}else await loadInbox({quiet:true});}else{stopSwipeGuide();closePreview();rowMenu.value=null;spamItem.value=null;commentHistoryOpen.value=false;knownSender.value=null;cancelHold();clearFile();composeMenu.value=false;smsComposeOpen.value=false;closeRecipients();if(secure.value){rememberDraft();clearChat();}}});
-function markConversationRead(conversation){const item=items.value.find(row=>['email','sms'].includes(row.kind) && Number(row.id)===Number(conversation.id));if(item?.unread)return markRead(item,true);}
+function markConversationRead(conversation,bodyData) {
+  if(bodyData?.readEpoch==null)return Promise.resolve(false);
+  const kind=conversation.channel||conversation.kind;
+  const item=items.value.find(row=>['email','sms'].includes(row.kind)&&Number(row.id)===Number(conversation.id))
+    || {id:conversation.id,kind,key:`${kind}:${conversation.id}`,unread:!!conversation.is_unread,category:kind};
+  const messages=bodyData.messages||[];
+  const max=values=>Math.max(0,...values.map(Number).filter(value=>Number.isSafeInteger(value)&&value>0));
+  const messageId=max(messages.filter(m=>!['cancelled','preparing'].includes(m.send_status)).map(m=>m.id));
+  const ticketMessageId=max(messages.filter(m=>!['cancelled','preparing'].includes(m.send_status)).map(m=>m.support_ticket_message_id));
+  const smsMessageLogId=max(messages.filter(m=>m.direction==='inbound'&&!m.is_internal_note).map(m=>String(m.id||'').match(/^sms-log-(\d+)$/)?.[1]));
+  if(!messageId&&!ticketMessageId&&!smsMessageLogId)return Promise.resolve(false);
+  return markRead(item,true,{observedReadEpoch:bodyData.readEpoch,messageId,ticketMessageId,...(smsMessageLogId?{smsMessageLogId}:{})});
+}
 defineExpose({refresh:()=>loadInbox({force:true}),markConversationRead});
 let lastVisibleRefresh=0;
 function refreshVisibleMessages(){
@@ -456,7 +512,7 @@ onUnmounted(()=>{window.removeEventListener('focus',refreshVisibleMessages);docu
       <label v-if="suite==='channels'" class="mm-folder">Search channels<input v-model="channelQuery" type="search" placeholder="Channel name"/></label>
       <div v-if="suite==='groups' || suite==='notices'" class="mm-folder"><button :aria-pressed="suite==='notices'" @click="changeSuite(suite==='notices'?'groups':'notices')">{{ suite==='notices'?'Back to Groups':'Email notices' }} <span v-if="suite==='groups'">{{ counts.notices?.unread || 0 }} to review</span></button></div>
       <div v-if="includeArchived" class="mm-included">Showing active and archived conversations</div>
-      <div v-if="suite==='email' || suite==='unknown'" class="mm-folder"><button :aria-pressed="suite==='unknown'" @click="changeSuite(suite==='unknown'?'email':'unknown')">Unknown senders <span>{{ inboxReady ? counts.unknown?.total || 0 : '—' }}</span></button><button @click="emit('settings')">Swipe settings</button></div>
+      <div v-if="suite==='email'" class="mm-folder"><button @click="emit('settings')">Swipe settings</button></div>
       <div v-if="selectionMode" class="mm-bulk" role="toolbar" aria-label="Selected conversations"><strong>{{ selectedRows.size }} selected</strong><button :disabled="bulkBusy || !selectedRows.size" @click="applyBulk('read')">Read</button><button :disabled="bulkBusy || !selectedRows.size" @click="applyBulk('archive')">Archive</button><button :disabled="bulkBusy" @click="selectedRows=new Map(shownSelectable.map(item=>[item.key,item]))">Select all shown</button><button :disabled="bulkBusy" @click="clearSelection">Cancel</button><span v-if="bulkBusy" role="status">Updating…</span></div>
       <p v-if="loading && !items.length" class="mm-empty" role="status">Loading your conversations…</p>
       <article v-for="item in displayedItems" :key="item.key" class="mm-card" :class="{unread:item.unread,secure:item.secure,archived:item.archived,files:item.kind==='files'}">

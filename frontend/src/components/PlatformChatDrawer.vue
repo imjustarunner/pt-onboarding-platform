@@ -16,8 +16,8 @@
       :title="railTitle"
       @pointerdown="onRailPointerDown"
     >
-      <div class="rail-badge rail-badge-top" :class="{ zero: totalUnread <= 0 }">
-        {{ totalUnread }}
+      <div class="rail-badge rail-badge-top" :class="{ zero: totalUnread <= 0 }" :title="communicationsCounts.unreadBadge?.title">
+        {{ communicationsCounts.unreadBadge?.text || (communicationsCounts.unreadCountKnown ? '0' : '…') }}
       </div>
 
       <div class="rail-icon">

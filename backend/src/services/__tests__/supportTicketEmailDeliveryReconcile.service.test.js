@@ -81,8 +81,9 @@ it('records actual final signed body and original composition after queued appro
   // Status SQL protects both intentional closure and a newer incoming message.
   const write = h.state.ticketWrites[0];
   assert.match(write.sql, /WHEN status = 'closed' THEN status/);
-  assert.match(write.sql, /n\.direction = 'inbound' AND n\.ticket_message_id > \?/);
-  assert.equal(write.params[0], 12);
+  assert.match(write.sql, /newer\.id>\?.*newer_email\.direction='inbound'/s);
+  assert.match(write.sql, /COALESCE\(newer_email\.is_automated_notice,0\)=0/);
+  assert.equal(write.params[0], '11');
 });
 
 it('does not change ticket answer or mark a send for rejection or test redirection', async () => {

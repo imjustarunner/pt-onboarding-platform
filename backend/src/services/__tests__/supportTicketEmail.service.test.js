@@ -54,7 +54,7 @@ test('ITSCO school ticket replies copy Rachel, while other agency replies do not
   const oldKey = process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;
   process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64 = Buffer.alloc(32, 8).toString('base64');
   try {
-  const f = harness({ fromEmail: 'schools@itsco.health' });
+  const f = harness({ fromEmail: 'synthetic-school-group@itsco.health' });
   await sendSupportTicketEmailReply(input, f.dependencies);
   assert.deepEqual(f.sends[0].bcc, ['rachel@itsco.health']);
   const other = harness(); await sendSupportTicketEmailReply(input, other.dependencies);
@@ -86,7 +86,9 @@ test('sends one human reply using shared From/Reply-To, RFC headers, encrypted c
     assert.equal(h.captures.at(-1).draftSnapshotId, 6);
     assert.equal(h.captures.at(-1).threadRevision, '10');
     const answer = h.statements.find((s) => s.sql.includes('answered_at=CURRENT_TIMESTAMP'));
-    assert.match(answer.sql, /newer\.direction='inbound'.*newer\.ticket_message_id>/s);
+    assert.match(answer.sql, /newer\.id>\?.*newer_email\.direction='inbound'/s);
+    assert.match(answer.sql, /COALESCE\(newer_email\.is_automated_notice,0\)=0/);
+    assert.equal(answer.values[0], '10');
     assert.match(answer.sql, /status=CASE WHEN status='closed' THEN status WHEN EXISTS/);
     const again = await sendSupportTicketEmailReply(input, h.dependencies);
     assert.equal(again.duplicate, true);

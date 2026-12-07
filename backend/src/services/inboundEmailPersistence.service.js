@@ -1,3 +1,5 @@
+import { isCorrespondenceIntake } from './emailWorkPolicy.js';
+import { reconcileFamilyConversationOwner } from './communicationRoutingProvenance.service.js';
 import { isGrasshopperVoicemail } from './grasshopperVoicemail.service.js';
 import { createHash } from 'node:crypto';
 import pool from '../config/database.js';
@@ -15,11 +17,12 @@ export async function restoreMissingInboundHtml(db, messageId, bodyHtml) {
 }
 
 /** Inbox row lock serializes thread creation; receipt+message+attachments commit together. */
-export async function persistInboundEmail({ inboxId, agencyId, deliveryId, conversationId = null, threadId = null, ownerUserId = null, fromEmail, replyToEmail = null, subject, bodyText, bodyHtml = null, to = [], cc = [], inReplyTo = null, referencesHeader = null, receivedAt = new Date(), attachments = [], isGroupEmail = false, internalNote = false, isAutoReply = false, standalone = false, suppressPush = false, autoReplyKind = null, verifiedSchoolGroup = null, verifiedParentMessageId = null }) {
+export async function persistInboundEmail({ inboxId, agencyId, deliveryId, conversationId = null, threadId = null, ownerUserId = null, fromEmail, replyToEmail = null, subject, bodyText, bodyHtml = null, to = [], cc = [], inReplyTo = null, referencesHeader = null, receivedAt = new Date(), attachments = [], isGroupEmail = false, internalNote = false, isAutoReply = false, standalone = false, suppressPush = false, autoReplyKind = null, verifiedSchoolGroup = null, verifiedParentMessageId = null, routingContext = null, headers = null }) {
   if (isExternalTestingEmail(fromEmail, replyToEmail, to, cc)) {
     return { ingested: true, ignored: true, reason: 'external_testing_mail' };
   }
   if (!deliveryId) throw new Error('Inbound email is missing a delivery identifier');
+  const correspondence = isCorrespondenceIntake({ internalNote, isAutoReply, autoReplyKind, headers });
   const hash = createHash('sha256').update(String(deliveryId)).digest('hex');
   const db = await pool.getConnection();
   try {
@@ -68,10 +71,14 @@ export async function persistInboundEmail({ inboxId, agencyId, deliveryId, conve
       const [created] = await db.execute(`INSERT INTO communication_conversations (agency_id, inbox_id, channel, subject, status, owner_user_id, external_thread_id, is_unknown_sender) VALUES (?, ?, 'email', ?, 'needs_reply', ?, ?, 1)`, [agencyId, inboxId, subject || '(no subject)', ownerUserId, threadId]);
       cid = created.insertId;
     }
-    const [msg] = await db.execute(`INSERT INTO communication_messages (conversation_id, channel, direction, from_json, to_json, cc_json, subject, body_text, body_html, internet_message_id, in_reply_to, references_header, is_group_email, is_internal_note, is_auto_reply, send_status, sent_at, suppress_push, auto_reply_kind) VALUES (?, 'email', 'inbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?)`, [cid, JSON.stringify({ email: fromEmail, ...(replyToEmail ? {replyTo:replyToEmail} : {}) }), JSON.stringify(to), JSON.stringify(cc), subject || null, bodyText || '', bodyHtml || null, deliveryId, inReplyTo, referencesHeader, isGroupEmail ? 1 : 0, internalNote ? 1 : 0, isAutoReply ? 1 : 0, receivedAt, suppressPush ? 1 : 0, autoReplyKind]);
+    // Serialize work transitions with the existing conversation before inserting
+    // activity, so a concurrent explicit resolve cannot hide this new reply.
+    await db.execute('SELECT id FROM communication_conversations WHERE id=? AND agency_id=? FOR UPDATE', [cid, agencyId]);
+    if (routingContext) await reconcileFamilyConversationOwner({ ...routingContext, database: db, conversationId: cid, agencyId });
+    const [msg] = await db.execute(`INSERT INTO communication_messages (conversation_id, channel, direction, from_json, to_json, cc_json, subject, body_text, body_html, internet_message_id, in_reply_to, references_header, is_group_email, is_internal_note, is_auto_reply, send_status, sent_at, suppress_push, auto_reply_kind) VALUES (?, 'email', 'inbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?)`, [cid, JSON.stringify({ email: fromEmail, ...(replyToEmail ? {replyTo:replyToEmail} : {}) }), JSON.stringify(to), JSON.stringify(cc), subject || null, bodyText || '', bodyHtml || null, deliveryId, inReplyTo, referencesHeader, isGroupEmail ? 1 : 0, internalNote ? 1 : 0, (!correspondence && !internalNote) ? 1 : 0, receivedAt, suppressPush ? 1 : 0, autoReplyKind]);
     for (const att of attachments) await db.execute('INSERT INTO communication_attachments (message_id, filename, content_type, size_bytes, storage_key) VALUES (?, ?, ?, ?, ?)', [msg.insertId, att.filename, att.contentType, att.sizeBytes, att.storageKey]);
     await db.execute(`INSERT INTO communication_participants (conversation_id, kind, email, display_name, is_primary) SELECT ?, 'email', ?, ?, NOT EXISTS (SELECT 1 FROM communication_participants p WHERE p.conversation_id = ? AND p.is_primary = 1) WHERE NOT EXISTS (SELECT 1 FROM communication_participants p WHERE p.conversation_id = ? AND LOWER(p.email) = LOWER(?))`, [cid, fromEmail, fromEmail, cid, cid, fromEmail]);
-    await db.execute(`UPDATE communication_conversations SET status = 'needs_reply', archived_at = NULL, last_message_preview = IF(last_message_at IS NULL OR last_message_at <= ?, ?, last_message_preview), last_message_at = GREATEST(COALESCE(last_message_at, ?), ?) WHERE id = ?`, [receivedAt, String(bodyText || subject || '').replace(/\s+/g, ' ').slice(0, 240), receivedAt, receivedAt, cid]);
+    await db.execute(`UPDATE communication_conversations SET status = IF(?, 'needs_reply', status), archived_at = IF(?, NULL, archived_at), last_message_preview = IF(last_message_at IS NULL OR last_message_at <= ?, ?, last_message_preview), last_message_at = GREATEST(COALESCE(last_message_at, ?), ?) WHERE id = ?`, [correspondence ? 1 : 0, correspondence ? 1 : 0, receivedAt, String(bodyText || subject || '').replace(/\s+/g, ' ').slice(0, 240), receivedAt, receivedAt, cid]);
     if (verifiedSchoolGroup) {
       await db.execute(`INSERT INTO communication_links (conversation_id, entity_type, entity_id, label)
         VALUES (?, 'school', ?, ?) ON DUPLICATE KEY UPDATE label=VALUES(label)`,

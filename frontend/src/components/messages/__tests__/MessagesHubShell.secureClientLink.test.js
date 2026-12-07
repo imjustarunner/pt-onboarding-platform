@@ -25,7 +25,7 @@ it('opens a thread-only email destination as the existing child conversation rat
  const context={clientId:2560,clientName:'Pip',talkingToUserId:1790,guardians:[{userId:1790,personKey:'user:1790@450',methods:[{id:'secure',available:true}]}]};
  const guardian={personKey:'user:1790@450',userId:1790,agencyId:450,clientId:999,displayName:'Rowan',kinds:['guardian'],methods:[{id:'secure',available:true}]};
  const items=[236,237].map((id,i)=>({id:`chat-${id}`,channel:'secure',bodyPreview:i?'Existing reply':'Existing root',createdAt:`2026-11-14T18:0${i}:00Z`,meta:{threadId:379,messageId:id,legacyRootMessageId:236,subject:'Office subject'}}));
- m.get.mockImplementation(async(path,...rest)=>path==='/chat/threads/379/meta'?{data:{message_channel:'secure',client_id:2560,agency_id:450}}:path==='/messages/hub/people/client%3A2560%40450'?{data:{person:{...person(2560),userId:null,clientMessaging:context}}}:path==='/messages/hub/people/user%3A1790%40450'?{data:{person:guardian}}:path==='/messages/hub/people/user%3A1790%40450/timeline'?{data:{person:guardian,items}}:previous(path,...rest));
+ m.get.mockImplementation(async(path,...rest)=>path==='/chat/threads/379/meta'?{data:{thread_id:379,message_channel:'secure',client_id:2560,agency_id:450}}:path==='/messages/hub/people/client%3A2560%40450'?{data:{person:{...person(2560),userId:null,clientMessaging:context}}}:path==='/messages/hub/people/user%3A1790%40450'?{data:{person:guardian}}:path==='/messages/hub/people/user%3A1790%40450/timeline'?{data:{person:guardian,items}}:previous(path,...rest));
  const state=await open();expect(m.replace).toHaveBeenCalledWith({path:m.route.path,query:{threadId:'379',secure:'1',secureClientId:'2560',agencyId:'450',channel:'secure'}});
  m.route.query=m.replace.mock.calls.at(-1)[0].query;await flushPromises();
  expect(state.selectedClientId).toBe(2560);expect(state.activeEmailThreadKey).toBe('legacy:379:236');expect(state.emailComposeMode).toBe('reply');expect(state.visibleTimeline).toHaveLength(2);expect(m.post.mock.calls.some(([path])=>path.endsWith('/send'))).toBe(false);
@@ -69,4 +69,23 @@ it('keeps an explicitly selected guardian even when the client has their own por
   m.route.query.secureGuardianUserId='99';await flushPromises();
   expect(state.selected).toBeNull();
   expect(state.error).toContain('No eligible secure recipient');
+});
+
+it('opens an internal notification by its exact authorized thread, without choosing a person',async()=>{
+ m.route.query={threadId:'73',agencyId:'999'};const previous=m.get.getMockImplementation();
+ m.get.mockImplementation(async(path,...rest)=>path==='/chat/threads/73/meta'?{data:{thread_id:73,message_channel:'internal',thread_type:'direct',agency_id:450}}:previous(path,...rest));
+ await open();expect(m.replace).toHaveBeenCalledWith({path:m.route.path,query:{threadId:'73',agencyId:'450',view:'workspace',tab:'dms'}});
+ expect(m.post.mock.calls.some(([path])=>/threads\/direct|\/read$/.test(path))).toBe(false);
+});
+it('discards an old notification destination when the requested thread changes',async()=>{
+ let old;const previous=m.get.getMockImplementation();m.route.query={threadId:'73'};
+ m.get.mockImplementation((path,...rest)=>path==='/chat/threads/73/meta'?new Promise(resolve=>old=resolve):path==='/chat/threads/74/meta'?Promise.resolve({data:{thread_id:74,message_channel:'internal',thread_type:'channel',agency_id:450}}):previous(path,...rest));
+ await open();m.route.query={threadId:'74'};await flushPromises();
+ old({data:{thread_id:73,message_channel:'internal',thread_type:'direct',agency_id:450}});await flushPromises();
+ expect(m.replace).toHaveBeenCalledTimes(1);expect(m.replace.mock.calls[0][0].query).toMatchObject({threadId:'74',tab:'channels'});
+});
+it('explains a revoked message destination without choosing another conversation',async()=>{
+ const previous=m.get.getMockImplementation();m.route.query={threadId:'73'};
+ m.get.mockImplementation((path,...rest)=>path==='/chat/threads/73/meta'?Promise.reject({response:{status:403,data:{error:{message:'private detail'}}}}):previous(path,...rest));
+ const state=await open();expect(state.error).toBe('This conversation is no longer available to your account.');expect(m.replace).not.toHaveBeenCalled();
 });

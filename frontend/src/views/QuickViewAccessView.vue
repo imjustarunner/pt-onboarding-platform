@@ -837,6 +837,8 @@
 
 <script setup>
 import MessageLinkText from '../components/messages/MessageLinkText.vue';
+import { conversationBodyReadReceipt } from '../utils/conversaMessageReceipt.js';
+import { CONVERSA_READ_STATE_EVENT } from '../utils/conversaUnreadEvents.js';
 import MessageLinkControl from '../components/messages/MessageLinkControl.vue';
 import {backInMobile,trackMobileNavigation} from '../mobile/mobileNavigation.js';
 import {mobileLinkTarget} from '../mobile/mobileLinks.js';
@@ -1855,20 +1857,28 @@ async function openInboxItem(item) {
 async function loadChatMessages({ older = false, quiet = false } = {}) {
   const id = activeChatId.value; const parentId = chatParentId.value;
   if (!id) return;
-  const request = ++chatRequest;
+  const request=++chatRequest,sessionAtRead=session.value;
   const cursor = older ? chatOlderId.value : null;
   if (!quiet && !older) chatMessages.value = [];
   chatLoading.value = !quiet;
   try {
-    const { data } = await axios.get(`${apiBase}/chat/threads/${id}/messages`, { headers: authHeaders(), withCredentials: true, params: { parentMessageId: parentId || undefined, beforeId: cursor || undefined } });
-    if (request !== chatRequest || activeChatId.value !== id || chatParentId.value !== parentId) return;
+    const response = await axios.get(`${apiBase}/chat/threads/${id}/messages`, { headers: authHeaders(), withCredentials: true, params: { parentMessageId: parentId || undefined, beforeId: cursor || undefined } });
+    const data=response.data;
+    const observedReadEpoch=response.headers?.['x-conversa-read-epoch'];
+    if (request !== chatRequest || session.value!==sessionAtRead || activeChatId.value !== id || chatParentId.value !== parentId) return;
     const messages = Array.isArray(data) ? data : (data.messages || []);
     if (quiet) {
       const merged = new Map(chatMessages.value.map((m) => [m.id, m])); messages.forEach((m) => merged.set(m.id, m));
       chatMessages.value = [...merged.values()].sort((a, b) => a.id - b.id);
     } else { chatMessages.value = older ? [...messages, ...chatMessages.value] : messages; chatOlderId.value = messages.length === 60 ? messages[0].id : null; }
-    const lastId = messages.at(-1)?.id;
-    if (lastId && !older && !parentId) axios.post(`${apiBase}/chat/threads/${id}/read`, { lastReadMessageId: lastId }, { headers: authHeaders(), withCredentials: true }).catch(() => {});
+    await nextTick();
+    const ids=messages.map(m=>Number(m.id)).filter(value=>Number.isSafeInteger(value)&&value>0);
+    const visible=request===chatRequest && session.value===sessionAtRead && activeChatId.value===id && chatParentId.value===parentId && document.visibilityState==='visible' && document.hasFocus();
+    if(visible && ids.length && /^\d+$/.test(String(observedReadEpoch??''))){
+      const secure=response.headers?.['x-message-channel']==='secure' || messages.some(m=>m.message_channel==='secure');
+      if(isMobile.value)void axios.post(`${apiBase}/messages/chat/${id}/viewed`,{messageIds:ids,observedReadEpoch},{headers:authHeaders(),withCredentials:true}).catch(()=>{});
+      else if(!secure && !older && !parentId)void axios.post(`${apiBase}/chat/threads/${id}/read`,{lastReadMessageId:Math.max(...ids),observedReadEpoch},{headers:authHeaders(),withCredentials:true}).then(({data:ack})=>{if(ack?.readAcknowledged===true && request===chatRequest && session.value===sessionAtRead)window.dispatchEvent(new CustomEvent(CONVERSA_READ_STATE_EVENT));}).catch(()=>{});
+    }
   } catch (e) { if (request === chatRequest && !quiet) error.value = e?.response?.data?.error?.message || 'Could not load chat'; }
   finally { if (request === chatRequest) chatLoading.value = false; }
 }
@@ -1929,25 +1939,33 @@ async function openConversation(c, { refresh = false, preserveCurrent = true } =
   dismissQuickPreview();if(!refresh){showMobileReply.value=false;showReplyCopies.value=false;}
   if (preserveCurrent) rememberReply();
   const request = ++conversationRequest,activeToken=session.value,cacheEpoch=emailCacheEpoch;
-  const cached=isMobile.value && !refresh?emailDetailCache.get(String(c.id)):null;
-  const fresh=cached && cached.data.conversation?.channel!=='sms' && c.kind!=='sms' && Date.now()-cached.at<60000;
-  activeConv.value = fresh?cached.data.conversation:c; threadMessages.value = fresh?cached.data.messages || []:[]; threadLoading.value = !fresh; tab.value = 'thread';
-  if(isMobile.value)void mobileMessages.value?.markConversationRead(c);
+  // Every open rechecks current authorization before exposing the body.
+  activeConv.value=c;threadMessages.value=[];threadLoading.value=true;tab.value='thread';
   if(isMobile.value && String(route.query.conversationId || '')!==String(c.id))await mobileNavigate({...route.query,view:'home',suite:msgSuite.value,conversationId:String(c.id),threadId:undefined,parentId:undefined,secure:undefined,compose:undefined});
   if(isMobile.value){await nextTick();if(request!==conversationRequest || activeConv.value?.id!==c.id)return;document.getElementById('qv-workspace')?.scrollTo?.({top:0});}
   error.value = ''; nextBeforeId.value = null;
   replyText.value = ''; replyAttachments.value = [];
   try {
-    const { data } = fresh?{data:cached.data}:await axios.get(`${apiBase}/conversations/${c.id}`, { headers: authHeaders(), withCredentials: true });
+    const { data } = await axios.get(`${apiBase}/conversations/${c.id}`, {params:{markRead:0},headers:authHeaders(),withCredentials:true});
     if(session.value!==activeToken || cacheEpoch!==emailCacheEpoch)return;
-    if(isMobile.value){emailDetailCache.set(String(c.id),{data,at:fresh?cached.at:Date.now()});if(emailDetailCache.size>12)emailDetailCache.delete(emailDetailCache.keys().next().value);}
     if (request !== conversationRequest || activeConv.value?.id !== c.id) return;
     activeConv.value = data.conversation || c;
     threadMessages.value = data.messages || []; nextBeforeId.value = data.nextBeforeId || null;
     changeReplyMode('reply');
     const draft = emailDrafts.get(c.id);
     if (draft && !refresh) { replyText.value = draft.text || ''; replyMode.value = draft.mode || 'reply'; replyTo.value = draft.to ?? replyTo.value; replyCc.value = draft.cc || ''; replyBcc.value = draft.bcc || ''; replyAttachments.value = draft.attachments || []; }
-    c.is_unread = 0;
+    await nextTick();
+    if(request!==conversationRequest || session.value!==activeToken || activeConv.value?.id!==c.id)return;
+    if(isMobile.value){
+      if(document.visibilityState==='visible' && document.hasFocus()){const acknowledged=await mobileMessages.value?.markConversationRead(activeConv.value,data);if(acknowledged && request===conversationRequest && session.value===activeToken)c.is_unread=0;}
+    }else{
+      const receipt=conversationBodyReadReceipt(data);
+      if(receipt && document.visibilityState==='visible' && document.hasFocus()){
+        void axios.patch(`${apiBase}/conversations/${c.id}`,receipt,{headers:authHeaders(),withCredentials:true}).then(({data:ack})=>{
+          if(ack?.readAcknowledged===true && request===conversationRequest && session.value===activeToken){c.is_unread=0;window.dispatchEvent(new CustomEvent(CONVERSA_READ_STATE_EVENT));}
+        }).catch(()=>{});
+      }
+    }
   } catch (e) { if (request === conversationRequest){if([401,403].includes(e.response?.status))clearCachedEmailAccess();error.value = e?.response?.data?.error?.message || 'Could not open conversation';} }
   finally { if (request === conversationRequest) threadLoading.value = false; }
 }

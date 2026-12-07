@@ -1,6 +1,7 @@
 import {afterAll,beforeAll,beforeEach,expect,it,vi} from 'vitest';
 import mysql from 'mysql2/promise';
 import {readFile} from 'node:fs/promises';
+import {applyConversaPackageMigrations} from './fixtures/conversaPackageMigrations.js';
 const state=vi.hoisted(()=>({db:null}));
 vi.mock('../../config/database.js',()=>({default:{execute:(...args)=>state.db.execute(...args),query:(...args)=>state.db.query(...args),getConnection:()=>state.db.getConnection()},onTableWrite:vi.fn()}));
 vi.mock('../parentContact.service.js',()=>({syncEmailParentContact:async()=>{}}));
@@ -8,6 +9,7 @@ vi.mock('../../models/UserCommunicationContact.model.js',()=>({default:{isBlocke
 import Conversation from '../../models/CommunicationConversation.model.js';
 import {createFamilyNotificationReplyRouter} from '../familyNotificationReplyRouting.service.js';
 import {persistInboundEmail} from '../inboundEmailPersistence.service.js';
+import {recordExplicitAssignment} from '../communicationRoutingProvenance.service.js';
 import {runUnknownSenderReclassificationTick} from '../senderTrust.service.js';
 const socket=process.env.SCHOOL_FAMILY_TEST_SOCKET || process.env.CONVERSA_TEST_MYSQL_SOCKET;
 const enabled=!!socket&&(socket.startsWith('/private/tmp/pt-school-family-validation-') || socket.startsWith('/tmp/conversa-candidate-mysql-'))&&socket.endsWith('/mysql.sock');
@@ -63,14 +65,31 @@ beforeAll(async()=>{
  INSERT INTO client_guardians(client_id,guardian_user_id,relationship_type,access_enabled,permissions_json) VALUES(7,9,'parent',1,JSON_OBJECT()),(8,9,'parent',1,JSON_OBJECT());
  INSERT INTO email_sender_identities(id,agency_id,identity_key,from_email,display_name) VALUES(1,2,'messages','messages@example.test','Messages');
  INSERT INTO communication_inboxes(id,agency_id,sender_identity_id,identity_key,display_name,from_email) VALUES(1,2,1,'messages','Messages','messages@example.test');
- INSERT INTO appointments VALUES(20,2,12),(21,2,13);
+ INSERT INTO appointments(id,agency_id,provider_user_id) VALUES(20,2,12),(21,2,13);
  INSERT INTO appointment_participants VALUES(20,7),(21,7);`);
  await state.db.query(await readFile(new URL('../../../../database/migrations/1925_inbox_evidence_lookup_indexes.sql',import.meta.url),'utf8'));
+ await state.db.query(`ALTER TABLE clients ADD organization_id INT,ADD status VARCHAR(30) DEFAULT 'ACTIVE';
+ ALTER TABLE users ADD sees_clients BOOLEAN DEFAULT 1,ADD has_provider_access BOOLEAN DEFAULT 0;
+ ALTER TABLE user_agencies ADD agency_role VARCHAR(40);
+ ALTER TABLE appointments ADD business_type VARCHAR(40) DEFAULT 'mental_health',ADD learning_context_json JSON,ADD service_location_id INT;
+ ALTER TABLE client_provider_assignments ADD organization_id INT;
+ CREATE TABLE service_locations(id INT PRIMARY KEY,school_organization_id INT);
+ CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_active BOOLEAN,KEY(client_id,agency_id));
+ CREATE TABLE client_service_enrollments(id INT PRIMARY KEY,client_id INT,agency_id INT,provider_user_id INT,organization_id INT,service_kind VARCHAR(40),service_status VARCHAR(40) DEFAULT 'active',is_active BOOLEAN DEFAULT 1,KEY(client_id,agency_id));
+ CREATE TABLE provider_public_profiles(user_id INT PRIMARY KEY,public_details_json JSON);
+ CREATE TABLE provider_public_service_enrollments(user_id INT,agency_id INT,is_active BOOLEAN);`);
+ await state.db.query(`ALTER TABLE support_tickets ADD created_at DATETIME DEFAULT CURRENT_TIMESTAMP;
+ ALTER TABLE support_ticket_messages ADD ticket_id INT,ADD author_user_id INT,ADD is_deleted BOOLEAN DEFAULT 0,ADD created_at DATETIME DEFAULT CURRENT_TIMESTAMP;
+ CREATE TABLE support_ticket_reads(ticket_id INT,user_id INT,last_read_at DATETIME,forced_unread BOOLEAN DEFAULT 0,PRIMARY KEY(ticket_id,user_id));
+ CREATE TABLE chat_thread_reads(thread_id INT,user_id INT,last_read_message_id INT,last_read_at DATETIME,PRIMARY KEY(thread_id,user_id));`);
+ await applyConversaPackageMigrations(state.db);
  route=createFamilyNotificationReplyRouter({db:state.db,persist:persistInboundEmail,attachments:async()=>[],html:async()=>null});
 },30000);
 beforeEach(async()=>{
  if(!enabled)return;
- await state.db.query(`DELETE FROM communication_email_receipts; DELETE FROM communication_conversations; DELETE FROM support_tickets; DELETE FROM cancellation_email_receipts; DELETE FROM user_communications;
+ await state.db.query(`DELETE FROM communication_routing_assignments;DELETE FROM communication_routing_events;DELETE FROM communication_sender_review_events;
+ DELETE FROM client_service_enrollments;UPDATE clients SET provider_id=12 WHERE agency_id=2;
+ DELETE FROM communication_email_receipts; DELETE FROM communication_conversations; DELETE FROM support_tickets; DELETE FROM cancellation_email_receipts; DELETE FROM user_communications;
  INSERT INTO user_communications(id,agency_id,client_id,recipient_address,template_type,channel,delivery_status,metadata) VALUES
  (51,2,7,'parent@example.test','session_cancellation','email','sent',JSON_OBJECT('internetMessageId','<direct@example.test>','familyNotification',JSON_OBJECT('appointmentId',20),'cancellationReceiptId',30)),
  (52,2,7,'parent@example.test','session_cancellation','email','sent',JSON_OBJECT('internetMessageId','<newer@example.test>','familyNotification',JSON_OBJECT('appointmentId',21),'cancellationReceiptId',31)),
@@ -78,11 +97,43 @@ beforeEach(async()=>{
  INSERT INTO cancellation_email_receipts VALUES(30,2,7,51,'sent',NULL),(31,2,7,52,'sent',NULL);`);
 });
 afterAll(async()=>{if(state.db)await state.db.end();if(admin){await admin.query(`DROP DATABASE ${name}`);await admin.end();}});
-it.skipIf(!enabled)('acknowledges only the direct cancellation receipt and assigns that appointment provider',async()=>{
+it.skipIf(!enabled)('acknowledges only the direct cancellation receipt and assigns the unique current provider',async()=>{
  await route(reply);
  const [receipts]=await state.db.query('SELECT id,confirmed_at FROM cancellation_email_receipts ORDER BY id');
  expect(receipts.map(r=>[r.id,!!r.confirmed_at])).toEqual([[30,true],[31,false]]);
  const [[conversation]]=await state.db.query('SELECT owner_user_id FROM communication_conversations');expect(conversation.owner_user_id).toBe(12);
+});
+it.skipIf(!enabled)('moves new family mail to the current eligible provider while duplicate receipts do not reroute history',async()=>{
+ const first=await route({...reply,referencesHeader:null});
+ await state.db.execute('UPDATE clients SET provider_id=13 WHERE id=7 AND agency_id=2');
+ expect(await route({...reply,referencesHeader:null})).toMatchObject({duplicate:true});
+ let [[row]]=await state.db.execute('SELECT owner_user_id FROM communication_conversations WHERE id=?',[first.conversationId]);expect(row.owner_user_id).toBe(12);
+ await persistInboundEmail({inboxId:1,agencyId:2,conversationId:first.conversationId,deliveryId:'<current-owner@example.test>',fromEmail:reply.fromEmail,subject:'Follow-up',bodyText:'A new question.',routingContext:{clientId:7,appointmentId:20,sourceCommunicationId:51}});
+ [[row]]=await state.db.execute('SELECT owner_user_id FROM communication_conversations WHERE id=?',[first.conversationId]);expect(row.owner_user_id).toBe(13);
+ expect(await providerInbox(12)).toEqual([]);expect((await providerInbox(13)).map(row=>row.id)).toContain(first.conversationId);
+ const [events]=await state.db.execute('SELECT old_owner_user_id,new_owner_user_id,actor_kind FROM communication_routing_events WHERE conversation_id=? ORDER BY id',[first.conversationId]);
+ expect(events).toEqual([{old_owner_user_id:null,new_owner_user_id:12,actor_kind:'family_reply_router'},{old_owner_user_id:12,new_owner_user_id:13,actor_kind:'family_reply_router'}]);
+});
+it.skipIf(!enabled)('preserves explicit work ownership when the current care provider changes',async()=>{
+ const first=await route({...reply,referencesHeader:null});
+ const db=await state.db.getConnection();
+ try{
+  await db.beginTransaction();
+  await db.execute('UPDATE communication_conversations SET owner_user_id=13 WHERE id=? AND agency_id=2',[first.conversationId]);
+  await recordExplicitAssignment({database:db,conversationId:first.conversationId,agencyId:2,ownerUserId:13,previousOwnerUserId:12,actorUserId:12});
+  await db.commit();
+ }catch(error){await db.rollback();throw error;}finally{db.release();}
+ await persistInboundEmail({inboxId:1,agencyId:2,conversationId:first.conversationId,deliveryId:'<explicit-owner@example.test>',fromEmail:reply.fromEmail,subject:'Follow-up',bodyText:'A new question.',routingContext:{clientId:7,appointmentId:20,sourceCommunicationId:51}});
+ const [[row]]=await state.db.execute('SELECT c.owner_user_id,r.source,r.needs_review FROM communication_conversations c JOIN communication_routing_assignments r ON r.conversation_id=c.id WHERE c.id=?',[first.conversationId]);
+ expect(row).toMatchObject({owner_user_id:13,source:'explicit_support',needs_review:0});
+});
+it.skipIf(!enabled)('holds unverified legacy ownership for restricted review instead of exposing the new reply',async()=>{
+ await state.db.query(`INSERT INTO communication_conversations(id,agency_id,inbox_id,owner_user_id,channel,subject,is_unknown_sender) VALUES(901,2,1,12,'email','Historical notice',0);
+ INSERT INTO communication_messages(conversation_id,channel,direction,internet_message_id,send_status) VALUES(901,'email','outbound','<direct@example.test>','sent');`);
+ expect(await route(reply)).toMatchObject({conversationId:901});
+ const [[row]]=await state.db.execute('SELECT c.owner_user_id,r.source,r.needs_review FROM communication_conversations c JOIN communication_routing_assignments r ON r.conversation_id=c.id WHERE c.id=901');
+ expect(row).toMatchObject({owner_user_id:12,source:'legacy_unknown',needs_review:1});
+ expect(await providerInbox(12)).toEqual([]);
 });
 it.skipIf(!enabled)('does not acknowledge an older cancellation ancestor of ordinary correspondence',async()=>{
  expect(await route({...reply,inReplyTo:'<ordinary@example.test>',referencesHeader:'<direct@example.test>'})).toEqual({ingested:false});

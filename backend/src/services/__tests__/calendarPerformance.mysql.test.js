@@ -1,12 +1,16 @@
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import mysql from 'mysql2/promise';
 import {readFile} from 'node:fs/promises';
+import {applyConversaPackageMigrations} from './fixtures/conversaPackageMigrations.js';
 const state = vi.hoisted(() => ({ db: null, queries: [] }));
 vi.mock('../../config/database.js', () => ({ default: {
   execute: (...args) => { state.queries.push(args); return state.db.execute(...args); },
   // Match the application pool's parameterized text reads. Repeated prepared
   // materialized queries on MySQL8 can lose historical classification evidence.
-  query: (...args) => { state.queries.push(args); return state.db.query(...args); }
+  query: (...args) => { state.queries.push(args); return state.db.query(...args); },
+  getConnection: async () => ({ execute: (...args) => state.db.execute(...args),
+    beginTransaction: () => state.db.beginTransaction(), commit: () => state.db.commit(),
+    rollback: () => state.db.rollback(), release: () => {} })
 }, onTableWrite: () => {} }));
 import Conversation from '../../models/CommunicationConversation.model.js';
 const enabled = process.env.CALENDAR_PERFORMANCE_MYSQL_SOCKET || process.env.CALENDAR_PERFORMANCE_MYSQL_HOST;
@@ -26,7 +30,7 @@ describe.skipIf(!enabled)('attention badges in isolated MySQL', () => {
       'CREATE TABLE agencies(id INT PRIMARY KEY,slug VARCHAR(50),organization_type VARCHAR(30),feature_flags JSON)',
       'CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,provider_id INT,created_via_dev_fill BOOL DEFAULT 0)',
       'CREATE TABLE client_provider_assignments(client_id INT,provider_user_id INT,is_active BOOL)',
-      'CREATE TABLE message_logs(agency_id INT,client_id INT,sms_thread_key VARCHAR(80),direction VARCHAR(20),created_at DATETIME)',
+      'CREATE TABLE message_logs(id INT PRIMARY KEY,agency_id INT,client_id INT,sms_thread_key VARCHAR(80),direction VARCHAR(20),created_at DATETIME)',
       'CREATE TABLE twilio_numbers(id INT PRIMARY KEY,agency_id INT,phone_number VARCHAR(30))',
       'CREATE TABLE communication_inboxes(id INT PRIMARY KEY,agency_id INT,kind VARCHAR(30),owner_user_id INT,identity_key VARCHAR(80),from_email VARCHAR(100))',
       "CREATE TABLE support_tickets(id INT PRIMARY KEY,agency_id INT,claimed_by_user_id INT,status VARCHAR(30),school_organization_id INT,source_channel VARCHAR(30),subject VARCHAR(100),source_email_from VARCHAR(100),source_email_recipients TEXT)",
@@ -57,6 +61,12 @@ describe.skipIf(!enabled)('attention badges in isolated MySQL', () => {
       "INSERT INTO communication_conversation_reads VALUES(17,1,'2099-01-01',0),(18,1,'2099-01-01',1)"
     ]) await state.db.query(sql);
     await state.db.query(await readFile(new URL('../../../../database/migrations/1925_inbox_evidence_lookup_indexes.sql',import.meta.url),'utf8'));
+    await state.db.query(`ALTER TABLE support_tickets ADD created_at DATETIME DEFAULT CURRENT_TIMESTAMP;
+      CREATE TABLE support_ticket_messages(id INT PRIMARY KEY,ticket_id INT,author_user_id INT,is_deleted BOOLEAN DEFAULT 0,created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+      CREATE TABLE support_ticket_reads(ticket_id INT,user_id INT,last_read_at DATETIME,forced_unread BOOLEAN DEFAULT 0,PRIMARY KEY(ticket_id,user_id));
+      CREATE TABLE chat_thread_reads(thread_id INT,user_id INT,last_read_message_id INT,last_read_at DATETIME,PRIMARY KEY(thread_id,user_id));
+      CREATE TABLE mobile_message_archives(user_id INT,source_kind VARCHAR(20),source_id INT,archived_at DATETIME,PRIMARY KEY(user_id,source_kind,source_id));`);
+    await applyConversaPackageMigrations(state.db);
   });
   afterAll(async () => { if (state.db) { await state.db.query(`DROP DATABASE IF EXISTS ${database}`); await state.db.end(); } });
   const scope = { agencyId: 2, userId: 1, scopeToUserId: 1, groupInboxIds: [5,6], allowedGroupInboxIds: [5] };

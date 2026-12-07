@@ -1,12 +1,12 @@
 /**
  * Classify inbound email senders for unified inbox routing.
- * Known = anyone already in the app (any role, including archived), plus
+ * Known = an identity recorded in this tenant (including historical membership), plus
  * personal trust rows and agency contacts visible to the mailbox owner.
  * Personal / limited agency contacts do NOT make a sender known for other staff.
  */
 import pool from '../config/database.js';
 import UserCommunicationContact from '../models/UserCommunicationContact.model.js';
-import { getAgencyEmailSettings } from './emailSettings.service.js';
+import { createHash } from 'node:crypto';
 
 function normEmail(v) {
   return String(v || '').trim().toLowerCase();
@@ -38,6 +38,7 @@ export async function classifyInboundSender({
   const aid = Number(agencyId || 0);
   const oid = Number(ownerUserId || 0);
   const result = {
+    agencyId: aid,
     trust: 'unknown',
     isUnknownSender: true,
     blocked: null,
@@ -69,7 +70,8 @@ export async function classifyInboundSender({
     }
   }
 
-  // Anyone in the app (any role / agency), including archived — prefer same-agency membership
+  // A match in a different organization is not this tenant's known sender.
+  // Guardian links are scoped to their enrolled client, not the first child.
   const [userRows] = await pool.execute(
     `SELECT u.id, u.first_name, u.last_name, u.role, u.is_archived,
             EXISTS (
@@ -77,13 +79,18 @@ export async function classifyInboundSender({
               WHERE ua.user_id = u.id AND ua.agency_id = ?
             ) AS in_agency
      FROM users u
-     WHERE LOWER(TRIM(COALESCE(u.email,''))) = ?
+     WHERE (LOWER(TRIM(COALESCE(u.email,''))) = ?
         OR LOWER(TRIM(COALESCE(u.work_email,''))) = ?
-        OR LOWER(TRIM(COALESCE(u.personal_email,''))) = ?
+        OR LOWER(TRIM(COALESCE(u.personal_email,''))) = ?)
+       AND (EXISTS (SELECT 1 FROM user_agencies ua WHERE ua.user_id=u.id AND ua.agency_id=?)
+         OR EXISTS (SELECT 1 FROM client_guardians cg JOIN clients c ON c.id=cg.client_id
+           WHERE cg.guardian_user_id=u.id AND cg.access_enabled=1 AND (c.agency_id=?
+             OR EXISTS (SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1))))
      ORDER BY in_agency DESC, (u.is_archived = TRUE) ASC, u.id ASC
-     LIMIT 1`,
-    [aid, email, email, email]
+     LIMIT 2`,
+    [aid, email, email, email, aid, aid, aid]
   ).catch(() => [[]]);
+  if (userRows.length > 1) return {...result,reason:'ambiguous_identity'};
   const appUser = userRows?.[0];
   if (appUser) {
     const trust = trustFromUserRole(appUser.role);
@@ -96,10 +103,13 @@ export async function classifyInboundSender({
     result.linkedEntityId = appUser.id;
     if (trust === 'guardian') {
       const [gLink] = await pool.execute(
-        `SELECT client_id FROM client_guardians WHERE guardian_user_id = ? ORDER BY id ASC LIMIT 1`,
-        [appUser.id]
+        `SELECT DISTINCT cg.client_id FROM client_guardians cg JOIN clients c ON c.id=cg.client_id
+          WHERE cg.guardian_user_id=? AND cg.access_enabled=1 AND (c.agency_id=? OR EXISTS
+            (SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1))
+          ORDER BY cg.client_id LIMIT 2`,
+        [appUser.id, aid, aid]
       ).catch(() => [[]]);
-      result.linkedClientId = gLink?.[0]?.client_id || null;
+      result.linkedClientId = gLink.length === 1 ? gLink[0].client_id : null;
     }
   }
 
@@ -108,9 +118,12 @@ export async function classifyInboundSender({
       `SELECT sc.id, sc.school_organization_id, sc.full_name, sc.email
        FROM school_contacts sc
        WHERE LOWER(TRIM(sc.email)) = ?
-       LIMIT 1`,
-      [email]
+         AND (sc.school_organization_id=? OR EXISTS (SELECT 1 FROM organization_affiliations oa
+           WHERE oa.organization_id=sc.school_organization_id AND oa.agency_id=? AND oa.is_active=1))
+       LIMIT 2`,
+      [email, aid, aid]
     ).catch(() => [[]]);
+    if (scRows.length > 1) return {...result,reason:'ambiguous_identity'};
     if (scRows?.[0]) {
       result.trust = 'school_contact';
       result.isUnknownSender = false;
@@ -121,11 +134,11 @@ export async function classifyInboundSender({
   }
 
   if(result.trust==='unknown'){
-    const [groups]=await pool.execute('SELECT id,label FROM managed_workspace_groups WHERE LOWER(TRIM(email))=? LIMIT 1',[email]);
+    const [groups]=await pool.execute('SELECT id,label FROM managed_workspace_groups WHERE agency_id=? AND LOWER(TRIM(email))=? LIMIT 1',[aid,email]);
     if(groups[0]){result.trust='staff';result.isUnknownSender=false;result.displayName=groups[0].label || email;result.linkedEntityType='managed_group';result.linkedEntityId=groups[0].id;}
   }
   if(result.trust==='unknown'){
-    const [mailboxes]=await pool.execute('SELECT id,display_name FROM communication_inboxes WHERE LOWER(TRIM(from_email))=? LIMIT 1',[email]);
+    const [mailboxes]=await pool.execute('SELECT id,display_name FROM communication_inboxes WHERE agency_id=? AND is_active=1 AND LOWER(TRIM(from_email))=? LIMIT 1',[aid,email]);
     if(mailboxes[0]){result.trust='staff';result.isUnknownSender=false;result.displayName=mailboxes[0].display_name || email;result.linkedEntityType='app_mailbox';result.linkedEntityId=mailboxes[0].id;}
   }
 
@@ -136,8 +149,10 @@ export async function classifyInboundSender({
        FROM school_profiles sp
        LEFT JOIN agencies a ON a.id = sp.school_organization_id
        WHERE LOWER(TRIM(COALESCE(sp.itsco_email,''))) = ?
+         AND (sp.school_organization_id=? OR EXISTS (SELECT 1 FROM organization_affiliations oa
+           WHERE oa.organization_id=sp.school_organization_id AND oa.agency_id=? AND oa.is_active=1))
        LIMIT 1`,
-      [email]
+      [email, aid, aid]
     ).catch(() => [[]]);
     if (siteRows?.[0]) {
       result.trust = 'school_contact';
@@ -190,28 +205,7 @@ export async function classifyInboundSender({
     }
   }
 
-  // Same-domain as this agency's outbound identities → org mailbox, not spam
-  if (result.trust === 'unknown') {
-    const domain = email.includes('@') ? email.split('@').pop() : '';
-    if (domain && !['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com'].includes(domain)) {
-      const [domRows] = await pool.execute(
-        `SELECT id, from_email, display_name
-         FROM email_sender_identities
-         WHERE agency_id = ?
-           AND is_active = 1
-           AND LOWER(TRIM(SUBSTRING_INDEX(from_email, '@', -1))) = ?
-         LIMIT 1`,
-        [aid, domain]
-      ).catch(() => [[]]);
-      if (domRows?.[0]) {
-        result.trust = 'staff';
-        result.isUnknownSender = false;
-        result.displayName = email;
-        result.linkedEntityType = 'agency_domain';
-        result.linkedEntityId = domRows[0].id;
-      }
-    }
-  }
+  // A matching domain alone does not establish a known individual or mailbox.
 
   if (result.trust === 'unknown') {
     const [cRows] = await pool.execute(
@@ -219,9 +213,10 @@ export async function classifyInboundSender({
        FROM clients
        WHERE agency_id = ?
          AND LOWER(TRIM(COALESCE(contact_email,''))) = ?
-       LIMIT 1`,
+       LIMIT 2`,
       [aid, email]
     ).catch(() => [[]]);
+    if (cRows.length > 1) return {...result,reason:'ambiguous_identity'};
     if (cRows?.[0]) {
       result.trust = 'client';
       result.isUnknownSender = false;
@@ -229,6 +224,19 @@ export async function classifyInboundSender({
       result.displayName = cRows[0].initials || email;
       result.linkedEntityType = 'client';
       result.linkedEntityId = cRows[0].id;
+    }
+  }
+
+  // An explicit tenant-support review persists independently from the reviewer's
+  // personal address book. It grants known-sender classification, never mailbox
+  // access or another contact's private name/client relationship.
+  if (result.trust === 'unknown') {
+    const [[review]] = await pool.execute(`SELECT id FROM communication_sender_review_events
+      WHERE agency_id=? AND sender_email_hash=? AND action IN ('known_only','existing_contact','new_contact')
+      ORDER BY id DESC LIMIT 1`, [aid, createHash('sha256').update(email).digest('hex')]);
+    if (review) {
+      result.trust='contact';result.isUnknownSender=false;result.displayName=email;
+      result.linkedEntityType='sender_review';result.linkedEntityId=review.id;
     }
   }
 
@@ -250,13 +258,16 @@ export async function classifyInboundSender({
     }
   }
 
-  // Agency contacts in this agency (org address book) — not only mailbox-owner-visible copies
+  // Personal/limited contacts must not create an organization-wide trust grant.
   if (result.trust === 'unknown') {
     try {
       const [acRows] = await pool.execute(
         `SELECT ac.id, ac.full_name, ac.client_id, ac.relationship_type
          FROM agency_contacts ac
          WHERE ac.agency_id = ? AND ac.is_active = TRUE
+           AND (ac.share_with_all=TRUE OR (? > 0 AND (ac.created_by_user_id=?
+             OR EXISTS (SELECT 1 FROM contact_provider_assignments cp WHERE cp.contact_id=ac.id AND cp.provider_user_id=?)
+             OR EXISTS (SELECT 1 FROM client_provider_assignments ca WHERE ca.client_id=ac.client_id AND ca.provider_user_id=? AND ca.is_active=1))))
            AND (
              LOWER(TRIM(COALESCE(ac.email,''))) = ?
              OR LOWER(TRIM(COALESCE(ac.email_alt,''))) = ?
@@ -269,7 +280,7 @@ export async function classifyInboundSender({
            END,
            ac.id ASC
          LIMIT 1`,
-        [aid, email, email]
+        [aid, oid, oid, oid, oid, email, email]
       );
       if (acRows?.[0]) {
         const rel = String(acRows[0].relationship_type || '').toLowerCase();
@@ -286,9 +297,12 @@ export async function classifyInboundSender({
           `SELECT ac.id, ac.full_name, ac.client_id
            FROM agency_contacts ac
            WHERE ac.agency_id = ? AND ac.is_active = TRUE
+             AND (ac.share_with_all=TRUE OR (? > 0 AND (ac.created_by_user_id=?
+               OR EXISTS (SELECT 1 FROM contact_provider_assignments cp WHERE cp.contact_id=ac.id AND cp.provider_user_id=?)
+               OR EXISTS (SELECT 1 FROM client_provider_assignments ca WHERE ca.client_id=ac.client_id AND ca.provider_user_id=? AND ca.is_active=1))))
              AND LOWER(TRIM(COALESCE(ac.email,''))) = ?
            LIMIT 1`,
-          [aid, email]
+          [aid, oid, oid, oid, oid, email]
         ).catch(() => [[]]);
         if (acRows?.[0]) {
           result.trust = 'contact';
@@ -302,19 +316,16 @@ export async function classifyInboundSender({
     }
   }
 
-  // Received email is always readable in the app. Availability belongs to
-  // explicit outbound scheduling and personal-email notifications, not inbox access.
-  const settings = await getAgencyEmailSettings(aid);
-
-  if (result.trust === 'unknown') {
-    result.isUnknownSender = settings.unknownSenderBoxEnabled !== false;
-  }
+  // The approved inbox contract retains unknown senders in restricted review.
+  // A legacy preference cannot make an unrecognized identity ordinary mail.
 
   return result;
 }
 
 export async function applySenderClassificationToConversation(conversationId, classification) {
   if (!conversationId || !classification) return;
+  const agencyId=Number(classification.agencyId);
+  if(!Number.isSafeInteger(agencyId)||agencyId<1)throw Object.assign(new Error('Sender classification requires its agency context.'),{status:400});
   await pool.execute(
     `UPDATE communication_conversations
      SET sender_trust = ?,
@@ -324,13 +335,13 @@ export async function applySenderClassificationToConversation(conversationId, cl
            WHEN ? IS NULL THEN COALESCE(released_at, CURRENT_TIMESTAMP)
            ELSE released_at
          END
-     WHERE id = ?`,
+     WHERE id = ? AND agency_id = ?`,
     [
       classification.trust || null,
       classification.isUnknownSender ? 1 : 0,
       classification.visibleAfter || null,
       classification.visibleAfter || null,
-      conversationId
+      conversationId, agencyId
     ]
   );
 }
@@ -369,8 +380,8 @@ async function reclassifyStoredSenders(rows) {
     // Reclassification must not hold an already delivered conversation again.
     await pool.execute(
       `UPDATE communication_conversations SET sender_trust = ?, is_unknown_sender = 0
-       WHERE id = ? AND COALESCE(is_unknown_sender, 0) = 1`,
-      [classification.trust, row.id]
+       WHERE id = ? AND agency_id = ? AND COALESCE(is_unknown_sender, 0) = 1`,
+      [classification.trust, row.id, row.agency_id]
     );
     if (classification.displayName) {
       await pool.execute(

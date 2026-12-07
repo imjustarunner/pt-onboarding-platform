@@ -9,23 +9,37 @@ import UserCommunicationContact from '../models/UserCommunicationContact.model.j
 import AgencyContact from '../models/AgencyContact.model.js';
 import { userCanSeeContact } from './contactAccess.service.js';
 import { resolveClientRecordAccess } from './clientRecordAccess.service.js';
+import pool from '../config/database.js';
+import { resolveCommunicationReviewer } from './communicationReviewerAccess.service.js';
+import { requireConversationAccess } from './communicationAccess.service.js';
+import { clientAgencyMembership } from './clientServiceEnrollment.service.js';
+import { createHash } from 'node:crypto';
 
 function normEmail(v) {
   return String(v || '').trim().toLowerCase() || null;
 }
 
-async function clearUnknownFlag(conversationId) {
-  const pool = (await import('../config/database.js')).default;
-  await pool.execute(
+async function clearUnknownFlag(conversationId, agencyId, actorUserId, mode, senderEmail) {
+  const db = await pool.getConnection();
+  try {
+    await db.beginTransaction();
+    const [[row]] = await db.execute(`SELECT is_unknown_sender FROM communication_conversations
+      WHERE id=? AND agency_id=? FOR UPDATE`, [conversationId, agencyId]);
+    if (!row) throw Object.assign(new Error('Conversation not found.'), {status:404});
+    await db.execute(
     `UPDATE communication_conversations
      SET is_unknown_sender = 0,
          sender_trust = CASE
            WHEN COALESCE(NULLIF(sender_trust,''), 'unknown') IN ('unknown', '') THEN 'contact'
            ELSE sender_trust
          END
-     WHERE id = ?`,
-    [conversationId]
-  );
+     WHERE id = ? AND agency_id = ?`,
+    [conversationId, agencyId]);
+    await db.execute(`INSERT INTO communication_sender_review_events
+      (agency_id,conversation_id,actor_user_id,action,sender_email_hash,previous_unknown) VALUES (?,?,?,?,?,?)`,
+    [agencyId,conversationId,actorUserId,mode,createHash('sha256').update(senderEmail).digest('hex'),Number(row.is_unknown_sender) === 1 ? 1 : 0]);
+    await db.commit();
+  } catch (error) { await db.rollback(); throw error; } finally { db.release(); }
 }
 
 async function assertClientAttachAllowed({ userId, role, clientId }) {
@@ -65,6 +79,7 @@ async function findReusableAgencyContact({ agencyId, userId, role, email }) {
  * @param {'known_only'|'existing_contact'|'new_contact'} opts.mode
  */
 export async function resolveUnknownSenderConversation({
+  user,
   agencyId,
   userId,
   role = null,
@@ -87,10 +102,22 @@ export async function resolveUnknownSenderConversation({
     err.status = 400;
     throw err;
   }
+  if (!user || Number(user.id) !== uid || !['known_only','existing_contact','new_contact'].includes(mode)) {
+    throw Object.assign(new Error('An authenticated communication reviewer is required.'), {status:403});
+  }
+  // Neither a selected tenant nor a personal contact may promote mail globally.
+  // Preserve private/group mailbox restrictions in addition to support authority.
+  const {principal} = await resolveCommunicationReviewer(user, aid);
+  const conversation = await requireConversationAccess(principal, cid);
+  if (Number(conversation.agency_id) !== aid) throw Object.assign(new Error('Conversation not found.'), {status:404});
+  role = principal.role;
 
   const participants = await CommunicationConversation.listParticipants(cid);
   const primary = participants.find((p) => p.is_primary) || participants[0];
-  const senderEmail = normEmail(email) || normEmail(primary?.email);
+  const senderEmail = normEmail(primary?.email);
+  if (email && normEmail(email) !== senderEmail) {
+    throw Object.assign(new Error('Review the sender address on this conversation before marking it known.'), {status:409});
+  }
   const senderName =
     String(fullName || primary?.display_name || '').trim() || senderEmail || 'Unknown sender';
 
@@ -105,6 +132,21 @@ export async function resolveUnknownSenderConversation({
     role,
     clientId
   });
+  if (allowedClientId && !await clientAgencyMembership(allowedClientId, aid)) {
+    throw Object.assign(new Error('The selected client is not enrolled with this agency.'), {status:403});
+  }
+
+  // Validate a requested existing contact before creating trust or changing data.
+  let existingContact = null;
+  if (mode === 'existing_contact') {
+    const existingId = Number(existingContactId);
+    if (!Number.isSafeInteger(existingId) || existingId < 1) throw Object.assign(new Error('existingContactId is required.'), {status:400});
+    existingContact = await AgencyContact.findById(existingId);
+    if (!existingContact || Number(existingContact.agency_id) !== aid || !existingContact.is_active
+      || !await userCanSeeContact(existingContact, uid, role)) {
+      throw Object.assign(new Error('Contact not found.'), {status:404});
+    }
+  }
 
   const trustContact = await UserCommunicationContact.upsertSafe({
     agencyId: aid,
@@ -126,7 +168,7 @@ export async function resolveUnknownSenderConversation({
       err.status = 400;
       throw err;
     }
-    agencyContact = await AgencyContact.findById(existingId);
+    agencyContact = existingContact;
     if (!agencyContact || Number(agencyContact.agency_id) !== aid || !agencyContact.is_active) {
       const err = new Error('Contact not found');
       err.status = 404;
@@ -256,7 +298,9 @@ export async function resolveUnknownSenderConversation({
     }
   }
 
-  await clearUnknownFlag(cid);
+  const current = await resolveCommunicationReviewer(user, aid);
+  await requireConversationAccess(current.principal, cid);
+  await clearUnknownFlag(cid, aid, uid, mode, senderEmail);
 
   let markedUnread = false;
   if (markUnreadIfNeeded) {

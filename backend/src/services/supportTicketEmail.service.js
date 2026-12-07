@@ -1,4 +1,5 @@
 import {PLOTLINE_SUPPORT_SOURCE} from '../utils/plotlineSupport.js';
+import { newerCanonicalHumanReplySql } from './emailWorkCompletion.service.js';
 import {canWorkPlotlineSupport} from './plotlineSupportAccess.service.js';
 import {plotlineSupportEmail} from './plotlineSupportEmail.service.js';
 import { recordTicketAssignment } from './ticketAssignment.service.js';
@@ -284,16 +285,14 @@ export async function sendSupportTicketEmailReply(input, dependencies = {}) {
     status === 'sent' ? new Date() : null, delivery.id]);
   if (status === 'sent') {
     const enc = prepareEncryptedTicketText(deliveredBody);
-    await database.execute(`UPDATE support_tickets SET status=CASE WHEN status='closed' THEN status WHEN EXISTS
-      (SELECT 1 FROM support_ticket_email_messages newer WHERE newer.ticket_id=support_tickets.id
-       AND newer.direction='inbound' AND newer.ticket_message_id>?) THEN status ELSE ? END,
+    await database.execute(`UPDATE support_tickets SET status=CASE WHEN status='closed' THEN status WHEN ${newerCanonicalHumanReplySql()}
+      THEN status ELSE ? END,
       answer=?,answer_ciphertext=?,answer_iv=?,answer_auth_tag=?,
       answer_encryption_key_id=?,answered_by_user_id=?,answered_at=CURRENT_TIMESTAMP,sent_at=CURRENT_TIMESTAMP,
-      source_email_thread_id=COALESCE(?,source_email_thread_id),ai_draft_review_state=CASE WHEN EXISTS
-      (SELECT 1 FROM support_ticket_email_messages newer WHERE newer.ticket_id=support_tickets.id
-       AND newer.direction='inbound' AND newer.ticket_message_id>?) THEN ai_draft_review_state ELSE 'sent' END WHERE id=?`,
-    [delivery.ticket_message_id, input.desiredStatus === 'closed' ? 'closed' : 'answered', enc.plain, enc.ciphertext, enc.iv, enc.authTag, enc.keyId,
-      actorUserId, sent.threadId || null, delivery.ticket_message_id, ticketId]);
+      source_email_thread_id=COALESCE(?,source_email_thread_id),ai_draft_review_state=CASE WHEN ${newerCanonicalHumanReplySql()}
+      THEN ai_draft_review_state ELSE 'sent' END WHERE id=?`,
+    [revision, input.desiredStatus === 'closed' ? 'closed' : 'answered', enc.plain, enc.ciphertext, enc.iv, enc.authTag, enc.keyId,
+      actorUserId, sent.threadId || null, revision, ticketId]);
   }
   let reviewPending = false;
   try {

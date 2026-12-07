@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   conversation: null, ticket: null, blocked: false,
   execute: vi.fn(), nativeSend: vi.fn(), ticketSend: vi.fn(), mailbox: vi.fn(),
-  sync: vi.fn(), markTicketRead: vi.fn(),
+  sync: vi.fn(), markTicketRead: vi.fn(), markNativeRead: vi.fn(), work: vi.fn(), readEpoch: vi.fn(),
   model: Object.fromEntries(['findById', 'listMessages', 'listParticipants', 'addMessage', 'update',
     'updateMessage', 'upsertParticipant', 'markRead', 'markUnread'].map(key => [key, vi.fn()]))
 }));
@@ -15,7 +15,10 @@ vi.mock('../../models/CommunicationInbox.model.js', () => ({ default: {
 vi.mock('../../models/UserCommunicationContact.model.js', () => ({ default: { isBlocked: async () => false } }));
 vi.mock('../unifiedEmail/unifiedEmailSender.service.js', () => ({ sendEmailFromIdentity: h.nativeSend }));
 vi.mock('../supportTicketEmail.service.js', () => ({ sendSupportTicketEmailReply: h.ticketSend }));
-vi.mock('../supportTicketRead.service.js', () => ({ markSupportTicketRead: h.markTicketRead }));
+vi.mock('../supportTicketRead.service.js', () => ({ markSupportTicketRead: h.markTicketRead, markSupportTicketReadOrdered: h.markTicketRead }));
+vi.mock('../conversaReadEpoch.service.js', () => ({ captureReadEpoch: h.readEpoch }));
+vi.mock('../emailWork.service.js', () => ({ changeEmailWork: h.work }));
+vi.mock('../conversaReadState.service.js', async importOriginal => ({ ...await importOriginal(), markCommunicationReadThrough: h.markNativeRead }));
 vi.mock('../emailSendMailbox.service.js', () => ({ resolveEmailSendMailbox: h.mailbox }));
 vi.mock('../ticketEmailInboxAdapter.service.js', () => ({
   syncEmailTicketsToInbox: h.sync, buildConversationContext: async () => ({ linkedTo: {} })
@@ -49,6 +52,9 @@ beforeEach(() => {
   h.model.listParticipants.mockResolvedValue([{ email: 'family@example.test', is_primary: true }]);
   h.model.addMessage.mockResolvedValue(41);
   h.model.update.mockResolvedValue({});
+  h.readEpoch.mockResolvedValue('7');
+  h.model.markRead.mockResolvedValue({applied:true,readEpoch:'7'});
+  h.markTicketRead.mockResolvedValue({applied:true,readEpoch:'7'});
   h.mailbox.mockResolvedValue({ identity: { id: 6 }, fromEmail: 'staff@example.test',
     displayName: 'Synthetic Staff', replyTo: 'staff@example.test' });
   h.nativeSend.mockResolvedValue({ sent: true, id: 'sent-41', threadId: 'thread-11' });
@@ -64,6 +70,37 @@ it('sends a legacy app-linked email through the normal scoped mailbox and origin
     generatedByUserId: 8, to: 'family@example.test', threadId: 'thread-11', inReplyTo: '<original@example.test>' }));
   expect(h.conversation.support_ticket_id).toBe(20);
   expect(h.model.update.mock.calls.some(([, patch]) => Object.hasOwn(patch, 'supportTicketId'))).toBe(false);
+});
+
+it('links a guarded native reply before transport while retaining the completion race predicate', async () => {
+  const intentContext={actorId:8,agencyId:2,linkReference:vi.fn().mockResolvedValue(undefined)};
+  const result=await replyToConversation(11,{text:'Guarded reply',skipUndo:true,setStatus:'resolved'},{userId:8,intentContext});
+  expect(result.sent).toBe(true);
+  expect(intentContext.linkReference).toHaveBeenCalledWith({conversationId:11,messageId:41});
+  expect(intentContext.linkReference.mock.invocationCallOrder[0]).toBeLessThan(h.nativeSend.mock.invocationCallOrder[0]);
+  expect(h.execute.mock.calls.some(([sql,params])=>sql.includes('AND NOT EXISTS (SELECT 1 FROM communication_messages newer')
+    && params[0]==='resolved' && params.at(-1)==='70')).toBe(true);
+});
+
+it('an intent-link failure prevents native transport and a changed tenant never reserves a message', async () => {
+  const intentContext={actorId:8,agencyId:2,linkReference:vi.fn().mockRejectedValue(new Error('Intent link unavailable'))};
+  await expect(replyToConversation(11,{text:'Guarded reply',skipUndo:true},{userId:8,intentContext})).rejects.toThrow('Intent link unavailable');
+  expect(h.nativeSend).not.toHaveBeenCalled();
+  h.model.addMessage.mockClear();
+  await expect(replyToConversation(11,{text:'Guarded reply',skipUndo:true},{userId:8,intentContext:{...intentContext,agencyId:3}}))
+    .rejects.toMatchObject({code:'CONVERSA_INTENT_CONFLICT'});
+  expect(h.model.addMessage).not.toHaveBeenCalled();expect(h.nativeSend).not.toHaveBeenCalled();
+});
+
+it('links a guarded scheduled reply before making it available to the queue', async () => {
+  const intentContext={actorId:8,agencyId:2,linkReference:vi.fn().mockResolvedValue(undefined)};
+  const result=await replyToConversation(11,{text:'Scheduled reply',undoDelayMs:10000},{userId:8,intentContext});
+  expect(result).toMatchObject({scheduled:true,sent:false,messageId:41});
+  expect(intentContext.linkReference).toHaveBeenCalledWith({conversationId:11,messageId:41});
+  const scheduled=h.model.updateMessage.mock.calls.findIndex(([,fields])=>fields.sendStatus==='scheduled');
+  expect(scheduled).toBeGreaterThanOrEqual(0);
+  expect(intentContext.linkReference.mock.invocationCallOrder[0]).toBeLessThan(h.model.updateMessage.mock.invocationCallOrder[scheduled]);
+  expect(h.nativeSend).not.toHaveBeenCalled();
 });
 
 it('preserves blocked-recipient and mailbox authorization checks for a legacy app-linked email', async () => {
@@ -114,21 +151,26 @@ it('opens and marks a legacy app-linked email itself read without syncing unrela
   expect(result.ticketThreadRevision).toBeNull();
   expect(h.sync).not.toHaveBeenCalled();
   expect(h.markTicketRead).not.toHaveBeenCalled();
-  expect(h.model.markRead).toHaveBeenCalledWith(11, 8);
+  expect(h.model.markRead).toHaveBeenCalledWith(11,8,{messageId:40,observedReadEpoch:'7'});
+  expect(result).toMatchObject({readEpoch:'7',readAcknowledged:true});
+  expect(result.emailWorkActivityId).toBe('40');
 });
 
 it('retains authoritative ticket revision and read tracking', async () => {
   h.ticket.source_channel = 'email';
+  h.model.listMessages.mockResolvedValueOnce([{ id: 40, support_ticket_message_id: 68, direction: 'inbound', channel: 'email', body_text: 'Rendered reply' }]);
   const result = await getConversationDetail(11, { userId: 8 });
   expect(result.ticketThreadRevision).toBe(70);
   expect(h.sync).toHaveBeenCalledWith({ agencyId: 2, ticketId: 20, limit: 1 });
-  expect(h.markTicketRead).toHaveBeenCalledWith({ ticketId: 20, userId: 8 });
+  expect(h.markTicketRead).toHaveBeenCalledWith({ ticketId: 20, userId: 8, messageId: 68, observedReadEpoch:'7' });
+  expect(result.emailWorkActivityId).toBe('68');
   expect(h.model.markRead).not.toHaveBeenCalled();
 });
 
-it('updates the legacy email status without mutating the related ticket', async () => {
-  await updateConversation(11, { status: 'resolved', markRead: true }, { userId: 8 });
-  expect(h.model.update).toHaveBeenCalledWith(11, { status: 'resolved' });
+it('routes native email status through the versioned work contract without mutating a related app ticket', async () => {
+  await updateConversation(11, { status: 'resolved', expectedRevision: 'a'.repeat(64), expectedActivityId: '40' }, { userId: 8, user: { id:8,role:'support' } });
+  expect(h.work).toHaveBeenCalledWith(expect.objectContaining({conversationId:11,action:'status',status:'resolved',expectedRevision:'a'.repeat(64),expectedActivityId:'40'}));
+  expect(h.model.update).not.toHaveBeenCalled();
   expect(h.markTicketRead).not.toHaveBeenCalled();
   expect(h.execute.mock.calls.some(([sql]) => /UPDATE support_tickets/.test(sql))).toBe(false);
 });
@@ -141,12 +183,25 @@ it('keeps internal notes on legacy app-linked email out of ticket transport', as
   expect(h.ticketSend).not.toHaveBeenCalled();
 });
 
-it('retains the prior nonemail linked-ticket read behavior', async () => {
+it('keeps a nonemail source receipt separate from its related ticket', async () => {
   h.conversation.channel = 'call';
   await getConversationDetail(11, { userId: 8 });
-  expect(h.markTicketRead).toHaveBeenCalledWith({ ticketId: 20, userId: 8 });
-  expect(h.model.markRead).not.toHaveBeenCalled();
+  expect(h.markTicketRead).not.toHaveBeenCalled();
+  expect(h.model.markRead).toHaveBeenCalledWith(11,8,{messageId:40,observedReadEpoch:'7'});
   h.markTicketRead.mockClear();
   await updateConversation(11, { markUnread: true }, { userId: 8 });
-  expect(h.markTicketRead).toHaveBeenCalledWith({ ticketId: 20, userId: 8, unread: true });
+  expect(h.markTicketRead).not.toHaveBeenCalled();
+  expect(h.model.markUnread).toHaveBeenCalledWith(11,8);
+});
+
+it('returns a stale body read acknowledgment honestly without discarding the authorized body', async () => {
+  h.model.markRead.mockResolvedValueOnce({applied:false,readEpoch:'8',stale:true});
+  const detail=await getConversationDetail(11,{userId:8});
+  expect(detail.readAcknowledged).toBe(false);expect(detail.readEpoch).toBe('7');
+  expect(detail.emailWorkActivityId).toBe('40');expect(detail.messages[0].body_text).toBe('Original email');
+});
+
+it('does not combine shared work completion with a personal read mutation', async () => {
+  await expect(updateConversation(11, { status:'resolved',markRead:true }, {userId:8})).rejects.toMatchObject({code:'EMAIL_WORK_INVALID'});
+  expect(h.work).not.toHaveBeenCalled(); expect(h.markTicketRead).not.toHaveBeenCalled();
 });

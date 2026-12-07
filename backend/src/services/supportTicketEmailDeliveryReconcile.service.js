@@ -1,5 +1,7 @@
 import { decryptTicketMessageRow } from '../utils/supportTicketCrypto.js';
 import { hashReviewKey } from '../utils/supportReplyReview.shared.js';
+import { newerCanonicalHumanReplySql } from './emailWorkCompletion.service.js';
+import { activityId } from './emailWorkPolicy.js';
 
 const json = (value) => { try { return typeof value === 'string' ? JSON.parse(value) : value || {}; } catch { return {}; } };
 
@@ -95,18 +97,18 @@ export async function reconcileSupportTicketEmailDeliveries({ limit = 100 } = {}
       [decision.status, decision.status === 'sent' ? providerMessageId : null, meta.threadId || null,
         decision.status === 'sent' ? sentAt : null, decision.reason, actualInternetId, actualInternetId ? hashReviewKey(actualInternetId) : null, row.id]);
       if (decision.status === 'sent') {
+        const workBeforeSend = activityId(prior?.threadRevision ?? row.draft_thread_revision)
+          ?? activityId(row.ticket_message_id);
         await db.execute(`UPDATE support_tickets SET status = CASE WHEN status = 'closed' THEN status
-            WHEN EXISTS (SELECT 1 FROM support_ticket_email_messages n WHERE n.ticket_id = support_tickets.id
-              AND n.direction = 'inbound' AND n.ticket_message_id > ?) THEN status ELSE 'answered' END,
+            WHEN ${newerCanonicalHumanReplySql()} THEN status ELSE 'answered' END,
           answer = ?, answer_ciphertext = ?, answer_iv = ?, answer_auth_tag = ?, answer_encryption_key_id = ?,
           answered_by_user_id = ?, answered_at = COALESCE(?, answered_at), sent_at = COALESCE(?, sent_at),
           source_email_thread_id = COALESCE(?, source_email_thread_id),
-          ai_draft_review_state = CASE WHEN EXISTS (SELECT 1 FROM support_ticket_email_messages n
-            WHERE n.ticket_id = support_tickets.id AND n.direction = 'inbound' AND n.ticket_message_id > ?)
+          ai_draft_review_state = CASE WHEN ${newerCanonicalHumanReplySql()}
             THEN ai_draft_review_state ELSE 'sent' END
-          WHERE id = ? AND agency_id = ?`, [row.ticket_message_id, row.body, row.body_ciphertext, row.body_iv,
+          WHERE id = ? AND agency_id = ?`, [workBeforeSend, row.body, row.body_ciphertext, row.body_iv,
           row.body_auth_tag, row.encryption_key_id, row.author_user_id, sentAt, sentAt, meta.threadId || null,
-          row.ticket_message_id, row.ticket_id, row.agency_id]);
+          workBeforeSend, row.ticket_id, row.agency_id]);
       }
       await db.commit(); outcomes.push({ id: row.id, status: decision.status });
     } catch (error) {

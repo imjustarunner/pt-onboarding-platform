@@ -20,9 +20,21 @@ beforeEach(() => {
   api.post.mockResolvedValue({ data: {} });
   api.patch.mockResolvedValue({ data: {} });
 });
-afterEach(() => { wrapper?.unmount(); vi.useRealTimers(); });
+afterEach(() => { wrapper?.unmount(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const render = async () => { wrapper = shallowMount(Shell, { props: { agencyId: 2 } }); await flushPromises(); };
 describe('conversation switching', () => {
+  it('reopens the requested conversation when its agency becomes current', async () => {
+    navigation.query = { conversationId: '42', agencyId: '3' };
+    api.get.mockImplementation(async url => ({ data: url.endsWith('/42')
+      ? { conversation: { id: 42, channel: 'email' }, messages: [] } : {} }));
+    await render();
+    expect(api.get.mock.calls.some(([url]) => url.endsWith('/42'))).toBe(false);
+    await wrapper.setProps({ agencyId: 3 });
+    await flushPromises();
+    expect(api.get).toHaveBeenCalledWith('/communications/conversations/42',
+      expect.objectContaining({ params: { agencyId: 3, markRead: 0 } }));
+    expect(wrapper.findComponent({ name: 'UnifiedConversationThread' }).props('detail').conversation.id).toBe(42);
+  });
   it('loads existing conversations while mailbox provisioning is still pending', async () => {
     api.post.mockImplementation(() => new Promise(() => {}));
     api.get.mockImplementation(async url => ({ data: url === '/communications/conversations' ? { conversations: [{ id: 9 }] } : {} }));
@@ -55,19 +67,25 @@ describe('conversation switching', () => {
     expect(sidebar.props('inboxes')[0].id).toBe(300);
     expect(sidebar.props('attention').needsAttention).toBe(3);
   });
-  it('marks the observer read independently and refreshes the queues after claiming', async () => {
+  it('acknowledges the rendered body without claiming and refreshes the same work after assignment', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const conversation = { id: 9, channel: 'email', is_ticketed_group: true, support_ticket_id: 7, is_unread: true, ticket_claimed_by_user_id: null };
     api.get.mockImplementation(async (url) => ({ data: url === '/communications/conversations'
       ? { conversations: [{ ...conversation }] }
-      : url === '/communications/conversations/9' ? { conversation: { ...conversation }, messages: [] } : {} }));
+      : url === '/communications/conversations/9' ? { conversation: { ...conversation }, messages: [{ id: 80, support_ticket_message_id: 25, body_text: 'Rendered body' }], readEpoch: '7' } : {} }));
+    api.patch.mockImplementation(async () => { conversation.is_unread = false; return { data: { readAcknowledged: true, readEpoch: '7' } }; });
     await render();
     wrapper.findComponent({ name: 'UnifiedConversationList' }).vm.$emit('select', 9);
     await flushPromises();
+    expect(api.get).toHaveBeenCalledWith('/communications/conversations/9', expect.objectContaining({ params: { agencyId: 2, markRead: 0 } }));
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith('/communications/conversations/9',
+      { markRead: true, observedReadEpoch: '7', messageId: 80, ticketMessageId: 25 }, { skipGlobalLoading: true });
     expect(wrapper.findComponent({ name: 'UnifiedConversationList' }).props('conversations')[0].is_unread).toBe(false);
+    expect(api.post.mock.calls.some(([url]) => url.endsWith('/claim') || url.endsWith('/work'))).toBe(false);
     conversation.ticket_claimed_by_user_id = 5;
-    wrapper.findComponent({ name: 'UnifiedConversationThread' }).vm.$emit('claim-ticket');
+    wrapper.findComponent({ name: 'UnifiedConversationThread' }).vm.$emit('refresh');
     await flushPromises();
-    expect(api.post).toHaveBeenCalledWith('/communications/conversations/9/claim', {}, expect.any(Object));
+    expect(api.patch).toHaveBeenCalledTimes(1);
     expect(wrapper.findComponent({ name: 'UnifiedConversationThread' }).props('detail').conversation.ticket_claimed_by_user_id).toBe(5);
     expect(api.get.mock.calls.filter(([url]) => url === '/communications/conversations').length).toBeGreaterThan(1);
   });
@@ -83,6 +101,42 @@ describe('conversation switching', () => {
     pending.get('/communications/conversations/1')({ data: { conversation: { id: 1 }, messages: [] } });
     await flushPromises();
     expect(wrapper.findComponent({ name: 'UnifiedConversationThread' }).props('detail').conversation.id).toBe(2);
+  });
+  it('keeps a displayed body usable while its stale personal read acknowledgment preserves unread', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    let acknowledge;
+    api.get.mockImplementation(async url => ({ data: url === '/communications/conversations'
+      ? { conversations: [{ id: 9, channel: 'email', is_unread: true }] }
+      : url === '/communications/conversations/9'
+        ? { conversation: { id: 9, channel: 'email' }, messages: [{ id: 80, body_text: 'Visible before acknowledgment' }], readEpoch: '7' } : {} }));
+    api.patch.mockImplementation(() => new Promise(resolve => { acknowledge = resolve; }));
+    await render();
+    wrapper.findComponent({ name: 'UnifiedConversationList' }).vm.$emit('select', 9);
+    await flushPromises();
+    const thread = wrapper.findComponent({ name: 'UnifiedConversationThread' });
+    expect(thread.props('detail').messages[0].body_text).toBe('Visible before acknowledgment');
+    expect(thread.props('loading')).toBe(false);
+    expect(wrapper.findComponent({ name: 'UnifiedConversationList' }).props('conversations')[0].is_unread).toBe(true);
+    acknowledge({ data: { readAcknowledged: false, readEpoch: '8' } });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: 'UnifiedConversationList' }).props('conversations')[0].is_unread).toBe(true);
+    expect(api.patch.mock.calls[0][1]).toEqual({ markRead: true, observedReadEpoch: '7', messageId: 80, ticketMessageId: 0 });
+  });
+  it('never sends an unbounded read when the response lacks an epoch or the reader lacks focus', async () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    let includeEpoch = false;
+    api.get.mockImplementation(async url => ({ data: url === '/communications/conversations'
+      ? { conversations: [{ id: 9, is_unread: true }] }
+      : url === '/communications/conversations/9'
+        ? { conversation: { id: 9, channel: 'email' }, messages: [{ id: 80 }], ...(includeEpoch ? { readEpoch: '7' } : {}) } : {} }));
+    await render();
+    const list = wrapper.findComponent({ name: 'UnifiedConversationList' });
+    list.vm.$emit('select', 9); await flushPromises();
+    expect(api.patch).not.toHaveBeenCalled();
+    includeEpoch = true; focus.mockReturnValue(false);
+    list.vm.$emit('select', 9); await flushPromises();
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(list.props('conversations')[0].is_unread).toBe(true);
   });
   it('saves a delayed draft to the thread it came from after selection changes', async () => {
     await render();
