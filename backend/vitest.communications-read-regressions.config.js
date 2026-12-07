@@ -20,6 +20,8 @@ export default {
   'src/controllers/__tests__/unifiedInboxAgencyBatch.test.js',
   'src/controllers/__tests__/unifiedInboxNavigation.test.js',
   'src/controllers/__tests__/departmentalTicketClaim.test.js',
-  'src/services/__tests__/conversaAgencyReads.test.js'
+  'src/services/__tests__/conversaAgencyReads.test.js',
+  'src/services/__tests__/hubMessageQueue.protocol.mysql.test.js',
+  'src/services/__tests__/notifyreDeliveryReconciliation.mysql.test.js'
  ]}
 };
