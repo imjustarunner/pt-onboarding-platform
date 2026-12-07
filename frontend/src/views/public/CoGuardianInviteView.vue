@@ -23,7 +23,7 @@
       <p v-if="quickHref">
         <a class="cgi-link" :href="quickHref">Fill out the quick interest form</a>
       </p>
-      <p v-if="publicKey">
+      <p v-if="fullIntakeHref">
         <a class="cgi-link" :href="fullIntakeHref">Continue to the full enrollment packet</a>
       </p>
     </div>
