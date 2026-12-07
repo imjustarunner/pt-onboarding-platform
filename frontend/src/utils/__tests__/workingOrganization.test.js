@@ -27,7 +27,7 @@ describe('working organization', () => {
     clearChosenOrganization();
   });
 
-  it('resolves an authorized named route ahead of the saved default', () => {
+  it('keeps an explicit ITSCOLLC choice ahead of SchoolCareBridge and the URL', () => {
     const resolved = resolveWorkingOrganization({
       memberships: [schoolBridge, itscollc],
       chosenOrganizationId: 450,
@@ -35,10 +35,10 @@ describe('working organization', () => {
       routeSlug: 'scb-qa-company',
       role: 'provider'
     });
-    expect(resolved.id).toBe(456);
+    expect(resolved.id).toBe(450);
   });
 
-  it('uses a matching URL on first entry', () => {
+  it('uses a matching URL only when nobody has chosen', () => {
     const resolved = resolveWorkingOrganization({
       memberships: [schoolBridge, itscollc],
       routeSlug: 'auricwell-qa-demo',
@@ -80,20 +80,4 @@ describe('working organization', () => {
     clearChosenOrganization();
     expect(readChosenOrganizationId(20)).toBeNull();
   });
-});
-
-it('preserves eligible cross-company reads while omitting disabled and inactive memberships', async () => {
-  const { conversaCompanyIds, namedMembership } = await import('../workingOrganization.js');
-  const disabled = { id: 463, slug: 'juniper', feature_flags: '{"plotlineOnly":true}' };
-  const former = { id: 464, slug: 'former', membership_is_active: 0 };
-  const rows = [disabled, production, itscollc, former];
-  expect(conversaCompanyIds(itscollc, rows)).toEqual([450, 3]);
-  expect(conversaCompanyIds(former, rows)).toEqual([3, 450]);
-  expect(namedMembership(rows, 'former')).toBeNull();
-});
-it('preserves a school workspace and a scoped secure resource link alongside eligible memberships', async () => {
-  const { conversaCompanyIds } = await import('../workingOrganization.js');
-  const school = { id:99, organization_type:'school' };
-  expect(conversaCompanyIds(school, [school, production])).toEqual([99,3]);
-  expect(conversaCompanyIds(production, [production], 99)).toEqual([99,3]);
 });

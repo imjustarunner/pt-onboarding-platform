@@ -11,10 +11,7 @@ export function useMomentumListAddon(agencyIdRef) {
   const momentumListEnabled = ref(false);
   const loading = ref(false);
 
-  let generation = 0;
   const fetchAddons = async () => {
-    const run = ++generation;
-    loading.value = false;
     const id = typeof agencyIdRef === 'function' ? agencyIdRef() : (agencyIdRef?.value ?? agencyIdRef);
     const agencyId = Number(id);
     if (!agencyId || !Number.isInteger(agencyId)) {
@@ -25,18 +22,16 @@ export function useMomentumListAddon(agencyIdRef) {
       momentumListEnabled.value = cache.get(agencyId);
       return;
     }
-    momentumListEnabled.value = false;
     loading.value = true;
     try {
       const res = await api.get(`/billing/${agencyId}/addons`, { skipGlobalLoading: true });
-      if (run !== generation) return;
       const enabled = Boolean(res.data?.momentumList);
       cache.set(agencyId, enabled);
       momentumListEnabled.value = enabled;
     } catch {
-      if (run === generation) momentumListEnabled.value = false;
+      momentumListEnabled.value = false;
     } finally {
-      if (run === generation) loading.value = false;
+      loading.value = false;
     }
   };
 

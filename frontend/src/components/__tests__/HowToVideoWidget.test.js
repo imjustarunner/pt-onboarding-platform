@@ -163,14 +163,3 @@ describe('School provider schedule update', () => {
     expect(wrapper.get('iframe').element).toBe(player);
   });
 });
-
-it('omits the organization-specific training lookup outside its receiving audience', async () => {
-  mocks.get.mockClear();
-  const widget = createWidget();
-  await widget.setProps({ userId: 17, agencySlug: 'clinical-qa' });
-  await flushPromises();
-  expect(mocks.get).not.toHaveBeenCalled();
-  await widget.setProps({ agencySlug:'itsco' });
-  await flushPromises();
-  expect(mocks.get).toHaveBeenCalledWith('/how-to-videos', { params: { agencyId:1 } });
-});

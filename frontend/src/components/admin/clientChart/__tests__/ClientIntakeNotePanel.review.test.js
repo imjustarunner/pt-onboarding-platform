@@ -101,3 +101,12 @@ it('requests the event month when confirming an imported adjustment diagnosis', 
    {action:'confirmed',stressorEventMonths:{'F43.22':'2026-10'}});
  expect(wrapper.text()).toContain('Diagnosis confirmed');
 });
+
+it('displays a corrected empty intake for clinical review without restoring the original suggestion',async()=>{
+ mocks.get.mockResolvedValue({data:{draft:{...draft,recordsImport:true,status:'diagnosis_pending',diagnosisAction:null,diagnosisReviewStatus:'none',confirmedDiagnosis:{diagnoses:[],importedDiagnosisReviewRequired:true},suggestedDiagnosis:{code:'R69'}}}});
+ mountPanel();await flushPromises();
+ expect(wrapper.text()).toContain('No confirmed diagnosis remains after import correction.');
+ expect(wrapper.findAll('button').some(button=>button.text()==='Add diagnosis')).toBe(true);
+ expect(wrapper.findAll('button').some(button=>button.text()==='Confirm diagnosis')).toBe(false);
+ expect(wrapper.find('.cin-diagnoses').exists()).toBe(false);
+});

@@ -1,5 +1,5 @@
 // Administrative fields from imported documents are never clinical diagnoses.
-const administrative = /^(?:(?:primary|secondary)\s+)?(?:payer|insurance(?:\s+(?:carrier|plan|status))?|member(?:\s+(?:id|number))?|subscriber(?:\s+(?:id|number))?|policy\s+(?:id|number)|cpt|hcpcs|billing\s+code)\s*[:#]/i;
+const administrative = /^(?:(?:primary|secondary)\s+)?(?:payer|insurance(?:\s+(?:carrier|plan|status))?|member(?:\s+(?:id|number))?|subscriber(?:\s+(?:id|number))?|policy\s+(?:id|number)|cpt|hcpcs|service\s+code|intake\s+(?:code|service)|billing\s+code)\s*[:#]/i;
 export const isAdministrativeDiagnosis = row => administrative.test(String(row?.description || row?.label || '').trim());
 export const isAdministrativeDiagnosisLine = line => administrative.test(String(line || '').trim());
 export function reviewedDiagnosisRows(rows, valid = code => /^[A-Z][0-9]{2}(?:\.[A-Z0-9]{1,4})?$/.test(code)) {

@@ -66,7 +66,6 @@ import { useHowToVideo } from '../composables/useHowToVideo';
 const props = defineProps({
   role: { type: String, default: '' },
   userId: { type: [String, Number], default: null },
-  agencySlug: { type: String, default: '' },
   agencyId: { type: [String, Number], default: null }
 });
 const route = useRoute();
@@ -77,7 +76,7 @@ const videos = computed(() => availableHowToVideos(catalog.value, props));
 let catalogRequest = 0;
 async function refreshAudienceVideos() {
   const requestId = ++catalogRequest;
-  if (!props.userId || !props.agencyId || (props.agencySlug && props.agencySlug.toLowerCase() !== 'itsco')) { setAudienceHowToVideos(); return; }
+  if (!props.userId || !props.agencyId) { setAudienceHowToVideos(); return; }
   try {
     const { data } = await api.get('/how-to-videos', { params: { agencyId: props.agencyId } });
     if (requestId === catalogRequest) setAudienceHowToVideos(data.videos || []);
@@ -86,7 +85,7 @@ async function refreshAudienceVideos() {
     // Fail closed for restricted training. The static how-to buttons still work.
   }
 }
-watch(() => [props.userId, props.agencyId, props.agencySlug, props.role], () => {
+watch(() => [props.userId, props.agencyId, props.role], () => {
   setAudienceHowToVideos();
   refreshAudienceVideos();
 }, { immediate: true });
