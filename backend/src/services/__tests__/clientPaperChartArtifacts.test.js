@@ -44,3 +44,12 @@ it('derives upload and signature labels from separate sources and keeps multiple
  expect(artifacts.find(a=>a.viewKey==='phi-43')).toMatchObject({kind:'signed_form',hasSignature:true,signedAt:'2026-11-01T00:00:00.000Z',uploadedAt:'2026-11-03T00:00:00.000Z'});
  expect(artifacts.filter(a=>['phi-43','isd-800'].includes(a.viewKey))).toHaveLength(1);
 });
+
+it('limits school upload history to the supplied permitted chart files and preserves recorded dates',async()=>{
+ const {scopedSchoolUploadArtifacts}=await import('../clientChartArtifacts.service.js');
+ const doc={id:8,client_id:4,agency_id:2,document_title:'Consent (Signed).pdf',uploaded_at:'2026-12-01T08:00:00Z'};
+ const result=scopedSchoolUploadArtifacts([doc,{...doc,id:9,client_id:5},{...doc,id:10,agency_id:3},{...doc,id:11,removed_at:'2026-12-02'},{...doc,id:12,quarantine_path:'held'}],{id:4,agency_id:2});
+ expect(result.packets).toEqual([]);
+ expect(result.artifacts).toHaveLength(1);
+ expect(result.artifacts[0]).toMatchObject({viewKey:'phi-8',hasSignature:false,signedAt:null,source:'phi'});
+});

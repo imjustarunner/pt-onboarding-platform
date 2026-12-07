@@ -26,6 +26,7 @@ import { decryptIntakeSubmissionRows } from '../services/intakeResponsesEncrypti
 import IntakeLink from '../models/IntakeLink.model.js';
 import {
   assembleClientChartArtifacts,
+  scopedSchoolUploadArtifacts,
   renderChartArtifactView
 } from '../services/clientChartArtifacts.service.js';
 
@@ -446,7 +447,12 @@ export const listClientChartArtifacts = async (req, res, next) => {
   try {
     const clientId = parseInt(req.params.clientId, 10);
     if (!clientId) return res.status(400).json({ error: { message: 'clientId is required' } });
-    const { client } = await assertPhiClientAccess(req, clientId);
+    const {client,isSchoolStaff,schoolStaffAccessState}=await assertPhiClientAccess(req,clientId);
+    if (isSchoolStaff && schoolStaffOwnDocumentsOnly(schoolStaffAccessState)) {
+      const docs=await ClientPhiDocument.findByClientId(clientId);
+      const own=filterPhiDocsForSchoolStaff(docs,{userId:req.user.id,state:schoolStaffAccessState});
+      return res.json(scopedSchoolUploadArtifacts(own,client));
+    }
     const payload = await assembleClientChartArtifacts({ clientId, client });
     res.json(payload);
   } catch (e) {
@@ -461,7 +467,10 @@ export const viewClientChartArtifact = async (req, res, next) => {
     const viewKey = decodeURIComponent(String(req.params.viewKey || '')).trim();
     if (!clientId) return res.status(400).json({ error: { message: 'clientId is required' } });
     if (!viewKey) return res.status(400).json({ error: { message: 'viewKey is required' } });
-    const { client } = await assertPhiClientAccess(req, clientId);
+    const {client,isSchoolStaff,schoolStaffAccessState}=await assertPhiClientAccess(req,clientId);
+    if (isSchoolStaff && schoolStaffOwnDocumentsOnly(schoolStaffAccessState) && !/^phi-\d+$/.test(viewKey)) {
+      return res.status(404).json({error:{message:'Document not found'}});
+    }
     const result = await renderChartArtifactView({ client, viewKey });
     if (result?.delegatePhiId) {
       req.params.docId = String(result.delegatePhiId);
@@ -811,8 +820,8 @@ export const viewPhiDocument = async (req, res, next) => {
 
     // Validate the selected-child binding only after the normal private ACL.
     // An unauthorized caller must not distinguish a matching client from a guess.
-    if(req.query?.clientId!==undefined){
-      const expected=Number(req.query.clientId);
+    if(req.params.clientId!==undefined || req.query?.clientId!==undefined){
+      const expected=Number(req.params.clientId ?? req.query.clientId);
       if(!Number.isSafeInteger(expected)||expected<1)return res.status(400).json({error:{message:'A valid client is required for this document.'}});
       if(expected!==Number(doc.client_id))return res.status(404).json({error:{message:'This document does not belong to the selected client.'}});
     }

@@ -171,6 +171,8 @@
             <td class="doc-filename">{{ d.original_name || d.storage_path }}</td>
             <td>
               <span v-if="d.removed_at" class="pill pill-removed">Removed</span>
+              <span v-else-if="d.scan_status === 'infected' || d.quarantine_path" class="pill pill-removed">Blocked</span>
+              <span v-else-if="canCheckUpload(d)" class="pill pill-pending">Private check pending</span>
               <span v-else-if="d.scan_status && d.scan_status !== 'clean'" class="pill pill-pending">Scanning</span>
               <span v-else class="pill pill-ready">Ready</span>
               <button v-if="canShareFile(d)" type="button" class="btn btn-secondary btn-xs" @click="shareFile(d,'sign')">Share for signature</button>

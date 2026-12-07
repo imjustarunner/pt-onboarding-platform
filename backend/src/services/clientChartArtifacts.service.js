@@ -445,6 +445,19 @@ export function sessionMaterialArtifactAvailable(doc, now = Date.now()) {
     && !doc.removed_at && (!expiry || +expiry > now);
 }
 
+export function scopedSchoolUploadArtifacts(docs,client) {
+  const artifacts=docs.filter(doc=>!doc.removed_at && !doc.quarantine_path && doc.scan_status!=='infected'
+    && Number(doc.client_id)===Number(client.id) && Number(doc.agency_id)===Number(client.agency_id)
+    && !['session_supporting_material','private_client_medical_history'].includes(doc.document_type)
+    && (!doc.expires_at || new Date(doc.expires_at).getTime()>Date.now())).map(doc=>{
+      const signedAt=doc.signed_at || doc.signature_at || null;
+      const hasSignature=Boolean(signedAt || Number(doc.has_signature)===1);
+      return makeArtifact({kind:classifyChartArtifact({documentType:doc.document_type,title:doc.document_title,originalName:doc.original_name,hasSignature}),
+        title:doc.document_title || doc.original_name,viewKey:'phi-'+doc.id,signedAt,uploadedAt:doc.uploaded_at,hasSignature,source:'phi'});
+    });
+  return {artifacts,packets:[],agencyId:client.agency_id};
+}
+
 export async function assembleClientChartArtifacts({ clientId, client }) {
   const cid = Number(clientId || client?.id || 0);
   const [phiDocs, packets, sectionAcks, signedTemplates, disclosureAck, submissions, paperDocs] = await Promise.all([
