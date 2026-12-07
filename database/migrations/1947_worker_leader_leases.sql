@@ -1,4 +1,4 @@
--- Migration 1946: Durable leader lease table for multi-replica background worker coordination
+-- Migration 1947: Durable leader lease table for multi-replica background worker coordination
 CREATE TABLE IF NOT EXISTS worker_leader_leases (
   lease_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL PRIMARY KEY,
   owner_id VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,

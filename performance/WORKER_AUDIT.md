@@ -14,7 +14,7 @@ Before this audit, `backend/src/server.js` started ~95 recurring `setInterval` /
   - `DISABLE_BACKGROUND_WORKERS=1|true` (or `PERF_DISABLE_BG_WORKERS=1` in perf isolation mode): Forces `web` role cleanly.
 
 ### 2. Multi-Replica MySQL Leader Lease (`worker_leader_leases`)
-- Migration: `database/migrations/1946_worker_leader_leases.sql`
+- Migration: `database/migrations/1947_worker_leader_leases.sql`
 - Service: `backend/src/services/workerLeaderLease.service.js`
 - Runtime integration: `backend/src/server.js` (`registerManagedBackgroundWorkers`) and `backend/src/bootstrap.js` (`SIGTERM` lease release)
 - How it works when `WORKER_ROLE=all` (default) across `N > 1` Cloud Run replicas:
