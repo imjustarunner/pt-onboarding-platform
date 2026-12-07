@@ -7,6 +7,17 @@
       <button type="button" class="na-btn-outline" :disabled="loadingContext" @click="loadContext">Retry setup</button>
       <p v-if="signedNoteViewerId || chartNoteReadOnly">This setup notice does not change the saved note. Ask the practice’s billing team to review the payer and coverage settings before preparing a claim.</p>
     </section>
+    <section v-if="workspaceNavigationMessage" class="na-status" :role="workspaceNavigationSaving ? 'status' : 'alert'" data-testid="workspace-navigation-status">
+      <p>{{ workspaceNavigationMessage }}</p>
+      <template v-if="pendingWorkspaceNavigation && !workspaceNavigationSaving">
+        <button ref="navigationKeepEditingButton" type="button" class="na-btn-outline" @click="keepEditingWorkspace">Keep editing</button>
+        <button type="button" class="na-btn-outline" @click="retryWorkspaceNavigation">Try saving again</button>
+        <button type="button" class="na-btn-outline" @click="discardWorkspaceChangesAndContinue">Discard unsaved note changes and continue</button>
+      </template>
+    </section>
+    <p v-if="hasOpenNote && (isWorkspaceHydrating() || approvingNote)" class="na-status" role="status" data-testid="workspace-editing-paused">
+      {{ isWorkspaceHydrating() ? 'Loading this note. Editing will be available when it is ready.' : 'Finishing your note. Editing will be available when this finishes.' }}
+    </p>
     <header v-if="!isEmbedded" v-show="!supervisorReviewItem" class="na-topbar">
       <div class="na-brand">
         <img v-if="clinicalWorkspaceBranding" class="na-brand-mark" :src="AURICWELL_MARK_URL" alt="AuricWell" />
@@ -208,6 +219,12 @@
 
         <div v-show="!showIntakeDraftEditor">
 
+        <div v-if="draftSaveConflict" class="error" role="alert" data-testid="draft-save-conflict">
+          <p>{{ draftSaveConflict }}</p>
+          <p v-if="draftConflictReloadError">{{ draftConflictReloadError }}</p>
+          <button type="button" class="na-btn-outline" :disabled="draftConflictReloading || generating" @click="reloadConflictedDraft">{{ draftConflictReloading ? 'Loading saved version…' : 'Reload saved version' }}</button>
+        </div>
+
         <div v-if="therapyContext && hasOpenNote" class="na-context-strip">
           <strong>Therapy Notes context</strong>
           <span v-if="therapyContext.therapySummary">{{ therapyContext.therapySummary }}</span>
@@ -316,7 +333,7 @@
           </template>
         </NoteAidLibraryPanel>
 
-        <div v-else-if="hasOpenNote" class="clinical-note-workspace" data-note-workspace>
+        <div v-else-if="hasOpenNote" class="clinical-note-workspace" data-note-workspace :inert="isWorkspaceHydrating() || approvingNote ? '' : null" :aria-busy="isWorkspaceHydrating() || approvingNote">
         <header class="na-workspace-head">
           <button type="button" class="na-workspace-close" @click="closeNoteWorkspace">← Close</button>
           <div class="na-workspace-title">
@@ -438,7 +455,7 @@
           <p v-if="audioOnlyReasonMissing && !audioOnlyReason.trim()" id="note-audio-only-error" role="alert">Enter the reason before signing.</p>
         </section>
         <PriorIntakeNotice v-if="!signedNoteViewerId && ['90791', '90792', 'H0031'].includes(actualServiceCode)" :sessions="signedNoteSessions" :client-id="effectiveClientId" :clinical-session-id="sessionClinicalSessionId" />
-        <DraftAppointmentRepair data-note-field="appointment" v-if="draftId && !signedNoteViewerId && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid" :draft-id="draftId" :before-link="prepareDraftAppointmentRepair" @linked="onDraftAppointmentRepaired" @context="onDraftAppointmentContext" />
+        <DraftAppointmentRepair data-note-field="appointment" v-if="draftId && !signedNoteViewerId && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid" :draft-id="draftId" :draft-revision="draftRevision" :before-link="prepareDraftAppointmentRepair" @linked="onDraftAppointmentRepaired" @context="onDraftAppointmentContext" />
         <p v-if="draftId && needsActualProgressSession && !narrivaServiceLoading" class="na-context-strip na-context-strip--warn" role="alert">This saved draft has no verified session. Its text is preserved. Link its matching appointment above before saving, generating, or signing.</p>
 
         <section
@@ -789,13 +806,18 @@
                   :demographics-on-file="demographicsOnFile"
                   :demographics-preview="demographicsPreviewRows"
                   :intake-on-file="intakeOnFile"
+                  :clinical-intake-status="clinicalIntakeStatus"
                   :plan-on-file="planOnFile"
                   :goals="planWithoutGoals ? [] : activeTreatmentGoals"
                   :loading-plan="loadingClientPlan"
                   :plan-error="clientPlanError"
-                  :loading-intake="loadingIntake"
+                  :loading-intake="loadingIntake || clinicalIntakeStatus === 'loading'"
                   :intake-error="intakeError"
                   :intake-summary="intakeSummary"
+                  :intake-preview-label="intakePreviewLabel"
+                  :enrollment-summary="enrollmentSummary"
+                  :enrollment-error="enrollmentError"
+                  :loading-enrollment="loadingIntake"
                   :primary-diagnosis="primaryChartDiagnosis"
                   :diagnoses="chartDiagnoses"
                   @open-updater="openTreatmentPlanUpdater"
@@ -846,8 +868,8 @@
                       :disabled="!effectiveClientId"
                       @click="openClientChartIntake"
                     >
-                      <span>Intake on file</span>
-                      <em :class="intakeOnFile ? 'ok' : 'warn'">{{ intakeOnFile ? 'Complete' : (effectiveClientId ? 'Missing' : '—') }}</em>
+                      <span>Clinical intake</span>
+                      <em :class="intakeOnFile ? 'ok' : 'warn'">{{ effectiveClientId ? clinicalIntakeStatusText(clinicalIntakeStatus) : '—' }}</em>
                     </button>
                   </li>
                   <li>
@@ -986,6 +1008,22 @@
           </aside>
 
           <div class="na-write-main" :inert="appointmentAlertBlocked">
+        <NoteAidClientContextPanel
+          v-if="effectiveClientId && !signedNoteViewerId && !chartNoteReadOnly && !isReviewOnlyAid && !isTerminationAid"
+          ref="clientContextPanelRef"
+          sources-only
+          :client-id="effectiveClientId"
+          :client-profile-href="clientProfileHref"
+          :clinical-intake-status="clinicalIntakeStatus"
+          :loading-intake="loadingIntake || clinicalIntakeStatus === 'loading'"
+          :intake-error="intakeError"
+          :intake-summary="intakeSummary"
+          :intake-preview-label="intakePreviewLabel"
+          :enrollment-summary="enrollmentSummary"
+          :enrollment-error="enrollmentError"
+          :loading-enrollment="loadingIntake"
+          @open-chart-intake="openClientChartIntake"
+        />
         <ClientClinicalContextEditor data-note-section="Presenting problem" v-if="effectiveClientId && !signedNoteViewerId && !chartNoteReadOnly"
           :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId" :presenting-problem="chartPresentingProblem"
           :disabled="generating || preparingNarrivaCheck" :peer-save="clinicalContextPeerSave"
@@ -1197,6 +1235,11 @@
         </section>
 
         <p v-if="!needsActualProgressSession && !signedNoteViewerId && !isClientChartAid && !narrivaComplianceRequired && (inputText || displayPanels.length)" class="na-field-hint" role="status">Unlinked writing aid. You can generate, edit, save and copy this note. Narriva Compliance does not run on unlinked notes.</p>
+        <details v-if="finalizedNarriva && !signedNoteViewerId && inputText" class="na-input-panel" open data-testid="generated-source-narrative">
+          <summary>Session narrative used for this note</summary>
+          <p class="na-field-hint">Your narrative stays available so you can compare it with the generated sections before signing.</p>
+          <textarea :value="inputText" aria-label="Saved session narrative" class="na-textarea" rows="6" readonly />
+        </details>
         <NarrivaEncounterPrompts v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid"
           :review="narrivaReview" :context="narrivaInlineContext" :location-choices="sessionLocationChoices"
           :resolve="resolveNarrivaFinding" :risk-included="narrivaRiskIncluded"
@@ -1760,6 +1803,7 @@ import { planObjectiveReview, objectiveReviewMessage } from '../../utils/narriva
 import ClientClinicalContextEditor from '../../components/clinical/ClientClinicalContextEditor.vue';
 import NoteAidObjectiveRatings from '../../components/clinical/NoteAidObjectiveRatings.vue';
 import NoteAidClientContextPanel from '../../components/clinical/NoteAidClientContextPanel.vue';
+import { clinicalIntakeRecordStatus, clinicalIntakeStatusText, clinicalIntakeSummaryFromDraft, enrollmentSummaryFromCopyBlocks } from '../../utils/clinicalIntakeSource.js';
 import ClinicalDictationButton from '../../components/clinical/ClinicalDictationButton.vue';
 import NoteAidCsNoteBuildPanel from '../../components/clinical/NoteAidCsNoteBuildPanel.vue';
 import NarrivaModeChooser from '../../components/clinical/NarrivaModeChooser.vue';
@@ -1874,7 +1918,8 @@ import {
   noteAidPrefersLearningSponsor,
   resolveNoteAidAgencyId
 } from '../../utils/noteAidTreatmentHelpers.js';
-import { buildNoteAidQuery, noteAidPath, planReviewResumeQuery, savedNoteRouteQuery, toDateOfService, treatmentPlanUpdaterQuery } from '../../utils/noteAidLaunch.js';
+import { buildNoteAidQuery, noteAidPath, openedDraftRouteQuery, planReviewResumeQuery, savedNoteRouteQuery, toDateOfService, treatmentPlanUpdaterQuery } from '../../utils/noteAidLaunch.js';
+import { clinicalDraftConflictMessage, isClinicalDraftRevisionError } from '../../utils/clinicalDraftConcurrency.js';
 import { ensureHourlySessionForNoteAid } from '../../utils/noteAidIndirectSession.js';
 import {
   PHI_PRIVACY_BANNER,
@@ -2087,7 +2132,8 @@ const chartPrescribedFrequency = computed(() => splitTreatmentPlanSections(lates
 
 const chartIntakeNotes = ref([]);
 const chartTreatmentPlanIntakeStatus = ref('');
-const noteTreatmentRecommendation = ref('continue');
+const chartIntakeSource = ref(null);
+const noteTreatmentRecommendation = ref('');
 const terminationNextStep = ref('');
 const terminationTodoKey = ref('');
 const terminationReason = ref('');
@@ -2165,12 +2211,17 @@ async function scrubCurrentNoteText() {
   const read = () => Object.fromEntries(bindings.map(field => [field.key, String(field.read() || '')]));
   const fields = read(), clientId = Number(effectiveClientId.value), agencyId = Number(noteAidAgencyId.value || currentAgencyId.value);
   const source = JSON.stringify([draftId.value, sessionClinicalSessionId.value]);
+  const load = draftLoadSeq, activation = workQueueActivateSeq;
+  const isCurrent = () => !workspaceDisposed && load === draftLoadSeq && activation === workQueueActivateSeq
+    && Number(effectiveClientId.value) === clientId && Number(noteAidAgencyId.value || currentAgencyId.value) === agencyId
+    && source === JSON.stringify([draftId.value, sessionClinicalSessionId.value]);
   const snapshot = JSON.stringify([clientId, agencyId, source, fields]);
   if (!clientId || snapshot === lastPrivacySnapshot || !Object.keys(fields).length) return true;
   scrubbingIdentifiers.value = true;
   try {
     const {data} = await api.post('/clinical-notes/scrub-input', {agencyId,clientId,fields}, {skipGlobalLoading:true});
-    if (Number(effectiveClientId.value) !== clientId || Number(noteAidAgencyId.value || currentAgencyId.value) !== agencyId || source !== JSON.stringify([draftId.value, sessionClinicalSessionId.value]) || JSON.stringify(fields) !== JSON.stringify(read())) {
+    if (!isCurrent()) return false;
+    if (JSON.stringify(fields) !== JSON.stringify(read())) {
       generateError.value = 'The note changed during privacy inspection. Submit the current text again.';
       return false;
     }
@@ -2181,6 +2232,7 @@ async function scrubCurrentNoteText() {
     generateError.value = '';
     return true;
   } catch (error) {
+    if (!isCurrent()) return false;
     generateError.value = error.response?.data?.error?.message || error.message || 'Privacy inspection is unavailable. Retry with your saved text.';
     return false;
   } finally { scrubbingIdentifiers.value = false; }
@@ -2256,22 +2308,21 @@ const demographicsPreviewRows = computed(() => {
   return rows;
 });
 
-const intakeOnFile = computed(() => {
-  if (intakeImportedOnce.value || intakeDraftFinalized.value) return true;
-  const intakeNotes = chartIntakeNotes.value || [];
-  if (intakeNotes.some((n) => {
-    const st = String(n.status || '').toLowerCase();
-    return n.available_for_care === true || st === 'final' || !!n.finalized_at || !!n.finalizedAt;
-  })) return true;
-  const clinical = chartNotesMeta.value || [];
-  if (clinical.some((n) => {
-    const blob = `${n.note_type || ''} ${n.title || ''} ${n.service_code || n.serviceCode || ''}`.toUpperCase();
-    return blob.includes('90791') || blob.includes('H0031') || blob.includes('INTAKE');
-  })) return true;
-  // De-identified intake narrative already on chart (EHR / copy blocks).
-  if (String(intakeSummary.value || '').trim().length >= 40) return true;
-  return false;
+const currentChartIntakeSource = computed(() => {
+  const source = chartIntakeSource.value;
+  return source && source.clientId === Number(effectiveClientId.value)
+    && source.agencyId === Number(chartAgencyIdForSave.value) ? source : null;
 });
+const clinicalIntakeStatus = computed(() => {
+  const source = currentChartIntakeSource.value;
+  // Only the current encounter agency's explicit chart status establishes this
+  // indicator. Enrollment text, document titles and optimistic flags do not.
+  if (source && ['signed', 'imported_available', 'draft', 'none'].includes(source.status)) {
+    return clinicalIntakeRecordStatus({ chartStatus: source.status });
+  }
+  return loadingClientPlan.value ? 'loading' : 'unavailable';
+});
+const intakeOnFile = computed(() => ['signed', 'imported_available'].includes(clinicalIntakeStatus.value));
 
 const planOnFile = computed(() =>
   isTreatmentPlanOnFileForSetup({
@@ -3169,7 +3220,29 @@ const suggestUpdateTreatmentPlan = ref(false);
 const renewalSuggestReason = ref('');
 const loadingIntake = ref(false);
 const intakeError = ref('');
-const intakeSummary = ref('');
+const clinicalIntakeDraftSource = ref(null);
+const enrollmentSummary = ref('');
+const enrollmentError = ref('');
+const currentClinicalIntakeDraft = computed(() => {
+  const source = clinicalIntakeDraftSource.value;
+  const chart = currentChartIntakeSource.value;
+  if (!source || !chart || source.clientId !== chart.clientId || source.agencyId !== chart.agencyId
+    || ['none', 'loading', 'unavailable'].includes(clinicalIntakeStatus.value)) return null;
+  // The dedicated endpoint resolves the client's primary agency and omits scope
+  // fields. Bind its record ID, service and status to the exact active chart.
+  const draft = source.draft;
+  const row = (chart.intakeNotes || []).find(note => Number(note.id) === Number(draft?.id)
+    && String(note.service_code || note.serviceCode || '').toUpperCase() === String(draft?.serviceCode || '').toUpperCase()
+    && note.status === draft?.status);
+  return row ? draft : null;
+});
+const intakeSummary = computed(() => clinicalIntakeSummaryFromDraft(currentClinicalIntakeDraft.value));
+const intakePreviewLabel = computed(() => {
+  const draft = currentClinicalIntakeDraft.value;
+  if (!draft) return '';
+  return draft.status === 'final' ? 'Finalized clinical intake'
+    : draft.recordsImport === true ? 'Imported clinical intake' : 'Clinical intake draft';
+});
 
 /** Tenant context for the selected client (may differ from workspace agency). */
 const clientAgencyMembershipIds = ref([]);
@@ -3639,6 +3712,7 @@ async function checkSigningDiagnoses() {
 const noteSigningIssues = computed(() => {
   const issues=[];
   const add=(code,message,section,field,extra={})=>issues.push({code,message,section,field,...extra});
+  if (draftSaveConflict.value) add('draft_conflict', draftSaveConflict.value, 'Encounter details');
   if (progressPlanBlocksWriting.value) add('plan',canAcknowledgePlanException.value ? 'Acknowledge the treatment plan status, or review the eligible plan, before signing.' : encounterPlanBlockMessage.value,'Encounter details','planStatus');
   if (presentingProblemDirty.value) add('problem_unsaved','Save or cancel the presenting problem changes.','Presenting problem');
   if (diagnosisChartDirty.value) add('diagnoses_unsaved','Save or cancel the diagnosis changes to the client file.','Diagnoses');
@@ -4234,6 +4308,7 @@ async function saveSelectedEncounterService() {
 }
 
 async function confirmNarrivaService(){
+  if (draftSaveConflict.value) { narrivaServiceError.value = draftSaveConflict.value; return; }
   if (!narrivaServicePending.value || narrivaNeedsExtendedReview.value && !narrivaExtendedUnitsReviewed.value
     || narrivaServiceSaving.value || chartNoteReadOnly.value || signedNoteViewerId.value || durationCodeMismatch.value) return;
   if (narrivaServiceSnapshot.value?.pendingServiceChange && !narrivaPendingConfirmation.value) {
@@ -4245,22 +4320,41 @@ async function confirmNarrivaService(){
   if (justification.length < 5) return;
   narrivaServiceSaving.value=true;narrivaServiceError.value='';
   const sessionAtConfirmation=Number(sessionClinicalSessionId.value);
+  const draftAtConfirmation = draftId.value;
+  const agencyAtConfirmation = noteAidAgencyId.value || currentAgencyId.value;
+  const activationAtConfirmation = workQueueActivateSeq;
+  const loadAtConfirmation = draftLoadSeq;
+  const isCurrentConfirmation = () => !workspaceDisposed && Number(sessionClinicalSessionId.value) === sessionAtConfirmation
+    && String(draftId.value || '') === String(draftAtConfirmation || '') && activationAtConfirmation === workQueueActivateSeq
+    && loadAtConfirmation === draftLoadSeq
+    && agencyAtConfirmation === (noteAidAgencyId.value || currentAgencyId.value);
   try{
     await persistNarrivaActualTime();
-    if(Number(sessionClinicalSessionId.value)!==sessionAtConfirmation)return;
+    if (!isCurrentConfirmation()) return;
+    cancelPendingAutosave();
+    const deadline = Date.now() + 10000;
+    while (autosaveBusy && Date.now() < deadline && isCurrentConfirmation()) await new Promise(resolve => setTimeout(resolve, 50));
+    if (!isCurrentConfirmation()) return;
+    if (autosaveBusy) throw new Error('Wait for the draft to finish saving before changing its service.');
     const {data}=await api.post(`/narriva/sessions/${sessionAtConfirmation}/service`,{
       agencyId:Number(noteAidAgencyId.value || currentAgencyId.value),serviceCode:narrivaPendingConfirmation.value?.serviceCode || actualServiceCode.value,
+      ...(draftAtConfirmation ? { draftId: draftAtConfirmation, expectedDraftRevision: draftRevision.value } : {}),
       expectedOldServiceCode:narrivaPendingConfirmation.value?.expectedOldServiceCode || narrivaServiceSnapshot.value.serviceCode,
       confirmed:true,extendedUnitsReviewed:narrivaNeedsExtendedReview.value && narrivaExtendedUnitsReviewed.value,
       justification,
       durationMinutes:Number(sessionDurationMinutes.value),modality:narrivaModality.value
     },{skipGlobalLoading:true});
-    if(Number(sessionClinicalSessionId.value)!==sessionAtConfirmation)return;
+    if (!isCurrentConfirmation()) return;
+    if (draftAtConfirmation) rememberDraftRevision(data);
     narrivaServiceSnapshot.value={...narrivaServiceSnapshot.value,...data.session,serviceCode:data.serviceCode || data.session?.serviceCode || actualServiceCode.value};
     selectedServiceCode.value=data.serviceCode || data.session?.serviceCode || actualServiceCode.value;
     narrivaPendingConfirmation.value=null;narrivaServiceSnapshot.value.pendingServiceChange=false;
     narrivaServiceReason.value='';approvalError.value='';invalidateNarrivaReview();await autosave();
-  }catch(e){narrivaServiceError.value=e.response?.data?.error?.message || e.message || 'The encounter service was not changed. Your note and selection are preserved.';}
+  }catch(e){
+    if (!isCurrentConfirmation()) return;
+    if (isClinicalDraftRevisionError(e)) { draftSaveConflict.value = clinicalDraftConflictMessage; cancelPendingAutosave(); }
+    narrivaServiceError.value=draftSaveConflict.value || e.response?.data?.error?.message || e.message || 'The encounter service was not changed. Your note and selection are preserved.';
+  }
   finally{narrivaServiceSaving.value=false;}
 }
 
@@ -4381,6 +4475,45 @@ const canLaunchConsentSession = computed(() =>
 
 // Draft state
 const draftId = ref(null);
+const draftRevision = ref(null);
+const draftSaveConflict = ref('');
+const draftConflictReloading = ref(false);
+const draftConflictReloadError = ref('');
+let workspaceDisposed = false;
+watch(draftId, () => {
+  draftRevision.value = null;
+  draftSaveConflict.value = '';
+  draftConflictReloadError.value = '';
+}, { flush: 'sync' });
+function rememberDraftRevision(draft) {
+  if (draft && String(draft.id || draft.draftId || '') === String(draftId.value || '')) {
+    draftRevision.value = draft.draftRevision || null;
+  }
+}
+async function reloadConflictedDraft() {
+  if (!draftSaveConflict.value || !draftId.value || draftConflictReloading.value || generating.value || autosaveBusy) return;
+  if (!window.confirm('Reload the saved version and discard these local changes? Copy any changes you want to keep first.')) return;
+  const id = draftId.value, activation = workQueueActivateSeq, load = draftLoadSeq;
+  const agencyId = noteAidAgencyId.value || currentAgencyId.value;
+  const isCurrent = () => !workspaceDisposed && String(id) === String(draftId.value) && activation === workQueueActivateSeq
+    && load === draftLoadSeq && agencyId === (noteAidAgencyId.value || currentAgencyId.value);
+  draftConflictReloading.value = true;
+  draftConflictReloadError.value = '';
+  try {
+    const saved = await fetchWorkspaceDraft(id, agencyId);
+    if (!isCurrent()) return;
+    if (!saved) throw new Error('The saved version is unavailable. Your text is still here.');
+    await loadDraftIntoWorkspace(saved, { preserveWorkQueueItemId: !!activeWorkQueueItemId.value, expectedClientId: effectiveClientId.value });
+  } catch (error) {
+    if (isCurrent()) draftConflictReloadError.value = error?.response?.data?.error?.message || error.message || 'The saved version could not be loaded. Your text is still here.';
+  } finally { draftConflictReloading.value = false; }
+}
+// Once a draft is open, its persisted relationship owns the encounter context.
+// Old launch parameters must never fill a missing or different draft link.
+const workspaceClinicalSessionId = computed(() => Number(sessionClinicalSessionId.value
+  || (!draftId.value && bookingContext.value?.clinicalSessionId) || 0) || null);
+const workspaceOfficeEventId = computed(() => Number(sessionOfficeEventId.value
+  || (!draftId.value && bookingContext.value?.officeEventId) || 0) || null);
 /** Chart clinical_notes row opened for read-only section copy. */
 const viewingChartNote = ref(null);
 /** Chart note id for read-only signed / chart copy view (independent of draft outputObj). */
@@ -4403,7 +4536,9 @@ function clearSignedNoteViewer() {
   }
 }
 
-async function openSignedClinicalNote(noteId, { agencyId = null, preserveWorkQueueId = null } = {}) {
+async function openSignedClinicalNote(noteId, { agencyId = null, preserveWorkQueueId = null, navigationApproval = null } = {}) {
+  if (!consumeWorkspaceRouteApproval(navigationApproval) && !isWorkspaceHydrating()
+    && !await prepareWorkspaceNavigation(`signed:${noteId}`, () => openSignedClinicalNote(noteId, { agencyId, preserveWorkQueueId }))) return false;
   closeSupervisorReview();
   const nid = Number(noteId || 0);
   if (!nid) return false;
@@ -4453,12 +4588,18 @@ function endWorkspaceHydration() {
     lastSavedDraftId = draftId.value;
     lastSavedDraftFingerprint = draftPayloadFingerprint(draftSavePayload().payload);
     if (draftId.value && !lastSavedAt.value) lastSavedAt.value = 'Previously saved';
+    if (signatureNavigationAllowed && signatureNavigationScope !== workspaceNavigationScope()) {
+      // The signature belongs to the editor we just left. The next editor can
+      // accept new typing while its review-status request is still in flight.
+      signatureNavigationAllowed = false;
+      signatureNavigationScope = '';
+    }
   }
   cancelPendingAutosave();
 }
 
 function scheduleAutosave(delayMs = 600) {
-  if (!canUseTool.value || isWorkspaceHydrating() || approvingNote.value || treatmentSummaryProviderSignedAt.value) return;
+  if (!canUseTool.value || isWorkspaceHydrating() || approvingNote.value || treatmentSummaryProviderSignedAt.value || draftSaveConflict.value || workspaceDisposed) return;
   if (autosaveDebounceTimer) clearTimeout(autosaveDebounceTimer);
   if(!autosaveQueuedAt)autosaveQueuedAt=Date.now();
   const waitMs=Date.now()-autosaveQueuedAt>=3000?0:delayMs;
@@ -4480,6 +4621,177 @@ function cancelPendingAutosave() {
     clearTimeout(autosaveDebounceTimer);
     autosaveDebounceTimer = null;
   }
+}
+
+// Navigation must not invalidate a save's owner before its result is known.
+// This protects the open editor only; it is not persistent offline recovery.
+const workspaceNavigationMessage = ref('');
+const workspaceNavigationSaving = ref(false);
+const pendingWorkspaceNavigation = ref(null);
+const navigationKeepEditingButton = ref(null);
+let workspaceDiscardPermit = null;
+let signatureNavigationAllowed = false;
+let signatureNavigationScope = '';
+let approvedWorkspaceRoute = null;
+const workspaceNavigationScope = () => JSON.stringify([
+  draftLoadSeq, workQueueActivateSeq, effectiveClientId.value,
+  noteAidAgencyId.value || currentAgencyId.value
+]);
+
+function workspaceRouteApproval(fullPath) {
+  return { fullPath, scope: workspaceNavigationScope(), fingerprint: workspaceNavigationFingerprint(), used: false };
+}
+
+function workspaceNavigationFingerprint() {
+  return JSON.stringify({ draft: draftPayloadFingerprint(draftSavePayload().payload),
+    guidedAnswers: useCsNoteBuildPathway.value ? csNoteBuildState.value : null });
+}
+
+function consumeWorkspaceRouteApproval(approval) {
+  if (!approval || approval.used || approval.fullPath !== route.fullPath
+    || hasUnsavedChartEdits.value || generating.value || scrubbingIdentifiers.value || narrivaServiceSaving.value
+    || approval.scope !== workspaceNavigationScope()
+    || approval.fingerprint !== workspaceNavigationFingerprint()) return false;
+  approval.used = true;
+  return true;
+}
+
+function hasAuthoredWorkspaceDraft(payload) {
+  // Compose/render helpers add display-only text such as an empty risk summary.
+  // Only the actual source sections/overrides establish new-note authorship.
+  return hasAuthoredDraftPayload({ ...payload, outputJson: {
+    ...payload.outputJson, sections: { ...(outputObj.value?.sections || {}), ...sectionOverrides }
+  } });
+}
+
+function hasUnpersistedSmartNotesAnswers() {
+  if (draftId.value || !useCsNoteBuildPathway.value) return false;
+  const empty = createEmptyCsNoteBuildState();
+  // Shared encounter values and suggestions may be populated without typing.
+  const automaticFields = new Set(['startTime', 'endTime', 'participantsMode', 'participantsDetail',
+    'telehealthRequired', 'interventionsProposed', 'planProposed']);
+  return Object.entries(csNoteBuildState.value || {}).some(([key, value]) =>
+    !automaticFields.has(key) && JSON.stringify(value) !== JSON.stringify(empty[key]));
+}
+
+function hasUnsavedWorkspaceDraft() {
+  if (workspaceDisposed || isWorkspaceHydrating() || chartNoteReadOnly.value || props.demoPresentation) return false;
+  if (signatureNavigationAllowed && approvingNote.value) return false;
+  if (draftSaveConflict.value) return true;
+  const { payload } = draftSavePayload();
+  if (draftId.value && String(lastSavedDraftId) === String(draftId.value)) {
+    return draftPayloadFingerprint(payload) !== lastSavedDraftFingerprint;
+  }
+  return hasAuthoredWorkspaceDraft(payload) || hasUnpersistedSmartNotesAnswers();
+}
+
+function keepEditingWorkspace() {
+  pendingWorkspaceNavigation.value = null;
+  workspaceNavigationMessage.value = '';
+  workspaceDiscardPermit = null;
+}
+
+async function retryWorkspaceNavigation() {
+  const pending = pendingWorkspaceNavigation.value;
+  if (!pending || workspaceNavigationSaving.value || pending.scope !== workspaceNavigationScope()) return;
+  pendingWorkspaceNavigation.value = null;
+  await pending.resume();
+}
+
+async function discardWorkspaceChangesAndContinue() {
+  const pending = pendingWorkspaceNavigation.value;
+  if (!pending || workspaceNavigationSaving.value || autosaveBusy || generating.value || approvingNote.value
+    || hasUnsavedChartEdits.value || pending.scope !== workspaceNavigationScope()) return;
+  // The explicit button authorizes this one transition from this editor. Do not
+  // change the saved fingerprint, fetch a revision, or mark local content saved.
+  workspaceDiscardPermit = { key: pending.key, scope: pending.scope };
+  pendingWorkspaceNavigation.value = null;
+  workspaceNavigationMessage.value = '';
+  cancelPendingAutosave();
+  autosaveRequested = false;
+  try { await pending.resume(); }
+  finally { workspaceDiscardPermit = null; }
+}
+
+async function prepareWorkspaceNavigation(key, resume) {
+  if (workspaceDisposed) return false;
+  const scope = workspaceNavigationScope();
+  if (workspaceDiscardPermit?.key === key && workspaceDiscardPermit.scope === scope) {
+    workspaceDiscardPermit = null;
+    return true;
+  }
+  if (signatureNavigationAllowed && approvingNote.value) return true;
+  if (hasUnsavedChartEdits.value) {
+    pendingWorkspaceNavigation.value = null;
+    workspaceNavigationMessage.value = 'Save or cancel the presenting problem, diagnosis, or medication edits before leaving this note. Draft autosave does not save those chart changes.';
+    return false;
+  }
+  if (generating.value || approvingNote.value || scrubbingIdentifiers.value || narrivaServiceSaving.value) {
+    pendingWorkspaceNavigation.value = null;
+    workspaceNavigationMessage.value = 'Wait for the current note operation to finish before leaving. Your note is still open.';
+    return false;
+  }
+  if (workspaceNavigationSaving.value) return false;
+  if (!hasUnsavedWorkspaceDraft() && !autosaveBusy) { cancelPendingAutosave(); keepEditingWorkspace(); return true; }
+  workspaceNavigationSaving.value = true;
+  pendingWorkspaceNavigation.value = null;
+  workspaceNavigationMessage.value = 'Saving your latest note changes before continuing…';
+  cancelPendingAutosave();
+  autosaveRequested = false;
+  const deadline = Date.now() + 10000;
+  try {
+    if (hasUnpersistedSmartNotesAnswers() && !hasAuthoredWorkspaceDraft(draftSavePayload().payload)) {
+      workspaceNavigationMessage.value = 'These Smart Notes answers have not been saved. Draft autosave cannot save guided answers by themselves yet. Keep editing to finish the note, or explicitly discard the answers to continue.';
+      pendingWorkspaceNavigation.value = { key, scope, resume };
+      workspaceNavigationSaving.value = false;
+      await nextTick();
+      navigationKeepEditingButton.value?.focus();
+      return false;
+    }
+    // A newer edit during a save must itself be acknowledged before navigation.
+    // Bound retries so continuous typing or a missing save receipt cannot spin.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      while (autosaveBusy && Date.now() < deadline && scope === workspaceNavigationScope()) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      if (scope !== workspaceNavigationScope() || workspaceDisposed) return false;
+      if (autosaveBusy) {
+        workspaceNavigationMessage.value = 'The draft is still saving. Keep this note open and try again after saving finishes.';
+        return false;
+      }
+      if (!hasUnsavedWorkspaceDraft()) { keepEditingWorkspace(); return true; }
+      if (draftSaveConflict.value) break;
+      let timeout;
+      const saved = await Promise.race([
+        autosave(),
+        new Promise(resolve => { timeout = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now())); })
+      ]).finally(() => clearTimeout(timeout));
+      if (scope !== workspaceNavigationScope() || workspaceDisposed) return false;
+      if (autosaveBusy) {
+        workspaceNavigationMessage.value = 'The draft is still saving. Keep this note open and try again after saving finishes.';
+        return false;
+      }
+      if (!saved) break;
+    }
+    if (!hasUnsavedWorkspaceDraft()) { keepEditingWorkspace(); return true; }
+    workspaceNavigationMessage.value = (draftSaveConflict.value || approvalError.value
+      || 'Your latest note changes have not been saved.')
+      + ' You are still in this note. Keep editing, try saving again, or explicitly discard the unsaved note changes to continue.';
+    pendingWorkspaceNavigation.value = { key, scope, resume };
+    workspaceNavigationSaving.value = false;
+    await nextTick();
+    navigationKeepEditingButton.value?.focus();
+    return false;
+  } finally {
+    workspaceNavigationSaving.value = false;
+  }
+}
+
+function warnBeforeWorkspaceUnload(event) {
+  if (workspaceDisposed || props.demoPresentation || signatureNavigationAllowed) return;
+  if (!hasUnsavedChartEdits.value && !hasUnsavedWorkspaceDraft() && !autosaveBusy && !generating.value) return;
+  event.preventDefault();
+  event.returnValue = '';
 }
 
 function dropMissingDraftFromUi(goneId) {
@@ -4898,7 +5210,7 @@ const SERVICE_CODE_DESCRIPTIONS = {
   '90839': 'Crisis psychotherapy.',
   '90846': 'Family therapy without client present.',
   '90847': 'Family/couples therapy with client present.',
-  'H0002': 'Behavioral health screening/intake-type support.',
+  'H0002': 'Behavioral health screening.',
   'H0004': 'Individual counseling/therapy tied to plan goals.',
   'H0023': 'Behavioral health outreach and engagement.',
   'H0025': 'Behavioral health prevention education.',
@@ -5211,7 +5523,7 @@ watch(hasOpenNote, (open) => {
 });
 
 async function beginCreateNote() {
-  startNewNote();
+  if (!await startNewNote()) return;
   showAidPicker.value = false;
   showActualSessionPicker.value = true;
   const query = { ...route.query };
@@ -5237,7 +5549,7 @@ const workspaceOrigin = typeof window !== 'undefined' ? window.history.state?.ba
 const noteIsOpen = computed(() => !!(draftId.value || selectedAidId.value || activeWorkQueueItemId.value || signedNoteViewerId.value || intakePlanWork.value));
 async function backFromClinicalWorkspace() {
   if (noteIsOpen.value) {
-    await closeNoteWorkspace();
+    if (!await closeNoteWorkspace()) return;
     await router.replace({ path: route.path, query: {} });
     return;
   }
@@ -5245,15 +5557,14 @@ async function backFromClinicalWorkspace() {
 }
 
 async function closeNoteWorkspace() {
+  if (!await prepareWorkspaceNavigation('close', closeNoteWorkspace)) return false;
+  draftLoadSeq += 1;
   const closingIntakePlan = !!intakePlanWork.value;
   showTreatmentPlanWriterModal.value = false;
   showActualSessionPicker.value = false;
   unlinkedWorkItem.value = null;
   showPlanImportReview.value = false;
   closeSupervisorReview();
-  if (draftId.value && !chartNoteReadOnly.value) {
-    try { await autosave(); } catch { /* ignore */ }
-  }
   cancelPendingAutosave();
   amendmentParentNoteId.value = null;
   draftId.value = null;
@@ -5262,6 +5573,7 @@ async function closeNoteWorkspace() {
   selectedAidId.value = '';
   selectedNoteCategory.value = '';
   activeWorkQueueItemId.value = null;
+  csNoteBuildState.value = createEmptyCsNoteBuildState();
   outputObj.value = null;
   inputText.value = '';
   revisionInstruction.value = '';
@@ -5290,6 +5602,7 @@ async function closeNoteWorkspace() {
     await clearDraftFromRouteQuery();
     syncRouteNoteClient(null);
   }
+  return true;
 }
 
 const libraryUserId = computed(() => authStore.user?.id || null);
@@ -6486,10 +6799,8 @@ function draftSavePayload() {
         : null,
     dateOfService: dateOfService.value ? String(dateOfService.value) : null,
     initials: initials.value ? String(initials.value) : null,
-    officeEventId:
-      Number(bookingContext.value?.officeEventId || sessionOfficeEventId.value || 0) || null,
-    clinicalSessionId:
-      Number(bookingContext.value?.clinicalSessionId || sessionClinicalSessionId.value || 0) || null
+    officeEventId: workspaceOfficeEventId.value,
+    clinicalSessionId: workspaceClinicalSessionId.value
   };
   // Persist session context (location, duration, times) into draft output_json.meta.
   if (targetDraftId || outputObj.value || (skipAiAid.value && Object.keys(manualSectionDefaults.value).length)
@@ -6551,15 +6862,18 @@ function draftSavePayload() {
   if (targetDraftId) {
     delete payload.clinicalSessionId;
     delete payload.officeEventId;
+    payload.expectedRevision = draftRevision.value;
   }
   return { payload, rawInput };
 }
 function draftPayloadFingerprint(payload) {
-  const { attendanceIntent, ...content } = payload;
+  const { attendanceIntent, expectedRevision, ...content } = payload;
   return JSON.stringify(content);
 }
 
-const autosave = async ({ forApproval = false } = {}) => {
+const autosave = async ({ forApproval = false, forGeneration = false } = {}) => {
+  if (workspaceDisposed || draftSaveConflict.value) return false;
+  if (generating.value && !forGeneration) return;
   if ((approvingNote.value && !forApproval) || treatmentSummaryProviderSignedAt.value) return;
   if (needsActualProgressSession.value) return;
   if(narrivaServicePending.value)return;
@@ -6568,9 +6882,19 @@ const autosave = async ({ forApproval = false } = {}) => {
   if (autosaveBusy) { autosaveRequested = true; return; }
   if (!canUseTool.value || chartNoteReadOnly.value || durationCodeMismatch.value || isWorkspaceHydrating()) return;
   const seq = workQueueActivateSeq;
+  const loadSeq = draftLoadSeq;
   const targetDraftId = draftId.value;
+  let savedDraftId = targetDraftId;
+  const clientId = effectiveClientId.value;
+  const agencyId = noteAidAgencyId.value || currentAgencyId.value;
+  const isCurrentSave = () => !workspaceDisposed && seq === workQueueActivateSeq && loadSeq === draftLoadSeq
+    && clientId === effectiveClientId.value && agencyId === (noteAidAgencyId.value || currentAgencyId.value)
+    && String(savedDraftId || '') === String(draftId.value || '');
 
-  const { payload, rawInput } = draftSavePayload();
+  const { payload: currentPayload, rawInput } = draftSavePayload();
+  // A nested field can change while this request is pending. Keep both the
+  // transmitted content and its acknowledgment fingerprint bound to one snapshot.
+  const payload = JSON.parse(JSON.stringify(currentPayload));
   const fingerprint = draftPayloadFingerprint(payload);
   if (targetDraftId && String(lastSavedDraftId) === String(targetDraftId) && lastSavedDraftFingerprint === fingerprint) return true;
 
@@ -6585,10 +6909,11 @@ const autosave = async ({ forApproval = false } = {}) => {
   try {
     if (!targetDraftId) {
       const res = await api.post('/clinical-notes/drafts', payload, { skipGlobalLoading: true });
-      if (seq !== workQueueActivateSeq || isWorkspaceHydrating()) return;
+      if (!isCurrentSave() || isWorkspaceHydrating()) return;
       if (payload.attendanceIntent) draftAttendanceNotice.value = noteDraftAttendanceNotice(res?.data?.attendance);
       const created = res?.data?.draft || null;
       draftId.value = created?.id || null;
+      savedDraftId = draftId.value;
       currentDraftCreatedAt.value = created?.created_at || new Date().toISOString();
       if (created?.id) {
         recentDrafts.value = [
@@ -6596,11 +6921,15 @@ const autosave = async ({ forApproval = false } = {}) => {
           ...recentDrafts.value.filter((d) => String(d.id) !== String(created.id))
         ];
         rememberOpenDraftRoute(created.id);
-        if (rawInput.trim() && Object.hasOwn(created, 'input_text') && String(created.input_text || '') !== rawInput) {
-          approvalError.value = 'An existing draft was found. Your current text is still open. Save again to update the draft.';
+        if (res?.data?.draftCreated === false || rawInput.trim() && Object.hasOwn(created, 'input_text') && String(created.input_text || '') !== rawInput) {
+          draftSaveConflict.value = clinicalDraftConflictMessage;
+          approvalError.value = 'An existing saved draft was found. ' + clinicalDraftConflictMessage;
+          autosaveRequested = false;
+          cancelPendingAutosave();
           lastSavedAt.value = '';
-          return;
+          return false;
         }
+        rememberDraftRevision(created);
         const dayKey = draftCreatedKey(currentDraftCreatedAt.value);
         openDateGroups.value = { ...openDateGroups.value, [dayKey]: true };
         if (activeWorkQueueItemId.value) {
@@ -6620,7 +6949,8 @@ const autosave = async ({ forApproval = false } = {}) => {
     } else {
       if (String(draftId.value || '') !== String(targetDraftId)) return;
       const res = await api.patch(`/clinical-notes/drafts/${targetDraftId}`, payload, { skipGlobalLoading: true });
-      if (seq !== workQueueActivateSeq || String(draftId.value || '') !== String(targetDraftId)) return;
+      if (!isCurrentSave()) return;
+      rememberDraftRevision(res?.data?.draft);
       if (payload.attendanceIntent) draftAttendanceNotice.value = noteDraftAttendanceNotice(res?.data?.attendance);
       recentDrafts.value = (recentDrafts.value || []).map((d) =>
         String(d.id) === String(targetDraftId)
@@ -6653,16 +6983,22 @@ const autosave = async ({ forApproval = false } = {}) => {
     lastSavedAt.value = new Date().toLocaleString();
     return true;
   } catch (e) {
+    if (!isCurrentSave()) return;
     const status = Number(e?.response?.status || 0);
     if (status === 404 && targetDraftId) {
       dropMissingDraftFromUi(targetDraftId);
     }
-    approvalError.value = e?.response?.data?.error?.message || 'Draft could not be saved. Keep this page open and retry.';
+    if (isClinicalDraftRevisionError(e)) {
+      draftSaveConflict.value = clinicalDraftConflictMessage;
+      autosaveRequested = false;
+      cancelPendingAutosave();
+    }
+    approvalError.value = draftSaveConflict.value || e?.response?.data?.error?.message || 'Draft could not be saved. Keep this page open and retry.';
     lastSavedAt.value = '';
   } finally {
     autosaveBusy = false;
-    autosaveState.value=lastSavedAt.value?'Saved automatically':'';
-    if(autosaveRequested && seq===workQueueActivateSeq) { autosaveRequested=false; scheduleAutosave(0); }
+    if (isCurrentSave()) autosaveState.value = draftSaveConflict.value ? 'Saving paused' : lastSavedAt.value ? 'Saved automatically' : '';
+    if (autosaveRequested && isCurrentSave() && !draftSaveConflict.value) { autosaveRequested=false; scheduleAutosave(0); }
   }
 };
 
@@ -6731,6 +7067,8 @@ function onDraftAppointmentContext(context) {
   }
 }
 async function onDraftAppointmentRepaired(draft){
+  if (Number(draft?.id) !== Number(draftId.value)) return;
+  rememberDraftRevision(draft);
   sessionClinicalSessionId.value=Number(draft.clinical_session_id)||null;
   sessionOfficeEventId.value=Number(draft.office_event_id)||null;
   recentDrafts.value=recentDrafts.value.map(row=>Number(row.id)===Number(draft.id)?draft:row);
@@ -7298,6 +7636,7 @@ const stopTranscription = () => {
 
 const generateNote = async ({ backgroundReview = false } = {}) => {
   if (finalizedNarriva.value && !isTerminationAid.value || generating.value) return;
+  if (draftSaveConflict.value) { generateError.value = draftSaveConflict.value; return; }
   if (actualServiceCode.value === 'H0031' && assessmentKind.value !== (assessmentContext.value?.automaticKind || 'initial') && !assessmentKindConfirmed.value) {
     generateError.value = 'Confirm the selected assessment type before generating.';
     return;
@@ -7371,24 +7710,47 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     }
   }
 
+  const generationClientId = effectiveClientId.value;
+  const generationAgencyId = noteAidAgencyId.value || currentAgencyId.value;
+  const generationDraftSeq = draftLoadSeq;
+  const generationQueueSeq = workQueueActivateSeq;
+  const isCurrentGeneration = () => !workspaceDisposed && generationClientId === effectiveClientId.value
+    && generationAgencyId === (noteAidAgencyId.value || currentAgencyId.value)
+    && generationDraftSeq === draftLoadSeq && generationQueueSeq === workQueueActivateSeq;
   try {
     generating.value = true;
     generateError.value = '';
     const completingQueueItemId = activeWorkQueueItemId.value;
-    const generationClientId = effectiveClientId.value;
-    const generationDraftSeq = draftLoadSeq;
-    const generationQueueSeq = workQueueActivateSeq;
-    if (directDraft) {
-      if (!sessionClinicalSessionId.value) await ensureClinicalSessionForApproval();
-      cancelPendingAutosave();
-      const deadline = Date.now() + 10000;
-      while (autosaveBusy && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-      if (autosaveBusy || !await autosave() || !draftId.value) {
+    if (directDraft && !sessionClinicalSessionId.value) await ensureClinicalSessionForApproval();
+    if (!isCurrentGeneration()) return;
+    cancelPendingAutosave();
+    const deadline = Date.now() + 10000;
+    while (autosaveBusy && Date.now() < deadline && isCurrentGeneration()) await new Promise(resolve => setTimeout(resolve, 50));
+    if (!isCurrentGeneration()) return;
+    if (autosaveBusy) { generateError.value = 'Wait for the draft to save, then try again.'; return; }
+    if (directDraft || draftId.value) {
+      const saved = await autosave({ forGeneration: true });
+      if (!isCurrentGeneration()) return;
+      if (!saved || !draftId.value) {
         generateError.value = approvalError.value || 'Wait for the draft to save, then try again.';
         return;
       }
     }
 
+    const generationSourceFingerprint = () => JSON.stringify({
+      planId: activeNotePlan.value?.id || null, prescribedFrequency: notePrescribedFrequency.value,
+      inputText: inputText.value, revisionInstruction: revisionInstruction.value, writerMode: noteWriterMode.value,
+      aidId: selectedAidId.value, serviceCode: actualServiceCode.value, dateOfService: dateOfService.value,
+      initials: initials.value, draftId: draftId.value, durationMinutes: sessionDurationMinutes.value,
+      clinicalSessionId: workspaceClinicalSessionId.value, officeEventId: workspaceOfficeEventId.value,
+      startTime: sessionStartTimeLocal.value, endTime: sessionEndTimeLocal.value,
+      participants: sessionParticipants.value, participantsDetail: sessionParticipantsDetail.value,
+      location: sessionLocationModel.value, confirmations: narrivaContext(), structuredChart: draftStructuredChart(),
+      objectiveRatings: sessionObjectiveRatings.value, interactiveComplexity: includeInteractiveComplexity.value,
+      smartNotes: useCsNoteBuildPathway.value ? csNoteBuildState.value : null, sectionOverrides: { ...sectionOverrides }
+    });
+    const preparingSourceFingerprint = generationSourceFingerprint();
+    const preparingAudio = audioBlob.value;
     const fd = new FormData();
     if (directDraft) fd.append('backgroundReview', 'true');
     if (preflightReviewId) {
@@ -7423,8 +7785,8 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     fd.append('dateWritten', String(effectiveCreatedDate.value));
     if (initials.value) fd.append('initials', String(initials.value));
     if (effectiveClientId.value) fd.append('clientId', String(effectiveClientId.value));
-    const oeId = Number(bookingContext.value?.officeEventId || sessionOfficeEventId.value || 0);
-    const csId = Number(bookingContext.value?.clinicalSessionId || sessionClinicalSessionId.value || 0);
+    const oeId = Number(workspaceOfficeEventId.value || 0);
+    const csId = Number(workspaceClinicalSessionId.value || 0);
     if (oeId) fd.append('officeEventId', String(oeId));
     if (csId) fd.append('clinicalSessionId', String(csId));
     const planBits = [];
@@ -7443,6 +7805,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     if (isTreatmentSummaryAid.value && effectiveClientId.value) {
       if (!chartSessions.value.length && !chartObjectiveRatings.value.length) {
         await loadClientTreatmentPlan(effectiveClientId.value);
+        if (!isCurrentGeneration()) return;
       }
       const progressExcerpts = [];
       const signedProgress = (chartNotesMeta.value || [])
@@ -7458,6 +7821,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
             params: { agencyId: noteAidAgencyId.value || currentAgencyId.value },
             skipGlobalLoading: true
           });
+          if (!isCurrentGeneration()) return;
           const sections = nr?.data?.note?.outputJson?.sections || {};
           const bits = Object.entries(sections)
             .map(([k, v]) => `${k}: ${String(v || '').trim()}`)
@@ -7471,6 +7835,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
         } catch {
           // best-effort excerpts
         }
+        if (!isCurrentGeneration()) return;
       }
       treatmentSummaryAssembled = buildTreatmentSummaryContextDocument({
         sessions: chartSessions.value,
@@ -7558,32 +7923,33 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     if (String(revisionInstruction.value || '').trim()) {
       fd.append('revisionInstruction', String(revisionInstruction.value || '').trim());
     }
-    if (draftId.value) fd.append('draftId', String(draftId.value));
+    if (draftId.value) {
+      fd.append('draftId', String(draftId.value));
+      if (draftRevision.value) fd.append('expectedRevision', draftRevision.value);
+    }
     if (audioBlob.value) {
       const name = `audio.${(audioBlob.value.type || '').includes('webm') ? 'webm' : 'blob'}`;
       fd.append('audio', audioBlob.value, name);
     }
 
     const submittingPlan = activeNotePlan.value;
-    const generationSourceFingerprint = () => JSON.stringify({
-      planId: activeNotePlan.value?.id || null, prescribedFrequency: notePrescribedFrequency.value,
-      inputText: inputText.value, revisionInstruction: revisionInstruction.value, writerMode: noteWriterMode.value,
-      aidId: selectedAidId.value, serviceCode: actualServiceCode.value, dateOfService: dateOfService.value,
-      initials: initials.value, draftId: draftId.value, durationMinutes: sessionDurationMinutes.value,
-      startTime: sessionStartTimeLocal.value, endTime: sessionEndTimeLocal.value,
-      participants: sessionParticipants.value, participantsDetail: sessionParticipantsDetail.value,
-      location: sessionLocationModel.value, confirmations: narrivaContext(), structuredChart: draftStructuredChart(),
-      objectiveRatings: sessionObjectiveRatings.value, interactiveComplexity: includeInteractiveComplexity.value,
-      smartNotes: useCsNoteBuildPathway.value ? csNoteBuildState.value : null, sectionOverrides: { ...sectionOverrides }
-    });
+
     const submittedSourceFingerprint = generationSourceFingerprint();
     const submittedAudio = audioBlob.value;
+    if (!isCurrentGeneration()) return;
+    if (preparingSourceFingerprint !== submittedSourceFingerprint || preparingAudio !== submittedAudio) {
+      invalidateNarrivaReview();
+      generateError.value = 'The note changed while its context was loading. Your text is preserved. Generate again with the current content.';
+      return;
+    }
     const res = await api.post('/clinical-notes/generate', fd, { skipGlobalLoading: true });
-    if (generationClientId !== effectiveClientId.value || generationDraftSeq !== draftLoadSeq || generationQueueSeq !== workQueueActivateSeq) return;
+    if (!isCurrentGeneration()) return;
     if (submittedSourceFingerprint !== generationSourceFingerprint() || submittedAudio !== audioBlob.value) {
       invalidateNarrivaReview();
       if (narrivaPreGenerationRequired.value) narrivaReviewPhase.value = 'pre_generation';
-      generateError.value = 'The session content changed while generating. Your current text and prior note are preserved. Generate again using the current content.';
+      draftSaveConflict.value = clinicalDraftConflictMessage;
+      cancelPendingAutosave();
+      generateError.value = `The session content changed while generating. Your current text and prior note are preserved. ${clinicalDraftConflictMessage}`;
       return;
     }
     outputObj.value = res?.data?.outputJson || null;
@@ -7605,6 +7971,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     }
     if (res?.data?.draftId) {
       draftId.value = res.data.draftId;
+      rememberDraftRevision(res.data);
       if (!currentDraftCreatedAt.value) currentDraftCreatedAt.value = new Date().toISOString();
     }
     currentDraftArchivedAt.value = null;
@@ -7634,8 +8001,12 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     }
 
     await nextTick();
+    if (!isCurrentGeneration()) return;
     if (!preflightReviewId) await persistSessionObjectiveRatings();
-    await autosave();
+    if (!isCurrentGeneration()) return;
+    await autosave({ forGeneration: true });
+    if (!isCurrentGeneration()) return;
+    if (draftSaveConflict.value) { generateError.value = draftSaveConflict.value; return; }
     const needsSignature = !!(effectiveClientId.value && canApproveToClinicalRecord.value);
     if (completingQueueItemId) {
       if (needsSignature) {
@@ -7647,6 +8018,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
       }
     }
     await loadRecent();
+    if (!isCurrentGeneration()) return;
     if (outputObj.value) {
       if (finalizedNarriva.value) {
         narrivaChecksSubmitted.value=false;
@@ -7660,9 +8032,16 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
       }
     }
   } catch (e) {
+    if (!isCurrentGeneration()) return;
     const base = e.response?.data?.error?.message || e.message || 'Failed to generate note';
     const details = e.response?.data?.error?.details;
     generateError.value = details ? `${base} (${details})` : base;
+    if (isClinicalDraftRevisionError(e)) {
+      draftSaveConflict.value = clinicalDraftConflictMessage;
+      generateError.value = clinicalDraftConflictMessage;
+      cancelPendingAutosave();
+      autosaveRequested = false;
+    }
     if (['NARRIVA_PREFLIGHT_STALE', 'NARRIVA_GENERATION_SOURCE_CHANGED'].includes(e.response?.data?.error?.code)) {
       invalidateNarrivaReview({ preserve: true });
     }
@@ -7795,16 +8174,16 @@ const buildApprovedPayloadText = () => Object.keys(chartRecordSections.value).le
 const ensureClinicalSessionForApproval = async () => {
   if (needsActualProgressSession.value) throw new Error('Link the actual session before saving or signing this progress note. Your draft text is preserved.');
   const existingSessionId = Number(
-    bookingContext.value?.clinicalSessionId || sessionClinicalSessionId.value || 0
+    workspaceClinicalSessionId.value || 0
   );
   if (existingSessionId) return existingSessionId;
 
   const agencyId = Number(noteAidAgencyId.value || currentAgencyId.value || 0);
   const officeEventId = Number(
-    bookingContext.value?.officeEventId || sessionOfficeEventId.value || 0
+    workspaceOfficeEventId.value || 0
   );
   const clientId = Number(
-    bookingContext.value?.clientId || selectedClientId.value || effectiveClientId.value || 0
+    effectiveClientId.value || 0
   );
   if (!agencyId || !clientId) {
     throw new Error('Link a client before saving this note to the clinical record.');
@@ -7929,7 +8308,7 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
       endTime: sessionEndTimeLocal.value || null,
       locationLabel: sessionLocationLabel.value || null,
       ...sessionLocationMetadata(),
-      treatmentRecommendation: noteTreatmentRecommendation.value || 'continue',
+      treatmentRecommendation: noteTreatmentRecommendation.value || null,
       prescribedFrequency: !isTerminationAid.value && noteTreatmentRecommendation.value !== 'terminate' ? (String(notePrescribedFrequency.value || '').trim() || null) : null,
       patientPresent: sessionClientPresent.value,
       skippedMseReason: skipMentalStatusExam.value ? mentalStatusOmissionReason({serviceCode:actualServiceCode.value || selectedAid.value?.serviceCode,clientPresent:sessionClientPresent.value,skipped:true}) : null
@@ -7944,8 +8323,8 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
       modifiers: (billingAddons.value || []).map((a) => a.code),
       officeEventId: isClientChartAid.value
         ? undefined
-        : (bookingContext.value?.officeEventId || sessionOfficeEventId.value || undefined),
-      source: (bookingContext.value?.officeEventId || sessionOfficeEventId.value) && !isClientChartAid.value
+        : (workspaceOfficeEventId.value || undefined),
+      source: workspaceOfficeEventId.value && !isClientChartAid.value
         ? 'note_aid_approval'
         : 'note_aid_note_only',
       primaryDiagnosisId: isClientChartAid.value ? null : (primaryChartDiagnosis.value?.id || null),
@@ -7985,9 +8364,9 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
         dateOfService: dos,
         officeEventId: isClientChartAid.value
           ? null
-          : (bookingContext.value?.officeEventId || sessionOfficeEventId.value || null),
+          : (workspaceOfficeEventId.value || null),
         missingCalendarAttachment: isClientChartAid.value
-          || !(bookingContext.value?.officeEventId || sessionOfficeEventId.value || sessionAppointmentId.value),
+          || !(workspaceOfficeEventId.value || sessionAppointmentId.value),
         documentationFlow: isReviewOnlyAid.value
           ? 'review'
           : (isTreatmentSummaryAid.value ? 'provider_supervisor_sign' : undefined),
@@ -8002,7 +8381,7 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
         termination: isTerminationAid.value ? terminationMetadata() : null,
         terminationNextStep: noteTreatmentRecommendation.value === 'terminate' ? terminationNextStep.value : null,
         terminationTodoKey: noteTreatmentRecommendation.value === 'terminate' ? terminationTodoKey.value || null : null,
-        treatmentRecommendation: noteTreatmentRecommendation.value || 'continue',
+        treatmentRecommendation: noteTreatmentRecommendation.value || null,
         prescribedFrequency: !isTerminationAid.value && noteTreatmentRecommendation.value !== 'terminate' ? (String(notePrescribedFrequency.value || '').trim() || null) : null,
         clinicalCosignSupervisorId: clinicalCosignSupervisor.value?.supervisor_id || null,
         clinicalCosignSupervisorName: clinicalCosignSupervisorLabel.value || null,
@@ -8118,6 +8497,8 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
     const nextSameClientProgress = nextSameClientInProgressRow.value;
     const nextSameClientQueue = nextSameClientInQueueItem.value;
     markActiveWorkQueueItemSigned(providerSignatureAt);
+    signatureNavigationAllowed = true;
+    signatureNavigationScope = workspaceNavigationScope();
     // Refreshing the library can retire the signed draft. Drop its handle before
     // any close/next-note path runs and keep autosave suspended through navigation.
     cancelPendingAutosave();
@@ -8184,6 +8565,8 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
     }
   } finally {
     approvingNote.value = false;
+    signatureNavigationAllowed = false;
+    signatureNavigationScope = '';
   }
 };
 
@@ -8398,6 +8781,7 @@ const resetClientClinicalContext = () => {
   chartObjectiveRatings.value = [];
   chartIntakeNotes.value = [];
   chartTreatmentPlanIntakeStatus.value = '';
+  chartIntakeSource.value = null;
   chartDiagnosticJustification.value = '';
   chartMentalStatus.value = defaultMentalStatusExam();
   chartRiskAssessment.value = defaultRiskAssessment();
@@ -8415,9 +8799,11 @@ const resetClientClinicalContext = () => {
   suggestUpdateTreatmentPlan.value = false;
   renewalSuggestReason.value = '';
   lastProgressNoteExcerpt.value = '';
-  intakeSummary.value = '';
+  clinicalIntakeDraftSource.value = null;
+  enrollmentSummary.value = '';
+  enrollmentError.value = '';
   intakeError.value = '';
-  noteTreatmentRecommendation.value = 'continue';
+  noteTreatmentRecommendation.value = '';
   terminationNextStep.value = '';
   terminationTodoKey.value = '';
   terminationReason.value = '';
@@ -8431,6 +8817,9 @@ const resetClientClinicalContext = () => {
 const loadClientTreatmentPlan = async (clientId) => {
   const requestSeq = ++chartPlanLoadSeq;
   const cid = Number(clientId || 0);
+  const activeAgencyId = Number(chartAgencyIdForSave.value || 0);
+  const currentRequest = () => requestSeq === chartPlanLoadSeq && Number(effectiveClientId.value) === cid
+    && Number(chartAgencyIdForSave.value || 0) === activeAgencyId;
   chartTreatmentPlans.value = [];
   latestTreatmentPlan.value = null;
   if (!cid || selectedPlanClientId !== cid) requestedNotePlanId.value = null;
@@ -8441,6 +8830,7 @@ const loadClientTreatmentPlan = async (clientId) => {
   currentChartPresentingProblem.value = null;
   chartIntakeNotes.value = [];
   chartTreatmentPlanIntakeStatus.value = '';
+  chartIntakeSource.value = null;
   if (!cid) {
     latestTreatmentPlan.value = null;
     chartDiagnoses.value = [];
@@ -8470,7 +8860,7 @@ const loadClientTreatmentPlan = async (clientId) => {
     let encounterIntakeNotes = null;
     let encounterDiagnoses = null;
     let encounterIntakeStatus = '';
-    let bestIntakeContext = null;
+    let encounterIntakeContext = null;
     let lastError = null;
     let encounterChartLoaded = false;
     const allPlans = new Map();
@@ -8482,14 +8872,15 @@ const loadClientTreatmentPlan = async (clientId) => {
           params: { agencyId: aid, dateOfService:dateOfService.value || undefined },
           skipGlobalLoading: true
         });
-        if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
-        if (Number(aid) === Number(chartAgencyIdForSave.value)) {
+        if (!currentRequest()) return;
+        if (Number(aid) === activeAgencyId) {
           encounterChartLoaded = true;
           currentChartPresentingProblem.value = res.data?.presentingProblem ?? null;
           if (res.data?.currentClinicalContext) loadChartMedications(res.data.currentClinicalContext);
           encounterDiagnoses = Array.isArray(res.data?.diagnoses) ? res.data.diagnoses : [];
           encounterIntakeNotes = Array.isArray(res.data?.intakeNotes) ? res.data.intakeNotes : [];
           encounterIntakeStatus = res.data?.treatmentPlanIntakeStatus || '';
+          encounterIntakeContext = res.data?.intakeContext || null;
           treatmentPlanRenewalPolicy.value = res.data?.treatmentPlanRenewalPolicy || {
             ...DEFAULT_RENEWAL_POLICY, renewAfterDays: Number(res.data?.treatmentPlanMaxAgeDays) || 90
           };
@@ -8512,14 +8903,13 @@ const loadClientTreatmentPlan = async (clientId) => {
           bestSessions = Array.isArray(res?.data?.sessions) ? res.data.sessions : [];
           bestNotes = Array.isArray(res?.data?.notes) ? res.data.notes : [];
           bestIntakeNotes = Array.isArray(res?.data?.intakeNotes) ? res.data.intakeNotes : [];
-          bestIntakeContext = res?.data?.intakeContext || {presentingProblem:res?.data?.presentingProblem || ''};
         }
       } catch (e) {
         lastError = e;
       }
     }
 
-    if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
+    if (!currentRequest()) return;
     const rows = [...allPlans.values()];
     const cutoff = dateOfService.value ? new Date(`${dateOfService.value}T12:00:00Z`) : new Date();
     cutoff.setUTCDate(cutoff.getUTCDate() + 7);
@@ -8538,7 +8928,7 @@ const loadClientTreatmentPlan = async (clientId) => {
         if (data?.plan) allPlans.set(`${plan.agency_id}:${plan.client_id}:${plan.id}`, { ...plan, ...data.plan });
       } catch { /* The server remains authoritative when an older full plan is unavailable. */ }
     }));
-    if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
+    if (!currentRequest()) return;
     documentationPlanKeys.value = defaultKeys;
     chartTreatmentPlans.value = [...allPlans.values()];
     const eligibility = evaluateTreatmentPlanForEncounter({ plans: automaticEncounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
@@ -8549,7 +8939,7 @@ const loadClientTreatmentPlan = async (clientId) => {
       if (!generatedPlanReference.value) requestedNotePlanId.value = null;
       notePlanOverride.value = null;
     }
-    if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
+    if (!currentRequest()) return;
     chartDiagnoses.value = encounterDiagnoses ?? bestDiagnoses;
     chartObjectiveRatings.value = bestRatings;
     chartSessions.value = bestSessions;
@@ -8558,11 +8948,15 @@ const loadClientTreatmentPlan = async (clientId) => {
       try { const { data } = await api.get(`/medical-billing/clients/${cid}/mse-history`, { params: { agencyId, dateOfService: dateOfService.value || undefined }, skipGlobalLoading: true }); return data?.history || []; }
       catch { return []; }
     }));
-    if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
+    if (!currentRequest()) return;
     chartMseHistory.value = [...new Map(histories.flat().map(row => [String(row.noteId), row])).values()];
-    chartIntakeContext.value = bestIntakeContext;
+    chartIntakeContext.value = encounterIntakeContext;
     chartIntakeNotes.value = encounterIntakeNotes ?? bestIntakeNotes;
     chartTreatmentPlanIntakeStatus.value = encounterIntakeStatus;
+    chartIntakeSource.value = encounterChartLoaded ? {
+      clientId: cid, agencyId: activeAgencyId, status: encounterIntakeStatus,
+      intakeNotes: encounterIntakeNotes || []
+    } : null;
     if (chartIntakeNotes.value.some((n) => {
       const st = String(n.status || '').toLowerCase();
       return st === 'final' || !!n.finalized_at || !!n.finalizedAt;
@@ -8579,7 +8973,7 @@ const loadClientTreatmentPlan = async (clientId) => {
         lastError.response?.data?.error?.message || lastError.message || 'Could not load treatment plan';
     }
   } catch (e) {
-    if (requestSeq !== chartPlanLoadSeq) return;
+    if (!currentRequest()) return;
     latestTreatmentPlan.value = null;
     chartDiagnoses.value = [];
     chartObjectiveRatings.value = [];
@@ -8597,73 +8991,47 @@ watch(dateOfService, (date, previous) => {
 const loadClientIntakeSummary = async (clientId) => {
   const requestSeq = ++intakeLoadSeq;
   const cid = Number(clientId || 0);
+  const activeAgencyId = Number(chartAgencyIdForSave.value || 0);
+  const currentRequest = () => requestSeq === intakeLoadSeq && Number(effectiveClientId.value) === cid
+    && Number(chartAgencyIdForSave.value || 0) === activeAgencyId;
+  clinicalIntakeDraftSource.value = null;
+  enrollmentSummary.value = '';
+  enrollmentError.value = '';
+  intakeError.value = '';
   if (!cid) {
-    intakeSummary.value = '';
+    loadingIntake.value = false;
     return;
   }
   loadingIntake.value = true;
-  intakeError.value = '';
   try {
-    const [blocksRes, draftRes, clinicalRes] = await Promise.all([
-      api.get(`/clients/${cid}/records-copy-blocks`, { skipGlobalLoading: true }).catch(() => null),
+    const [blocksResult, draftResult, clinicalResult] = await Promise.allSettled([
+      api.get(`/clients/${cid}/records-copy-blocks`, { skipGlobalLoading: true }),
       api.get(`/clients/${cid}/intake-note`, {
         skipGlobalLoading: true,
         params: ['90791', 'H0031'].includes(String(route.query?.serviceCode || route.query?.service_code || '').toUpperCase())
           ? { serviceCode: String(route.query?.serviceCode || route.query?.service_code).toUpperCase() }
           : {}
-      }).catch(() => null),
-      api.get(`/clients/${cid}/clinical-responses`, { skipGlobalLoading: true }).catch(() => null)
+      }),
+      api.get(`/clients/${cid}/clinical-responses`, { skipGlobalLoading: true })
     ]);
-    if (requestSeq !== intakeLoadSeq || Number(effectiveClientId.value) !== cid) return;
-    const data = blocksRes?.data || {};
-    // API returns { demographics, clinicalDeidentified, intakeNarrative } — not blocks[]
-    if (data.clinicalDeidentified || data.intakeNarrative) {
-      // Never put demographics PHI into the Note Workspace intake preview / paste path.
-      intakeSummary.value = [
-        data.clinicalDeidentified ? `Clinical (de-identified)\n${data.clinicalDeidentified}` : '',
-        data.intakeNarrative ? `Intake narrative\n${data.intakeNarrative}` : ''
-      ]
-        .filter(Boolean)
-        .join('\n\n')
-        .slice(0, 6000);
-    } else if (data.demographics && !(data.clinicalDeidentified || data.intakeNarrative)) {
-      intakeSummary.value = '';
+    if (!currentRequest()) return;
+    if (blocksResult.status === 'fulfilled') {
+      enrollmentSummary.value = enrollmentSummaryFromCopyBlocks(blocksResult.value?.data);
     } else {
-      const blocks = data.blocks || (Array.isArray(data) ? data : []);
-      if (Array.isArray(blocks) && blocks.length) {
-        intakeSummary.value = blocks
-          .map((b) => {
-            const title = b.title || b.label || b.name || '';
-            const text = b.text || b.content || b.body || '';
-            return [title, text].filter(Boolean).join('\n');
-          })
-          .filter(Boolean)
-          .join('\n\n')
-          .slice(0, 6000);
-      } else if (typeof data.text === 'string') {
-        intakeSummary.value = data.text.slice(0, 6000);
-      } else {
-        intakeSummary.value = '';
-      }
+      enrollmentError.value = 'Enrollment information could not be loaded. Open the client chart to review the saved paperwork.';
     }
-    if (!intakeSummary.value) {
-      const sections = Array.isArray(draftRes?.data?.draft?.sections) ? draftRes.data.draft.sections : [];
-      intakeSummary.value = sections
-        .map((section) => [section.label, section.body].filter(Boolean).join('\n'))
-        .filter(Boolean)
-        .join('\n\n')
-        .slice(0, 6000);
+    if (draftResult.status === 'fulfilled') {
+      clinicalIntakeDraftSource.value = {
+        clientId: cid, agencyId: activeAgencyId, draft: draftResult.value?.data?.draft || null
+      };
+    } else {
+      intakeError.value = 'The clinical intake preview could not be loaded. Open the client chart to review the record.';
     }
-    const draftStatus = String(draftRes?.data?.draft?.status || '').toLowerCase();
-    intakeDraftFinalized.value = draftStatus === 'final' || !!draftRes?.data?.draft?.finalizedAt;
-    if (intakeDraftFinalized.value) {
-      intakeImportedOnce.value = true;
-    }
-    applyIntakeMedicationsPrefill(cid, clinicalRes?.data?.sections || []);
+    applyIntakeMedicationsPrefill(cid, clinicalResult.status === 'fulfilled' ? clinicalResult.value?.data?.sections || [] : []);
   } catch (e) {
-    if (requestSeq !== intakeLoadSeq) return;
-    intakeSummary.value = '';
-    intakeError.value = e.response?.data?.error?.message || e.message || 'Could not load intake';
+    if (!currentRequest()) return;
+    clinicalIntakeDraftSource.value = null;
+    intakeError.value = 'Clinical context could not be loaded. Open the client chart to review the records.';
   } finally {
     if (requestSeq === intakeLoadSeq) loadingIntake.value = false;
   }
@@ -8676,7 +9044,7 @@ function applyIntakeMedicationsPrefill(clientId, sections) {
   if (switchingClient) chartMedications.value = defaultMedicationsBlock();
   medicationsPrefillClientId.value = cid;
   medicationsSourceHint.value = medicationsFromClinicalSections(sections)
-    ? 'Prior intake contains medication information. Review it and enter the current assessment; nothing is assumed for this visit.' : '';
+    ? 'Enrollment paperwork contains medication information. Review it and enter the current assessment; nothing is assumed for this visit.' : '';
 }
 
 const onClientPicked = async (client) => {
@@ -8874,7 +9242,6 @@ const onDocumentationQueueSelect = async (row) => {
     noteKind: row.noteKind || (['90791', '90792'].includes(code) ? 'intake' : 'progress'),
     status: row.noteStatus === 'signed' ? DOC_STATUS.SIGNED : row.noteStatus === 'draft' ? DOC_STATUS.STARTED : 'not_started'
   };
-  await syncWorkQueueRouteQuery(item);
   await activateWorkQueueItem(item);
 };
 
@@ -9426,29 +9793,28 @@ async function openNextInQueue() {
 }
 
 async function onLibrarySidebarSelect(row) {
-  closeSupervisorReview();
   if (!row) return;
+  if (row.source === 'draft' && draftId.value && String(row.raw?.id || row.id) === String(draftId.value)
+    && !chartNoteReadOnly.value && normalizeDocStatus(row.docStatus) !== DOC_STATUS.SIGNED && !resolveSignedClinicalNoteId(row)) {
+    // Selecting the already open row is not a reload/restore instruction. A
+    // sidebar snapshot captured before saving must not replace current edits.
+    keepEditingWorkspace();
+    collapseSidebarsForNote();
+    return true;
+  }
+  if (row.source === 'work_queue' && row.raw) return activateWorkQueueItem(row.raw);
+  const signedSelection = resolveSignedClinicalNoteId(row);
+  if (signedSelection && (row.source === 'signed_note' || normalizeDocStatus(row.docStatus) === DOC_STATUS.SIGNED)) {
+    if (await openSignedClinicalNote(signedSelection, { agencyId: Number(row.agency_id || row.raw?.agencyId || 0) || null, preserveWorkQueueId: row.workQueueId || null })) sidebarTab.value = DOC_STATUS.SIGNED;
+    return;
+  }
+  if (!await prepareWorkspaceNavigation(`library:${row.raw?.id || row.id}`, () => onLibrarySidebarSelect(row))) return false;
+  closeSupervisorReview();
   libraryExpanded.value = false;
   collapseSidebarsForNote();
   showAidPicker.value = false;
   cancelPendingAutosave();
-  if (row.source === 'work_queue' && row.raw) {
-    await activateWorkQueueItem(row.raw);
-    return;
-  }
-  const signedNoteId = resolveSignedClinicalNoteId(row);
-  if (
-    signedNoteId
-    && (row.source === 'signed_note' || normalizeDocStatus(row.docStatus) === DOC_STATUS.SIGNED)
-  ) {
-    await openSignedClinicalNote(signedNoteId, {
-      agencyId: Number(row.agency_id || row.raw?.agencyId || 0) || null,
-      preserveWorkQueueId: row.workQueueId || null
-    });
-    sidebarTab.value = DOC_STATUS.SIGNED;
-    return;
-  }
-  workQueueActivateSeq += 1;
+  const selection = ++workQueueActivateSeq;
   clientHydrateSeq += 1;
   const draft = row.raw || row;
   if (draft?.id && row.source !== 'work_queue') {
@@ -9456,7 +9822,9 @@ async function onLibrarySidebarSelect(row) {
       expectedClientId: Number(row.clientId || draft.client_id || draft.clientId || 0) || null,
       preserveWorkQueueItemId: !!row.workQueueId
     });
+    if (selection !== workQueueActivateSeq) return;
     if (row.workQueueId) activeWorkQueueItemId.value = row.workQueueId;
+    rememberOpenDraftRoute(draft.id);
     const st = row.docStatus || DOC_STATUS.STARTED;
     if (st === DOC_STATUS.SIGNED) sidebarTab.value = DOC_STATUS.SIGNED;
     else if (st === DOC_STATUS.COMPLETED) sidebarTab.value = DOC_STATUS.COMPLETED;
@@ -9464,9 +9832,17 @@ async function onLibrarySidebarSelect(row) {
   }
 }
 
-async function activateWorkQueueItem(item) {
-  closeSupervisorReview();
+async function activateWorkQueueItem(item, { navigationApproval = null } = {}) {
   if (!item) return;
+  if (item.draftOnly && draftId.value && String(item.rawDraft?.id || '') === String(draftId.value)
+    && !chartNoteReadOnly.value && deriveWorkQueueDocStatus(item) !== DOC_STATUS.SIGNED && !resolveSignedClinicalNoteId(item)) {
+    keepEditingWorkspace();
+    collapseSidebarsForNote();
+    return true;
+  }
+  if (!consumeWorkspaceRouteApproval(navigationApproval)
+    && !await prepareWorkspaceNavigation(`queue:${item.id}`, () => activateWorkQueueItem(item))) return false;
+  closeSupervisorReview();
   const activationRequest=++workQueueActivateSeq;
   screeningLaunchBusy.value=false;unpreparedScreeningTask.value=null;screeningLaunchError.value='';
   showTreatmentPlanWriterModal.value = false;
@@ -9480,7 +9856,7 @@ async function activateWorkQueueItem(item) {
     && (!item.noteKind || ['progress', 'crisis'].includes(item.noteKind))
     && !['90791', '90792'].includes(String(item.serviceCode || '').toUpperCase());
   if (isNewProgress && !(Number(item.clinicalSessionId) > 0 || Number(item.officeEventId) > 0)) {
-    startNewNote();
+    resetNewNoteWorkspace();
     selectedQueueAgencyId.value = Number(item.agencyId || 0) || null;
     selectedClientId.value = Number(item.clientId || 0) || null;
     showActualSessionPicker.value = true;
@@ -9515,6 +9891,7 @@ async function activateWorkQueueItem(item) {
   if (seq !== workQueueActivateSeq) return;
   draftLoadSeq += 1;
   resetWorkspaceAudio();
+  csNoteBuildState.value = createEmptyCsNoteBuildState();
   liveTranscript.value = '';
   inputText.value = '';
   revisionInstruction.value = '';
@@ -9530,7 +9907,7 @@ async function activateWorkQueueItem(item) {
   billingAddons.value = [];
   billingPrimaryUnits.value = 1;
   includeInteractiveComplexity.value = false;
-  noteTreatmentRecommendation.value = 'continue';
+  noteTreatmentRecommendation.value = '';
   terminationNextStep.value = '';
   terminationTodoKey.value = '';
   terminationReason.value = '';
@@ -9807,8 +10184,6 @@ async function activateWorkQueueItem(item) {
     });
     if (seq !== workQueueActivateSeq) return;
     activeWorkQueueItemId.value = item.id;
-    if (item.officeEventId) sessionOfficeEventId.value = item.officeEventId;
-    if (item.clinicalSessionId) sessionClinicalSessionId.value = item.clinicalSessionId;
     const dosIso = dateOfService.value;
     if (!sessionStartTimeLocal.value && item.timeLabel) {
       const hhmm = timeLabelToHhMm(item.timeLabel);
@@ -9957,6 +10332,7 @@ async function ensureWorkQueueDraft(item) {
     if (requestSeq !== workQueueActivateSeq || String(activeWorkQueueItemId.value) !== String(item.id)) return;
     if (!created?.id) return;
     draftId.value = created.id;
+    rememberDraftRevision(created);
     currentDraftCreatedAt.value = created.created_at || new Date().toISOString();
     recentDrafts.value = [
       created,
@@ -10001,9 +10377,14 @@ function findReusableLocalDraft(item) {
 }
 
 function rememberOpenDraftRoute(id) {
-  if (!id || isEmbedded.value || props.demoPresentation || !activeWorkQueueItemId.value || signedNoteViewerId.value) return;
-  const query = savedNoteRouteQuery({ ...route.query, draftId: String(id) });
-  if (String(route.query.draftId || '') !== String(id) || Object.keys(query).length !== Object.keys(route.query).length) {
+  if (!id || isEmbedded.value || props.demoPresentation || signedNoteViewerId.value) return;
+  const query = openedDraftRouteQuery(route.query, {
+    draftId: id, agencyId: noteAidAgencyId.value || currentAgencyId.value, clientId: effectiveClientId.value,
+    clinicalSessionId: sessionClinicalSessionId.value, officeEventId: sessionOfficeEventId.value,
+    appointmentId: sessionAppointmentId.value, billingEncounterId: sessionBillingEncounterId.value,
+    workQueueId: activeWorkQueueItemId.value
+  });
+  if (JSON.stringify(query) !== JSON.stringify(route.query)) {
     void router.replace({ query }).catch(() => {});
   }
 }
@@ -10167,7 +10548,7 @@ const openClientChartIntake = () => {
   const cid = Number(effectiveClientId.value || 0);
   if (!cid) return;
   const slug = agencyStore.currentAgency?.slug || agencyStore.currentAgency?.organization_slug;
-  const query = { tab: 'intake-note' };
+  const query = { tab: 'intake-note', agencyId: chartAgencyIdForSave.value };
   if (slug) router.push({ path: `/${slug}/admin/clients/${cid}`, query });
   else router.push({ path: `/admin/clients/${cid}`, query });
 };
@@ -10216,7 +10597,17 @@ const persistSessionObjectiveRatings = async ({beforeCheck=false}={}) => {
   }
 };
 
-const startNewNote = () => {
+const startNewNote = async () => {
+  if (!await prepareWorkspaceNavigation('new-note', startNewNote)) return false;
+  resetNewNoteWorkspace();
+  return true;
+};
+
+function resetNewNoteWorkspace() {
+  noteTreatmentRecommendation.value = '';
+  draftLoadSeq += 1;
+  cancelPendingAutosave();
+  csNoteBuildState.value = createEmptyCsNoteBuildState();
   closeSupervisorReview();
   showActualSessionPicker.value = false;
   sessionClinicalSessionId.value = null;
@@ -10269,6 +10660,10 @@ const startNewNote = () => {
 };
 
 const clearGeneratedWorkspace = () => {
+  noteTreatmentRecommendation.value = '';
+  draftLoadSeq += 1;
+  cancelPendingAutosave();
+  csNoteBuildState.value = createEmptyCsNoteBuildState();
   draftId.value = null;
   currentDraftArchivedAt.value = null;
   currentDraftCreatedAt.value = null;
@@ -10297,6 +10692,7 @@ const focusConfigField = async (which) => {
 
 /** Keep date + service; user picks client initials. */
 const startNewNoteSameDate = async () => {
+  if (!await prepareWorkspaceNavigation('new-same-date', startNewNoteSameDate)) return false;
   const keepDate = String(dateOfService.value || '').trim() || todayIsoDate();
   clearGeneratedWorkspace();
   dateOfService.value = keepDate;
@@ -10311,6 +10707,7 @@ const startNewNoteSameDate = async () => {
 
 /** Keep client + service; user picks a new date. */
 const startNewNoteSameClient = async () => {
+  if (!await prepareWorkspaceNavigation('new-same-client', startNewNoteSameClient)) return false;
   const keepInitials = String(initials.value || '').trim();
   const keepClientId = selectedClientId.value;
   const keepClient = selectedClient.value;
@@ -10325,7 +10722,8 @@ const startNewNoteSameClient = async () => {
 };
 
 /** Keep date + client; return to service / note-aid chooser. */
-const startNewNoteDifferentService = () => {
+const startNewNoteDifferentService = async () => {
+  if (!await prepareWorkspaceNavigation('new-service', startNewNoteDifferentService)) return false;
   const keepDate = String(dateOfService.value || '').trim() || todayIsoDate();
   const keepInitials = String(initials.value || '').trim();
   clearGeneratedWorkspace();
@@ -10382,7 +10780,7 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   const savedMeta = outputObj.value?.meta || {};
   const loadedMode = savedMeta.writerMode || savedMeta.narrivaContext?.writerMode || (savedMeta.manualSections ? 'manual' : savedMeta.toolId === 'clinical_cs_note_build' ? 'smart_notes' : 'narriva');
   // Apply after hydration so switching a saved draft never reseeds its body.
-  if (savedMeta.smartNotes) csNoteBuildState.value = savedMeta.smartNotes;
+  csNoteBuildState.value = savedMeta.smartNotes || createEmptyCsNoteBuildState();
   invalidateNarrivaReview();
   sessionDurationMinutes.value = null;
   sessionStartTimeLocal.value = '';
@@ -10405,9 +10803,11 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   viewingChartNote.value = null;
   clearSignedNoteViewer();
   draftId.value = d.id || null;
+  draftSaveConflict.value = '';
+  rememberDraftRevision(d);
   props.demoPresentation?.onSelection?.({kind:'draft',id:draftId.value});
-  sessionClinicalSessionId.value = Number(d.clinical_session_id || d.clinicalSessionId || 0) || (preserveWorkQueue ? sessionClinicalSessionId.value : null);
-  sessionOfficeEventId.value = Number(d.office_event_id || d.officeEventId || 0) || (preserveWorkQueue ? sessionOfficeEventId.value : null);
+  sessionClinicalSessionId.value = Number(d.clinical_session_id || d.clinicalSessionId || 0) || null;
+  sessionOfficeEventId.value = Number(d.office_event_id || d.officeEventId || 0) || null;
   const loadedSessionContext = preserveWorkQueue ? null : {
     clinicalSessionId: sessionClinicalSessionId.value,
     officeEventId: sessionOfficeEventId.value,
@@ -10516,7 +10916,7 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   terminationRecommendation.value = savedMeta.termination?.recommendation || '';
   terminationNextStep.value = savedMeta.terminationNextStep || '';
   terminationTodoKey.value = savedMeta.terminationTodoKey || '';
-  noteTreatmentRecommendation.value = savedMeta.treatmentRecommendation || 'continue';
+  noteTreatmentRecommendation.value = savedMeta.treatmentRecommendation || '';
   interactiveComplexityPromptOpen.value = !!savedMeta.interactiveComplexityPending;
   interactiveComplexityReason.value = savedMeta.interactiveComplexityReason || '';
   if (Number(savedMeta.billingPrimaryUnits) >= 2 && draftCode === '90834') {
@@ -10635,6 +11035,7 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
     await nextTick();
     endWorkspaceHydration();
   }
+  if (isCurrentLoad()) rememberOpenDraftRoute(draftId.value);
   if (isCurrentLoad() && narrivaPreGenerationRequired.value && draftId.value) {
     const version=narrivaEditVersion, id=draftId.value;
     try {
@@ -10708,6 +11109,7 @@ const loadClinicalNoteIntoWorkspace = async (
       noteType: note.noteType || null,
       needsSupervisorCosign: note.needsSupervisorCosign === true
     };
+    csNoteBuildState.value = createEmptyCsNoteBuildState();
     draftId.value = null;
     activeWorkQueueItemId.value = preserveWorkQueueId || null;
     currentDraftArchivedAt.value = null;
@@ -10902,7 +11304,7 @@ onMounted(async () => {
   if (queryDos) dateOfService.value = queryDos;
   else if (!dateOfService.value) dateOfService.value = todayIsoDate();
   if (String(route.query?.new || '') === '1' || String(route.query?.newNote || '') === '1') {
-    startNewNote();
+    await startNewNote();
   }
 
   // Direct entry (bookmark / quick nav): hourly workers not clocked in get offered a Log Time start.
@@ -11230,10 +11632,21 @@ async function openRoutedTreatmentPlan() {
   }
 }
 
-async function openWorkspaceRouteSelection() {
+let workspaceRouteSelectionSeq = 0;
+async function openWorkspaceRouteSelection({ navigationApproval = null } = {}) {
   if (!workspaceReady.value || !canUseTool.value) return;
+  const selectionSeq = ++workspaceRouteSelectionSeq;
+  const selectionRoute = route.fullPath;
+  const selectionLoadSeq = draftLoadSeq;
+  const selectionQueueSeq = workQueueActivateSeq;
+  const isCurrentSelection = () => selectionSeq === workspaceRouteSelectionSeq && selectionRoute === route.fullPath
+    && selectionLoadSeq === draftLoadSeq && selectionQueueSeq === workQueueActivateSeq;
   const qAgency = Number(route.query?.agencyId || route.query?.agency_id || 0) || null;
   if (qAgency) selectedQueueAgencyId.value = qAgency;
+  // The route guard already saved or explicitly discarded the source editor.
+  // Capture its intentional route-prefill changes before any asynchronous lookup.
+  // Later typing invalidates this one-use handoff to the queue/signed selector.
+  if (navigationApproval) navigationApproval = workspaceRouteApproval(route.fullPath);
   const launchIntent = String(route.query?.launchIntent || route.query?.launch_intent || '').trim().toLowerCase();
   const launchAid = String(route.query?.noteAid || route.query?.note_aid || '').trim();
   if (launchIntent === 'update_treatment_plan' || (!route.query?.workQueueId && launchAid === 'psychotherapy_plan')) {
@@ -11252,13 +11665,14 @@ async function openWorkspaceRouteSelection() {
     let item = findItem();
     if (!item) {
       try { await fetchWorkQueueFromApi(authStore.user?.id); } catch { /* show missing item below */ }
+      if (!isCurrentSelection()) return;
       item = findItem();
     }
     if (!item) {
       approvalError.value = 'This ToDo is no longer available in your queue. Select another note.';
       return;
     }
-    if (String(activeWorkQueueItemId.value || '') !== String(item.id)) await activateWorkQueueItem(item);
+    if (String(activeWorkQueueItemId.value || '') !== String(item.id)) await activateWorkQueueItem(item, { navigationApproval });
     return;
   }
   const qNote = String(route.query?.noteId || route.query?.clinicalNoteId || route.query?.clinical_note_id || '').trim();
@@ -11272,7 +11686,7 @@ async function openWorkspaceRouteSelection() {
       }
       return;
     }
-    if (String(signedNoteViewerId.value || '') !== qNote) await openSignedClinicalNote(qNote, { agencyId: qAgency });
+    if (String(signedNoteViewerId.value || '') !== qNote) await openSignedClinicalNote(qNote, { agencyId: qAgency, navigationApproval });
   } else if (qDraft) {
     let hit = recentDrafts.value.find((d) => String(d.id) === qDraft);
     // The saved draft can predate the bounded recent list. Reopen it by ID
@@ -11281,15 +11695,20 @@ async function openWorkspaceRouteSelection() {
       try {
         hit = await fetchWorkspaceDraft(qDraft, qAgency);
       } catch {
+        if (!isCurrentSelection()) return;
         approvalError.value = 'The saved draft could not be loaded. Refresh the page to retry.';
         return;
       }
     }
+    if (!isCurrentSelection()) return;
     if (hit) {
       if (!recentDrafts.value.some(row => String(row.id) === qDraft)) {
         recentDrafts.value = [hit, ...recentDrafts.value];
       }
       if (String(draftId.value || '') !== qDraft || signedNoteViewerId.value) {
+        if (!consumeWorkspaceRouteApproval(navigationApproval)
+          && !await prepareWorkspaceNavigation(`route-draft:${qDraft}`, () => openWorkspaceRouteSelection())) return;
+        if (!isCurrentSelection()) return;
         await loadDraftIntoWorkspace(hit, { expectedClientId: Number(route.query.clientId || route.query.client_id || 0) });
       }
     } else {
@@ -11302,10 +11721,13 @@ async function openWorkspaceRouteSelection() {
 
 watch(() => route.query, async () => {
   if (!workspaceReady.value || isWorkspaceHydrating()) return;
+  const routeApproval = approvedWorkspaceRoute;
+  approvedWorkspaceRoute = null;
+  const navigationApproval = consumeWorkspaceRouteApproval(routeApproval) ? routeApproval : null;
   if (route.query?.draftId && String(route.query.draftId) === String(draftId.value)
     && !route.query.noteId && !route.query.clinicalNoteId) return;
   if (route.query?.workQueueId) {
-    await openWorkspaceRouteSelection();
+    await openWorkspaceRouteSelection({ navigationApproval });
     return;
   }
   if (String(route.query?.launchIntent || '') === 'work_queue' && !route.query?.draftId && !route.query?.noteId) {
@@ -11319,7 +11741,7 @@ watch(() => route.query, async () => {
   if (!canUseTool.value) return;
   applyBookingContextPrefill();
   applyTherapyContextPrefill();
-  await openWorkspaceRouteSelection();
+  await openWorkspaceRouteSelection({ navigationApproval });
 }, { deep: true });
 
 watch([canUseTool, isRecordSessionIntent], ([enabled, recordIntent]) => {
@@ -11415,8 +11837,12 @@ watch([chartMentalStatus, chartRiskAssessment, chartMedications, chartDiagnostic
   if (!isWorkspaceHydrating()) scheduleAutosave(600);
 }, { deep: true });
 
+watch([effectiveClientId, chartAgencyIdForSave], ([cid]) => {
+  void loadClientIntakeSummary(cid);
+}, { flush: 'sync' });
+
 watch(
-  [effectiveClientId, noteAidAgencyId, () => clientAgencyMembershipIds.value.join(',')],
+  [effectiveClientId, chartAgencyIdForSave, () => clientAgencyMembershipIds.value.join(',')],
   ([cid]) => {
     if (cid) loadClientTreatmentPlan(cid);
   }
@@ -11428,7 +11854,36 @@ watch([diagnosisCheckKey, () => !!displayPanels.value.length], () => {
   diagnosisCheckTimer=setTimeout(checkSigningDiagnoses,400);
 });
 
+const workspaceRoutePath = route.path;
+let removeWorkspaceRouteGuard;
+onMounted(() => {
+  window.addEventListener('beforeunload', warnBeforeWorkspaceUnload);
+  removeWorkspaceRouteGuard = router.beforeEach(async (to, from) => {
+    if (workspaceDisposed || from.path !== workspaceRoutePath || to.fullPath === from.fullPath || isWorkspaceHydrating()) return true;
+    // Saving/route synchronization may update the URL to this already open draft.
+    // Other draft, client, agency, session or page changes must pass the guard.
+    const query = to.query || {};
+    const currentDraft = String(draftId.value || '');
+    const matching = (keys, value) => keys.every(key => query[key] == null || String(query[key]) === String(value || ''));
+    if (to.path === from.path && currentDraft && String(query.draftId || query.draft_id || '') === currentDraft
+      && matching(['clientId','client_id'], effectiveClientId.value)
+      && matching(['agencyId','agency_id'], noteAidAgencyId.value || currentAgencyId.value)
+      && matching(['clinicalSessionId','clinical_session_id'], sessionClinicalSessionId.value)
+      && !query.noteId && !query.clinicalNoteId && !query.clinical_note_id
+      && (!query.workQueueId || String(query.workQueueId) === String(activeWorkQueueItemId.value || ''))
+      && query.launchIntent !== 'update_treatment_plan' && query.tab === from.query.tab) return true;
+    const allowed = await prepareWorkspaceNavigation(`route:${to.fullPath}`, () => router.push(to.fullPath));
+    if (allowed && to.path === from.path) approvedWorkspaceRoute = workspaceRouteApproval(to.fullPath);
+    return allowed;
+  });
+});
+
 onBeforeUnmount(() => {
+  workspaceDisposed = true;
+  pendingWorkspaceNavigation.value = null;
+  approvedWorkspaceRoute = null;
+  removeWorkspaceRouteGuard?.();
+  window.removeEventListener('beforeunload', warnBeforeWorkspaceUnload);
   clearTimeout(diagnosisCheckTimer); diagnosisCheckSequence++;
   window.removeEventListener('appointment-schedule-saved', refreshVisibleWorkQueue);
   window.removeEventListener('focus', refreshVisibleWorkQueue);

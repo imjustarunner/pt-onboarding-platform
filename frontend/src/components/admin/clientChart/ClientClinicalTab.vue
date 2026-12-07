@@ -14,7 +14,7 @@
             {{ isLearningClient ? 'Student profile template.' : 'Clinical profile template.' }}
           </span>
           <span v-if="clinicalTotalFieldCount">
-            {{ clinicalTotalFieldCount }} responses across {{ clinicalSections.length }} sections.
+            {{ clinicalTotalFieldCount }} responses across {{ clinicalRecordedCounts.populatedSections }} sections.
           </span>
         </div>
         <div v-if="canEditClinicalResponses" class="form-actions" style="margin: 0;">
@@ -38,7 +38,7 @@
       >
         <p><strong>Clinical answers are stored but can't be displayed right now.</strong></p>
         <p class="muted small">
-          Set <code>INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64</code> on the backend to decrypt stored enrollment responses.
+          Contact an administrator to restore access to the saved enrollment responses.
         </p>
         <button
           v-if="isSuperAdmin"
@@ -53,12 +53,12 @@
       </div>
 
       <div
-        v-else-if="!clinicalSections.length && !billingDiagnoses.length"
+        v-else-if="!clinicalSections.length && !billingDiagnoses.length && !keyInfoItems.length && !chartContextLoading && !chartContextError"
         class="empty-state cc-clinical-empty"
       >
         <p>No clinical responses on file yet.</p>
         <p class="muted small">
-          PSC-17, trauma indicators, goals, and intake clinical fields appear here when captured.
+          PSC-17, trauma indicators, goals, and enrollment clinical fields appear here when captured.
         </p>
         <button
           v-if="isSuperAdmin"
@@ -154,13 +154,15 @@
 
           <section class="cc-card cc-clinical-card">
             <h4 class="cc-clinical-card__title">Key information</h4>
+            <p v-if="chartContextLoading" class="muted small">{{ canViewMedicalRecord ? 'Loading chart medication information…' : 'Loading chart information…' }}</p>
+            <p v-else-if="chartContextError" class="error small">{{ chartContextError }}</p>
             <div v-if="keyInfoItems.length" class="cc-clinical-kv-list">
               <div v-for="item in keyInfoItems" :key="item.label" class="cc-clinical-kv">
                 <div class="cc-clinical-kv__label">{{ item.label }}</div>
-                <div class="cc-clinical-kv__value">{{ item.value }}</div>
+                <div class="cc-clinical-kv__value" style="white-space: pre-wrap;">{{ item.value }}</div>
               </div>
             </div>
-            <p v-else class="muted small">No allergies, medications, or pharmacy on file.</p>
+            <p v-else-if="!chartContextLoading && !chartContextError" class="muted small">No key clinical information recorded in this summary.</p>
             <button
               v-if="canViewMedicalRecord"
               type="button"
@@ -195,22 +197,22 @@
               <div
                 v-if="!isLearningClient || riskLevelLabel !== '—'"
                 class="cc-clinical-status"
-                :class="riskLevelLabel === 'Elevated' ? 'is-elevated' : ''"
+                :class="psc17Summary?.anyElevated === true ? 'is-elevated' : ''"
               >
-                <span class="cc-clinical-status__label">Risk level</span>
+                <span class="cc-clinical-status__label">PSC-17 result</span>
                 <strong>{{ riskLevelLabel }}</strong>
               </div>
               <div v-if="!isLearningClient || psc17Summary" class="cc-clinical-status">
-                <span class="cc-clinical-status__label">PSC-17</span>
-                <strong>{{ psc17Summary ? `${psc17Summary.total} / ${psc17Summary.totalMax}` : '—' }}</strong>
+                <span class="cc-clinical-status__label">PSC-17 score</span>
+                <strong>{{ psc17Summary?.scoreable ? `${psc17Summary.total} / ${psc17Summary.totalMax}` : '—' }}</strong>
               </div>
               <div class="cc-clinical-status">
                 <span class="cc-clinical-status__label">{{ isLearningClient ? 'Goals on file' : 'Goals on file' }}</span>
-                <strong>{{ goalsSection?.fields?.length || 0 }}</strong>
+                <strong>{{ clinicalRecordedCounts.goals }}</strong>
               </div>
               <div class="cc-clinical-status">
-                <span class="cc-clinical-status__label">Sections</span>
-                <strong>{{ clinicalSections.length }}</strong>
+                <span class="cc-clinical-status__label">Sections with responses</span>
+                <strong>{{ clinicalRecordedCounts.populatedSections }}</strong>
               </div>
             </div>
           </section>
@@ -247,31 +249,34 @@
                 <div v-if="psc17Summary" class="psc-summary">
                   <div class="psc-total-row">
                     <div>
-                      <div class="psc-total-label">Total score</div>
+                      <div class="psc-total-label">{{ psc17Summary.scoreable ? 'Total score' : 'Score unavailable' }}</div>
                       <div class="psc-total-value">
-                        {{ psc17Summary.total }}<span class="psc-out-of"> / {{ psc17Summary.totalMax }}</span>
+                        <template v-if="psc17Summary.scoreable">{{ psc17Summary.total }}<span class="psc-out-of"> / {{ psc17Summary.totalMax }}</span></template>
+                        <template v-else>—</template>
                       </div>
                     </div>
                     <span
                       class="psc-flag"
-                      :class="psc17Summary.totalElevated ? 'psc-flag--elevated' : 'psc-flag--normal'"
+                      :class="psc17Summary.scoreable ? (psc17Summary.anyElevated ? 'psc-flag--elevated' : 'psc-flag--normal') : 'psc-flag--unavailable'"
                     >
-                      {{ psc17Summary.totalElevated ? 'Elevated' : 'Within normal range' }}
+                      {{ psc17Summary.statusLabel }}
                     </span>
                   </div>
+                  <p class="muted small">{{ psc17Summary.completenessLabel }}</p>
                   <div class="psc-subscale-grid">
                     <div
                       v-for="sub in psc17Summary.subscales"
                       :key="sub.id"
                       class="psc-subscale"
-                      :class="sub.elevated ? 'is-elevated' : 'is-normal'"
+                      :class="sub.scoreable ? (sub.elevated ? 'is-elevated' : 'is-normal') : 'is-unavailable'"
                     >
                       <div class="psc-subscale-header">
                         <span class="psc-subscale-name">{{ sub.label }}</span>
-                        <span class="psc-subscale-flag">{{ sub.elevated ? 'Elevated' : 'Normal' }}</span>
+                        <span class="psc-subscale-flag">{{ sub.statusLabel }}</span>
                       </div>
                       <div class="psc-subscale-score">
-                        {{ sub.score }}<span class="psc-out-of"> / {{ sub.max }}</span>
+                        <template v-if="sub.scoreable">{{ sub.score }}<span class="psc-out-of"> / {{ sub.max }}</span></template>
+                        <template v-else>—</template>
                       </div>
                     </div>
                   </div>
@@ -402,11 +407,12 @@
 
 <script setup>
 import { formatAuditTimestamp } from '../../../utils/formatDate.js';
-import { computed, onMounted, ref, toRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue';
 import { useClientClinicalResponses } from '../../../composables/useClientClinicalResponses.js';
 import { useClientEncounters } from '../../../composables/useClientEncounters.js';
 import api from '../../../services/api.js';
 import ClinicalDiagnosisReviewPanel from '../../clinical/ClinicalDiagnosisReviewPanel.vue';
+import { clinicalSummaryKeyInformation } from '../../../utils/clinicalSummaryProjection.js';
 
 const props = defineProps({
   client: { type: Object, required: true },
@@ -432,6 +438,10 @@ const isLearningClient = computed(
 
 const localChartDiagnoses = ref([]);
 const chartDiagnosesLoaded = ref(false);
+const chartMedications = ref(null);
+const chartContextLoading = ref(false);
+const chartContextError = ref('');
+let chartRequestSequence = 0;
 const chartDiagnoses = computed(() =>
   (chartDiagnosesLoaded.value ? localChartDiagnoses.value : props.chartDiagnoses) || []
 );
@@ -460,6 +470,28 @@ const sharedDxJustification = computed(() => {
 const concernDraft = ref({ description: '', isPrimary: false });
 const concernSaving = ref(false);
 const concernError = ref('');
+let concernScopeSequence = 0;
+let concernSaveSequence = 0;
+let chartDisposed = false;
+const concernFingerprint = () => JSON.stringify({
+  description: String(concernDraft.value.description || ''),
+  isPrimary: !!concernDraft.value.isPrimary
+});
+
+// A form belongs to this activation of one patient's chart. An A → B → A
+// round trip must not let an earlier save clear the newly opened A editor.
+watch(() => [props.client?.id, props.client?.agency_id, isLearningClient.value], () => {
+  concernScopeSequence += 1;
+  concernDraft.value = { description: '', isPrimary: false };
+  concernSaving.value = false;
+  concernError.value = '';
+}, { flush: 'sync' });
+
+onBeforeUnmount(() => {
+  chartDisposed = true;
+  chartRequestSequence += 1;
+  concernScopeSequence += 1;
+});
 
 function showConcernCode(dx) {
   const code = String(dx?.icd10_code || dx?.code || '').trim().toUpperCase();
@@ -469,21 +501,36 @@ function showConcernCode(dx) {
 }
 
 async function loadChartDiagnoses() {
+  if (chartDisposed) return;
+  const requestSequence = ++chartRequestSequence;
   const cid = Number(props.client?.id || 0);
   const aid = Number(props.client?.agency_id || 0);
-  if (!cid || !aid) {
-    localChartDiagnoses.value = [];
+  localChartDiagnoses.value = [];
+  chartDiagnosesLoaded.value = true;
+  chartMedications.value = null;
+  chartContextError.value = '';
+  chartContextLoading.value = false;
+  if (!cid || !aid || (!props.canViewMedicalRecord && !isLearningClient.value)) {
     return;
   }
+  chartContextLoading.value = true;
   try {
     const res = await api.get(`/medical-billing/clients/${cid}/chart`, {
       params: { agencyId: aid },
       skipGlobalLoading: true
     });
+    if (requestSequence !== chartRequestSequence) return;
     localChartDiagnoses.value = Array.isArray(res?.data?.diagnoses) ? res.data.diagnoses : [];
+    chartMedications.value = props.canViewMedicalRecord ? res?.data?.currentClinicalContext?.medications || null : null;
     chartDiagnosesLoaded.value = true;
   } catch {
+    if (requestSequence !== chartRequestSequence) return;
     localChartDiagnoses.value = [];
+    chartContextError.value = props.canViewMedicalRecord
+      ? 'Chart medication information could not be loaded. Retry from the medical record.'
+      : 'Chart information could not be loaded. Please retry.';
+  } finally {
+    if (requestSequence === chartRequestSequence) chartContextLoading.value = false;
   }
 }
 
@@ -491,7 +538,12 @@ async function saveLearningConcern() {
   const cid = Number(props.client?.id || 0);
   const aid = Number(props.client?.agency_id || 0);
   const description = String(concernDraft.value.description || '').trim();
-  if (!cid || !aid || !description) return;
+  if (chartDisposed || !isLearningClient.value || concernSaving.value || !cid || !aid || !description) return;
+  const scopeSequence = concernScopeSequence;
+  const saveSequence = ++concernSaveSequence;
+  const fingerprint = concernFingerprint();
+  const isCurrentSave = () => !chartDisposed && scopeSequence === concernScopeSequence
+    && saveSequence === concernSaveSequence;
   concernSaving.value = true;
   concernError.value = '';
   try {
@@ -502,17 +554,19 @@ async function saveLearningConcern() {
       concernKind: 'learning_concern',
       isPrimary: !!concernDraft.value.isPrimary
     }, { skipGlobalLoading: true });
-    concernDraft.value = { description: '', isPrimary: false };
+    if (!isCurrentSave()) return;
+    if (concernFingerprint() === fingerprint) concernDraft.value = { description: '', isPrimary: false };
     await loadChartDiagnoses();
   } catch (e) {
+    if (!isCurrentSave()) return;
     concernError.value = e?.response?.data?.error?.message || 'Could not save area of concern.';
   } finally {
-    concernSaving.value = false;
+    if (isCurrentSave()) concernSaving.value = false;
   }
 }
 
 onMounted(loadChartDiagnoses);
-watch(() => [props.client?.id, props.client?.agency_id, isLearningClient.value], loadChartDiagnoses);
+watch(() => [props.client?.id, props.client?.agency_id, isLearningClient.value, props.canViewMedicalRecord], loadChartDiagnoses, { flush: 'sync' });
 
 const clientRef = toRef(props, 'client');
 const clientId = computed(() => Number(props.client?.id || 0) || null);
@@ -538,6 +592,7 @@ const {
   clinicalEncryptionKeyMissing,
   pscExpanded,
   clinicalTotalFieldCount,
+  clinicalRecordedCounts,
   canEditClinicalResponses,
   canEditClinicalField,
   startClinicalEdit,
@@ -552,7 +607,7 @@ const {
   goalsSection,
   traumaSection,
   detailSections,
-  keyInfoItems,
+  keyInfoItems: enrollmentKeyInfoItems,
   goalsPreview,
   clinicalSummaryText,
   riskLevelLabel,
@@ -560,6 +615,8 @@ const {
   insuranceSlotFromFieldKey,
   isInsuranceCardField
 } = clinical;
+
+const keyInfoItems = computed(() => clinicalSummaryKeyInformation(enrollmentKeyInfoItems.value, chartMedications.value));
 
 const recordedSex = computed(() => {
   const direct = String(props.client?.gender || props.client?.recorded_sex || '').trim();

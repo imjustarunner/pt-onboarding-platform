@@ -1,5 +1,6 @@
 import { CLINICAL_NOTE_AGENT_TOOLS } from '../config/clinicalNoteAgentTools.js';
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from '../services/clinicalNoteCrypto.service.js';
+import { clinicalDraftRevision } from './clinicalDraftRevision.js';
 
 export const THERAPY_NOTES_QUICK_COPY_ID = 'temporary_therapy_notes_quick_copy';
 const RETIRED_TOOLS = new Set(['clinical_90791_note_aid', 'clinical_h0032_consult']);
@@ -63,6 +64,7 @@ export function readQuickCopyNote(row, { full = true } = {}) {
   if (output?.meta?.quickCopyOnly !== true) return null;
   return {
     id: Number(row.id), clientName: output.meta.clientName || '',
+    draftRevision: clinicalDraftRevision(row),
     dateOfService: String(output.meta.dateOfService || row.date_of_service || '').slice(0, 10),
     toolId: output.meta.toolId, toolName: quickCopyTools().find(tool => tool.id === output.meta.toolId)?.name || 'Therapy Notes note',
     serviceCode: output.meta.serviceCode || null, createdAt: row.created_at || null, updatedAt: row.updated_at || null,

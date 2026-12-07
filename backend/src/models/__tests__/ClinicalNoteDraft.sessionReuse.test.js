@@ -1,8 +1,9 @@
-import { beforeEach, it, expect, vi } from 'vitest';
+import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
 import pool from '../../config/database.js';
 import ClinicalNoteDraft from '../ClinicalNoteDraft.model.js';
 beforeEach(() => vi.clearAllMocks());
+afterEach(()=>vi.restoreAllMocks());
 
 it('uses agency and participant scope for an exact session or shared office appointment', async () => {
   pool.execute.mockResolvedValue([[]]);
@@ -52,4 +53,14 @@ it('does not reopen archived testing through the client and service-date fallbac
   pool.execute.mockImplementation(async sql=>sql.includes('clinical_work_archive_resources')
     ? [[{resource_type:'draft',resource_id:285,archive_id:7}]] : [[archived,current]]);
   expect(await ClinicalNoteDraft.findReusableOpen({userId:1,agencyId:2,clientId:3,dateOfService:'2026-11-18',serviceCode:'90837'})).toEqual(current);
+});
+it('does not let a concurrent create rebind an orphan after another request links or archives it',async()=>{
+  pool.execute.mockResolvedValue([[]]);
+  const original={id:285,user_id:7,agency_id:2,client_id:10,clinical_session_id:null,office_event_id:null,date_of_service:'2026-11-16',service_code:'H0004',input_text:'Existing source'};
+  vi.spyOn(ClinicalNoteDraft,'findReusableOpen').mockResolvedValue(original);
+  const update=vi.spyOn(ClinicalNoteDraft,'updateForUser').mockResolvedValue(null);
+  await expect(ClinicalNoteDraft.create({userId:7,agencyId:2,clientId:10,clinicalSessionId:82,dateOfService:'2026-11-16',serviceCode:'H0004',inputText:'Another request'})).rejects.toMatchObject({status:409,code:'CLINICAL_DRAFT_CONFLICT'});
+  expect(update).toHaveBeenCalledWith({draftId:285,userId:7,patch:{clinicalSessionId:82},expectedSnapshot:original});
+  expect(pool.execute.mock.calls.some(([sql])=>sql.startsWith('INSERT'))).toBe(false);
+  expect(original.input_text).toBe('Existing source');
 });

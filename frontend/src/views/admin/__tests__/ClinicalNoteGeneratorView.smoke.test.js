@@ -9,6 +9,8 @@ import { clinicalWorkspaceActive } from '../../../composables/useClinicalWorkspa
 import { INTAKE_SECTION_TITLES } from '../../../../../backend/src/config/clinicalNotePlanOutput.js';
 import { parseNoteSections } from '../../../../../backend/src/services/clinicalNoteSections.service.js';
 
+const agencyFixture = vi.hoisted(() => ({ additionalAgencies: [] }));
+
 vi.mock('../../../services/api', () => ({
   default: {
     get: vi.fn(async () => ({ data: {} })),
@@ -24,8 +26,8 @@ vi.mock('../../../store/agency', () => ({
     currentAgency: { id: 7, name: 'ITSCO', organization_type: 'agency', feature_flags: { noteAidEnabled: true, clinicalNoteGeneratorEnabled: true } },
     currentAgencyId: 7,
     selectedAgencyId: 7,
-    userAgencies: [{ id: 7, name: 'ITSCO', feature_flags: { noteAidEnabled: true, medicalBillingEnabled: true } }],
-    agencies: [{ id: 7, name: 'ITSCO' }]
+    userAgencies: [{ id: 7, name: 'ITSCO', feature_flags: { noteAidEnabled: true, medicalBillingEnabled: true } }, ...agencyFixture.additionalAgencies],
+    agencies: [{ id: 7, name: 'ITSCO' }, ...agencyFixture.additionalAgencies]
   })
 }));
 
@@ -41,9 +43,11 @@ describe('ClinicalNoteGeneratorView smoke', () => {
   // Compile this large SFC once before timing individual behavioral assertions.
   beforeAll(async () => { View = (await import('../ClinicalNoteGeneratorView.vue')).default; }, 30000);
   beforeEach(() => {
+    agencyFixture.additionalAgencies = [];
     vi.stubGlobal('crypto', webcrypto);
     setActivePinia(createPinia());
     vi.mocked(api.post).mockReset().mockImplementation(async (url,body)=>({data:url==='/clinical-notes/scrub-input'?{fields:body.fields,changed:false}:{}}));
+    vi.mocked(api.patch).mockReset().mockResolvedValue({ data: {} });
     vi.mocked(api.get).mockReset().mockImplementation(async url => ({ data: url.endsWith('/termination-workflow') ? { workflows: [] } : {} }));
   });
 
@@ -715,7 +719,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     try {
       const library = wrapper.findComponent({ name: 'ClinicalNoteLibrarySidebar' });
       expect(library.props('allowCreate')).toBe(false);
-      state.beginCreateNote();
+      await state.beginCreateNote();
       await nextTick();
       expect(wrapper.findComponent({ name: 'NoteAidDocumentationQueue' }).props('sessionOnly')).toBe(true);
       expect(wrapper.findComponent({ name: 'NoteAidLibraryPanel' }).exists()).toBe(false);
@@ -731,7 +735,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
   it('opens a real H0004 session with a collapsed writer choice and three available methods', async () => {
     const { wrapper, state } = await workspace('', { realWriterChooser: true });
     try {
-      state.beginCreateNote();
+      await state.beginCreateNote();
       await state.onDocumentationQueueSelect({ clinicalSessionId: 214, officeEventId: 40, agencyId: 7, clientId: 2104,
         clientName: 'Synthetic client', providerUserId: 501, serviceCode: 'H0004', dateOfService: '2026-11-15', noteStatus: 'none' });
       await flushPromises();
@@ -1601,7 +1605,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       expect(state.actualServiceCode).toBe('H0004');
       expect(state.durationCodeMismatch).toBeNull();
       expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
-      state.startNewNote();
+      await state.startNewNote();
       state.onLibrarySelect({ aid: { id: 'h0004_note', serviceCode: 'H0004' }, categoryId: 'universal' });
       await flushPromises();
       expect(state.actualServiceCode).toBe('H0004');
@@ -2134,6 +2138,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       vi.mocked(api.get).mockImplementation(url => url === '/medical-billing/notes/71'
         ? new Promise(resolve => { resolveNote = resolve; }) : Promise.resolve({ data: {} }));
       const loading = state.activateNoteReviewItem({ clinicalNoteId: 71, agencyId: 7 });
+      await vi.waitFor(() => expect(resolveNote).toBeTypeOf('function'));
       state.clearSignedNoteViewer();
       state.draftId = 88;
       state.inputText = 'New author draft must survive';
@@ -2384,6 +2389,747 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       expect(api.post).toHaveBeenCalledWith('/medical-billing/screening-tasks/100/close',{reason:'incomplete_source'},expect.anything());
       expect(state.unpreparedScreeningTask).toBeNull();expect(state.approvalMessage).toContain('without a screening signature');
     } finally {wrapper.unmount();}
+  });
+
+  function syntheticDraft(id = 511, revision = 'revision-511-v1') {
+    return { id, draftRevision: revision, agency_id: 7, client_id: null, clinical_session_id: 942,
+      service_code: '90837', date_of_service: '2026-11-06', initials: 'SYN', input_text: 'Saved synthetic narrative.',
+      updated_at: '2026-11-06T10:00:00Z', output_json: { sections: {}, meta: { writerMode: 'narriva', aidId: 'code_decider' } } };
+  }
+
+  async function revisionWorkspace(query = {}) {
+    const result = await workspace('code_decider', { query });
+    const { state } = result;
+    state.beginWorkspaceHydration();
+    state.sessionClinicalSessionId = 942;
+    state.sessionAppointmentId = 1942;
+    state.noteWriterMode = 'narriva';
+    state.draftId = 511;
+    state.draftRevision = 'revision-511-v1';
+    state.selectedServiceCode = '90837';
+    state.initials = 'SYN';
+    state.dateOfService = '2026-11-06';
+    state.inputText = 'Previously saved synthetic narrative.';
+    await flushPromises();
+    state.endWorkspaceHydration();
+    state.inputText = 'Current synthetic narrative about an intervention and response.';
+    await nextTick();
+    state.cancelPendingAutosave();
+    api.patch.mockClear();
+    return result;
+  }
+
+  it('starts a recommendation blank, restores only an explicit stored choice, and clears it for a new note', async () => {
+    const { wrapper, state } = await workspace();
+    try {
+      expect(state.noteTreatmentRecommendation).toBe('');
+      await state.loadDraftIntoWorkspace(syntheticDraft());
+      expect(state.noteTreatmentRecommendation).toBe('');
+      const chosen = syntheticDraft();
+      chosen.output_json.meta.treatmentRecommendation = 'continue';
+      await state.loadDraftIntoWorkspace(chosen);
+      expect(state.noteTreatmentRecommendation).toBe('continue');
+      await state.startNewNote();
+      expect(state.noteTreatmentRecommendation).toBe('');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('repairs old route identifiers when a different saved draft is opened', async () => {
+    const { wrapper, state, router } = await workspace('', { query: {
+      draftId: '501', clinicalSessionId: '934', officeEventId: '83', clientId: '22',
+      appointmentId: '901', billingEncounterId: '902', quickSign: '1'
+    } });
+    try {
+      state.activeWorkQueueItemId = 'old-queue-item';
+      await state.onLibrarySidebarSelect({ source: 'draft', raw: { ...syntheticDraft(), client_id: 23 },
+        clientId: 23, workQueueId: 'next-queue-item', docStatus: 'started' });
+      await flushPromises();
+      expect(router.currentRoute.value.query).toMatchObject({ draftId: '511', clinicalSessionId: '942', clientId: '23', agencyId: '7', workQueueId: 'next-queue-item' });
+      expect(router.currentRoute.value.query.officeEventId).toBeUndefined();
+      expect(router.currentRoute.value.query.appointmentId).toBeUndefined();
+      expect(router.currentRoute.value.query.quickSign).toBeUndefined();
+      expect(state.draftRevision).toBe('revision-511-v1');
+      expect(state.workspaceClinicalSessionId).toBe(942);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('generates against the open draft and its just-saved revision even while the URL has an older session', async () => {
+    const { wrapper, state } = await revisionWorkspace({ draftId: '501', clinicalSessionId: '934' });
+    let revision = 1;
+    vi.mocked(api.patch).mockImplementation(async () => ({ data: { draft: syntheticDraft(511, `revision-511-v${++revision}`) } }));
+    vi.mocked(api.post).mockImplementation(async (url, body) => ({ data: url === '/clinical-notes/scrub-input'
+      ? { fields: body.fields, changed: false } : url === '/clinical-notes/generate'
+        ? { draftId: 511, draftRevision: 'revision-511-generated', outputJson: { sections: { Narrative: 'Generated synthetic note.' }, meta: { generationReceipt: 'synthetic' } } }
+        : {} }));
+    try {
+      state.narrivaReview = { id: 404, phase: 'pre_generation', status: 'passed', draftApprovalToken: 'review-404' };
+      state.narrivaDraftApproval = { token: 'review-404', sections: ['Narrative'] };
+      await state.generateNote();
+      const request = vi.mocked(api.post).mock.calls.find(([url]) => url === '/clinical-notes/generate');
+      expect(request).toBeTruthy();
+      expect(request[1].get('draftId')).toBe('511');
+      expect(request[1].get('clinicalSessionId')).toBe('942');
+      expect(request[1].get('expectedRevision')).toBe('revision-511-v2');
+      expect(request[1].get('inputText')).toBe('Current synthetic narrative about an intervention and response.');
+      expect(vi.mocked(api.patch).mock.calls.at(-1)[1].expectedRevision).toBe('revision-511-generated');
+      expect(wrapper.get('[data-testid="generated-source-narrative"] textarea').element.value)
+        .toBe('Current synthetic narrative about an intervention and response.');
+      expect(wrapper.get('[data-testid="generated-source-narrative"] textarea').attributes('readonly')).toBeDefined();
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each(['success', 'conflict'])('ignores a delayed save %s after another draft is loaded', async result => {
+    const { wrapper, state } = await revisionWorkspace();
+    let finish, reject;
+    vi.mocked(api.patch).mockImplementationOnce(() => new Promise((resolve, fail) => { finish = resolve; reject = fail; }));
+    try {
+      const saving = state.autosave();
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+      const nextDraft = { ...syntheticDraft(612, 'revision-612-v1'), clinical_session_id: 1042, input_text: 'The next encounter has its own narrative.' };
+      await state.loadDraftIntoWorkspace(nextDraft);
+      if (result === 'success') finish({ data: { draft: syntheticDraft(511, 'revision-511-v2') } });
+      else reject({ response: { status: 409, data: { error: { code: 'CLINICAL_DRAFT_CONFLICT', message: 'Prior draft conflict.' } } } });
+      await saving;
+      expect(state.draftId).toBe(612);
+      expect(state.draftRevision).toBe('revision-612-v1');
+      expect(state.inputText).toBe('The next encounter has its own narrative.');
+      expect(state.draftSaveConflict).toBe('');
+      expect(state.approvalError).not.toContain('Prior draft');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('preserves a conflicting draft and stops save and generation retries until the saved version is reviewed', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    const originalText = state.inputText;
+    vi.mocked(api.patch).mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'CLINICAL_DRAFT_CONFLICT' } } } });
+    try {
+      await state.autosave();
+      expect(state.inputText).toBe(originalText);
+      expect(state.draftRevision).toBe('revision-511-v1');
+      expect(state.draftSaveConflict).toContain('automatic saving is paused');
+      await state.autosave();
+      await state.generateNote();
+      expect(api.patch).toHaveBeenCalledTimes(1);
+      expect(api.post.mock.calls.some(([url]) => url === '/clinical-notes/generate')).toBe(false);
+      expect(state.noteSigningIssues.some(issue => issue.code === 'draft_conflict')).toBe(true);
+      await state.loadDraftIntoWorkspace(syntheticDraft(511, 'revision-511-reviewed'));
+      expect(state.draftSaveConflict).toBe('');
+      expect(state.draftRevision).toBe('revision-511-reviewed');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('preserves local content when draft creation finds an existing authored record with the same narrative', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    state.draftId = null;
+    state.outputObj = { sections: { Narrative: 'Local reviewed wording.' }, meta: { manualSections: true } };
+    const originalText = state.inputText;
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { draftCreated: false, draft: {
+      ...syntheticDraft(), input_text: originalText, output_json: { sections: { Narrative: 'Different saved wording.' } }
+    } } });
+    try {
+      await state.autosave();
+      expect(state.inputText).toBe(originalText);
+      expect(state.outputObj.sections.Narrative).toBe('Local reviewed wording.');
+      expect(state.draftRevision).toBeNull();
+      expect(state.draftSaveConflict).toContain('newer saved version');
+      await state.autosave();
+      expect(api.patch).not.toHaveBeenCalled();
+    } finally { wrapper.unmount(); }
+  });
+
+  it('reloads a conflicting draft only after the clinician confirms discarding the local copy', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    const originalText = state.inputText;
+    api.patch.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'CLINICAL_DRAFT_CONFLICT' } } } });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      await state.autosave();
+      await nextTick();
+      await wrapper.get('[data-testid="draft-save-conflict"] button').trigger('click');
+      expect(state.inputText).toBe(originalText);
+      const fresh = syntheticDraft(511, 'revision-511-reviewed');
+      api.get.mockImplementation(async url => ({ data: url === '/clinical-notes/recent' ? { drafts: [fresh] } : {} }));
+      confirm.mockReturnValue(true);
+      await wrapper.get('[data-testid="draft-save-conflict"] button').trigger('click');
+      await flushPromises();
+      expect(state.inputText).toBe('Saved synthetic narrative.');
+      expect(state.draftRevision).toBe('revision-511-reviewed');
+      expect(state.draftSaveConflict).toBe('');
+    } finally { confirm.mockRestore(); wrapper.unmount(); }
+  });
+
+  it('ignores a late generation conflict after the clinician opens a different draft', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    api.patch.mockResolvedValue({ data: { draft: syntheticDraft(511, 'revision-511-v2') } });
+    let reject;
+    api.post.mockImplementation(async (url, body) => url === '/clinical-notes/generate'
+      ? await new Promise((_resolve, fail) => { reject = fail; })
+      : { data: url === '/clinical-notes/scrub-input' ? { fields: body.fields, changed: false } : {} });
+    try {
+      state.narrivaReview = { id: 404, phase: 'pre_generation', status: 'passed', draftApprovalToken: 'review-404' };
+      state.narrivaDraftApproval = { token: 'review-404', sections: ['Narrative'] };
+      const generating = state.generateNote();
+      await vi.waitFor(() => expect(reject).toBeTypeOf('function'));
+      await state.loadDraftIntoWorkspace({ ...syntheticDraft(612, 'revision-612-v1'), clinical_session_id: 1042, input_text: 'Next draft narrative.' });
+      reject({ response: { status: 409, data: { error: { code: 'CLINICAL_DRAFT_CONFLICT', message: 'Older draft conflict.' } } } });
+      await generating;
+      expect(state.inputText).toBe('Next draft narrative.');
+      expect(state.draftRevision).toBe('revision-612-v1');
+      expect(state.generateError).not.toContain('Older draft');
+      expect(state.draftSaveConflict).toBe('');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('uses the revision returned by a confirmed service change for the next save', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    state.sessionStartTimeLocal = '10:00'; state.sessionEndTimeLocal = '11:00'; state.sessionDurationMinutes = 60;
+    state.sessionSourceTimezone = 'America/Denver';
+    state.narrivaServiceSnapshot = { id: 942, serviceCode: '90834', sourceTimezone: 'America/Denver',
+      actualTreatmentTime: { startAt: '2026-11-06T17:00:00.000Z', endAt: '2026-11-06T18:00:00.000Z', recordedAt: '2026-11-06T19:00:00Z' } };
+    state.narrivaServiceReason = 'Clinician confirmed the actual service.';
+    await nextTick();
+    api.post.mockImplementation(async () => ({ data: { serviceCode: '90837', session: { id: 942, serviceCode: '90837' }, draftId: 511, draftRevision: 'revision-after-service' } }));
+    api.patch.mockResolvedValue({ data: { draft: syntheticDraft(511, 'revision-after-save') } });
+    try {
+      await state.confirmNarrivaService();
+      expect(api.post).toHaveBeenCalledWith('/narriva/sessions/942/service', expect.objectContaining({
+        draftId: 511, expectedDraftRevision: 'revision-511-v1', serviceCode: '90837'
+      }), expect.any(Object));
+      expect(api.patch).toHaveBeenCalledWith('/clinical-notes/drafts/511', expect.objectContaining({
+        expectedRevision: 'revision-after-service', inputText: 'Current synthetic narrative about an intervention and response.'
+      }), expect.any(Object));
+      expect(state.draftRevision).toBe('revision-after-save');
+      expect(state.draftSaveConflict).toBe('');
+    } finally { wrapper.unmount(); }
+  });
+
+
+  it('navigation protection flushes the latest narrative and section before opening another library draft', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    let finish;
+    api.patch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      state.outputObj = { sections: { Subjective: 'Previous clinician section' }, meta: {} };
+      await nextTick();
+      state.sectionOverrides.Subjective = 'Latest clinician section';
+      state.scheduleAutosave(600);
+      const opening = state.onLibrarySidebarSelect({ source: 'draft', raw: syntheticDraft(612, 'revision-612-v1') });
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+      expect(state.draftId).toBe(511);
+      expect(state.inputText).toBe('Current synthetic narrative about an intervention and response.');
+      const body = api.patch.mock.calls[0][1];
+      expect(body.inputText).toContain('Current synthetic narrative');
+      expect(body.outputJson.sections.Subjective).toBe('Latest clinician section');
+      expect(body.expectedRevision).toBe('revision-511-v1');
+      finish({ data: { draft: syntheticDraft(511, 'revision-511-v2') } });
+      await opening;
+      expect(state.draftId).toBe(612);
+      expect(state.draftRevision).toBe('revision-612-v1');
+      expect(api.patch).toHaveBeenCalledTimes(1);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection retains the current note when an in-flight save and retry fail', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    let reject;
+    api.patch.mockRejectedValue(new Error('Synthetic offline failure'));
+    api.patch.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    try {
+      const saving = state.autosave();
+      await vi.waitFor(() => expect(reject).toBeTypeOf('function'));
+      const opening = state.onLibrarySidebarSelect({ source: 'draft', raw: syntheticDraft(612, 'revision-612-v1') });
+      await flushPromises();
+      expect(state.draftId).toBe(511);
+      reject(new Error('Synthetic offline failure'));
+      await saving; await opening; await nextTick();
+      expect(state.draftId).toBe(511);
+      expect(state.inputText).toContain('Current synthetic narrative');
+      expect(wrapper.get('[data-testid="workspace-navigation-status"]').text()).toContain('Keep editing');
+      expect(wrapper.get('[data-testid="workspace-navigation-status"]').text()).toContain('Try saving again');
+      await wrapper.get('[data-testid="workspace-navigation-status"] button').trigger('click');
+      expect(state.draftId).toBe(511);
+      expect(state.inputText).toContain('Current synthetic narrative');
+      expect(state.pendingWorkspaceNavigation).toBeNull();
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection saves text entered during a pending save before opening the next queue item', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    const finishes = [];
+    api.patch.mockImplementation(() => new Promise(resolve => finishes.push(resolve)));
+    try {
+      const saving = state.autosave();
+      await vi.waitFor(() => expect(finishes).toHaveLength(1));
+      const opening = state.activateWorkQueueItem({ id: 'draft-only-612', draftOnly: true, rawDraft: syntheticDraft(612, 'revision-612-v1') });
+      state.inputText += ' Added while saving.';
+      await nextTick();
+      finishes[0]({ data: { draft: syntheticDraft(511, 'revision-511-v2') } });
+      await saving;
+      await vi.waitFor(() => expect(finishes).toHaveLength(2));
+      expect(state.draftId).toBe(511);
+      expect(api.patch.mock.calls[1][1]).toMatchObject({ expectedRevision: 'revision-511-v2', inputText: expect.stringContaining('Added while saving.') });
+      finishes[1]({ data: { draft: syntheticDraft(511, 'revision-511-v3') } });
+      await opening;
+      expect(state.draftId).toBe(612);
+      expect(api.patch).toHaveBeenCalledTimes(2);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection acknowledges only serialized Smart Notes fields and saves nested edits made during the request', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    const bodies = [];
+    const finishes = [];
+    api.patch.mockImplementation((_url, body) => {
+      // Axios serializes at dispatch. Do not let this assertion observe a later
+      // mutation of the same object reference captured by a mock call.
+      bodies.push(JSON.parse(JSON.stringify(body)));
+      return new Promise(resolve => finishes.push(resolve));
+    });
+    try {
+      state.noteWriterMode = 'smart_notes';
+      state.csNoteBuildState.sessionFocus = 'First synthetic guided answer.';
+      await nextTick(); state.cancelPendingAutosave();
+      const saving = state.autosave();
+      await vi.waitFor(() => expect(finishes).toHaveLength(1));
+      expect(bodies[0].outputJson.meta.smartNotes.sessionFocus).toBe('First synthetic guided answer.');
+      const opening = state.onLibrarySidebarSelect({ source: 'draft', raw: syntheticDraft(612, 'revision-612-v1') });
+      state.csNoteBuildState.sessionFocus = 'Later nested guided answer while saving.';
+      await nextTick();
+      finishes[0]({ data: { draft: syntheticDraft(511, 'revision-511-v2') } });
+      await saving;
+      await vi.waitFor(() => expect(finishes).toHaveLength(2));
+      expect(state.draftId).toBe(511);
+      expect(bodies[0].outputJson.meta.smartNotes.sessionFocus).toBe('First synthetic guided answer.');
+      expect(bodies[1].outputJson.meta.smartNotes.sessionFocus).toBe('Later nested guided answer while saving.');
+      expect(bodies[1].expectedRevision).toBe('revision-511-v2');
+      finishes[1]({ data: { draft: syntheticDraft(511, 'revision-511-v3') } });
+      await opening;
+      expect(state.draftId).toBe(612);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection preserves conflicts until an explicit discard instead of refreshing a token', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    api.patch.mockRejectedValue({ response: { status: 409, data: { error: { code: 'CLINICAL_DRAFT_CONFLICT' } } } });
+    try {
+      const target = { source: 'draft', raw: syntheticDraft(612, 'revision-612-v1') };
+      await state.onLibrarySidebarSelect(target); await nextTick();
+      expect(state.draftId).toBe(511);
+      expect(state.draftRevision).toBe('revision-511-v1');
+      expect(state.inputText).toContain('Current synthetic narrative');
+      expect(api.patch).toHaveBeenCalledTimes(1);
+      api.get.mockClear();
+      const buttons = wrapper.get('[data-testid="workspace-navigation-status"]').findAll('button');
+      await buttons.find(button => button.text().startsWith('Discard unsaved')).trigger('click');
+      await flushPromises();
+      expect(state.draftId).toBe(612);
+      expect(state.draftRevision).toBe('revision-612-v1');
+      expect(api.patch).toHaveBeenCalledTimes(1);
+      expect(api.get.mock.calls.some(([url]) => url.includes('/drafts/511') || url === '/clinical-notes/recent')).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection keeps Close and Back in the current draft after a failed save', async () => {
+    const { wrapper, state, router } = await revisionWorkspace({ draftId: '511', clinicalSessionId: '942' });
+    api.patch.mockRejectedValue(new Error('Synthetic offline failure'));
+    try {
+      const before = router.currentRoute.value.fullPath;
+      expect(await state.closeNoteWorkspace()).toBe(false);
+      expect(state.draftId).toBe(511);
+      expect(state.inputText).toContain('Current synthetic narrative');
+      await state.backFromClinicalWorkspace();
+      expect(router.currentRoute.value.fullPath).toBe(before);
+      expect(state.draftId).toBe(511);
+      expect(state.inputText).toContain('Current synthetic narrative');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection blocks leaving the route on failure and retries the chosen route after a confirmed save', async () => {
+    const { wrapper, state, router } = await revisionWorkspace();
+    api.patch.mockRejectedValue(new Error('Synthetic offline failure'));
+    try {
+      await router.push('/my-schedule'); await nextTick();
+      expect(router.currentRoute.value.path).toBe('/note-aid');
+      expect(state.inputText).toContain('Current synthetic narrative');
+      api.patch.mockResolvedValue({ data: { draft: syntheticDraft(511, 'revision-511-v2') } });
+      const buttons = wrapper.get('[data-testid="workspace-navigation-status"]').findAll('button');
+      await buttons.find(button => button.text() === 'Try saving again').trigger('click');
+      await flushPromises();
+      expect(router.currentRoute.value.path).toBe('/my-schedule');
+      expect(api.patch.mock.calls.at(-1)[1].expectedRevision).toBe('revision-511-v1');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection blocks a same-component route change before its query can replace the current note', async () => {
+    const { wrapper, state, router } = await revisionWorkspace({ draftId: '511', clinicalSessionId: '942' });
+    api.patch.mockRejectedValue(new Error('Synthetic offline failure'));
+    try {
+      await router.push({ path: '/note-aid', query: { draftId: '612', clinicalSessionId: '1042' } });
+      expect(router.currentRoute.value.query.draftId).toBe('511');
+      expect(state.draftId).toBe(511);
+      expect(state.inputText).toContain('Current synthetic narrative');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection applies one explicit discard to the requested same-route queue selection', async () => {
+    const { wrapper, state, router } = await revisionWorkspace({ draftId: '511', clinicalSessionId: '942' });
+    const next = { id: 'draft-only-612', draftOnly: true, rawDraft: syntheticDraft(612, 'revision-612-v1') };
+    state.workQueueItems = [next];
+    api.patch.mockRejectedValue(new Error('Synthetic offline failure'));
+    try {
+      await router.push({ path: '/note-aid', query: { workQueueId: next.id } });
+      await nextTick();
+      expect(state.draftId).toBe(511);
+      const buttons = wrapper.get('[data-testid="workspace-navigation-status"]').findAll('button');
+      await buttons.find(button => button.text().startsWith('Discard unsaved')).trigger('click');
+      await flushPromises();
+      expect(state.draftId).toBe(612);
+      expect(state.pendingWorkspaceNavigation).toBeNull();
+      expect(api.patch).toHaveBeenCalledTimes(1);
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each(['new typing', 'new selection'])('navigation protection ignores a delayed route draft lookup after %s', async change => {
+    const { wrapper, state, router } = await revisionWorkspace({ draftId: '511', clinicalSessionId: '942' });
+    let finishLookup;
+    api.patch.mockResolvedValue({ data: { draft: syntheticDraft(511, 'revision-511-v2') } });
+    api.get.mockImplementation(async (url, options) => url === '/clinical-notes/recent' && String(options?.params?.draftId) === '612'
+      ? await new Promise(resolve => { finishLookup = resolve; }) : { data: {} });
+    try {
+      await router.push({ path: '/note-aid', query: { draftId: '612' } });
+      await vi.waitFor(() => expect(finishLookup).toBeTypeOf('function'));
+      if (change === 'new typing') {
+        state.inputText = 'New local text while another draft is being found.';
+        await nextTick(); state.cancelPendingAutosave();
+        api.patch.mockRejectedValue(new Error('Synthetic offline failure'));
+      } else {
+        state.recentDrafts = [{ ...syntheticDraft(733, 'revision-733-v1'), input_text: 'Newer chosen draft.' }];
+        await router.push({ path: '/note-aid', query: { draftId: '733' } });
+        await flushPromises();
+        expect(state.draftId).toBe(733);
+      }
+      finishLookup({ data: { drafts: [syntheticDraft(612, 'revision-612-v1')] } });
+      await flushPromises();
+      if (change === 'new typing') {
+        expect(state.draftId).toBe(511);
+        expect(state.inputText).toBe('New local text while another draft is being found.');
+        expect(state.pendingWorkspaceNavigation).not.toBeNull();
+      } else {
+        expect(state.draftId).toBe(733);
+        expect(state.inputText).toBe('Newer chosen draft.');
+        expect(router.currentRoute.value.query.draftId).toBe('733');
+      }
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each(['hydration', 'signing'])('navigation protection makes source controls inert during %s and restores editing afterward', async phase => {
+    const { wrapper, state } = await revisionWorkspace();
+    try {
+      if (phase === 'hydration') state.beginWorkspaceHydration();
+      else state.approvingNote = true;
+      await nextTick();
+      const editor = wrapper.get('[data-note-workspace]');
+      const narrative = wrapper.get('textarea[aria-label="Session Narrative"]');
+      expect(editor.attributes('inert')).toBeDefined();
+      expect(editor.attributes('aria-busy')).toBe('true');
+      expect(narrative.element.closest('[data-note-workspace][inert]')).toBe(editor.element);
+      expect(wrapper.get('[data-testid="workspace-editing-paused"]').element.closest('[inert]')).toBeNull();
+      if (phase === 'hydration') state.endWorkspaceHydration();
+      else state.approvingNote = false;
+      await nextTick();
+      expect(editor.attributes('inert')).toBeUndefined();
+      expect(editor.attributes('aria-busy')).toBe('false');
+      expect(wrapper.find('[data-testid="workspace-editing-paused"]').exists()).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection does not mistake a draft save for separately unsaved chart edits', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    try {
+      state.medicationChartDirty = true;
+      await state.onLibrarySidebarSelect({ source: 'draft', raw: syntheticDraft(612, 'revision-612-v1') }); await nextTick();
+      expect(state.draftId).toBe(511);
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(state.workspaceNavigationMessage).toContain('Draft autosave does not save those chart changes');
+      expect(state.pendingWorkspaceNavigation).toBeNull();
+      expect(wrapper.find('[data-testid="workspace-navigation-status"] button').exists()).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection warns before closing a dirty tab and removes the warning after unmount', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty); expect(dirty.defaultPrevented).toBe(true);
+    api.patch.mockResolvedValue({ data: { draft: syntheticDraft(511, 'revision-511-v2') } });
+    await state.autosave();
+    const saved = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(saved); expect(saved.defaultPrevented).toBe(false);
+    state.inputText += ' Still local.';
+    await nextTick(); wrapper.unmount();
+    const removed = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(removed); expect(removed.defaultPrevented).toBe(false);
+  });
+
+  it('navigation protection blocks new-note creation during generation and preserves unsaved text on failed saving', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    api.patch.mockRejectedValue(new Error('Synthetic offline failure'));
+    try {
+      state.generating = true;
+      expect(await state.startNewNote()).toBe(false);
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(state.inputText).toContain('Current synthetic narrative');
+      state.generating = false;
+      expect(await state.startNewNote()).toBe(false);
+      expect(state.draftId).toBe(511);
+      expect(state.inputText).toContain('Current synthetic narrative');
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each(['library', 'queue'])('navigation protection keeps local changes when the already open draft is selected again from the %s', async source => {
+    const { wrapper, state } = await revisionWorkspace();
+    try {
+      const raw = syntheticDraft(511, 'older-sidebar-revision');
+      if (source === 'library') await state.onLibrarySidebarSelect({ source: 'draft', raw });
+      else await state.activateWorkQueueItem({ id: 'draft-only-511', draftOnly: true, rawDraft: raw });
+      expect(state.inputText).toContain('Current synthetic narrative');
+      expect(state.draftRevision).toBe('revision-511-v1');
+      expect(api.patch).not.toHaveBeenCalled();
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection retains new guided answers until the clinician explicitly discards them', async () => {
+    const { wrapper, state } = await workspace();
+    try {
+      state.sessionClinicalSessionId = 942;
+      state.sessionAppointmentId = 1942;
+      state.noteWriterMode = 'smart_notes';
+      state.outputObj = null;
+      state.inputText = '';
+      await nextTick();
+      state.csNoteBuildState = { ...state.csNoteBuildState, sessionFocus: 'Unfinished synthetic guided answer.' };
+      await nextTick();
+      state.cancelPendingAutosave();
+      api.post.mockClear(); api.patch.mockClear();
+      const target = { source: 'draft', raw: syntheticDraft(612, 'revision-612-v1') };
+      await state.onLibrarySidebarSelect(target); await nextTick();
+      expect(state.draftId).toBeNull();
+      expect(state.csNoteBuildState.sessionFocus).toBe('Unfinished synthetic guided answer.');
+      expect(wrapper.get('[data-testid="workspace-navigation-status"]').text()).toContain('cannot save guided answers by themselves yet');
+      expect(api.post.mock.calls.some(([url]) => url === '/clinical-notes/drafts')).toBe(false);
+      expect(api.patch).not.toHaveBeenCalled();
+      const dirty = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(dirty); expect(dirty.defaultPrevented).toBe(true);
+      const buttons = wrapper.get('[data-testid="workspace-navigation-status"]').findAll('button');
+      await buttons.find(button => button.text().startsWith('Discard unsaved')).trigger('click');
+      await flushPromises();
+      expect(state.draftId).toBe(612);
+      expect(state.csNoteBuildState.sessionFocus).toBe('');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('navigation protection does not carry a completed signature bypass into the next editable draft', async () => {
+    const { wrapper, state, router } = await workspace('h0004_note');
+    const nextDraft = { ...syntheticDraft(612, 'revision-612-v1'), client_id: 22, service_code: 'H0004',
+      output_json: { sections: {}, meta: { writerMode: 'narriva', aidId: 'h0004_note' } } };
+    const plan = { id: 91, agency_id: 7, client_id: 22, status: 'active', effective_date: '2026-10-20', goals: [] };
+    api.get.mockImplementation(async url => ({ data: url === '/medical-billing/clients/22/chart'
+      ? { latestPlan: plan, plans: [plan], documentationPlans: [plan] }
+      : url === '/clinical-notes/recent' ? { drafts: [nextDraft] }
+      : url === '/clients/22' ? { id: 22, agency_id: 7 } : {} }));
+    let signing;
+    let frames;
+    const pendingFrames = [];
+    try {
+      state.selectedClientId = 22; state.selectedClient = { id: 22, agency_id: 7 };
+      await flushPromises();
+      state.sessionClinicalSessionId = 9; state.sessionAppointmentId = 109; state.draftId = 42;
+      state.dateOfService = '2026-11-03'; state.noteWriterMode = 'narriva';
+      state.chartTreatmentPlans = [plan]; state.latestTreatmentPlan = plan;
+      state.documentationPlanKeys = new Set(['7:22:91']);
+      state.inputText = 'Synthetic source entered before signing.';
+      state.outputObj = { sections: { Narrative: 'Synthetic encounter.' }, meta: { generationReceipt: 'test' } };
+      state.narrivaConsentConfirmed = true;
+      state.recentDrafts = [nextDraft];
+      await flushPromises();
+      state.attestAccurateAndComplete = true; state.attestMedicallyNecessary = true; state.attestAiContentReviewed = true;
+      state.narrivaReview = { id: 30, phase: 'output', status: 'passed' };
+      expect(state.nextInProgressRow.raw.id).toBe(612);
+      api.post.mockImplementation(async url => ({ data: url.endsWith('/notes') ? { note: { id: 77, signingToken: 'synthetic' } }
+        : url.endsWith('/sign') ? { signedAt: '2026-11-03T17:12:34Z' } : {} }));
+      // Hold the final scroll so the prior sign flow is still pending after the
+      // next draft has hydrated and can accept clinician input.
+      frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+        pendingFrames.push(callback); return pendingFrames.length;
+      });
+      signing = state.approveNoteOutput({ afterSign: 'progress' });
+      await vi.waitFor(() => {
+        expect(state.draftId).toBe(612);
+        expect(state.isWorkspaceHydrating()).toBe(false);
+        expect(pendingFrames.length).toBeGreaterThan(0);
+      });
+      expect(state.approvingNote).toBe(true);
+      state.inputText = 'New local text in the next synthetic draft.';
+      await nextTick();
+      const dirty = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(dirty); expect(dirty.defaultPrevented).toBe(true);
+      await router.push('/my-schedule');
+      expect(router.currentRoute.value.path).toBe('/note-aid');
+      expect(state.inputText).toBe('New local text in the next synthetic draft.');
+    } finally {
+      frames?.mockRestore();
+      for (const callback of pendingFrames) callback(performance.now());
+      if (signing) await signing;
+      wrapper.unmount();
+    }
+  });
+
+  async function intakeSourceWorkspace({ chart, draft = null, enrollment = {}, activeAgencyId = 7 }) {
+    if (activeAgencyId !== 7) agencyFixture.additionalAgencies = [{ id: activeAgencyId, name: 'Synthetic second agency' }];
+    const result = await workspace();
+    const { state } = result;
+    api.get.mockImplementation(async (url, options) => ({ data:
+      url === '/medical-billing/clients/22/chart' ? (typeof chart === 'function' ? chart(options.params.agencyId) : chart)
+        : url === '/clients/22/records-copy-blocks' ? enrollment
+        : url === '/clients/22/intake-note' ? { draft }
+        : url === '/clients/22' ? { id: 22, agency_id: 7 } : {} }));
+    state.sessionClinicalSessionId = 942; state.sessionAppointmentId = 1942;
+    state.noteWriterMode = 'narriva';
+    state.clientAgencyMembershipIds = activeAgencyId === 7 ? [7] : [7, activeAgencyId];
+    state.noteAidAgencyChoiceId = activeAgencyId;
+    state.selectedClient = { id: 22, agency_id: 7, client_type: 'clinical' };
+    state.selectedClientId = 22;
+    await flushPromises();
+    await Promise.all([state.loadClientTreatmentPlan(22), state.loadClientIntakeSummary(22)]);
+    await nextTick();
+    state.cancelPendingAutosave();
+    return result;
+  }
+
+  it('clinical source isolation keeps enrollment narrative out of completed intake status and plan source text', async () => {
+    const enrollment = 'ENROLLMENT-ONLY: Synthetic paperwork submitted when joining the practice, longer than forty characters.';
+    const { wrapper, state } = await intakeSourceWorkspace({
+      chart: { treatmentPlanIntakeStatus: 'none', intakeNotes: [] },
+      enrollment: { clinicalDeidentified: enrollment, intakeNarrative: 'Synthetic enrollment summary.' }
+    });
+    try {
+      expect(state.intakeOnFile).toBe(false);
+      expect(state.clinicalIntakeStatus).toBe('none');
+      expect(state.intakeSummary).toBe('');
+      expect(state.enrollmentSummary).toContain(enrollment);
+      expect(wrapper.getComponent({ name: 'NoteAidClientContextPanel' }).props()).toMatchObject({
+        intakeOnFile: false, clinicalIntakeStatus: 'none', intakeSummary: '', enrollmentSummary: expect.stringContaining(enrollment)
+      });
+      await state.useIntakeToInformPlan();
+      expect(state.pastedPlanText).not.toContain('ENROLLMENT-ONLY');
+      expect(state.pastedPlanText).not.toContain('Synthetic enrollment summary');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('clinical source isolation preserves imported clinical intake availability and labels its preview as imported', async () => {
+    const clinicalText = 'IMPORTED-CLINICAL: Synthetic prior H0031 clinical assessment.';
+    const { wrapper, state } = await intakeSourceWorkspace({
+      chart: { treatmentPlanIntakeStatus: 'imported_available', intakeNotes: [
+        { id: 717, service_code: 'H0031', status: 'draft', records_import: true, available_for_care: true }
+      ] },
+      draft: { id: 717, serviceCode: 'H0031', status: 'draft', recordsImport: true,
+        sections: [{ label: 'Assessment', body: clinicalText }] },
+      enrollment: { intakeNarrative: 'ENROLLMENT-ONLY: Separate synthetic paperwork summary.' }
+    });
+    try {
+      expect(state.intakeOnFile).toBe(true);
+      expect(state.clinicalIntakeStatus).toBe('imported_available');
+      expect(state.intakePreviewLabel).toBe('Imported clinical intake');
+      expect(state.intakeSummary).toContain(clinicalText);
+      expect(state.intakeSummary).not.toContain('ENROLLMENT-ONLY');
+      expect(wrapper.getComponent({ name: 'NoteAidClientContextPanel' }).props()).toMatchObject({
+        clinicalIntakeStatus: 'imported_available', intakePreviewLabel: 'Imported clinical intake'
+      });
+      await state.useIntakeToInformPlan();
+      expect(state.pastedPlanText).toContain(clinicalText);
+      expect(state.pastedPlanText).not.toContain('ENROLLMENT-ONLY');
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each(['none', 'draft'])('clinical source isolation respects authoritative %s despite stale final rows and another agency intake', async status => {
+    const foreign = { id: 999, service_code: 'H0031', status: 'final' };
+    const { wrapper, state } = await intakeSourceWorkspace({ activeAgencyId: 8,
+      chart: agencyId => Number(agencyId) === 8
+        ? { treatmentPlanIntakeStatus: status, intakeNotes: [{ id: 718, service_code: 'H0031', status: 'final' }], intakeContext: { presentingProblem: 'Active agency context.' } }
+        : { treatmentPlanIntakeStatus: 'signed', intakeNotes: [foreign], intakeContext: { presentingProblem: 'FOREIGN-AGENCY context.' } },
+      draft: { id: 999, serviceCode: 'H0031', status: 'final', sections: [{ label: 'Assessment', body: 'FOREIGN-AGENCY clinical intake.' }] }
+    });
+    try {
+      expect(state.chartAgencyIdForSave).toBe(8);
+      state.intakeImportedOnce = true; state.intakeDraftFinalized = true;
+      state.chartNotesMeta = [{ title: 'Intake completed', service_code: 'H0031' }];
+      expect(state.clinicalIntakeStatus).toBe(status);
+      expect(state.intakeOnFile).toBe(false);
+      expect(state.intakeSummary).toBe('');
+      expect(state.chartIntakeContext.presentingProblem).toBe('Active agency context.');
+      await state.useIntakeToInformPlan();
+      expect(state.pastedPlanText).not.toContain('FOREIGN-AGENCY');
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each(['client', 'agency'])('clinical source isolation clears old previews and ignores late responses after a %s change', async scope => {
+    if (scope === 'agency') agencyFixture.additionalAgencies = [{ id: 8, name: 'Synthetic second agency' }];
+    const { wrapper, state } = await workspace();
+    const oldResponses = [];
+    let holdOld = true;
+    const chart = (id, marker) => ({ treatmentPlanIntakeStatus: 'signed',
+      intakeNotes: [{ id, service_code: 'H0031', status: 'final' }],
+      intakeContext: { presentingProblem: marker } });
+    api.get.mockImplementation(async (url, options) => {
+      const clientId = Number(url.match(/\/clients\/(\d+)/)?.[1] || 0);
+      const agencyId = Number(url.endsWith('/chart') ? options.params.agencyId : state.chartAgencyIdForSave);
+      const old = clientId === 22 && agencyId === 7;
+      const id = old ? 722 : 723;
+      const marker = old ? 'OLD-SCOPE' : 'CURRENT-SCOPE';
+      const data = url.endsWith('/chart') ? chart(id, marker)
+        : url.endsWith('/records-copy-blocks') ? { intakeNarrative: `${marker} synthetic enrollment paperwork.` }
+        : url.endsWith('/intake-note') ? { draft: { id, serviceCode: 'H0031', status: 'final',
+          sections: [{ label: 'Assessment', body: `${marker} synthetic clinical intake.` }] } }
+        : url === `/clients/${clientId}` ? { id: clientId, agency_id: 7 } : {};
+      if (holdOld && old && (url.endsWith('/chart') || url.endsWith('/records-copy-blocks'))) {
+        return await new Promise(resolve => oldResponses.push(() => resolve({ data })));
+      }
+      return { data };
+    });
+    try {
+      state.clientAgencyMembershipIds = scope === 'agency' ? [7, 8] : [7];
+      state.noteAidAgencyChoiceId = 7;
+      state.selectedClient = { id: 22, agency_id: 7 }; state.selectedClientId = 22;
+      await vi.waitFor(() => expect(oldResponses.length).toBeGreaterThan(0));
+      // Model a previously shown old preview while the old refresh is pending.
+      state.enrollmentSummary = 'OLD-SCOPE previously shown enrollment.';
+      state.clinicalIntakeDraftSource = { clientId: 22, agencyId: 7, draft: { id: 722, serviceCode: 'H0031', status: 'final', sections: [{ body: 'OLD-SCOPE previous clinical intake.' }] } };
+      state.chartIntakeSource = { clientId: 22, agencyId: 7, status: 'signed', intakeNotes: [{ id: 722, service_code: 'H0031', status: 'final' }] };
+      if (scope === 'client') {
+        state.selectedClient = { id: 23, agency_id: 7 }; state.selectedClientId = 23;
+      } else {
+        state.noteAidAgencyChoiceId = 8;
+      }
+      expect(state.enrollmentSummary).toBe('');
+      expect(state.intakeSummary).toBe('');
+      holdOld = false;
+      await flushPromises();
+      const currentClient = scope === 'client' ? 23 : 22;
+      await Promise.all([state.loadClientTreatmentPlan(currentClient), state.loadClientIntakeSummary(currentClient)]);
+      await nextTick();
+      expect(state.chartAgencyIdForSave).toBe(scope === 'agency' ? 8 : 7);
+      expect(state.enrollmentSummary).toContain('CURRENT-SCOPE');
+      expect(state.intakeSummary).toContain('CURRENT-SCOPE');
+      for (const finish of oldResponses.splice(0)) finish();
+      await flushPromises();
+      expect(state.clinicalIntakeStatus).toBe('signed');
+      expect(state.enrollmentSummary).toContain('CURRENT-SCOPE');
+      expect(state.intakeSummary).toContain('CURRENT-SCOPE');
+      expect(state.chartIntakeContext.presentingProblem).toBe('CURRENT-SCOPE');
+      expect(state.enrollmentSummary + state.intakeSummary).not.toContain('OLD-SCOPE');
+    } finally {
+      for (const finish of oldResponses) finish();
+      wrapper.unmount();
+    }
   });
 
 });

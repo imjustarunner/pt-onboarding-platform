@@ -43,6 +43,23 @@ export function savedNoteRouteQuery(query) {
   return Object.fromEntries(Object.entries(query).filter(([key]) => savedNoteRouteKeys.has(key)));
 }
 
+/** Replace launch identifiers with the draft that was actually opened. */
+export function openedDraftRouteQuery(query, context) {
+  const next = savedNoteRouteQuery(query);
+  for (const key of ['agencyId', 'agency_id', 'clientId', 'client_id', 'draftId', 'draft_id',
+    'noteId', 'clinicalNoteId', 'clinical_note_id', 'clinicalSessionId', 'clinical_session_id',
+    'officeEventId', 'office_event_id', 'appointmentId', 'billingEncounterId', 'workQueueId',
+    'quickSign', 'reviewRequest']) delete next[key];
+  for (const key of ['agencyId', 'clientId', 'draftId', 'clinicalSessionId', 'officeEventId',
+    'appointmentId', 'billingEncounterId']) {
+    const id = cleanId(context?.[key]);
+    if (id) next[key] = String(id);
+  }
+  if (context?.workQueueId) next.workQueueId = String(context.workQueueId);
+  if (next.launchIntent === 'cosign') delete next.launchIntent;
+  return next;
+}
+
 /**
  * Build a normalized Note Workspace query object (string values only).
  * @param {object} ctx

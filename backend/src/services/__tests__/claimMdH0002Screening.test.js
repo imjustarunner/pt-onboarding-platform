@@ -17,7 +17,8 @@ vi.mock('../resolveClaimProviders.service.js', () => ({ getProviderClaimBillingM
 vi.mock('../clinicalNoteCrypto.service.js', () => ({ maybeEncryptNotePayload: value => `encrypted:${value}`, maybeDecryptNotePayload: value => String(value).replace(/^encrypted:/, '') }));
 vi.mock('../../controllers/publicIntake.controller.js', () => ({ buildClinicalSummaryText: () => 'Reported concerns and questionnaire answers.' }));
 vi.mock('../clinicalDiagnosisAttach.service.js', () => ({ getPrimaryClinicalDiagnosis: vi.fn(async () => ({ icd10_code: 'F32.9' })) }));
-import { prepareH0002ScreeningTask, screeningReviewContext, validateScreeningSignature, screeningDate, writeScreeningDetermination } from '../h0002ScreeningWorkflow.service.js';
+import { ENROLLMENT_CLINICAL_SOURCE_POLICY } from '../../utils/enrollmentClinicalSource.js';
+import { loadScreeningSource, validateCurrentScreeningSourceForSignature, prepareH0002ScreeningTask, screeningReviewContext, validateScreeningSignature, screeningDate, writeScreeningDetermination } from '../h0002ScreeningWorkflow.service.js';
 import {clientPrimaryCoverage} from '../clientPrimaryCoverage.service.js';
 import { resolveClaimDiagnosisCodes, resolveClaimDateOfService } from '../clinicalClaimReadiness.service.js';
 
@@ -162,12 +163,95 @@ describe('H0002 preparation, signature and billing controls', () => {
     expect(await prepareH0002ScreeningTask(100)).toEqual({prepared:false,reason:'roi_only'});expect(state.sessions).toHaveLength(0);expect(mocks.queueAppend).not.toHaveBeenCalled();
   });
   it('requires today’s professional determination and an unchanged note to sign',()=>{
-    const payload='Screening evaluation';const meta={source:'h0002_digital_screening',dateOfService:'2026-10-19',structuredChart:encounter,screeningReview:{serviceDetailsConfirmed:true,reviewedAt:'2026-10-19T18:00:00Z',reviewConfirmed:true,reviewedByUserId:8,outcome:'further_evaluation',diagnosisCode:'R69',contentHash:crypto.createHash('sha256').update(payload).digest('hex')}};
-    const note={created_by_user_id:8,metadata_json:meta,note_payload:`encrypted:${payload}`};
+    const payload='Screening evaluation';const meta={source:'h0002_digital_screening',dateOfService:'2026-10-19',structuredChart:encounter,screeningReview:{sourceAttribution:{policy:ENROLLMENT_CLINICAL_SOURCE_POLICY,clientId:300,sourceReviewRequired:false},serviceDetailsConfirmed:true,reviewedAt:'2026-10-19T18:00:00Z',reviewConfirmed:true,reviewedByUserId:8,outcome:'further_evaluation',diagnosisCode:'R69',contentHash:crypto.createHash('sha256').update(payload).digest('hex')}};
+    const note={client_id:300,created_by_user_id:8,metadata_json:meta,note_payload:`encrypted:${payload}`};
     expect(()=>validateScreeningSignature(note)).not.toThrow();
     expect(()=>validateScreeningSignature({...note,note_payload:'changed'})).toThrow('confirm today');
     expect(()=>validateScreeningSignature(note,new Date('2026-10-20T15:00:00Z'))).toThrow('confirm today');
     expect(screeningDate(new Date('2026-10-20T01:00:00Z'))).toBe('2026-10-19');
+  });
+  const multiSource = async ({ shared = true, reverse = false } = {}) => {
+    const submission = await mocks.submission();
+    mocks.submission.mockResolvedValue({ ...submission, client_id: 300, intake_data: { responses: {
+      clients: reverse ? [{ clientId: 301, ...Object.fromEntries(fields.map(field => [field.key, '3'])) }, { clientId: 300, psc_1: '1', main_reason_and_concerns: 'TARGET_ONLY_CONCERN' }]
+        : [{ psc_1: '1', main_reason_and_concerns: 'TARGET_ONLY_CONCERN' }, { ...Object.fromEntries(fields.map(field => [field.key, '3'])), main_reason_and_concerns: 'SIBLING_ONLY_CONCERN' }],
+      submission: shared ? { ...Object.fromEntries(fields.map(field => [field.key, '3'])), medical_history: 'SHARED_UNATTRIBUTED_HISTORY' } : {}
+    } } });
+    const original = mocks.main.execute.getMockImplementation();
+    mocks.main.execute.mockImplementation((sql,args)=>sql.includes('intake_submission_clients') ? [[{client_id:300},{client_id:301}]] : original(sql,args));
+  };
+  it('does not fill a target child’s H0002 screening or history from a sibling or shared family answers', async () => {
+    await multiSource();
+    const source = await loadScreeningSource(100);
+    expect(source.psc).toMatchObject({ answered: 1, complete: false, total: null });
+    expect(source.sourceReviewRequired).toBe(true);
+    expect(source.sourceNotice).toContain('could not be linked unambiguously');
+    expect(JSON.stringify(source.clinicalFields)).not.toContain('SHARED_UNATTRIBUTED_HISTORY');
+    expect(JSON.stringify(source.clinicalFields)).not.toContain('SIBLING_ONLY_CONCERN');
+    expect(source.sourceAttribution).toMatchObject({ policy: ENROLLMENT_CLINICAL_SOURCE_POLICY, clientId: 300, clientIndex: 0 });
+  });
+  it('uses explicit child IDs even when the H0002 association order is reversed', async () => {
+    await multiSource({ reverse: true, shared: false });
+    const source = await loadScreeningSource(100);
+    expect(source.psc).toMatchObject({ answered: 1, complete: false, total: null });
+    expect(source.sourceAttribution.clientIndex).toBe(1);
+  });
+  it('rejects ambiguous digital evidence before determination writes', async () => {
+    await multiSource();
+    const session={id:400,agency_id:2,client_id:300,provider_user_id:8,metadata_json:{source:'h0002_digital_screening',screeningTaskId:100}};
+    const note={id:500,agency_id:2,client_id:300,created_by_user_id:8,metadata_json:{source:'h0002_digital_screening'}};
+    mocks.clinical.execute.mockImplementation(async sql=>sql.includes('SELECT * FROM clinical_sessions')?[[session]]:sql.includes('SELECT * FROM clinical_notes')?[[note]]:[{affectedRows:1}]);
+    const source=await loadScreeningSource(100);
+    await expect(writeScreeningDetermination({sessionId:400,user:{id:8},input:{...validReview,...encounter,sourceHash:source.sourceHash,locationConfirmed:true,presentingProblem:'Reported concern'}})).rejects.toThrow('which enrollment answers belong');
+    expect(mocks.clinical.execute.mock.calls.some(([sql])=>/^(UPDATE|INSERT|DELETE)/.test(sql))).toBe(false);
+  });
+  it('permits signature preflight for the unchanged and unambiguous reviewed source', async () => {
+    const source=await loadScreeningSource(100);
+    const note={agency_id:2,client_id:300,metadata_json:{source:'h0002_digital_screening',screeningTaskId:100,screeningReview:{sourceHash:source.sourceHash,sourceAttribution:source.sourceAttribution}}};
+    await expect(validateCurrentScreeningSourceForSignature(note)).resolves.toBeUndefined();
+    expect(mocks.clinical.execute).not.toHaveBeenCalled();
+  });
+  it('rejects a stale source before signature or billing writes', async () => {
+    const source=await loadScreeningSource(100);
+    const note={agency_id:2,client_id:300,metadata_json:{source:'h0002_digital_screening',screeningTaskId:100,screeningReview:{sourceHash:source.sourceHash,sourceAttribution:source.sourceAttribution}}};
+    const submission=await mocks.submission();submission.intake_data.responses.clients[0].psc_1='3';
+    await expect(validateCurrentScreeningSourceForSignature(note)).rejects.toThrow('source changed');
+    expect(mocks.clinical.execute).not.toHaveBeenCalled();
+    expect(mocks.main.execute.mock.calls.every(([sql])=>/^SELECT/.test(sql))).toBe(true);
+  });
+  it('rejects current ambiguous digital evidence even with a matching source hash', async () => {
+    await multiSource();const source=await loadScreeningSource(100);
+    const note={agency_id:2,client_id:300,metadata_json:{source:'h0002_digital_screening',screeningTaskId:100,screeningReview:{sourceHash:source.sourceHash,sourceAttribution:source.sourceAttribution}}};
+    await expect(validateCurrentScreeningSourceForSignature(note)).rejects.toThrow('before signing');
+    expect(mocks.clinical.execute).not.toHaveBeenCalled();
+  });
+  it('preserves explicitly verified paper evidence when the original digital responses are incomplete', async () => {
+    await multiSource();const source=await loadScreeningSource(100);
+    const original=mocks.main.execute.getMockImplementation();
+    mocks.main.execute.mockImplementation((sql,args)=>sql.includes('FROM client_phi_documents')?[[{id:99}]]:original(sql,args));
+    const note={agency_id:2,client_id:300,metadata_json:{source:'h0002_digital_screening',screeningTaskId:100,screeningPaperSource:{documentId:99},screeningReview:{sourceHash:source.sourceHash,sourceAttribution:{...source.sourceAttribution,sourceReviewRequired:false,resolution:'verified_paper_transcription'}}}};
+    await expect(validateCurrentScreeningSourceForSignature(note)).resolves.toBeUndefined();
+    const lookup=mocks.main.execute.mock.calls.find(([sql])=>sql.includes('FROM client_phi_documents'));
+    expect(lookup[1]).toEqual([99,300,2]);
+    expect(mocks.clinical.execute).not.toHaveBeenCalled();
+  });
+  it('rejects a string paper-transcription flag before any determination write', async () => {
+    const session={id:400,agency_id:2,client_id:300,provider_user_id:8,metadata_json:{source:'h0002_digital_screening',screeningTaskId:100}};
+    const note={id:500,agency_id:2,client_id:300,created_by_user_id:8,metadata_json:{source:'h0002_digital_screening'}};
+    mocks.clinical.execute.mockImplementation(async sql=>sql.includes('SELECT * FROM clinical_sessions')?[[session]]:sql.includes('SELECT * FROM clinical_notes')?[[note]]:[{affectedRows:1}]);
+    const source=await loadScreeningSource(100);
+    await expect(writeScreeningDetermination({sessionId:400,user:{id:8},input:{...validReview,sourceHash:source.sourceHash,paperTranscription:'true',paperDocumentId:99,paperSourceConfirmed:true}})).rejects.toThrow('whether to transcribe');
+    expect(mocks.clinical.execute.mock.calls.some(([sql])=>/^(UPDATE|INSERT|DELETE)/.test(sql))).toBe(false);
+  });
+  it('rechecks every recorded paper source at signing even without an ambiguity override marker', async () => {
+    const source=await loadScreeningSource(100);
+    const original=mocks.main.execute.getMockImplementation();mocks.main.execute.mockImplementation((sql,args)=>sql.includes('FROM client_phi_documents')?[[]]:original(sql,args));
+    const note={agency_id:2,client_id:300,metadata_json:{source:'h0002_digital_screening',screeningTaskId:100,screeningPaperSource:{documentId:99},screeningReview:{sourceHash:source.sourceHash,sourceAttribution:source.sourceAttribution}}};
+    await expect(validateCurrentScreeningSourceForSignature(note)).rejects.toThrow('paper source is unavailable');
+    expect(mocks.clinical.execute).not.toHaveBeenCalled();
+  });
+  it('requires a fresh review for an old unsigned determination without the source policy attestation', () => {
+    expect(()=>validateScreeningSignature({client_id:300,metadata_json:{source:'h0002_digital_screening',screeningReview:{reviewConfirmed:true}}})).toThrow('enrollment source');
   });
   it('uses deferred R69 for this workflow even when chart or request has a disorder diagnosis',async()=>{
     mocks.clinical.execute.mockResolvedValue([[{metadata_json:{source:'h0002_digital_screening',screeningReview:{diagnosisCode:'R69'}}}]]);

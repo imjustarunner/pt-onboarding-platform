@@ -86,6 +86,23 @@ describe('scheduled quick notes and Note Workspace handoff', () => {
     await w.find('.oesn-open-aid').trigger('click'); await flushPromises();
     expect(mocks.push).not.toHaveBeenCalled(); expect(w.find('textarea').element.value).toBe('Keep this unsaved note'); expect(w.find('.oesn-error').exists()).toBe(true);
   });
+  it('sends the loaded revision and preserves local edits without blindly retrying a conflict',async()=>{
+    mocks.get.mockResolvedValue({data:{drafts:[{id:91,draftRevision:'version-one',client_id:17,clinical_session_id:101,input_text:'Saved source'}]}});
+    mocks.patch.mockRejectedValue({response:{status:409,data:{error:{code:'CLINICAL_DRAFT_CONFLICT',message:'Another window changed this draft. Preserve your text.'}}}});
+    const w=await open();await w.setProps({inputText:'Local unsaved edits'});await vi.advanceTimersByTimeAsync(700);
+    expect(mocks.patch).toHaveBeenCalledWith('/clinical-notes/drafts/91',expect.objectContaining({expectedRevision:'version-one',inputText:'Local unsaved edits'}),expect.anything());
+    expect(w.text()).toContain('Another window changed this draft');
+    await w.setProps({inputText:'More local unsaved edits'});await vi.advanceTimersByTimeAsync(1400);
+    expect(mocks.patch).toHaveBeenCalledTimes(1);expect(w.vm.inputText).toBe('More local unsaved edits');
+    await w.find('.oesn-open-aid').trigger('click');await flushPromises();expect(mocks.push).not.toHaveBeenCalled();
+  });
+  it('does not treat an existing reused draft as a saved copy of the local create request',async()=>{
+    mocks.post.mockImplementation(async path=>path==='/clinical-notes/drafts'?{data:{draftCreated:false,draft:{id:91,draftRevision:'existing-version',input_text:'Earlier saved source'}}}:{data:{}});
+    const w=await open();await w.find('textarea').setValue('New unsaved local source');await vi.advanceTimersByTimeAsync(700);
+    expect(w.text()).toContain('A saved draft already exists');expect(w.find('textarea').element.value).toBe('New unsaved local source');
+    await w.find('textarea').setValue('Further local source');await vi.advanceTimersByTimeAsync(1400);
+    expect(mocks.patch).not.toHaveBeenCalled();expect(mocks.post.mock.calls.filter(([path])=>path==='/clinical-notes/drafts')).toHaveLength(1);
+  });
   it('serializes a pending autosave and navigation so only one draft is created', async () => {
     let resolve; mocks.post.mockImplementation(path => path === '/clinical-notes/drafts' ? new Promise(r => { resolve = r; }) : Promise.resolve({ data: {} }));
     const w = await open(); await w.find('textarea').setValue('Concurrent save source'); await vi.advanceTimersByTimeAsync(700); await w.find('.oesn-open-aid').trigger('click');

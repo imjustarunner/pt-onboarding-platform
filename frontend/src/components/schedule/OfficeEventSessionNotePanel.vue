@@ -197,6 +197,7 @@ async function loadExistingDraft(state) {
         && (!clinicalSessionId || !Number(d.clinical_session_id) || Number(d.clinical_session_id) === clinicalSessionId));
     if (!hit) return;
     state.id = hit.id;
+    state.revision = hit.draftRevision || null;
     draftId.value = hit.id;
     try { state.outputJson = typeof hit.output_json === 'string' ? JSON.parse(hit.output_json) : hit.output_json; } catch { state.outputJson = null; }
     state.ratings = Array.isArray(state.outputJson?.meta?.objectiveRatings) ? state.outputJson.meta.objectiveRatings : [];
@@ -248,6 +249,7 @@ async function persistDraft({ state = activeDraftState } = {}) {
   const { text, ratings, complexity, recordingId } = state;
   const contentKey = draftContentKey(state);
   const request = async () => {
+    if (state.writeConflict) throw state.writeConflict;
     if (text === state.lastSavedInput && contentKey === state.savedContent) return;
     const payload = { ...state.context };
     if (text !== state.lastSavedInput || !state.id) payload.inputText = text;
@@ -268,11 +270,17 @@ async function persistDraft({ state = activeDraftState } = {}) {
       const res = await api.post('/clinical-notes/drafts', payload, { skipGlobalLoading: true });
       attendance = res?.data?.attendance;
       state.id = res?.data?.draft?.id || null;
+      state.revision = res?.data?.draft?.draftRevision || null;
       if (!state.id) throw new Error('The session draft was not saved. Please retry.');
+      if (res?.data?.draftCreated === false) {
+        state.writeConflict = new Error('A saved draft already exists for this session. Your text remains here. Keep this window open and compare it with the saved draft before continuing.');
+        throw state.writeConflict;
+      }
     } else {
       const { outputJson, ...encounterUpdate } = payload;
       const res = await api.patch(`/clinical-notes/drafts/${state.id}`, {
         ...encounterUpdate,
+        expectedRevision: state.revision,
         appointmentNoteDetails: {
           objectiveRatings: outputJson.meta.objectiveRatings,
           includeInteractiveComplexity: outputJson.meta.includeInteractiveComplexity,
@@ -280,6 +288,7 @@ async function persistDraft({ state = activeDraftState } = {}) {
         }
       }, { skipGlobalLoading: true });
       attendance = res?.data?.attendance;
+      state.revision = res?.data?.draft?.draftRevision || null;
     }
     state.lastSavedInput = text;
     state.savedContent = contentKey;
@@ -298,9 +307,10 @@ async function persistDraft({ state = activeDraftState } = {}) {
   try {
     await state.saving;
   } catch (e) {
+    if (['CLINICAL_DRAFT_CONFLICT', 'CLINICAL_DRAFT_REVISION_REQUIRED', 'CLINICAL_DRAFT_NOT_EDITABLE', 'CLINICAL_WORK_ARCHIVED'].includes(e?.response?.data?.error?.code)) state.writeConflict = e;
     if (state === activeDraftState) {
       statusMsg.value = '';
-      errorMsg.value = e?.response?.data?.error?.message || 'Draft could not be saved. Keep this appointment open and retry.';
+      errorMsg.value = e?.response?.data?.error?.message || e?.message || 'Draft could not be saved. Keep this appointment open and retry.';
     }
     throw e;
   }
@@ -308,7 +318,7 @@ async function persistDraft({ state = activeDraftState } = {}) {
 
 function flushPendingDraft(state = activeDraftState) {
   clearTimeout(saveTimer);
-  if (state && !state.loadFailed && hasUnsavedDraft(state)) {
+  if (state && !state.loadFailed && !state.writeConflict && hasUnsavedDraft(state)) {
     return persistDraft({ state }).catch(() => {});
   }
 }
@@ -398,6 +408,7 @@ watch([inputText, sessionRatings, includeInteractiveComplexity], () => {
   activeDraftState.ratings = sessionRatings.value;
   activeDraftState.complexity = includeInteractiveComplexity.value;
   clearTimeout(saveTimer);
+  if (activeDraftState.writeConflict) return;
   saveTimer = setTimeout(() => { persistDraft().catch(() => {}); }, 700);
 }, { flush: 'sync' });
 
@@ -407,7 +418,7 @@ watch(
     flushPendingDraft();
     if(!mayAuthor.value){activeDraftState=null;loadingDraft.value=false;return;}
     loadingDraft.value = true;
-    const state = { token: Symbol(), context: sessionContext(), id: null, text: '', lastSavedInput: '', ratings: [], complexity: false, recordingId: null, saving: Promise.resolve(), loadFailed: false };
+    const state = { token: Symbol(), context: sessionContext(), id: null, revision: null, writeConflict: null, text: '', lastSavedInput: '', ratings: [], complexity: false, recordingId: null, saving: Promise.resolve(), loadFailed: false };
     state.savedContent = draftContentKey(state);
     activeDraftState = state;
     recorderOpen.value=false;pendingNarrative.value=null;

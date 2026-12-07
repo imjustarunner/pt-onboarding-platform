@@ -11,6 +11,7 @@ import clinicalPool from '../config/clinicalDatabase.js';
 import User from '../models/User.model.js';
 import ClinicalSession from '../models/clinical/ClinicalSession.model.js';
 import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
+import {clinicalDraftRevision} from '../utils/clinicalDraftRevision.js';
 import ClinicalTreatmentPlan from '../models/clinical/ClinicalTreatmentPlan.model.js';
 import ClinicalTreatmentObjectiveRating from '../models/clinical/ClinicalTreatmentObjectiveRating.model.js';
 import NoteAidWorkQueueItem from '../models/NoteAidWorkQueueItem.model.js';
@@ -207,7 +208,7 @@ export const getMobileClinicalContext=async(req,res,next)=>{
   }
   res.json({agencyId,riskAssessmentRequired,reviewUnavailable,review:signedContext?.review || (draftReview ? {narriva:draftReview} : null),client:mobileClient(client),session:{id:sessionId,officeEventId,dateOfService,
    startAt:instant(start)?.toISOString()||null,endAt:instant(end)?.toISOString()||null,startTimeLocal:localStart.time,endTimeLocal:localEnd.time,durationMinutes,sourceTimezone:zone,serviceCode:session?.service_code||draft?.service_code||work?.serviceCode||meta.serviceCode||'',participants,locationLabel,serviceLocationId,billingOfficeLocationId,placeOfService,modality},
-   draft:draft?{id:Number(draft.id),inputText:decryptNarrivaDraft(draft.input_text),outputJson:outputFromDraft(draft)}:null,
+   draft:draft?{id:Number(draft.id),draftRevision:clinicalDraftRevision(draft),inputText:decryptNarrivaDraft(draft.input_text),outputJson:outputFromDraft(draft)}:null,
    note:signedContext?.note||null,
    credentialTier:care.credentialTier,treatmentPlan,requiresObjectiveRatings,
    treatmentPlanRequirement:{eligible:eligibility.eligible,exceptionAllowed:eligibility.exceptionAllowed === true,message:eligibility.message},

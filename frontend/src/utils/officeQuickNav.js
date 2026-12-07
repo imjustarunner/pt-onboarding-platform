@@ -7,7 +7,7 @@ export function buildOfficeQuickNavLinks({ orgPath, current = '' } = {}) {
   const items = [
     { key: 'hub', label: 'Office Hub', to: p('/admin/office-hub') },
     { key: 'clients', label: 'Office Clients', to: p('/admin/office-clients') },
-    { key: 'intake', label: 'Intake Queue', to: p('/admin/office-intake-queue') },
+    { key: 'intake', label: 'Enrollment Queue', to: p('/admin/office-intake-queue') },
     { key: 'management', label: 'Client Management', to: p('/admin/clients') },
     { key: 'exchange', label: 'Client Exchange', to: p('/client-exchange') }
   ];

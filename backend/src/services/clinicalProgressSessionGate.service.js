@@ -1,6 +1,7 @@
+import { chartRecordDate } from '../utils/chartRecordDate.js';
 import { isProgressNoteToolId } from '../config/clinicalNotePlanOutput.js';
 import { getNoteAidToolById } from '../config/noteAidTools.js';
-import { resolveClinicalDraftSessionContext } from './clinicalDraftSessionContext.service.js';
+import { sessionDate as clinicalSessionServiceDay, resolveClinicalDraftSessionContext } from './clinicalDraftSessionContext.service.js';
 
 const positive = value => Number.isSafeInteger(Number(value)) && Number(value) > 0;
 const missingSession = () => Object.assign(new Error('Open the actual session from the client’s to-do list in My Work before starting this progress note.'), {
@@ -29,6 +30,32 @@ export function assertActualProgressSessionSnapshot(session, { providerUserId = 
     throw Object.assign(new Error('Open a session assigned to you before authoring its progress note.'), { status: 403, code: 'NOTE_SESSION_CONTEXT_REQUIRED' });
   }
   return session;
+}
+
+// Keep a calendar label in its original calendar. Only the scheduled instant is
+// converted into the encounter timezone. SQL DATE values can cross the API as ISO.
+function storedCalendarDay(value) {
+  if (value == null || value === '') return null;
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString().slice(0, 10);
+  if (typeof value === 'string') {
+    const text = value.trim();
+    const timestamp = /^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?$/i.exec(text);
+    if (timestamp && Number.isFinite(Date.parse(text.replace(' ', 'T')))) return chartRecordDate(timestamp[1]);
+    return chartRecordDate(text);
+  }
+  throw Object.assign(new Error('Choose a valid progress note service date.'), { status: 400 });
+}
+
+/** Call after checking the backed encounter and taking the row lock for the write. */
+export function progressNoteServiceDate(session, metadata, draftDate) {
+  const encounterDay = clinicalSessionServiceDay(session);
+  for (const value of [metadata.dateOfService, metadata.date_of_service, draftDate]) {
+    const documentedDay = storedCalendarDay(value);
+    if (documentedDay && documentedDay !== encounterDay) {
+      throw Object.assign(new Error('The progress note date differs from the linked encounter. Review the note and appointment dates before continuing.'), { status: 409 });
+    }
+  }
+  return encounterDay;
 }
 
 // Unlike the legacy context resolver, this entry point never guesses a session

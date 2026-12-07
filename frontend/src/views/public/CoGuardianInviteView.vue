@@ -19,12 +19,12 @@
         </button>
         <p v-if="loginEmailStatus">{{ loginEmailStatus }}</p>
       </section>
-      <p v-if="!learningPortal">Complete the same kind of intake the other parent completed — your answers stay separate.</p>
+      <p v-if="!learningPortal">Complete your own enrollment paperwork. Your answers stay separate.</p>
       <p v-if="quickHref">
         <a class="cgi-link" :href="quickHref">Fill out the quick interest form</a>
       </p>
       <p v-if="publicKey">
-        <a class="cgi-link" :href="fullIntakeHref">Continue to the full intake packet</a>
+        <a class="cgi-link" :href="fullIntakeHref">Continue to the full enrollment packet</a>
       </p>
     </div>
     <div v-else class="cgi-card">

@@ -1,3 +1,4 @@
+import { enrollmentClinicalSource } from '../utils/enrollmentClinicalSource.js';
 import { screeningSourceKind } from './h0002SourceEvidence.js';
 /**
  * Creates internal My Work source rows when a real ITSCO school digital packet intake
@@ -281,9 +282,10 @@ export async function maybeCreateSchoolIntakeReviewTask({
   }
 
   const { buildClinicalSummaryText } = await import('../controllers/publicIntake.controller.js');
-  const clinicalSummaryText = buildClinicalSummaryText({ link, intakeData, clientIndex });
-  const pscCount = countPscAnswers(intakeData, clientIndex);
-  const sourceKind = screeningSourceKind(link, intakeData, clientIndex);
+  const clinicalSource = enrollmentClinicalSource(intakeData, { targetClientId: cid, clientIndex, trustedClientIndex: true });
+  const clinicalSummaryText = buildClinicalSummaryText({ link, intakeData, clientIndex, clinicalSource });
+  const pscCount = countPscAnswers(clinicalSource.scopedData, 0);
+  const sourceKind = screeningSourceKind(link, clinicalSource.scopedData, 0);
   if (sourceKind.roiOnly) return { created: false, taskId: null, reason: 'roi_only' };
   if (!sourceKind.hasClinicalResponses) {
     return { created: false, taskId: null, reason: 'no_clinical_signal' };

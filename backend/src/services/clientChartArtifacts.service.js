@@ -1,3 +1,4 @@
+import { enrollmentClinicalSource } from '../utils/enrollmentClinicalSource.js';
 import { chartIntakeDataForClient } from '../utils/multiChildIntake.js';
 import { isSchoolRoiDocument } from '../utils/schoolRoiDocument.js';
 import { paperReadingForStaff } from './paperPacketReading.service.js';
@@ -217,14 +218,15 @@ export async function loadIntakeSubmissionsForClient(clientId, { agencyId = null
     ? (await pool.execute(`SELECT intake_submission_id, client_id FROM intake_submission_clients
         WHERE intake_submission_id IN (${submissionIds.map(() => '?').join(',')}) ORDER BY id ASC`, submissionIds))[0]
     : [];
-  return (rows || []).map((row) => ({
-    ...row,
-    intake_data: chartIntakeDataForClient(
-      parseJsonMaybe(row.intake_data, {}),
-      associations.filter(association => Number(association.intake_submission_id) === Number(row.id)),
-      cid, row.primary_client_id
-    )
-  }));
+  return (rows || []).map((row) => {
+    const data = parseJsonMaybe(row.intake_data, {});
+    const clientRows = associations.filter(association => Number(association.intake_submission_id) === Number(row.id));
+    const clinicalSource = enrollmentClinicalSource(data, { targetClientId: cid,
+      clientIdsForSubmission: clientRows.map(association => association.client_id), primaryClientId: row.primary_client_id });
+    return { ...row, intake_data: chartIntakeDataForClient(data, clientRows, cid, row.primary_client_id),
+      clinical_intake_data: clinicalSource.scopedData, clinical_source_notice: clinicalSource.sourceNotice,
+      clinical_source_attribution: clinicalSource.attribution };
+  });
 }
 
 async function signedDocumentsForChart(submission, client) {
@@ -1040,6 +1042,7 @@ function recordSectionsToText(spec, { clinicalOnly = false } = {}) {
 }
 
 async function htmlForClinicalOrAnswers({ submissionId, submissions = [], kind, client = null }) {
+  if (kind === 'clinical') submissions = submissions.map(row => ({ ...row, intake_data: row.clinical_intake_data ?? row.intake_data }));
   const requested = (submissions || []).find((s) => Number(s.id) === Number(submissionId));
   const interviewRow = pickBestInterviewSubmission(submissions);
   const row = kind === 'clinical'
@@ -1100,7 +1103,7 @@ async function htmlForClinicalOrAnswers({ submissionId, submissions = [], kind, 
     text = (!emptyClinical && !roiOnlyFallback) ? String(clinicalText || '').trim() : [
       'Clinical Intake Summary',
       '=======================',
-      'The school packet interview (counseling goals, medical notes, and PSC-17 items) was not stored on this signing. Open the Full intake packet when a completed master packet exists.'
+      'The school packet interview (counseling goals, medical notes, and PSC-17 items) was not stored on this signing. Open the full enrollment packet when a completed master packet exists.'
     ].join('\n');
   } else {
     text = await buildIntakeAnswersText({
@@ -1116,7 +1119,8 @@ async function htmlForClinicalOrAnswers({ submissionId, submissions = [], kind, 
       text = 'No intake answers were stored on this signing.';
     }
   }
-  const title = kind === 'clinical' ? 'Clinical Intake Summary' : 'Intake responses';
+  if (kind === 'clinical' && row.clinical_source_notice) text = [row.clinical_source_notice, text].filter(Boolean).join('\n\n');
+  const title = kind === 'clinical' ? 'Clinical Enrollment Summary' : 'Intake responses';
   return wrapHtmlDocument(title, `<h1>${escapeHtml(title)}</h1><pre>${escapeHtml(text || 'No content captured.')}</pre>`);
 }
 

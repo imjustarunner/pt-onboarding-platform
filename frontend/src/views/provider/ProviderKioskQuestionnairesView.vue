@@ -54,7 +54,7 @@
                 <optgroup v-if="modules.length" label="Training Modules">
                   <option v-for="m in modules" :key="`m-${m.id}`" :value="`m:${m.id}`">{{ m.title }}</option>
                 </optgroup>
-                <optgroup v-if="intakeLinks.length" label="Intake Forms">
+                <optgroup v-if="intakeLinks.length" label="Enrollment Forms">
                   <option v-for="il in intakeLinks" :key="`il-${il.id}`" :value="`il:${il.id}`">{{ il.title }}</option>
                 </optgroup>
               </select>

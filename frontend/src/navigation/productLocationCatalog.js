@@ -615,9 +615,9 @@ export const PRODUCT_LOCATIONS = [
     id: 'office-intake-queue',
     routeName: 'OfficeIntakeQueue',
     label: 'New Office Clients',
-    description: 'Office/clinical digital intakes awaiting provider assignment.',
+    description: 'Office/clinical enrollments awaiting provider assignment.',
     group: 'admin',
-    howToFind: 'Admin → Office Intake Queue',
+    howToFind: 'Admin → Enrollment Queue',
     keywords: ['office intake', 'new office clients', 'digital intake', 'pending assignment'],
     rolesAny: ['admin', 'support', 'staff', 'super_admin', 'provider_plus', 'clinical_practice_assistant']
   },

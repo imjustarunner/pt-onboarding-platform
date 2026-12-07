@@ -28,6 +28,7 @@ import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import Agency from '../models/Agency.model.js';
 import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
+import { clinicalDraftRevision, assertClinicalDraftRevision, clinicalDraftConflict } from '../utils/clinicalDraftRevision.js';
 import {draftAppointmentOptions,linkDraftAppointment} from '../services/clinicalDraftAppointmentRepair.service.js';
 import { eligibleServiceCodesForTier, assertServiceCodeAllowed } from '../utils/clinicalServiceCodeEligibility.js';
 import { getNoteAidToolById } from '../config/noteAidTools.js';
@@ -397,6 +398,7 @@ function sanitizeDraftRow(draft) {
   if (!draft) return draft;
   return {
     ...draft,
+    draftRevision: clinicalDraftRevision(draft),
     input_text: maybeDecryptText(draft?.input_text),
     output_json: maybeDecryptText(draft?.output_json)
   };
@@ -906,7 +908,7 @@ export const createClinicalNoteDraft = async (req, res, next) => {
       inputText: encryptedInputText,
       outputJson
     });
-    res.status(201).json({ draft: sanitizeDraftRow(draft), attendance: await savedDraftAttendance(req,draft) });
+    res.status(201).json({ draft: sanitizeDraftRow(draft), draftCreated: draft?._createdForThisRequest === true, attendance: await savedDraftAttendance(req,draft) });
     await logNoteAidChartEvent(req, {
       clientId,
       agencyId,
@@ -975,6 +977,8 @@ export const patchClinicalNoteDraft = async (req, res, next) => {
         return res.status(403).json({ error: { message: 'Draft belongs to a different organization' } });
       }
     }
+
+    assertClinicalDraftRevision(existing, req.body?.expectedRevision);
 
     let savedOutput = {}, savedOutputReadable = true;
     try {
@@ -1072,13 +1076,10 @@ export const patchClinicalNoteDraft = async (req, res, next) => {
     const updated = await ClinicalNoteDraft.updateForUser({
       draftId,
       userId: req.user.id,
-      ...(appointmentDetails !== undefined ? {expectedSnapshot:existing} : {}),
+      expectedSnapshot: existing,
       patch
     });
-    if (!updated && appointmentDetails !== undefined) {
-      throw Object.assign(new Error('This draft changed while saving. Reopen the appointment to see the latest draft.'), {status:409});
-    }
-    if (!updated) return res.status(404).json({ error: { message: 'Draft not found' } });
+    if (!updated) throw clinicalDraftConflict();
     res.json({ draft: sanitizeDraftRow(updated), attendance: await savedDraftAttendance(req,updated,existing) });
   } catch (e) {
     next(e);
@@ -1094,6 +1095,7 @@ export async function repairClinicalDraftAppointment(req,res,next){
     if(!(await requireUserHasAgencyAccess(req,res,draft.agency_id)))return;
     if(!(await requireClinicalNoteGeneratorEnabled(req,res,draft.agency_id)))return;
     if(req.method==='GET')return res.json(await draftAppointmentOptions(draft));
+    assertClinicalDraftRevision(draft,req.body?.expectedRevision);
     const updated=await linkDraftAppointment(draft,Number(req.body.clinicalSessionId),req.body.confirmed);
     res.json({draft:sanitizeDraftRow(updated)});
     await logNoteAidChartEvent(req,{clientId:draft.client_id,agencyId:draft.agency_id,action:'note_aid_draft_appointment_linked',
@@ -1378,6 +1380,10 @@ export const generateClinicalNote = async (req, res, next) => {
     const savedGenerationDraft=draftId?await ClinicalNoteDraft.findByIdForUser({draftId,userId:req.user.id}):null;
     if(isQuickCopyDraft(savedGenerationDraft))throw Object.assign(new Error('Open this saved note in the Therapy Notes generator.'),{status:409});
     if(narrivaWorkflow && draftId && (!savedGenerationDraft || Number(savedGenerationDraft.agency_id)!==Number(agencyId)))throw Object.assign(new Error('The saved draft is unavailable in this workspace.'),{status:404});
+    if (draftId) {
+      if (!savedGenerationDraft) return res.status(404).json({ error: { message: 'Draft not found' } });
+      assertClinicalDraftRevision(savedGenerationDraft, req.body?.expectedRevision);
+    }
     let savedGenerationMeta={};
     if(savedGenerationDraft?.output_json){try{savedGenerationMeta=JSON.parse(maybeDecryptText(savedGenerationDraft.output_json) || '{}').meta || {};}catch{throw Object.assign(new Error('The saved draft context could not be read. Your draft has not been replaced.'),{status:409});}}
     if(savedGenerationDraft?.clinical_session_id && savedGenerationMeta.writerMode==='narriva' && savedGenerationMeta.generationReceipt){
@@ -1952,7 +1958,7 @@ export const generateClinicalNote = async (req, res, next) => {
       draft = await ClinicalNoteDraft.updateForUser({
         draftId,
         userId: req.user.id,
-        ...(narrivaWorkflow ? { expectedSnapshot: savedGenerationDraft } : {}),
+        expectedSnapshot: savedGenerationDraft,
         patch: {
           agencyId,
           clientId: clientId || undefined,
@@ -1966,7 +1972,7 @@ export const generateClinicalNote = async (req, res, next) => {
           outputJson: encryptedOutputJson
         }
       });
-      if (!draft && narrivaWorkflow) throw Object.assign(new Error('The saved narrative or session changed during generation. Your newer content was preserved. Generate again from the current draft.'), { status: 409, code: 'NARRIVA_GENERATION_SOURCE_CHANGED' });
+      if (!draft) throw clinicalDraftConflict();
     }
 
     if (!draft) {
@@ -1984,10 +1990,14 @@ export const generateClinicalNote = async (req, res, next) => {
         inputText: encryptedInputText,
         outputJson: encryptedOutputJson
       });
+      // A create can discover an already authored draft for this encounter.
+      // Its revision cannot acknowledge the different generated output above.
+      if (draft?._createdForThisRequest !== true) throw clinicalDraftConflict();
     }
 
     res.json({
       draftId: draft?.id || null,
+      draftRevision: clinicalDraftRevision(draft),
       outputJson: outputObj
     });
     await logNoteAidChartEvent(req, {

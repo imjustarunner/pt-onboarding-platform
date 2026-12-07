@@ -53,7 +53,7 @@ const PAGE_META = {
   'school-portals-hub':             { label: 'School Portals',       icon: '🔗' },
   'school-portals':                 { label: 'School Portals',       icon: '🔗' },
   'referral-directory':             { label: 'Referrals',            icon: '📂' },
-  'intake':                         { label: 'Intake Queue',         icon: '📥' },
+  'intake':                         { label: 'Enrollment Queue',         icon: '📥' },
   'communications':                 { label: 'Communications management',       icon: '💬' },
   'notes':                          { label: 'Notes',                icon: '📝' },
   'settings':                       { label: 'Settings',             icon: '⚙️'  },

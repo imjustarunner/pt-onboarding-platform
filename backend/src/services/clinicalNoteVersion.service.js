@@ -280,7 +280,11 @@ export async function listPendingRevisionWork({ agencyIds = [], actorUserId }, s
 export async function getEffectiveNote({ note, session = {} }, source = clinicalPool) {
   if (!note?.provider_signed_at) return note;
   const head = await heads(source, note.id, note.agency_id);
-  if (!head) throw fail(409, 'Signed note history is not initialized. Complete the clinical revision migration before billing.');
+  if (!head) {
+    const error = fail(409, 'Signed note history is not initialized. Complete the clinical revision migration before billing.');
+    error.code = 'SIGNED_NOTE_HISTORY_UNINITIALIZED';
+    throw error;
+  }
   const row = await revisionRow(source, note.id, note.agency_id, head.effective_revision_id), snapshot = object(row.snapshot_json);
   const [currentAddenda] = await source.execute('SELECT * FROM clinical_note_addenda WHERE clinical_note_id=? AND agency_id=? ORDER BY id', [note.id, note.agency_id]);
   const historicalIds = new Set((snapshot.addenda || []).map(a => Number(a.id)));

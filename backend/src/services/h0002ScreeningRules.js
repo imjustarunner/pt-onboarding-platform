@@ -54,6 +54,7 @@ export function suggestScreeningOutcome(psc, { noConcernsReported = false } = {}
 }
 export function validateScreeningReview(review, source) {
   const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
+  if (source.sourceReviewRequired) fail('Verify which enrollment answers belong to this client before signing this screening.');
   if (source.roiOnly) fail('This submission is a Release of Information, not a screening. Close the task without a clinical signature.');
   if (!source.psc.complete) fail(source.psc.invalid ? 'Invalid screening: too many missing items. Obtain a complete PSC-17 before signing this screening.' : 'Complete the missing PSC-17 items before signing this screening.');
   if (Object.values(source.psc.subscales).some(s => s.score == null)) fail('PSC-17 item mapping requires review before signing.');
@@ -62,7 +63,7 @@ export function validateScreeningReview(review, source) {
   for (const [key, label] of [['assessment', 'Clinical assessment'], ['followUp', 'Treatment options and follow-up'], ['setting', 'Review setting']]) {
     if (typeof review?.[key] !== 'string' || review[key].trim().length < 3 || review[key].length > 10000) fail(`${label} is required (3–10,000 characters).`);
   }
-  if (review.reviewConfirmed !== true) fail('Confirm review of the screening and supplemental intake information.');
+  if (review.reviewConfirmed !== true) fail('Confirm review of the screening and supplemental enrollment information.');
   if (source.safetyFlag && review.safetyReviewed !== true) fail('Document and confirm the safety follow-up before signing.');
   return { outcome: review.outcome, assessment: review.assessment.trim(), followUp: review.followUp.trim(), setting: review.setting.trim(), noConcernsConfirmed: review.noConcernsConfirmed === true, reviewConfirmed: true, safetyReviewed: review.safetyReviewed === true };
 }

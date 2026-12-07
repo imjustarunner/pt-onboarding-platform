@@ -337,6 +337,16 @@
   border: 1px solid color-mix(in srgb, var(--success, #2f8f83) 30%, white);
 }
 
+.psc-flag--unavailable {
+  background: var(--bg-alt, #f7f9fc);
+  color: var(--text-secondary, #64748b);
+  border: 1px solid var(--border, #e2e8f0);
+}
+
+.psc-subscale.is-unavailable {
+  color: var(--text-secondary, #64748b);
+}
+
 .psc-subscale-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

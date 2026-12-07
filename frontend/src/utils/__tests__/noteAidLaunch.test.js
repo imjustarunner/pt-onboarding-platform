@@ -2,12 +2,27 @@ import { describe, expect, it } from 'vitest';
 import {
   buildNoteAidQuery,
   noteAidPath,
+  openedDraftRouteQuery,
   toDateOfService,
   treatmentPlanUpdaterQuery,
   intakeDraftEditorQuery
 } from '../noteAidLaunch.js';
 
 describe('noteAidLaunch', () => {
+  it('replaces old queue and encounter identifiers with the opened draft without carrying note text', () => {
+    expect(openedDraftRouteQuery({
+      draftId: '501', clinicalSessionId: '934', office_event_id: '83', appointmentId: '123',
+      billingEncounterId: '145', client_id: '31', agency_id: '7', workQueueId: 'old-task',
+      noteId: '60', quickSign: '1', reviewRequest: '61', launchIntent: 'cosign',
+      dateOfService: '2026-11-01', inputText: 'Synthetic narrative'
+    }, { draftId: 511, clinicalSessionId: 942, clientId: 52, agencyId: 9, workQueueId: 'new-task' })).toEqual({
+      agencyId: '9', clientId: '52', draftId: '511', clinicalSessionId: '942', workQueueId: 'new-task'
+    });
+  });
+  it('removes the previous session when the opened draft has no encounter link', () => {
+    expect(openedDraftRouteQuery({ clinicalSessionId: '934', officeEventId: '83' }, { draftId: 511, clientId: 52 }))
+      .toEqual({ clientId: '52', draftId: '511' });
+  });
   it('preserves the user-owned queue key and tenant when opening a ToDo', () => {
     expect(buildNoteAidQuery({ workQueueId: 'import_123', agencyId: 7, launchIntent: 'work_queue' })).toEqual({
       workQueueId: 'import_123', agencyId: '7', launchIntent: 'work_queue'

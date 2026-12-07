@@ -3405,9 +3405,8 @@ export const restoreSchoolPortalIntakeArtifacts = async (req, res, next) => {
 
         if (!existing.hasClinical) {
           const clinicalSummaryText = buildClinicalSummaryText({
-            link,
-            intakeData,
-            clientIndex: Number(target.clientIndex || 0)
+            link, intakeData, clientIndex: target.clientIndex,
+            sourceContext: { targetClientId: cid, clientIdsForSubmission: submissionClients.map(row => row.client_id), primaryClientId: submission.client_id }
           });
           await createTextDoc({
             text: clinicalSummaryText,

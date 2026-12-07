@@ -13,7 +13,7 @@
 
     <div v-if="!ownOnly && !embedded && signedSchoolPackets.length" class="signed-packet-section">
       <h4 class="embedded-section-title">School referral packets (signed)</h4>
-      <p class="hint">Versioned bundles from digital school referral intake — click to see what was signed.</p>
+      <p class="hint">Versioned bundles from digital school referral enrollment — click to see what was signed.</p>
       <div class="signed-packet-list">
         <button
           v-for="p in signedSchoolPackets"
@@ -96,7 +96,7 @@
         <div class="upload-fields">
           <label class="upload-label">
             Title
-            <input v-model="uploadTitle" class="upload-input" type="text" placeholder="e.g., Intake packet" />
+            <input v-model="uploadTitle" class="upload-input" type="text" placeholder="e.g., Enrollment packet" />
           </label>
           <label class="upload-label">
             Document type
@@ -110,7 +110,7 @@
               autocomplete="off"
             />
             <datalist id="phi-doc-type-list">
-              <option v-for="t in uploadTypeOptions" :key="t" :value="t" :label="t==='full_paper_enrollment'?'Full paper enrollment':t==='client_document'?'Client-facing document':t" />
+              <option v-for="t in uploadTypeOptions" :key="t" :value="t" :label="t==='full_paper_enrollment'?'Full paper enrollment':t==='client_document'?'Client-facing document':t==='Intake packet'?'Enrollment packet':t" />
             </datalist>
           </label>
         </div>
@@ -230,7 +230,7 @@
             <span class="muted">{{ formatStatusLabel(entry.status) }}</span>
           </summary>
           <div class="intake-meta">
-            <div><strong>Form:</strong> {{ entry.intakeLink?.title || 'Untitled intake form' }}</div>
+            <div><strong>Form:</strong> {{ entry.intakeLink?.title || 'Untitled enrollment form' }}</div>
             <div><strong>Type:</strong> {{ entry.intakeLink?.formType || '-' }}</div>
             <div><strong>Signer:</strong> {{ entry.signerName || '-' }} <span v-if="entry.signerEmail">({{ entry.signerEmail }})</span></div>
           </div>
@@ -837,11 +837,11 @@ const formatStatusLabel = (status) => {
 };
 const formatIntakePayload = (entry) => {
   const payload = entry?.intakeData?.responses || entry?.intakeData || null;
-  if (!payload) return 'No intake payload stored.';
+  if (!payload) return 'No enrollment responses stored.';
   try {
     return JSON.stringify(payload, null, 2);
   } catch {
-    return 'Unable to render intake payload.';
+    return 'Unable to display enrollment responses.';
   }
 };
 

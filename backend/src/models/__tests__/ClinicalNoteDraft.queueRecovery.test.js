@@ -8,7 +8,7 @@ let connection;
 beforeEach(()=>{
  vi.clearAllMocks();
  m.data.mockReset();m.archives=[];
- connection={beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn(),execute:vi.fn(async sql=>sql.includes('FROM clinical_work_archive_resources')?[m.archives]:[{affectedRows:1}])};
+ connection={beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn(),execute:vi.fn(async(sql,...values)=>sql.includes('FROM clinical_work_archive_resources')?[m.archives]:(m.data.getMockImplementation()?m.data(sql,...values):[{affectedRows:1}]))};
  pool.getConnection.mockResolvedValue(connection);
 });
 afterEach(()=>vi.restoreAllMocks());
@@ -17,15 +17,16 @@ it('rejects a generated overwrite atomically when an autosave changed the origin
  m.data.mockResolvedValue([{affectedRows:0}]);
  expect(await ClinicalNoteDraft.updateForUser({draftId:17,userId:501,patch:{inputText:'sealed stale generation',outputJson:'sealed generated output'},expectedSnapshot:expected})).toBeNull();
  const [sql,values]=m.data.mock.calls[0];
- for(const column of ['agency_id','client_id','office_event_id','clinical_session_id','service_code','program_id','date_of_service','archived_at'])expect(sql).toContain(column+' <=> ?');
- for(const column of ['input_text','output_json'])expect(sql).toContain('BINARY '+column+' <=> BINARY ?');
+ for(const column of ['agency_id','client_id','office_event_id','clinical_session_id','program_id','date_of_service','archived_at','updated_at'])expect(sql).toContain(column+' <=> ?');
+ for(const column of ['service_code','initials','input_text','output_json'])expect(sql).toContain('BINARY '+column+' <=> BINARY ?');
  expect(values).toContain('sealed original source');expect(values).toContain('sealed original metadata');
- expect(m.data).toHaveBeenCalledOnce();
+ expect(m.data).toHaveBeenCalledOnce();expect(connection.rollback).toHaveBeenCalledOnce();expect(connection.commit).not.toHaveBeenCalled();expect(connection.release).toHaveBeenCalledOnce();
  expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('FROM clinical_work_archive_resources'),['draft',17]);
 });
 it('returns the generated row only after its original owned snapshot still matches',async()=>{
  m.data.mockResolvedValueOnce([{affectedRows:1}]).mockResolvedValueOnce([[{id:17,user_id:501,input_text:'sealed source',output_json:'sealed generated output'}]]);
  expect(await ClinicalNoteDraft.updateForUser({draftId:17,userId:501,patch:{outputJson:'sealed generated output'},expectedSnapshot:{input_text:'sealed source',output_json:'sealed old'}})).toMatchObject({id:17,output_json:'sealed generated output'});
+ expect(connection.beginTransaction).toHaveBeenCalledOnce();expect(connection.commit).toHaveBeenCalledOnce();expect(connection.execute.mock.calls.at(-1)[0]).toMatch(/^SELECT/);expect(connection.release).toHaveBeenCalledOnce();
 });
 it('deletes only the owned draft and resets its unfinished queue link atomically',async()=>{
  expect(await ClinicalNoteDraft.deleteForUser({userId:501,draftIds:[17]})).toBe(1);

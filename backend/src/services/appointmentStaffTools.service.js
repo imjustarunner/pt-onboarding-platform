@@ -14,6 +14,19 @@ const APPOINTMENT_OPERATIONS_ROLES = new Set(['admin', 'super_admin', 'superadmi
 const STAFF_ROLES = new Set([...APPOINTMENT_OPERATIONS_ROLES, 'super_admin', 'superadmin', 'admin', 'support', 'staff', 'provider', 'provider_plus', 'intern', 'intern_plus', 'supervisor', 'clinical_practice_assistant', 'billing']);
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 export function createAppointmentStaffTools({ db = pool, appointments = Appointment, users = User, clientAccess = resolveClientRecordAccess, encrypt = maybeEncryptNotePayload, decrypt = maybeDecryptNotePayload, billingAccess = hasSchedulingBillingAccess, diagnosisAlerts = listClientDiagnosisAlerts } = {}) {
+  async function scheduleDiagnosisAlerts(agencyId, clientId) {
+    try {
+      return await diagnosisAlerts({ agencyId, clientId });
+    } catch (error) {
+      if (error.code !== 'SIGNED_NOTE_HISTORY_UNINITIALIZED' || error.status !== 409) throw error;
+      return [{
+        code: 'diagnosis_alerts_unavailable',
+        message: 'Diagnosis alerts unavailable. The signed clinical history needs review.',
+        requiresReview: true
+      }];
+    }
+  }
+
   async function scheduleAccess(user, providerId, agencyId, write = false, appointmentOperations = false) {
     const role = String(user?.role || '').toLowerCase();
     if (!user?.id || !STAFF_ROLES.has(role)) fail(403, 'Staff schedule access is required');
@@ -47,7 +60,7 @@ export function createAppointmentStaffTools({ db = pool, appointments = Appointm
     const diagnosticAlerts = [];
     for (const clientId of new Set(participants.map(p => Number(p.clientId)).filter(Boolean))) {
       const access = await clientAccess({ userId: user.id, role: user.role, clientId });
-      if (access.ok) { clients.push({ id: clientId, name: access.client.full_name || access.client.initials || `Client #${clientId}` }); if(!['learning','tutoring'].includes(appointment.businessType))diagnosticAlerts.push(...(await diagnosisAlerts({agencyId:appointment.agencyId,clientId})).map(alert=>({...alert,clientId}))); }
+      if (access.ok) { clients.push({ id: clientId, name: access.client.full_name || access.client.initials || `Client #${clientId}` }); if(!['learning','tutoring'].includes(appointment.businessType))diagnosticAlerts.push(...(await scheduleDiagnosisAlerts(appointment.agencyId, clientId)).map(alert=>({...alert,clientId}))); }
     }
     let canEdit = true;
     try { await scheduleAccess(user, appointment.providerUserId, appointment.agencyId, true); } catch (error) { if (error.status !== 403) throw error; canEdit = false; }
@@ -100,7 +113,7 @@ export function createAppointmentStaffTools({ db = pool, appointments = Appointm
       if(!grouped.has(id))grouped.set(id,{appointmentId:id,providerScheduleEventId:Number(row.provider_schedule_event_id)||null,officeEventId:Number(row.office_event_id)||null,...mapAlert(row),diagnosisAlerts:[]});
       if(clientId && !diagnosisCache.has(clientId)){
         const access=await clientAccess({userId:user.id,role:user.role,clientId});
-        diagnosisCache.set(clientId,access.ok ? await diagnosisAlerts({agencyId:Number(agencyId),clientId}) : []);
+        diagnosisCache.set(clientId,access.ok ? await scheduleDiagnosisAlerts(Number(agencyId), clientId) : []);
       }
       const entry=grouped.get(id);
       for(const alert of diagnosisCache.get(clientId)||[])if(!entry.diagnosisAlerts.some(item=>item.clientId===clientId&&item.code===alert.code&&item.diagnosisId===alert.diagnosisId))entry.diagnosisAlerts.push({...alert,clientId});

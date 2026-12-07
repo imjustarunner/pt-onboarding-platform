@@ -1,3 +1,5 @@
+import { enrollmentClinicalSource, ENROLLMENT_CLINICAL_SOURCE_POLICY } from '../utils/enrollmentClinicalSource.js';
+import { projectClientPscFields } from '../utils/clinicalPscProjection.js';
 import {clinicalDisplayTimestamp,clinicalDisplayClock} from '../utils/clinicalDisplayTime.js';
 import { screeningRespondent, validateScreeningEncounter } from './h0002EncounterDetails.js';
 import { serviceDetailTimes } from './clinicalSupervisorReview.service.js';
@@ -42,16 +44,20 @@ export async function loadScreeningSource(taskId) {
   const link = await IntakeLink.findById(submission.intake_link_id);
   const intakeData = json(submission.intake_data);
   const responses = intakeData.responses || intakeData;
-  const bags = screeningResponseBags(intakeData, clientIndex);
   const fields = screeningSourceFields(link);
-  const sourceKind = screeningSourceKind(link, intakeData, clientIndex);
+  const clinicalSource = enrollmentClinicalSource(intakeData, { targetClientId: meta.clientId,
+    clientIdsForSubmission: links.map(row => row.client_id), primaryClientId: submission.client_id }, fields);
+  clientIndex = clinicalSource.clientIndex;
+  const bags = clinicalSource.bags;
+  const sourceKind = screeningSourceKind(link, clinicalSource.scopedData, 0);
   const byKey = new Map(fields.map(field => [field.key, field]));
+  const projectedPsc = projectClientPscFields({ source: clinicalSource, sourceFields: fields });
+  const projectedByKey = new Map(projectedPsc.fields.map(field => [`psc_${Number(field.key.match(/\d+$/)?.[0])}`, field]));
   const items = Array.from({ length: 17 }, (_, index) => {
-    const key = `psc_${index + 1}`;
-    const bag = bags.find(bag => bag[key] != null && String(bag[key]).trim());
-    return { key, score: parsePscScore(bag?.[key], byKey.get(key)) };
+    const key = `psc_${index + 1}`, field = projectedByKey.get(key);
+    return { key, score: field?.responseMalformed || projectedPsc.conflictingItems.includes(index + 1) ? null : parsePscScore(field?.value, field || byKey.get(key)) };
   });
-  const psc = scorePsc17(items, byKey);
+  const psc = scorePsc17(items, new Map([...byKey, ...projectedByKey]));
   const supplementalKeys = /harm|suicid|aggress|health|medical|medication|counsel|psychiatr|therap|reason|concern|goal|gain|helpful|abuse|neglect|trauma|allerg/i;
   const supplemental = bags.flatMap(bag => Object.entries(bag).filter(([key, value]) => supplementalKeys.test(key) && value != null && String(value).trim()));
   const isNegative = value => typeof value === 'string' && /^(no|none|none reported|no concerns|ninguno|ninguna|no aplica|not applicable|n\/a)$/i.test(value.trim());
@@ -65,17 +71,18 @@ export async function loadScreeningSource(taskId) {
       || Object.entries(bag).some(([key, value]) => /harm|suicid|abuse|neglect/i.test(key) && /^(yes|true|1)$/i.test(String(value)));
   });
   const { buildClinicalSummaryText } = await import('../controllers/publicIntake.controller.js');
-  const summary = buildClinicalSummaryText({ link: { ...link, intake_fields: fields, intake_steps: [{ fields }] }, intakeData, clientIndex });
+  const summary = buildClinicalSummaryText({ link: { ...link, intake_fields: fields, intake_steps: [{ fields }] }, intakeData, clientIndex, clinicalSource });
   const submittedAt = new Date(submission.submitted_at).toISOString();
-  const sourceHash = hash(JSON.stringify({ submissionId: submission.id, clientIndex, intakeData, fields }));
+  const sourceHash = hash(JSON.stringify({ submissionId: submission.id, clientIndex, intakeData, fields, sourceAttribution: clinicalSource.attribution }));
   const suggestedOutcome = suggestScreeningOutcome(psc, { noConcernsReported });
   const clientType = String(link.scope_type || '').toLowerCase() === 'school' ? 'school' : 'office';
   const packetMethod = /paper|upload|scan/i.test(String(responses.submission?.submissionMethod || intakeData.submissionMethod || submission.source || '')) ? 'paper' : 'digital';
   return { task, taskMeta: meta, respondent:screeningRespondent(intakeData), ...sourceKind, client, psc, summary, submittedAt, sourceHash, suggestedOutcome, reportedConcerns, safetyFlag,
+    sourceAttribution: clinicalSource.attribution, sourceReviewRequired: clinicalSource.sourceReviewRequired || projectedPsc.sourceReviewRequired, sourceNotice: clinicalSource.sourceNotice || projectedPsc.sourceNotice,
     identifiers: [client.initials, client.identifier_code, client.organization_name, client.full_name, client.first_name, client.last_name, client.email, client.phone_number, client.date_of_birth, client.address, meta.h0002Code, meta.schoolName, ...bags.flatMap(bag => Object.entries(bag).filter(([key]) => /name|address|phone|email|birth|medicaid|insurance.*id/i.test(key)).map(([,value]) => typeof value === 'string' ? value : ''))].filter(Boolean),
     submissionId: submission.id, clientType, schoolName: clientType === 'school' ? meta.schoolName || client.organization_name || 'School not recorded' : null,
     sourceLanguage: /^es/i.test(link.language_code || intakeData.locale || '') ? 'es' : 'en', packetMethod,
-    pscItems: items.map(item => ({ ...item, label: byKey.get(item.key)?.label || buildPsc17Fields().find(f => f.key === item.key)?.label || item.key })),
+    pscItems: items.map(item => ({ ...item, label: projectedByKey.get(item.key)?.label || byKey.get(item.key)?.label || buildPsc17Fields().find(f => f.key === item.key)?.label || item.key })),
     clinicalFields: fields.filter(field => supplementalKeys.test(field.key) && !/^psc_/.test(field.key)).map(field => ({ key: field.key, label: field.label || field.key, value: bags.find(bag => bag[field.key] != null)?.[field.key] ?? '', options: field.options || [] })),
     safetyConcerns: supplemental.filter(([key, value]) => /harm|suicid|abuse|neglect|trauma/i.test(key) && !isNegative(value) && value !== false && !/^(not_sure|unsure|unknown)$/i.test(String(value))).map(([key,value]) => `${byKey.get(key)?.label || key}: ${typeof value === 'object' ? JSON.stringify(value) : value}`)
   };
@@ -83,6 +90,7 @@ export async function loadScreeningSource(taskId) {
 
 export function proposedScreeningReview(source) {
   if (source.roiOnly) return { assessment: '', followUp: '', presentingProblem: '' };
+  if (source.sourceReviewRequired) return { assessment: 'Enrollment source attribution needs review before a clinical determination.', followUp: 'Review the original enrollment and verify which answers belong to this client.', presentingProblem: source.sourceNotice || '' };
   const result = source.psc.complete ? `The completed PSC-17 total is ${source.psc.total}/34 (overall cutoff 15).` : `The PSC-17 has ${source.psc.answered}/17 valid answers and needs completion before a determination.`;
   const assessment = source.suggestedOutcome === 'meets'
     ? `${result} The screening indicates a probability of behavioral health concerns and supports admission for further clinical assessment and treatment planning. The screening does not establish a disorder diagnosis.`
@@ -102,7 +110,7 @@ function draftText(source) {
   return ['H0002 — Behavioral health screening to determine eligibility for admission to a treatment program',
     'DRAFT — clinician review and determination pending',
     `Digital questionnaire submitted: ${clinicalDisplayTimestamp(source.submittedAt)}. This is the source submission timestamp, not the date of professional review.`,
-    'Modality: asynchronous digital questionnaire and supplemental intake information; no live attendance or therapy duration asserted.',
+    'Modality: asynchronous digital questionnaire and supplemental enrollment information; no live attendance or therapy duration asserted.',
     '', source.summary, '', `Proposed admission determination: ${SCREENING_OUTCOMES[source.suggestedOutcome]}.`,
     'This proposal requires the reviewing clinician’s assessment and confirmation. It does not admit, reject, or authorize treatment.',
     `Proposed clinical assessment (review and edit): ${proposed.assessment}`, `Proposed treatment options and follow-up (review and edit): ${proposed.followUp}`,
@@ -192,13 +200,13 @@ export async function writeScreeningDetermination({ sessionId, user, input }) {
   const { session, note, source, coverage } = context;
   if (note.provider_signed_at) return note;
   if(!coverage.medicaid) throw fail(409,coverage.reason+' H0002 screening is not performed for non-Medicaid or unconfirmed coverage. Close this task without signing.');
-  if (input.sourceHash !== source.sourceHash) throw fail(409, 'The intake responses changed. Reopen and review the current screening.');
+  if (input.sourceHash !== source.sourceHash) throw fail(409, 'The enrollment responses changed. Reopen and review the current screening.');
   validateScreeningDraft(input, source);
   if (input.paperTranscription) {
     const [[document]] = await pool.execute('SELECT id FROM client_phi_documents WHERE id=? AND client_id=? AND agency_id=? AND removed_at IS NULL AND (expires_at IS NULL OR expires_at>NOW())', [Number(input.paperDocumentId) || 0, session.client_id, session.agency_id]);
     if (!document || input.paperSourceConfirmed !== true) throw fail(400, 'Select the source paper document and confirm the transcribed answers match it.');
   }
-  const reviewedSource = applyScreeningTranscription(source, input);
+  const reviewedSource = applyScreeningTranscription(source, input, { sourceVerified: input.paperTranscription === true });
   const location = screeningLocation(source, input);
   const review = validateScreeningReview({ ...input, setting: location.label }, reviewedSource);
   if (!input.locationConfirmed) throw fail(400, 'Confirm the client service location before signing.');
@@ -225,7 +233,7 @@ export async function writeScreeningDetermination({ sessionId, user, input }) {
     structuredChart:{...json(note.metadata_json).structuredChart,...encounter,placeOfService:location.code,locationLabel:location.label},
     screeningPresentingProblemEnc: maybeEncryptNotePayload(presentingProblem),
     screeningPaperSource: input.paperTranscription ? { documentId: Number(input.paperDocumentId), transcribedByUserId: Number(user.id), at: now.toISOString() } : null,
-    screeningReview: { serviceDetailsConfirmed:true, outcome: review.outcome, reviewedByUserId: Number(user.id), reviewedAt: now.toISOString(), sourceHash: source.sourceHash, diagnosisCode: 'R69', reviewConfirmed: true, safetyReviewed: review.safetyReviewed, noConcernsConfirmed: review.noConcernsConfirmed, contentHash: hash(payload) } };
+    screeningReview: { serviceDetailsConfirmed:true, outcome: review.outcome, reviewedByUserId: Number(user.id), reviewedAt: now.toISOString(), sourceHash: source.sourceHash, sourceAttribution: reviewedSource.sourceAttribution, diagnosisCode: 'R69', reviewConfirmed: true, safetyReviewed: review.safetyReviewed, noConcernsConfirmed: review.noConcernsConfirmed, contentHash: hash(payload) } };
   const [updated] = await clinicalPool.execute(`UPDATE clinical_notes SET note_payload=?, metadata_json=?, updated_at=CURRENT_TIMESTAMP
     WHERE id=? AND provider_signed_at IS NULL AND is_deleted=0`, [maybeEncryptNotePayload(payload),JSON.stringify(meta),note.id]);
   if (!updated.affectedRows) throw fail(409, 'This note changed while it was being reviewed');
@@ -233,10 +241,26 @@ export async function writeScreeningDetermination({ sessionId, user, input }) {
   return { ...note, metadata_json: meta, note_payload: maybeEncryptNotePayload(payload) };
 }
 
+export async function validateCurrentScreeningSourceForSignature(note) {
+  const meta = json(note.metadata_json);
+  if (meta.source !== H0002_SOURCE) return;
+  const source = await loadScreeningSource(meta.screeningTaskId);
+  if (Number(source.client.id) !== Number(note.client_id) || Number(source.task.assigned_to_agency_id) !== Number(note.agency_id)
+    || meta.screeningReview?.sourceHash !== source.sourceHash) throw fail(409, 'The enrollment source changed. Reopen the screening review before signing.');
+  const paperVerified = meta.screeningPaperSource?.documentId && meta.screeningReview?.sourceAttribution?.resolution === 'verified_paper_transcription';
+  if (meta.screeningPaperSource?.documentId) {
+    const [[document]] = await pool.execute('SELECT id FROM client_phi_documents WHERE id=? AND client_id=? AND agency_id=? AND removed_at IS NULL AND (expires_at IS NULL OR expires_at>NOW())', [meta.screeningPaperSource.documentId, note.client_id, note.agency_id]);
+    if (!document) throw fail(409, 'The reviewed paper source is unavailable. Reopen the screening review before signing.');
+  }
+  if (source.sourceReviewRequired && !paperVerified) throw fail(409, 'Verify this client’s enrollment source before signing.');
+}
+
 export function validateScreeningSignature(note, now = new Date()) {
   const meta = json(note.metadata_json);
   if (meta.source !== H0002_SOURCE) return;
   const review = meta.screeningReview;
+  if (review?.sourceAttribution?.policy !== ENROLLMENT_CLINICAL_SOURCE_POLICY || review.sourceAttribution.sourceReviewRequired
+    || Number(review.sourceAttribution.clientId) !== Number(note.client_id)) throw fail(409, 'Reopen the screening and verify this client’s enrollment source before signing.');
   validateScreeningEncounter({...meta.structuredChart,dateOfService:meta.dateOfService,serviceDetailsConfirmed:review?.serviceDetailsConfirmed},now);
   if (!review?.reviewConfirmed || Number(review.reviewedByUserId) !== Number(note.created_by_user_id)
       || !SCREENING_OUTCOMES[review.outcome] || review.diagnosisCode !== 'R69'

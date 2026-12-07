@@ -1,3 +1,5 @@
+import { enrollmentClinicalSource } from '../utils/enrollmentClinicalSource.js';
+import { projectClientPscFields } from '../utils/clinicalPscProjection.js';
 import { linkVerifiedPortalEnrollment } from '../services/clientChartIdentity.service.js';
 import { missingOfficeCareReason } from '../../../frontend/src/navigation/officeEnrollmentRequirements.js';
 import { INTAKE_INSURANCE_PHOTO_FIELDS } from '../constants/intakeInsurancePhotos.js';
@@ -4518,7 +4520,7 @@ export const buildIntakeAnswersText = ({ link, intakeData, clientIndex = 0 }) =>
 const summaryExcludePattern = /insurance|member id|policy|subscriber|payer|medicaid|medicare|coverage|group|plan|billing|ssn|social security|address|street|city|state|zip|postal|phone|email|contact|relationship|guardian first|guardian last|client first|client last|full name|middle name|date of birth|birthdate|dob|grade|school|legal right|custodian|sms|text message|communication preference|apartment|apt/i;
 const summaryExcludeKeyPattern = /legal|custodian|sms|text|communication|apartment|address|phone|email|relationship|client_first|client_last|guardian_first|guardian_last|dob|birth|grade|school/i;
 
-export const buildClinicalSummaryText = ({ link, intakeData, clientIndex = 0 }) => {
+export const buildClinicalSummaryText = ({ link, intakeData, clientIndex = 0, sourceContext = {}, clinicalSource = null }) => {
   if (!intakeData) return '';
   // See note in buildIntakeAnswersText: flat-shape submissions need their top-level
   // submission/guardian/clients promoted under `responses` or this whole summary stays empty.
@@ -4532,11 +4534,11 @@ export const buildClinicalSummaryText = ({ link, intakeData, clientIndex = 0 }) 
   }
   const formLocale = resolveIntakeFormLocale(link, normalized);
   link = { ...link, intakeForSelf: normalized?.intakeForSelf };
-  const responses = normalized?.responses || {};
-  const guardianResponses = responses?.guardian || {};
-  const submissionResponses = responses?.submission || {};
-  const clientResponses = Array.isArray(responses?.clients) ? (responses.clients[clientIndex] || {}) : {};
-  const clientPayload = Array.isArray(normalized?.clients) ? normalized.clients[clientIndex] : null;
+  const source = clinicalSource || enrollmentClinicalSource(intakeData, { clientIndex, ...sourceContext }, [...byKey.values()]);
+  const guardianResponses = source.guardianResponses;
+  const submissionResponses = source.submissionResponses;
+  const clientResponses = source.clientResponses;
+  const clientPayload = source.clientIdentity;
 
   const clientName =
     String(clientPayload?.fullName || '').trim() ||
@@ -4559,7 +4561,7 @@ export const buildClinicalSummaryText = ({ link, intakeData, clientIndex = 0 }) 
     for(const g of FOCUS_GROUPS)if(matchingPreferences[g.key]?.length)output.push(`${g.label}: ${matchingPreferences[g.key].join('; ')}`);
     output.push('');
   }
-  output.push('Clinical Intake Summary');
+  output.push('Clinical Enrollment Summary');
   output.push('=======================');
   if (normalized.guardianSubmission?.kind === 'additional_guardian') {
     output.push(`Additional guardian report — enrollment submission ${normalized.guardianSubmission.submissionId || ''}.`);
@@ -4570,31 +4572,18 @@ export const buildClinicalSummaryText = ({ link, intakeData, clientIndex = 0 }) 
     output.push('');
   }
 
-  const pscItems = [];
-  const seenPscIndices = new Set();
-  const considerPscFromBag = (bag) => {
-    if (!bag || typeof bag !== 'object') return;
-    for (let i = 1; i <= 17; i += 1) {
-      if (seenPscIndices.has(i)) continue;
-      const key = `psc_${i}`;
-      const raw = bag[key];
-      if (!hasValue(raw)) continue;
-      seenPscIndices.add(i);
-      const field = byKey.get(key);
-      const score = parsePscScore(raw, field);
-      const label = String(field?.label || key).trim() || key;
-      pscItems.push({ index: i, key, label, value: normalizeAnswerValue(raw), score });
-    }
-  };
-  considerPscFromBag(clientResponses);
-  considerPscFromBag(submissionResponses);
-  considerPscFromBag(guardianResponses);
-  const clinicalResponsesBag = submissionResponses?.clinicalResponses;
-  if (clinicalResponsesBag && typeof clinicalResponsesBag === 'object') {
-    considerPscFromBag(clinicalResponsesBag);
-  }
-
-  if (pscItems.length) output.push('PSC-17 Summary', '--------------', formatPsc17(scorePsc17(pscItems, byKey)), '');
+  const projectedPsc = projectClientPscFields({ source, sourceFields: [...byKey.values()] });
+  const pscDefinitions = new Map();
+  const pscItems = projectedPsc.fields.map(field => {
+    const index = Number(field.key.match(/\d+$/)?.[0]);
+    const key = `psc_${index}`;
+    pscDefinitions.set(key, field);
+    return { index, key, label: field.label, value: normalizeAnswerValue(field.value),
+      score: field.responseMalformed || projectedPsc.conflictingItems.includes(index) ? null : parsePscScore(field.value, field) };
+  });
+  if (pscItems.length) output.push('PSC-17 Summary', '--------------', formatPsc17(scorePsc17(pscItems, pscDefinitions)), '');
+  if (source.sourceNotice) output.push('Enrollment source review', source.sourceNotice, '');
+  const clinicalResponsesBag = source.mergedBag;
 
   const shouldExcludeSummaryLine = (line) => {
     if (!line?.label || !hasValue(line?.value)) return true;
@@ -4849,7 +4838,7 @@ export const buildClinicalSummaryText = ({ link, intakeData, clientIndex = 0 }) 
     || goalLines.length
     || generalClinicalLines.length;
   if (!hasClinicalContent) {
-    const roiClinical = buildSchoolRoiClinicalText(normalized);
+    const roiClinical = buildSchoolRoiClinicalText(source.scopedData);
     if (roiClinical) {
       output.push(roiClinical);
     } else {
@@ -4880,7 +4869,7 @@ const createIntakeTextDocuments = async ({
     link?.organization_id ||
     null;
   const answersText = buildIntakeAnswersText({ link, intakeData, clientIndex });
-  const summaryText = buildClinicalSummaryText({ link, intakeData, clientIndex });
+  const summaryText = buildClinicalSummaryText({ link, intakeData, clientIndex, sourceContext: { targetClientId: clientId, clientIndex, trustedClientIndex: true } });
   const docsToCreate = [
     {
       text: answersText,
@@ -12359,6 +12348,7 @@ export const submitPublicIntake = async (req, res, next) => {
       link,
       submission: updatedSubmission,
       signedDocuments: signedDocs,
+      clientIdsOrdered: rawClients.map(client => client.id),
       clientIds: [
         ...(createdClients || []).map((c) => c?.id),
         updatedSubmission?.client_id,

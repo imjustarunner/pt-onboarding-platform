@@ -882,7 +882,7 @@ const allSections = computed(() => [
         id: 'master-office-paper',
         title: 'Master Counseling Paper',
         shortDesc: 'Printable counseling packet.',
-        desc: 'Edit and download the branded blank counseling intake packet for staff to give clients and guardians.',
+        desc: 'Edit and download the branded blank counseling enrollment packet for staff to give clients and guardians.',
         cta: 'Open →',
         to: orgTo('/admin/master-office-paper'),
         tone: 'indigo',

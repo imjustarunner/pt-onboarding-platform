@@ -1,0 +1,15 @@
+import delivery from './vitest.clinical-integrity-package.config.js';
+import vue from '@vitejs/plugin-vue';
+
+export default {
+  ...delivery,
+  plugins: [vue()],
+  test: {
+    ...delivery.test,
+    include: [...new Set([...delivery.test.include,
+      'src/components/clinical/__tests__/ClinicalNoteSupervisorReview.test.js',
+      'src/components/clinical/__tests__/ClinicalNoteCosignReview.test.js',
+      'src/components/clinical/__tests__/ClinicalNoteVersionHistory.test.js'
+    ])]
+  }
+};

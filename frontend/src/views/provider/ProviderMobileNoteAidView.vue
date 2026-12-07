@@ -127,12 +127,14 @@ const saveDraft = async () => {
     const agencyId = await resolveAgencyId();
     if (!agencyId) throw new Error('No organization context available.');
 
-    await api.post('/clinical-notes/drafts', {
+    const requestedText = draftText.value;
+    const { data } = await api.post('/clinical-notes/drafts', {
       agencyId,
-      inputText: draftText.value.trim()
+      inputText: requestedText.trim()
     });
+    if (data?.draftCreated === false) throw new Error('A saved draft already exists. Your text is still here; review the saved draft before continuing.');
     successMessage.value = 'Draft saved.';
-    draftText.value = '';
+    if (draftText.value === requestedText) draftText.value = '';
     await load();
   } catch (e) {
     error.value = e?.response?.data?.error?.message || e?.message || 'Failed to save draft.';

@@ -39,7 +39,7 @@
       <div v-if="editingQuestionSet" class="question-set-editor">
         <div class="form-group" style="max-width:400px;margin-bottom:16px;">
           <label>Question Set Name</label>
-          <input v-model="editingQuestionSet.name" type="text" placeholder="e.g., Self Intake Questions" />
+          <input v-model="editingQuestionSet.name" type="text" placeholder="e.g., Self Enrollment Questions" />
         </div>
         <div class="question-list">
           <div v-for="(field, fIdx) in editingQuestionSet.fields" :key="field.id || fIdx" class="question-block">
@@ -159,7 +159,7 @@
         </div>
         <div class="form-group">
           <label>Title</label>
-          <input v-model="quickTitle" type="text" placeholder="e.g., School Intake or Summer Pickup Form" />
+          <input v-model="quickTitle" type="text" placeholder="e.g., School Enrollment or Summer Pickup Form" />
         </div>
         <div class="form-group">
           <label>Language</label>
@@ -193,7 +193,7 @@
       </select>
       <select v-model="filterFormType">
         <option value="all">All Types</option>
-        <option value="intake">Intake</option>
+        <option value="intake">Enrollment</option>
         <option value="public_form">Public Form</option>
         <option value="smart_school_roi">Smart School ROI</option>
         <option value="smart_disclosure">Smart Disclosure</option>
@@ -353,7 +353,7 @@
                 </button>
               </div>
               <div class="muted" style="margin-top: 6px;">
-                When enabled, a language toggle appears on the public intake page. All form text is translated automatically by AI.
+                When enabled, a language toggle appears on the public enrollment page. All form text is translated automatically by AI.
                 For each <strong>PDF document</strong> in this form, you can optionally select a Spanish-language PDF version below — upload it first via Documents Library with Language set to <em>Spanish</em>.
               </div>
               <div v-if="spanishVersionEnabled" class="spanish-toggle-row" style="margin-top: 12px;">
@@ -383,7 +383,7 @@
             <div class="form-group">
               <label>Form Type</label>
               <select v-model="form.formType">
-                <option value="intake">Intake (person-tied)</option>
+                <option value="intake">Enrollment (person-tied)</option>
                 <option value="assessment">Assessment</option>
                 <option value="evaluation">Evaluation</option>
                 <option value="public_form">Public Form (standalone)</option>
@@ -402,7 +402,7 @@
               </small>
               <small v-if="form.formType === 'smart_registration'" class="form-help">
                 Lighter, registration-first flows (e.g. cash-only or brief events): one company event per link, minimal paperwork.
-                For full intake <em>and</em> event enrollment, use <strong>Intake</strong> and add a Registration step instead.
+                For full enrollment paperwork <em>and</em> event registration, use <strong>Enrollment</strong> and add a Registration step instead.
               </small>
               <small v-if="form.formType === 'job_application'" class="form-help">
                 Each job gets its own link. Applicants upload resume, cover letter, etc. Documents land in Submitted Documents.
@@ -411,7 +411,7 @@
                 View-only form. Documents land in Submitted Documents and cannot be assigned to a client.
               </small>
               <small v-if="form.formType === 'intake'" class="form-help">
-                Default school/agency intake with client creation and documents. Add a <strong>Registration</strong> step to enroll
+                Default school/agency enrollment with client creation and documents. Add a <strong>Registration</strong> step to enroll
                 into one company event at the same time — same event binding and returning-client shortcuts as Smart Registration,
                 with your full questions and packet.
               </small>
@@ -544,7 +544,7 @@
               </div>
               <small class="form-help">
                 Each registration-capable URL should eventually enroll into one company event (program calendar card).
-                Use <strong>Intake</strong> + Registration for full paperwork plus event enrollment; use <strong>Smart Registration</strong>
+                Use <strong>Enrollment</strong> + Registration for full paperwork plus event enrollment; use <strong>Smart Registration</strong>
                 alone for shorter flows. Events saved as <strong>agency-wide</strong> on the calendar (no program on the event) still
                 appear in this list when your form is program-scoped — choose the row that matches your title and dates.
                 For returning families, use step visibility on <strong>questions</strong>, <strong>documents</strong>,
@@ -579,7 +579,7 @@
               </small>
             </div>
             <div class="form-group">
-              <label>Intake retention</label>
+              <label>Enrollment retention</label>
               <select v-model="form.retentionPolicy.mode" disabled>
                 <option value="never">Never delete automatically</option>
               </select>
@@ -590,7 +590,7 @@
           <div class="form-group custom-messages-section">
             <label>Custom intro messages (optional)</label>
             <p class="muted" style="margin-bottom: 8px;">
-              Override the default text shown on the intake cover and intro screens. Leave blank to use defaults.
+              Override the default text shown on the enrollment cover and intro screens. Leave blank to use defaults.
             </p>
             <div class="form-grid">
               <div class="form-group" style="grid-column: 1 / -1;">
@@ -598,7 +598,7 @@
                 <textarea
                   v-model="form.customMessages.beginSubtitle"
                   rows="2"
-                  placeholder="e.g., Begin to start a secure intake session. This link creates a unique session for each person."
+                  placeholder="e.g., Begin to start a secure enrollment session. This link creates a unique session for each person."
                 />
               </div>
               <div class="form-group" style="grid-column: 1 / -1;">
@@ -612,12 +612,12 @@
               <div class="form-group" style="grid-column: 1 / -1;">
                 <label>Completion email template</label>
                 <select :value="completionEmailDropdownValue" @change="onCompletionEmailDropdownChange">
-                  <option value="">Use agency default (School Full Intake Packet)</option>
+                  <option value="">Use agency default (School Full Enrollment Packet)</option>
                   <option value="preset:guardian_partnership">
                     Parent partnership / class registration (welcome + account &amp; packet)
                   </option>
                   <option value="preset:summer_skills_registration_intake">
-                    Summer Skills Program — registration &amp; intake (welcome + portal; not admission yet)
+                    Summer Skills Program — registration &amp; enrollment (welcome + portal; not admission yet)
                   </option>
                   <option
                     v-for="tpl in completionEmailTemplateOptions"
@@ -662,12 +662,12 @@
           <div class="form-group">
             <label>Document selection</label>
             <div class="muted">
-              Documents are added one at a time using <strong>+ Add Document</strong> in the Intake Flow Builder.
+              Documents are added one at a time using <strong>+ Add Document</strong> in the Enrollment Flow Builder.
             </div>
           </div>
 
           <div class="form-group">
-            <label>Intake Flow Builder</label>
+            <label>Enrollment Flow Builder</label>
             <div class="step-builder">
               <div
                 v-if="spanishVersionEnabled && spanishQuestionLabelsEnabled"
@@ -1120,7 +1120,7 @@
                       <option value="school_staff">School staff</option>
                     </select>
                     <div class="muted" style="font-size: 13px; margin-top: 6px;">
-                      Auto uses the intake context. Job/onboarding-style links default to workforce wording.
+                      Auto uses the enrollment context. Job/onboarding-style links default to workforce wording.
                     </div>
                   </div>
                   <!-- Campaign 1 — Scheduling -->
@@ -1629,7 +1629,7 @@
                   <div v-if="step.type === 'clinical_questions'" class="form-group" style="margin-bottom: 12px; padding: 10px 14px; background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; grid-column: 1 / -1;">
                     <p class="muted" style="margin: 0; font-size: 13px;">
                       <strong>Clinical questions</strong> — answers are stored separately and only visible to the assigned provider
-                      in the <strong>Clinical</strong> tab of the client profile. They are excluded from the standard intake PDF.
+                      in the <strong>Clinical</strong> tab of the client profile. They are excluded from the standard enrollment PDF.
                     </p>
                   </div>
                   <div v-if="registrationFlowAdmin" class="form-group" style="margin-bottom: 12px;">
@@ -3365,7 +3365,7 @@ const saveSelectionAsQuestionSet = async (step) => {
   const fields = (getStepFields(step) || []).filter((f) => groupSelectFieldIds.value.has(f.id));
   if (!fields.length) return;
   const defaultName = step?.label ? `${step.label} – saved group` : 'Question Set';
-  const name = String(prompt('Name this group of questions (e.g., "Standard Intake 6"):', defaultName) || '').trim();
+  const name = String(prompt('Name this group of questions (e.g., "Standard Enrollment 6"):', defaultName) || '').trim();
   if (!name) return;
   savingGroupFromSelection.value = true;
   try {
@@ -3588,7 +3588,7 @@ const guardianWaiverSectionOptions = [
 ];
 const getFormTypeLabel = (t) => {
   const m = {
-    intake: 'Intake',
+    intake: 'Enrollment',
     assessment: 'Assessment',
     evaluation: 'Evaluation',
     public_form: 'Public Form',
@@ -3599,7 +3599,7 @@ const getFormTypeLabel = (t) => {
     internal_preferences: 'Internal Preferences',
     life_balance_wheel: 'Life Balance Wheel'
   };
-  return m[t] || t || 'Intake';
+  return m[t] || t || 'Enrollment';
 };
 const getScopeTypeLabel = (t) => {
   const m = { agency: 'Agency', school: 'School', program: 'Program / Learning', learning_class: 'Program / Learning' };
@@ -4531,12 +4531,12 @@ const save = async () => {
 const applyDefaultCompletionEmailCopy = () => {
   if (!form.customMessages) return;
   form.customMessages.completionEmailPreset = null;
-  const formLabel = String(form.title || '').trim() || 'Intake Packet';
+  const formLabel = String(form.title || '').trim() || 'Enrollment Packet';
   form.customMessages.completionEmailSubject = `${formLabel} - Signed Packet Ready`;
   form.customMessages.completionEmailBody = [
     'Hello {{SIGNER_NAME}},',
     '',
-    'Your signed intake packet is ready.',
+    'Your signed enrollment packet is ready.',
     '{{CLIENT_SUMMARY}}',
     '',
     'Download your signed packet:',
@@ -4549,14 +4549,14 @@ const applyDefaultCompletionEmailCopy = () => {
 const applyGuardianPartnershipCompletionEmailCopy = () => {
   if (!form.customMessages) return;
   const formLabel = String(form.title || '').trim() || 'Your program';
-  form.customMessages.completionEmailSubject = `${formLabel} — Welcome, your intake is complete`;
+  form.customMessages.completionEmailSubject = `${formLabel} — Welcome, your enrollment paperwork is complete`;
   form.customMessages.completionEmailBody = [
     'Hi {{SIGNER_NAME}},',
     '',
-    'Thank you for completing your registration and intake. We are glad you are joining us.',
+    'Thank you for completing your registration and enrollment paperwork. We are glad you are joining us.',
     '{{CLIENT_SUMMARY}}',
     '',
-    'Your signed intake packet is ready for your records.',
+    'Your signed enrollment packet is ready for your records.',
     '',
     'Download your signed packet:',
     '{{DOWNLOAD_URL}}',
@@ -4588,13 +4588,13 @@ const applyGuardianPartnershipCompletionEmailCopy = () => {
 const applySummerSkillsProgramCompletionEmailCopy = () => {
   if (!form.customMessages) return;
   const formLabel = String(form.title || '').trim() || 'Summer Skills Program';
-  form.customMessages.completionEmailSubject = `${formLabel} — {{EVENT_TITLE}} — Registration & intake received`;
+  form.customMessages.completionEmailSubject = `${formLabel} — {{EVENT_TITLE}} — Registration & enrollment paperwork received`;
   form.customMessages.completionEmailBody = [
     'Hi {{SIGNER_NAME}},',
     '',
     '{{RETURNING_MATCH_NOTICE}}',
     '',
-    'Thank you for taking the time to complete your Summer Skills Program registration and intake materials.',
+    'Thank you for taking the time to complete your Summer Skills Program registration and enrollment materials.',
     'We are glad you are exploring the program with your family, and we appreciate the care you put into each answer.',
     '{{CLIENT_SUMMARY}}',
     '',

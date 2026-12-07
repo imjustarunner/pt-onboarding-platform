@@ -1345,6 +1345,7 @@ app.use((err, req, res, next) => {
       ...(err.code === 'DIAGNOSIS_REVIEW_REQUIRED' ? { code:err.code, issues:err.issues || [] } : {}),
       ...(err.code === 'PROVIDER_TIME_CONFLICT' ? { code: err.code, overridable: !!err.overridable } : {}),
       ...(err.code === 'PAYMENT_SETUP_REVIEW_REQUIRED' ? { code: err.code } : {}),
+      ...(['CLINICAL_DRAFT_CONFLICT','CLINICAL_DRAFT_REVISION_REQUIRED','CLINICAL_DRAFT_NOT_EDITABLE','CLINICAL_WORK_ARCHIVED'].includes(err.code) ? { code: err.code } : {}),
       ...(['SMS_DELIVERY_REVIEW_REQUIRED','SMS_ACCEPTANCE_RECORDING_PENDING','SMS_PROVIDER_REJECTED','SMS_NOT_SUBMITTED'].includes(err.code) ? {
         code: err.code, ...(err.requiresDeliveryReview ? { requiresDeliveryReview: true, details: { messageLogId: Number(err.details?.messageLogId), deliveryOutcome: err.details?.deliveryOutcome } } : {})
       } : {}),

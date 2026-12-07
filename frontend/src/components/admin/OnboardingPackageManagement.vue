@@ -462,7 +462,7 @@
             </option>
           </select>
           <small v-if="availableIntakeLinks.length === 0" style="color: var(--warning); display: block; margin-top: 8px;">
-            No forms found. Create intake links first under the Intake Forms section.
+            No forms found. Create an enrollment form link first.
           </small>
         </div>
         <div class="modal-actions">

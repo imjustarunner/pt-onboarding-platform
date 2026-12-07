@@ -157,11 +157,11 @@
         <div class="docs-block">
           <div class="docs-head">
             <strong>Documents / forms</strong>
-            <router-link class="muted link" :to="`/${slug}/admin/intake-links`">Manage intake links →</router-link>
+            <router-link class="muted link" :to="`/${slug}/admin/intake-links`">Manage enrollment links →</router-link>
           </div>
           <p class="muted tiny">Same onboarding document steps clients complete in order (sign, upload, forms).</p>
           <div v-if="intakeLinksLoading" class="muted">Loading forms…</div>
-          <div v-else-if="!intakeLinks.length" class="muted tiny">No active intake links yet — optional for now.</div>
+          <div v-else-if="!intakeLinks.length" class="muted tiny">No active enrollment links yet — optional for now.</div>
           <div v-else class="pkg-checks">
             <label v-for="link in intakeLinks" :key="link.id" class="pkg-check">
               <input v-model="packetForm.intakeLinkIds" type="checkbox" :value="link.id" />

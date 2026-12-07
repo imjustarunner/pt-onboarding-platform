@@ -13,6 +13,7 @@ import { logNoteAidChartEvent } from '../services/noteAidChartAudit.service.js';
 import { maybeEncryptNotePayload } from '../services/clinicalNoteCrypto.service.js';
 import { getClinicalServiceReference } from '../services/clinicalServiceReference.service.js';
 import { assertQuickCopyHasNoChartContext, assertQuickCopyStaff, encryptQuickCopyOutput, quickCopyTools, readQuickCopyNote, therapyNotesQuickGeneratorEnabled } from '../utils/therapyNotesQuickGenerator.js';
+import { assertClinicalDraftRevision, clinicalDraftConflict } from '../utils/clinicalDraftRevision.js';
 
 const positive = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -43,7 +44,7 @@ async function authorize(req) {
 function handler(action) {
   return async (req, res, next) => {
     try { return await action(req, res); }
-    catch (error) { if (error.status) return res.status(error.status).json({ error: { message: error.message } }); next(error); }
+    catch (error) { if (error.status) return res.status(error.status).json({ error: { message: error.message, ...(error.code ? { code: error.code } : {}) } }); next(error); }
   };
 }
 
@@ -90,7 +91,8 @@ export const getTherapyNotesQuickCopyNote = handler(async (req, res) => {
 
 export const updateTherapyNotesQuickCopyNote = handler(async (req, res) => {
   const { agencyId } = await authorize(req);
-  const { note } = await ownNote(req, agencyId, req.params.id);
+  const { row, note } = await ownNote(req, agencyId, req.params.id);
+  assertClinicalDraftRevision(row, req.body?.expectedRevision);
   const { clientName, dateOfService } = subject({ clientName: req.body.clientName ?? note.clientName, dateOfService: req.body.dateOfService ?? note.dateOfService });
   const sections = req.body.sections ?? note.outputJson.sections;
   if (!sections || typeof sections !== 'object' || Array.isArray(sections) || Object.keys(sections).length > 150 || Object.values(sections).some(value => typeof value !== 'string') || JSON.stringify(sections).length > 1500000) {
@@ -100,7 +102,8 @@ export const updateTherapyNotesQuickCopyNote = handler(async (req, res) => {
   if (inputText.length > 1500000) throw fail(400, 'The narrative is too long to save.');
   const output = { ...note.outputJson, sections, meta: { ...note.outputJson.meta, clientName, dateOfService, quickCopyOnly: true } };
   const updated = await ClinicalNoteDraft.updateForUser({ draftId: note.id, userId: req.user.id,
-    patch: { dateOfService, inputText: maybeEncryptNotePayload(inputText), outputJson: encryptQuickCopyOutput(output) } });
+    patch: { dateOfService, inputText: maybeEncryptNotePayload(inputText), outputJson: encryptQuickCopyOutput(output) }, expectedSnapshot: row });
+  if (!updated) throw clinicalDraftConflict();
   await logNoteAidChartEvent(req, { agencyId, action: 'therapy_notes_generator_note_updated', metadata: { quickCopyNoteId: note.id } });
   return res.json({ note: readQuickCopyNote(updated) });
 });
@@ -126,6 +129,7 @@ export const generateTherapyNotesQuickCopy = handler(async (req, res) => {
   const serviceCode = String(req.body.serviceCode || (descriptor.serviceCodes.length === 1 ? descriptor.serviceCodes[0] : '')).trim().toUpperCase();
   if (serviceCode && descriptor.serviceCodes.length && !descriptor.serviceCodes.includes(serviceCode)) throw fail(400, 'Choose a service code supported by the selected generator.');
   const existing = req.body.quickCopyNoteId ? await ownNote(req, agencyId, req.body.quickCopyNoteId) : null;
+  if (existing) assertClinicalDraftRevision(existing.row, req.body?.expectedRevision);
   const rawInput = String(req.body.inputText || '').trim();
   if (!rawInput || rawInput.length > 1500000) throw fail(400, 'Enter session notes of up to 1,500,000 characters.');
   const privacyContext = createSessionPrivacyContext({ identifiers: [clientName], clientNames: [clientName], providerNames: [req.user.first_name, req.user.last_name, req.user.firstName, req.user.lastName] });
@@ -154,10 +158,11 @@ export const generateTherapyNotesQuickCopy = handler(async (req, res) => {
   const patch = { agencyId, clientId: null, clinicalSessionId: null, officeEventId: null, programId: null, initials: null,
     serviceCode: output.meta.serviceCode, dateOfService, inputText: maybeEncryptNotePayload(rawInput), outputJson: encryptQuickCopyOutput(output) };
   const saved = existing
-    ? await ClinicalNoteDraft.updateForUser({ draftId: existing.note.id, userId: req.user.id, patch })
+    ? await ClinicalNoteDraft.updateForUser({ draftId: existing.note.id, userId: req.user.id, patch, expectedSnapshot: existing.row })
     : await ClinicalNoteDraft.create({ userId: req.user.id, ...patch, allowReuse: false });
+  if (existing && !saved) throw clinicalDraftConflict();
   const note = readQuickCopyNote(saved);
   if (!note) throw fail(503, 'The generated note could not be saved securely. Please retry.');
   await logNoteAidChartEvent(req, { agencyId, action: 'therapy_notes_generator_note_generated', metadata: { quickCopyNoteId: note.id, toolId, serviceCode: output.meta.serviceCode } });
-  return res.json({ quickCopyOnly: true, draftId: note.id, quickCopyNoteId: note.id, outputJson: output, note });
+  return res.json({ quickCopyOnly: true, draftId: note.id, quickCopyNoteId: note.id, draftRevision: note.draftRevision, outputJson: output, note });
 });

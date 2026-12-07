@@ -20,15 +20,22 @@ it('ignores an old appointment response after switching drafts',async()=>{
 });
 it('requires selection and explicit confirmation and waits for source saving before linking',async()=>{
  let finish;const beforeLink=vi.fn(()=>new Promise(resolve=>finish=resolve));
- const w=mount(Component,{props:{draftId:293,beforeLink}});await flushPromises();
+ const w=mount(Component,{props:{draftId:293,draftRevision:'old-version',beforeLink}});await flushPromises();
  const link=()=>w.findAll('button').find(b=>b.text().includes('Link appointment'));
  expect(link().element.disabled).toBe(true);await w.find('select').setValue('166');await w.find('input').setValue(true);
- await link().trigger('click');await flushPromises();expect(api.post).not.toHaveBeenCalled();finish();await flushPromises();
- expect(api.post).toHaveBeenCalledWith('/clinical-notes/drafts/293/appointment',{clinicalSessionId:166,confirmed:true});
+ await link().trigger('click');await flushPromises();expect(api.post).not.toHaveBeenCalled();await w.setProps({draftRevision:'saved-version'});finish();await flushPromises();
+ expect(api.post).toHaveBeenCalledWith('/clinical-notes/drafts/293/appointment',{clinicalSessionId:166,confirmed:true,expectedRevision:'saved-version'});
  expect(w.emitted('linked')[0][0]).toMatchObject({clinical_session_id:166});w.unmount();
 });
 it('leaves the draft open and unmodified if the source could not save',async()=>{
  const w=mount(Component,{props:{draftId:293,beforeLink:()=>Promise.reject(new Error('Source save is pending'))}});await flushPromises();
  await w.find('select').setValue('166');await w.find('input').setValue(true);await w.findAll('button').find(b=>b.text()==='Link appointment').trigger('click');await flushPromises();
  expect(api.post).not.toHaveBeenCalled();expect(w.text()).toContain('Source save is pending');w.unmount();
+});
+it('does not adopt a link response after the same draft was reloaded at a different revision',async()=>{
+ let finish;api.post.mockReturnValueOnce(new Promise(resolve=>finish=resolve));
+ const w=mount(Component,{props:{draftId:293,draftRevision:'request-version'}});await flushPromises();
+ await w.find('select').setValue('166');await w.find('input').setValue(true);await w.findAll('button').find(b=>b.text()==='Link appointment').trigger('click');await flushPromises();
+ await w.setProps({draftRevision:'newly-loaded-version'});finish({data:{draft:{id:293,draftRevision:'old-link-response',clinical_session_id:166}}});await flushPromises();
+ expect(w.emitted('linked')).toBeUndefined();w.unmount();
 });

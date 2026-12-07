@@ -32,7 +32,7 @@ const providers = ref([]);
 const fullIntake = ref(null);
 
 const pageLead = computed(() =>
-  'Search and sort providers by openings. Choosing a slot is a preference — not a booking. First come first served; expect a callback within 24–48 hours. Waitlist requests require the full intake packet.'
+  'Search and sort providers by openings. Choosing a slot is a preference — not a booking. First come first served; expect a callback within 24–48 hours. Waitlist requests require the full enrollment packet.'
 );
 
 async function load() {
@@ -75,7 +75,7 @@ function onPrefer(provider) {
 function onWaitlist(provider) {
   const path = intakeUrlForProvider(provider, { waitlist: true });
   if (!path) {
-    error.value = 'Full intake is required to join a waitlist. A published office intake packet was not found for this organization.';
+    error.value = 'Enrollment paperwork is required to join a waitlist. A published office enrollment packet was not found for this organization.';
     return;
   }
   router.push(path);

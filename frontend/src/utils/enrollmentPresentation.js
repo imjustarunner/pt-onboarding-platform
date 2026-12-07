@@ -2,7 +2,7 @@ export function enrollmentSourceKey(source) {
   return source === 'SCHOOL_UPLOAD_INTERNAL' ? 'SCHOOL_UPLOAD' : source;
 }
 export function enrollmentSourceLabel(source) {
-  return ({ PUBLIC_INTAKE_LINK:'Public intake link', PUBLIC_OFFICE_INTAKE:'Office enrollment', PUBLIC_BOOKING_INQUIRY:'Booking inquiry', SCHOOL_UPLOAD:'School paper packet', SCHOOL_UPLOAD_INTERNAL:'School paper packet', ADAPTIVE_QUICK_PROSPECTIVE:'Quick prospective', BULK_IMPORT:'Imported', ADMIN_CREATED:'Added by staff' })[source] || String(source || 'Unknown source').replaceAll('_',' ').toLowerCase();
+  return ({ PUBLIC_INTAKE_LINK:'Public enrollment link', PUBLIC_OFFICE_INTAKE:'Office enrollment', PUBLIC_BOOKING_INQUIRY:'Booking inquiry', SCHOOL_UPLOAD:'School paper packet', SCHOOL_UPLOAD_INTERNAL:'School paper packet', ADAPTIVE_QUICK_PROSPECTIVE:'Quick prospective', BULK_IMPORT:'Imported', ADMIN_CREATED:'Added by staff' })[source] || String(source || 'Unknown source').replaceAll('_',' ').toLowerCase();
 }
 export function enrollmentCareSetting(client) {
   const organization=String(client.organizationType || client.organization_type || '').toLowerCase();

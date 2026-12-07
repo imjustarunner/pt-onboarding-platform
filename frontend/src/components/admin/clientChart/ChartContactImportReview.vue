@@ -6,7 +6,7 @@
       <h5>{{ row.incoming.fullName }}</h5>
       <ul class="contact-status" aria-label="Existing records">
         <li>{{ row.current ? (row.current.active ? 'Contact already on chart' : 'Inactive contact on chart') : 'New contact card' }}</li>
-        <li v-if="row.profileExists">Guardian intake profile on file</li>
+        <li v-if="row.profileExists">Guardian enrollment profile on file</li>
         <li v-if="row.accountStatus === 'linked'">Guardian portal account already linked</li>
         <li v-else-if="row.accountStatus === 'existing'">Existing portal account can be reused after review</li>
         <li v-else-if="row.accountStatus === 'review'">Portal identity needs review</li>

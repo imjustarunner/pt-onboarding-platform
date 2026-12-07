@@ -12,7 +12,7 @@
     </aside>
     <main ref="mainEl" class="tng-main">
       <p v-if="loading" role="status">Loading generators…</p>
-      <p v-if="error" class="tng-error" role="alert">{{ error }}</p>
+      <div v-if="error" class="tng-error" role="alert"><p>{{ error }}</p><button v-if="saveConflict" type="button" :disabled="busy || organizationChanged" @click="reloadConflictedNote">Reload saved version</button></div>
       <template v-if="!loading && choosing">
         <header class="tng-heading"><span>YOUR NOTE STARTS HERE</span><h2>Choose a generator</h2><p>Pick your note type, add your notes, and copy the sections you need.</p></header>
         <label class="tng-sr" for="tng-tools-search">Find a generator</label>
@@ -47,8 +47,8 @@
         </form>
         <div v-if="generating" class="tng-generating" role="status"><span class="tng-spinner" aria-hidden="true" /><div><strong>Creating your note…</strong><p>We’re organizing your notes into {{ selectedTool.name }} sections. This can take a little while.</p></div></div>
         <section v-if="panels.length" class="tng-output" aria-label="Quick copy generated note">
-          <header class="tng-output-head"><div><h2>Review and quick copy</h2><p>{{ clientName }} · {{ dateOfService }}</p></div><div><button type="button" :disabled="!dirty || busy" @click="saveEdits">{{ saving ? 'Saving…' : 'Save changes' }}</button><button type="button" @click="copyAll">{{ copied==='__all' ? 'Copied' : 'Copy all sections' }}</button></div></header>
-          <p class="tng-save-status" role="status">{{ dirty ? 'Changes awaiting save…' : 'Saved. Reopen this note from Saved generator notes whenever you need to copy it.' }}</p>
+          <header class="tng-output-head"><div><h2>Review and quick copy</h2><p>{{ clientName }} · {{ dateOfService }}</p></div><div><button type="button" :disabled="!dirty || busy || saveConflict || organizationChanged" @click="saveEdits">{{ saving ? 'Saving…' : 'Save changes' }}</button><button type="button" @click="copyAll">{{ copied==='__all' ? 'Copied' : 'Copy all sections' }}</button></div></header>
+          <p class="tng-save-status" role="status">{{ saveConflict ? 'Saving paused. Your changes remain available to copy.' : dirty ? 'Changes awaiting save…' : 'Saved. Reopen this note from Saved generator notes whenever you need to copy it.' }}</p>
           <article v-for="panel in panels" :key="panel.id" class="tng-section"><div><h3>{{ panel.title }}</h3><button type="button" :disabled="!sectionText[panel.id]?.trim()" @click="copySection(panel)">{{ copied===panel.id ? 'Copied' : 'Copy' }}</button></div><textarea v-model="sectionText[panel.id]" :aria-label="panel.title" rows="5" :disabled="generating" @input="copied=''" /></article>
           <p class="tng-copy-status" role="status">{{ copyStatus }}</p>
           <footer class="tng-output-footer"><div><strong>Ready for the next note?</strong><p>This note is saved in your list for future copying.</p></div><button type="button" class="tng-primary" :disabled="busy || recording" data-testid="new-note-bottom" @click="newNote">+ New note</button></footer>
@@ -65,18 +65,21 @@ import api from '../../services/api';
 import { buildDisplaySections, extractSections, todayIsoDate } from '../../utils/noteAidUiHelpers.js';
 import ServiceInformation from '../notes/ServiceInformation.vue';
 import { categorizeTherapyGenerators, THERAPY_GENERATOR_CATEGORIES } from '../../config/therapyNotesGeneratorCatalog.js';
+import { clinicalDraftConflictMessage, isClinicalDraftRevisionError } from '../../utils/clinicalDraftConcurrency.js';
 
 const props = defineProps({ agency: { type: Object, required: true } });
 const enabled=ref(true), loading=ref(true), loadingHistory=ref(false), opening=ref(false), generating=ref(false), saving=ref(false), recording=ref(false), transcribing=ref(false);
 const tools=ref([]), notes=ref([]), toolSearch=ref(''), historySearch=ref(''), choosing=ref(true), selectedTool=ref(null), serviceCode=ref('');
-const clientName=ref(''), dateOfService=ref(todayIsoDate()), inputText=ref(''), noteId=ref(null), panels=ref([]), sectionText=ref({});
-const error=ref(''), dirty=ref(false), copied=ref(''), copyStatus=ref('');
-const mainEl=ref(null), searchEl=ref(null), categoryId=ref('all');
+const clientName=ref(''), dateOfService=ref(todayIsoDate()), inputText=ref(''), noteId=ref(null), draftRevision=ref(null), panels=ref([]), sectionText=ref({});
+const error=ref(''), dirty=ref(false), saveConflict=ref(false), copied=ref(''), copyStatus=ref('');
+const mainEl=ref(null), searchEl=ref(null), categoryId=ref('all'), editorAgencyId=ref(props.agency.id);
 const controller=new AbortController();
 let hydrating=false, saveTimer=null, recorder=null, stream=null, disposed=false, editVersion=0, pendingSave=null;
+let editorVersion=0, historyRequest=0, catalogRequest=0;
 const busy=computed(()=>opening.value||generating.value||saving.value||transcribing.value);
+const organizationChanged=computed(()=>String(editorAgencyId.value)!==String(props.agency.id));
 const dictationSupported=typeof navigator!=='undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder!=='undefined';
-const canGenerate=computed(()=>!busy.value&&!recording.value&&!!selectedTool.value&&!!clientName.value.trim()&&!!dateOfService.value&&!!inputText.value.trim());
+const canGenerate=computed(()=>!busy.value&&!recording.value&&!saveConflict.value&&!organizationChanged.value&&!!selectedTool.value&&!!clientName.value.trim()&&!!dateOfService.value&&!!inputText.value.trim());
 const filteredTools=computed(()=>{const query=toolSearch.value.trim().toLowerCase();return tools.value.filter(tool=>[tool.name,tool.description,...(tool.serviceCodes||[])].join(' ').toLowerCase().includes(query));});
 const availableCategories=computed(()=>THERAPY_GENERATOR_CATEGORIES.filter(category=>tools.value.some(tool=>tool.categoryId===category.id)));
 const visibleCategories=computed(()=>availableCategories.value.filter(category=>categoryId.value==='all'||categoryId.value===category.id).map(category=>({...category,tools:filteredTools.value.filter(tool=>tool.categoryId===category.id)})).filter(category=>category.tools.length));
@@ -85,115 +88,179 @@ const filteredNotes=computed(()=>{const query=historySearch.value.trim().toLower
 const toolName=id=>tools.value.find(tool=>tool.id===id)?.name||'Note generator';
 const requestOptions=()=>({skipGlobalLoading:true,signal:controller.signal});
 const message=failure=>failure?.response?.data?.error?.message||failure?.message||'Please try again.';
+const organizationChangeMessage='The organization changed. Your current text is preserved. Return to the original organization to save or copy it before starting another note.';
+function requestScope() {
+  const version=editorVersion, agencyId=props.agency.id, id=noteId.value;
+  return () => !disposed && version===editorVersion && String(agencyId)===String(props.agency.id) && String(id||'')===String(noteId.value||'');
+}
+function pauseConflictedSave() {
+  saveConflict.value=true;
+  error.value=clinicalDraftConflictMessage;
+  clearTimeout(saveTimer);
+}
 
-onMounted(async()=>{
+onMounted(()=>{
   window.addEventListener('beforeunload',protectPendingWork);
+  void loadCatalog();
+});
+async function loadCatalog() {
+  const request=++catalogRequest, agencyId=props.agency.id;
+  loading.value=true;
   try {
-    const {data}=await api.get('/clinical-notes/quick-copy/catalog',{...requestOptions(),params:{agencyId:props.agency.id}});
+    const {data}=await api.get('/clinical-notes/quick-copy/catalog',{...requestOptions(),params:{agencyId}});
+    if(disposed||request!==catalogRequest||String(agencyId)!==String(props.agency.id))return;
     enabled.value=data?.enabled===true;
     tools.value=categorizeTherapyGenerators(data?.tools||[]);
     if(enabled.value)await loadHistory();
-  }catch(failure){if(!disposed)error.value=message(failure);}
-  finally{loading.value=false;}
-});
-async function loadHistory(){
-  loadingHistory.value=true;
-  try{const {data}=await api.get('/clinical-notes/quick-copy/recent',{...requestOptions(),params:{agencyId:props.agency.id}});if(!disposed)notes.value=data?.notes||[];}
-  catch(failure){if(!disposed)error.value=message(failure);}
-  finally{loadingHistory.value=false;}
+  }catch(failure){if(!disposed&&request===catalogRequest)error.value=message(failure);}
+  finally{if(request===catalogRequest)loading.value=false;}
 }
+async function loadHistory(){
+  const request=++historyRequest, agencyId=props.agency.id;
+  loadingHistory.value=true;
+  try{
+    const {data}=await api.get('/clinical-notes/quick-copy/recent',{...requestOptions(),params:{agencyId}});
+    if(!disposed&&request===historyRequest&&String(agencyId)===String(props.agency.id))notes.value=data?.notes||[];
+  }
+  catch(failure){if(!disposed&&request===historyRequest&&String(agencyId)===String(props.agency.id))error.value=message(failure);}
+  finally{if(request===historyRequest)loadingHistory.value=false;}
+}
+watch(()=>props.agency.id,()=>{
+  editorVersion+=1;historyRequest+=1;catalogRequest+=1;clearTimeout(saveTimer);
+  if(noteId.value||inputText.value||recording.value||generating.value){error.value=organizationChangeMessage;return;}
+  editorAgencyId.value=props.agency.id;notes.value=[];void loadCatalog();
+});
 watch([clientName,dateOfService,inputText,sectionText],()=>{
   if(hydrating||!noteId.value)return;
   dirty.value=true;editVersion+=1;clearTimeout(saveTimer);
-  saveTimer=setTimeout(()=>{if(!busy.value&&!recording.value)saveEdits();},1200);
+  if(!saveConflict.value&&!organizationChanged.value)saveTimer=setTimeout(()=>{if(!busy.value&&!recording.value)saveEdits();},1200);
 },{deep:true});
 async function saveEdits(){
   clearTimeout(saveTimer);
+  if(saveConflict.value){error.value=clinicalDraftConflictMessage;return false;}
+  if(organizationChanged.value){error.value=organizationChangeMessage;return false;}
   if(!dirty.value||!noteId.value)return true;
   if(!clientName.value.trim()||!dateOfService.value){error.value='Enter the client’s name and date of service to save your changes.';return false;}
-  if(saving.value){await pendingSave?.catch(()=>{});return !dirty.value||saveEdits();}
-  const version=editVersion;
+  const isCurrent=requestScope();
+  if(saving.value){await pendingSave?.catch(()=>{});return isCurrent()&&(!dirty.value||saveEdits());}
+  const version=editVersion, targetId=noteId.value;
+  const payload={agencyId:editorAgencyId.value,expectedRevision:draftRevision.value,clientName:clientName.value.trim(),dateOfService:dateOfService.value,inputText:inputText.value,sections:{...sectionText.value}};
   saving.value=true;
   try{
-    pendingSave=api.patch(`/clinical-notes/quick-copy/notes/${noteId.value}`,{agencyId:props.agency.id,clientName:clientName.value.trim(),dateOfService:dateOfService.value,inputText:inputText.value,sections:{...sectionText.value}},requestOptions());
+    pendingSave=api.patch(`/clinical-notes/quick-copy/notes/${targetId}`,payload,requestOptions());
     const {data}=await pendingSave;
-    if(disposed)return false;
-    if(editVersion===version)dirty.value=false;
+    if(!isCurrent())return false;
     const saved=data?.note;
-    notes.value=notes.value.map(note=>Number(note.id)===Number(noteId.value)?{...note,...saved,clientName:clientName.value,dateOfService:dateOfService.value}:note);
+    draftRevision.value=saved?.draftRevision||null;
+    if(editVersion===version)dirty.value=false;
+    notes.value=notes.value.map(note=>Number(note.id)===Number(targetId)?{...note,...saved,clientName:payload.clientName,dateOfService:payload.dateOfService}:note);
     return true;
-  }catch(failure){if(!disposed)error.value=`Changes could not be saved. ${message(failure)}`;return false;}
-  finally{saving.value=false;pendingSave=null;if(editVersion!==version&&dirty.value&&!disposed)saveTimer=setTimeout(saveEdits,1200);}
+  }catch(failure){
+    if(isCurrent()){
+      if(isClinicalDraftRevisionError(failure))pauseConflictedSave();
+      else error.value=`Changes could not be saved. ${message(failure)}`;
+    }
+    return false;
+  }finally{
+    saving.value=false;pendingSave=null;
+    if(isCurrent()&&editVersion!==version&&dirty.value&&!saveConflict.value)saveTimer=setTimeout(saveEdits,1200);
+  }
 }
 async function setNote(note){
-  hydrating=true;
-  noteId.value=note.id||note.quickCopyNoteId||null;
+  clearTimeout(saveTimer);editorVersion+=1;hydrating=true;
+  noteId.value=note.id||note.quickCopyNoteId||null;draftRevision.value=note.draftRevision||null;editorAgencyId.value=props.agency.id;
   clientName.value=note.clientName||'';dateOfService.value=note.dateOfService||todayIsoDate();inputText.value=note.inputText||'';
   selectedTool.value=tools.value.find(tool=>tool.id===(note.toolId||note.outputJson?.meta?.toolId))||{id:note.toolId,name:note.toolName||'Saved generator',serviceCodes:[]};
   serviceCode.value=note.serviceCode||note.outputJson?.meta?.serviceCode||selectedTool.value.serviceCodes?.[0]||'';
   panels.value=buildDisplaySections(extractSections(note.outputJson));sectionText.value=Object.fromEntries(panels.value.map(panel=>[panel.id,panel.text]));
-  choosing.value=false;dirty.value=false;copied.value='';copyStatus.value='';
+  choosing.value=false;dirty.value=false;saveConflict.value=false;copied.value='';copyStatus.value='';
   await nextTick();hydrating=false;
 }
 async function openNote(note){
   if(recording.value||busy.value||!await saveEdits())return;
+  const isCurrent=requestScope(), agencyId=props.agency.id;
   error.value='';opening.value=true;
-  try{const {data}=await api.get(`/clinical-notes/quick-copy/notes/${note.id}`,{...requestOptions(),params:{agencyId:props.agency.id}});if(!disposed)await setNote(data?.note||data);}
-  catch(failure){if(!disposed)error.value=message(failure);}
+  try{const {data}=await api.get(`/clinical-notes/quick-copy/notes/${note.id}`,{...requestOptions(),params:{agencyId}});if(isCurrent())await setNote(data?.note||data);}
+  catch(failure){if(isCurrent())error.value=message(failure);}
+  finally{opening.value=false;}
+}
+async function reloadConflictedNote(){
+  if(!saveConflict.value||!noteId.value||busy.value||organizationChanged.value)return;
+  if(!window.confirm('Reload the saved version and discard these local changes? Copy any changes you want to keep first.'))return;
+  const isCurrent=requestScope(), targetId=noteId.value;
+  opening.value=true;
+  try{
+    const {data}=await api.get(`/clinical-notes/quick-copy/notes/${targetId}`,{...requestOptions(),params:{agencyId:editorAgencyId.value}});
+    if(isCurrent()){await setNote(data?.note||data);error.value='';}
+  }catch(failure){if(isCurrent())error.value=`The saved version could not be loaded. Your text is still here. ${message(failure)}`;}
   finally{opening.value=false;}
 }
 async function newNote(){
   if(recording.value||busy.value||!await saveEdits())return;
-  hydrating=true;noteId.value=null;clientName.value='';dateOfService.value=todayIsoDate();inputText.value='';panels.value=[];sectionText.value={};selectedTool.value=null;serviceCode.value='';choosing.value=true;dirty.value=false;error.value='';copied.value='';copyStatus.value='';
+  clearTimeout(saveTimer);editorVersion+=1;hydrating=true;
+  noteId.value=null;draftRevision.value=null;editorAgencyId.value=props.agency.id;
+  clientName.value='';dateOfService.value=todayIsoDate();inputText.value='';panels.value=[];sectionText.value={};selectedTool.value=null;serviceCode.value='';choosing.value=true;dirty.value=false;saveConflict.value=false;error.value='';copied.value='';copyStatus.value='';
   categoryId.value='all';toolSearch.value='';
   await nextTick();hydrating=false;
   mainEl.value?.scrollIntoView?.({behavior:'smooth',block:'start'});searchEl.value?.focus({preventScroll:true});
 }
-async function chooseTool(tool){if(selectedTool.value&&selectedTool.value.id!==tool.id){noteId.value=null;panels.value=[];sectionText.value={};}selectedTool.value=tool;serviceCode.value=tool.serviceCodes?.[0]||'';choosing.value=false;await nextTick();document.querySelector('[name="quick-copy-client-name"]')?.focus();}
-async function changeGenerator(){if(recording.value||!await saveEdits())return;choosing.value=true;}
+async function chooseTool(tool){
+  if(busy.value||saveConflict.value||organizationChanged.value)return;
+  if(selectedTool.value&&selectedTool.value.id!==tool.id){clearTimeout(saveTimer);editorVersion+=1;noteId.value=null;draftRevision.value=null;panels.value=[];sectionText.value={};dirty.value=false;}
+  selectedTool.value=tool;serviceCode.value=tool.serviceCodes?.[0]||'';choosing.value=false;
+  await nextTick();document.querySelector('[name="quick-copy-client-name"]')?.focus();
+}
+async function changeGenerator(){if(recording.value||busy.value||!await saveEdits())return;choosing.value=true;}
 async function generate(){
   if(!canGenerate.value)return;
+  if(noteId.value&&dirty.value&&!await saveEdits())return;
+  if(!canGenerate.value)return;
   clearTimeout(saveTimer);generating.value=true;error.value='';
+  const isCurrent=requestScope();
+  const source=()=>JSON.stringify([clientName.value,dateOfService.value,inputText.value,selectedTool.value?.id,serviceCode.value,sectionText.value]);
+  const submittedSource=source();
   try{
-    const payload={agencyId:props.agency.id,toolId:selectedTool.value.id,clientName:clientName.value.trim(),dateOfService:dateOfService.value,inputText:inputText.value.trim(),...(serviceCode.value?{serviceCode:serviceCode.value}:{}),...(noteId.value?{quickCopyNoteId:noteId.value}:{})};
+    const payload={agencyId:editorAgencyId.value,toolId:selectedTool.value.id,clientName:clientName.value.trim(),dateOfService:dateOfService.value,inputText:inputText.value.trim(),...(serviceCode.value?{serviceCode:serviceCode.value}:{}),...(noteId.value?{quickCopyNoteId:noteId.value,expectedRevision:draftRevision.value}:{})};
     const {data}=await api.post('/clinical-notes/quick-copy/generate',payload,requestOptions());
-    if(disposed)return;
-    await setNote(data?.note||{id:data?.quickCopyNoteId||data?.draftId,clientName:payload.clientName,dateOfService:payload.dateOfService,inputText:payload.inputText,toolId:payload.toolId,serviceCode:payload.serviceCode,outputJson:data?.outputJson});
+    if(!isCurrent())return;
+    if(submittedSource!==source()){pauseConflictedSave();error.value=`The text changed while generating. ${clinicalDraftConflictMessage}`;return;}
+    await setNote(data?.note||{id:data?.quickCopyNoteId||data?.draftId,draftRevision:data?.draftRevision,clientName:payload.clientName,dateOfService:payload.dateOfService,inputText:payload.inputText,toolId:payload.toolId,serviceCode:payload.serviceCode,outputJson:data?.outputJson});
     await loadHistory();
-  }catch(failure){if(!disposed)error.value=message(failure);}
+  }catch(failure){if(isCurrent()){if(isClinicalDraftRevisionError(failure))pauseConflictedSave();else error.value=message(failure);}}
   finally{generating.value=false;}
 }
 async function startDictation(){
-  if(!dictationSupported||busy.value)return;
+  if(!dictationSupported||busy.value||organizationChanged.value)return;
+  const isCurrent=requestScope(), agencyId=editorAgencyId.value;
   error.value='';
   try{
     stream=await navigator.mediaDevices.getUserMedia({audio:true});
-    if(disposed){stream.getTracks().forEach(track=>track.stop());return;}
+    if(!isCurrent()){stream.getTracks().forEach(track=>track.stop());return;}
     recorder=new MediaRecorder(stream);const chunks=[];
     recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
     recorder.onstop=async()=>{
       stream?.getTracks().forEach(track=>track.stop());recording.value=false;
-      if(disposed)return;
+      if(!isCurrent())return;
       transcribing.value=true;
       try{
         const audio=new Blob(chunks,{type:recorder.mimeType||'audio/webm'}), form=new FormData();
-        form.append('agencyId',String(props.agency.id));form.append('recordingPurpose','dictation');form.append('audio',audio,'dictation.webm');
+        form.append('agencyId',String(agencyId));form.append('recordingPurpose','dictation');form.append('audio',audio,'dictation.webm');
         const {data}=await api.post('/clinical-notes/quick-copy/transcribe',form,requestOptions());
-        if(!disposed){const text=String(data?.text||data?.transcript||'').trim();if(!text)throw new Error('No dictation was detected. Please try again.');inputText.value=[inputText.value.trim(),text].filter(Boolean).join('\n\n');}
-      }catch(failure){if(!disposed)error.value=message(failure);}
+        if(isCurrent()){const text=String(data?.text||data?.transcript||'').trim();if(!text)throw new Error('No dictation was detected. Please try again.');inputText.value=[inputText.value.trim(),text].filter(Boolean).join('\n\n');}
+      }catch(failure){if(isCurrent())error.value=message(failure);}
       finally{transcribing.value=false;}
     };
     recorder.start();recording.value=true;
-  }catch(failure){stream?.getTracks().forEach(track=>track.stop());error.value=`Microphone unavailable. ${message(failure)}`;}
+  }catch(failure){stream?.getTracks().forEach(track=>track.stop());if(isCurrent())error.value=`Microphone unavailable. ${message(failure)}`;}
 }
 function stopDictation(){if(recorder?.state==='recording')recorder.stop();}
 async function copy(text,id,label){try{await navigator.clipboard.writeText(text);copied.value=id;copyStatus.value=`${label} copied.`;}catch{copied.value='';copyStatus.value='Select the text and copy it manually; the clipboard is unavailable.';}}
 function copySection(panel){return copy(sectionText.value[panel.id]||'',panel.id,panel.title);}
 function copyAll(){return copy(panels.value.map(panel=>`${panel.title}\n${sectionText.value[panel.id]||''}`).join('\n\n'),'__all','All sections');}
 async function prepareToLeave(){if(recording.value||generating.value||transcribing.value){error.value='Finish dictation or generation before leaving this note.';return false;}return saveEdits();}
-function protectPendingWork(event){if(dirty.value||saving.value||recording.value||generating.value||transcribing.value){event.preventDefault();event.returnValue='';}}
+function protectPendingWork(event){if(dirty.value||saveConflict.value||saving.value||recording.value||generating.value||transcribing.value){event.preventDefault();event.returnValue='';}}
 defineExpose({prepareToLeave});
-onBeforeUnmount(()=>{disposed=true;window.removeEventListener('beforeunload',protectPendingWork);clearTimeout(saveTimer);controller.abort();stopDictation();stream?.getTracks().forEach(track=>track.stop());});
+onBeforeUnmount(()=>{disposed=true;editorVersion+=1;window.removeEventListener('beforeunload',protectPendingWork);clearTimeout(saveTimer);controller.abort();stopDictation();stream?.getTracks().forEach(track=>track.stop());});
 </script>
 
 <style scoped>

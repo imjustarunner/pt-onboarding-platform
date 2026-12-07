@@ -106,3 +106,12 @@ it('offers the full NLU Hub for an assigned H2014 appointment while preserving i
  nluTutoringVideoChoice.mockResolvedValue(true);appointments.findById.mockResolvedValue({id:12,agencyId:2,providerUserId:9,businessType:'mental_health',serviceCode:'H2014',status:'scheduled',modality:'VIRTUAL'});
  expect(await service.get(provider,12)).toHaveProperty('canOpenLearningWorkspace',true);
 });
+
+it('preserves other conflicts and authorization failures while reading staff reminders', async () => {
+  for (const error of [Object.assign(new Error('Different conflict'), { status: 409 }),
+    Object.assign(new Error('Denied'), { status: 403 })]) {
+    const tools = createAppointmentStaffTools({ db, appointments, users, clientAccess, encrypt, decrypt,
+      diagnosisAlerts: async () => { throw error; } });
+    await expect(tools.get(provider, 12)).rejects.toBe(error);
+  }
+});

@@ -1199,7 +1199,7 @@ const tenantHubSecondaryBlocks = computed(() => {
     if (onboarding.length) {
       blocks.push({
         title: 'Onboarding & forms',
-        hint: 'Packages, intake links, checklists, and profile fields — get new people into the system.',
+        hint: 'Packages, enrollment links, checklists, and profile fields — get new people into the system.',
         items: mapItems(onboarding, 'workflow')
       });
     }

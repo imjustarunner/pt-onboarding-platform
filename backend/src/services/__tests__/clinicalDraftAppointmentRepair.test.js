@@ -30,7 +30,12 @@ it.each([{agency_id:999},{client_id:999},{provider_user_id:999}])('withholds a l
 });
 it('changes only link IDs after explicit confirmation; no source, pricing or attendance mutation',async()=>{
   await linkDraftAppointment(draft,166,true,deps);
-  expect(deps.drafts.updateForUser).toHaveBeenCalledWith({draftId:293,userId:1433,patch:{clinicalSessionId:166,officeEventId:null}});
+  expect(deps.drafts.updateForUser).toHaveBeenCalledWith({draftId:293,userId:1433,patch:{clinicalSessionId:166,officeEventId:null},expectedSnapshot:draft});
+  expect(draft.input_text).toBe('Preserve source');
+});
+it('does not return a replacement revision when a concurrent edit invalidates the link snapshot',async()=>{
+  deps.drafts.updateForUser.mockResolvedValue(null);
+  await expect(linkDraftAppointment(draft,166,true,deps)).rejects.toMatchObject({status:409,code:'CLINICAL_DRAFT_CONFLICT'});
   expect(draft.input_text).toBe('Preserve source');
 });
 it('requires confirmation and a current choice',async()=>{

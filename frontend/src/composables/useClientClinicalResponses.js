@@ -1,83 +1,21 @@
 import { ref, computed, unref, watch } from 'vue';
 import api from '../services/api';
+import { hasRecordedClinicalValue, recordedClinicalCounts } from '../utils/clinicalSummaryProjection.js';
+import { parsePsc17Score, psc17ItemNumber, psc17FieldDomain, summarizePsc17 } from '../utils/psc17Summary.js';
 
-const PSC17_CUTOFFS = { total: 15, internalizing: 5, attention: 7, externalizing: 7 };
-const PSC17_SUBSCALE_MAX = { internalizing: 10, attention: 10, externalizing: 14 };
-const PSC17_SUBSCALE_LABEL = {
-  internalizing: 'Internalizing',
-  attention: 'Attention',
-  externalizing: 'Externalizing'
-};
-const PSC17_SUBSCALE_BY_ITEM = {
-  1: 'attention', 2: 'attention', 3: 'attention', 4: 'attention', 7: 'attention',
-  5: 'internalizing', 6: 'internalizing', 9: 'internalizing', 10: 'internalizing', 11: 'internalizing',
-  8: 'externalizing', 12: 'externalizing', 13: 'externalizing', 14: 'externalizing',
-  15: 'externalizing', 16: 'externalizing', 17: 'externalizing'
-};
-const PSC17_CANONICAL_LABELS = {
-  1: 'Fidgety, unable to sit still',
-  2: 'Acts as if driven by a motor',
-  3: 'Daydreams too much',
-  4: 'Distracted easily',
-  5: 'Feels sad, unhappy',
-  6: 'Feels hopeless',
-  7: 'Has trouble concentrating',
-  8: 'Fights with others',
-  9: 'Is down on him or herself',
-  10: 'Worries a lot',
-  11: 'Seems to be having less fun',
-  12: 'Does not listen to rules',
-  13: "Does not understand other people's feelings",
-  14: 'Teases others',
-  15: 'Blames others for his or her troubles',
-  16: 'Takes things that do not belong to him or her',
-  17: 'Refuses to share'
-};
-const PSC17_LABEL_RULES = [
-  { sub: 'internalizing', tests: [/feels?\s+sad/i, /unhappy/i, /hopeless/i, /down on (him|her|them)/i, /low\s+self/i, /less fun/i, /worri/i] },
-  { sub: 'attention', tests: [/fidget/i, /sit still/i, /driven by a motor/i, /daydream/i, /distract/i, /trouble concentrat/i, /(can'?t|cannot) concentrat/i] },
-  { sub: 'externalizing', tests: [/fights? with/i, /(does ?not|doesn'?t) listen/i, /listen to rules/i, /teases?/i, /blames? others/i, /takes? things/i, /refuses? to share/i, /(other people'?s|others'?) feelings/i] }
-];
+const PSC17_SUBSCALE_LABEL = { internalizing: 'Internalizing', attention: 'Attention', externalizing: 'Externalizing' };
 const PSC_SCORE_LABEL = ['Never (0)', 'Sometimes (1)', 'Often (2)'];
 const CLINICAL_SECTION_CARD_VARIANT = new Map([
   ['PSC-17 Behavioral Assessment', 'ov-card--clinical-psc'],
   ['Clinical Questions', 'ov-card--clinical-questions'],
-  ['Clinical Intake Fields', 'ov-card--clinical-questions'],
+  ['Clinical Intake Fields', 'ov-card--clinical-questions'], // Historical API title.
+  ['Clinical Enrollment Fields', 'ov-card--clinical-questions'],
   ['Trauma / Abuse History', 'ov-card--clinical-trauma'],
   ['Counseling Goals', 'ov-card--clinical-goals'],
   ['Additional Notes & Medical', 'ov-card--clinical-notes'],
-  ['Additional Intake Responses', 'ov-card--clinical-other']
+  ['Additional Intake Responses', 'ov-card--clinical-other'], // Historical API title.
+  ['Additional Enrollment Responses', 'ov-card--clinical-other']
 ]);
-
-const itemNumberFromPscKey = (key) => {
-  const m = String(key || '').match(/(\d{1,2})/);
-  if (!m) return null;
-  const n = Number(m[1]);
-  return n >= 1 && n <= 17 ? n : null;
-};
-
-const subscaleForPscField = (field) => {
-  const item = itemNumberFromPscKey(field?.key);
-  if (item && PSC17_SUBSCALE_BY_ITEM[item]) return PSC17_SUBSCALE_BY_ITEM[item];
-  const label = String(field?.label || '');
-  for (const rule of PSC17_LABEL_RULES) {
-    if (rule.tests.some((re) => re.test(label))) return rule.sub;
-  }
-  return null;
-};
-
-const parsePscScore = (raw) => {
-  if (raw === null || raw === undefined) return null;
-  const s = String(raw).trim().toLowerCase();
-  if (!s) return null;
-  if (/^[012]$/.test(s)) return Number(s);
-  const numMatch = s.match(/(?:^|[^0-9])([012])(?:[^0-9]|$)/);
-  if (/never/.test(s)) return 0;
-  if (/sometimes/.test(s)) return 1;
-  if (/(very )?often/.test(s)) return 2;
-  if (numMatch) return Number(numMatch[1]);
-  return null;
-};
 
 const insuranceSlotFromFieldKey = (key) => {
   const m = String(key || '').match(/^insurance__(primary|secondary)_(front|back)_url$/i);
@@ -90,7 +28,7 @@ const isInsuranceCardField = (field) => {
 };
 
 /**
- * Clinical intake responses + PSC-17 scoring for the client chart Clinical tab.
+ * Clinical enrollment responses + PSC-17 scoring for the client chart Clinical tab.
  */
 export function useClientClinicalResponses(client, options = {}) {
   const isClinicalLike = options.isClinicalLikeClientType || (() => true);
@@ -111,9 +49,11 @@ export function useClientClinicalResponses(client, options = {}) {
   const clinicalEncryptionKeyMissing = ref(false);
   const pscExpanded = ref(false);
 
-  const clinicalTotalFieldCount = computed(() =>
-    (clinicalSections.value || []).reduce((acc, s) => acc + (s?.fields?.length || 0), 0)
-  );
+  const clinicalRecordedCounts = computed(() => recordedClinicalCounts(clinicalSections.value));
+  const clinicalTotalFieldCount = computed(() => clinicalRecordedCounts.value.responses);
+  let clinicalRequestSequence = 0;
+  let loadedScope = '';
+  const scopeKey = () => `${unref(client)?.agency_id || ''}:${unref(client)?.id || ''}:${!!unref(isClinicalLike)}`;
 
   const canEditClinicalResponses = computed(
     () => clinicalEditable.value && unref(isClinicalLike) && unref(isBackoffice) && unref(hasAgencyAccess)
@@ -153,20 +93,17 @@ export function useClientClinicalResponses(client, options = {}) {
 
   const psc17ItemsOrdered = (section) => {
     const items = (section?.fields || []).map((f) => {
-      const score = parsePscScore(f.value);
-      const sub = subscaleForPscField(f);
-      const itemNumber = itemNumberFromPscKey(f.key);
+      const score = parsePsc17Score(f.value, f);
+      const sub = psc17FieldDomain(f);
+      const itemNumber = psc17ItemNumber(f.key);
       const rawLabel = String(f.label || '').trim();
-      const isPlaceholderLabel = !rawLabel || /^psc[ _-]?item\b/i.test(rawLabel);
-      const label = isPlaceholderLabel && itemNumber && PSC17_CANONICAL_LABELS[itemNumber]
-        ? PSC17_CANONICAL_LABELS[itemNumber]
-        : rawLabel || (itemNumber ? PSC17_CANONICAL_LABELS[itemNumber] : f.key);
+      const label = rawLabel || (itemNumber ? `PSC item ${itemNumber}` : f.key);
       return {
         key: f.key,
         label,
         itemNumber,
         score,
-        scoreLabel: score === null ? String(f.value ?? '—') : PSC_SCORE_LABEL[score],
+        scoreLabel: score === null ? String(f.value ?? '').trim() || 'Unanswered' : PSC_SCORE_LABEL[score],
         subscaleLabel: sub ? PSC17_SUBSCALE_LABEL[sub] : null,
         scoreClass:
           score === 2 ? 'is-often' : score === 1 ? 'is-sometimes' : score === 0 ? 'is-never' : 'is-unscored'
@@ -176,110 +113,7 @@ export function useClientClinicalResponses(client, options = {}) {
     return items;
   };
 
-  const psc17Summary = computed(() => {
-    const section = (clinicalSections.value || []).find(isPscSection);
-    if (!section || !section.fields?.length) return null;
-
-    const subTotals = { internalizing: 0, attention: 0, externalizing: 0 };
-    const subUnscored = { internalizing: 0, attention: 0, externalizing: 0 };
-    const subExpected = { internalizing: 5, attention: 5, externalizing: 7 };
-    let total = 0;
-    let scored = 0;
-    let unscored = 0;
-    for (const f of section.fields) {
-      const score = parsePscScore(f.value);
-      const sub = subscaleForPscField(f);
-      if (score === null) {
-        unscored += 1;
-        if (sub && subUnscored[sub] !== undefined) subUnscored[sub] += 1;
-        continue;
-      }
-      scored += 1;
-      total += score;
-      if (sub && subTotals[sub] !== undefined) subTotals[sub] += score;
-    }
-
-    const subscales = ['internalizing', 'attention', 'externalizing'].map((id) => ({
-      id,
-      label: PSC17_SUBSCALE_LABEL[id],
-      score: subTotals[id],
-      max: PSC17_SUBSCALE_MAX[id],
-      cutoff: PSC17_CUTOFFS[id],
-      expectedItems: subExpected[id],
-      unscoredItems: subUnscored[id],
-      elevated: subTotals[id] >= PSC17_CUTOFFS[id]
-    }));
-
-    const totalElevated = total >= PSC17_CUTOFFS.total;
-    const elevatedSubs = subscales.filter((s) => s.elevated);
-
-    let interpretation;
-    if (!scored) {
-      interpretation =
-        'No PSC-17 items could be scored from the submitted responses. '
-        + 'Verify that responses use Never/Sometimes/Often or 0/1/2 values.\n\n'
-        + 'Without scored items the screening cannot be interpreted.\n\n'
-        + 'Re-administer the PSC-17 with valid response options and rescore.';
-    } else {
-      const subSummary = subscales
-        .map((s) => `${s.label} ${s.score} of ${s.max} (cutoff >=${s.cutoff})`)
-        .join('; ');
-      const scoreSection =
-        `Total score: ${total} of 34 (cutoff >=${PSC17_CUTOFFS.total}). `
-        + `Subscale scores: ${subSummary}.`;
-
-      const interpParts = [];
-      if (totalElevated) {
-        interpParts.push(
-          `The total score is at or above the >=${PSC17_CUTOFFS.total} cutoff for overall psychosocial impairment.`
-        );
-      } else {
-        interpParts.push(
-          `The total score is below the >=${PSC17_CUTOFFS.total} cutoff for overall psychosocial impairment.`
-        );
-      }
-      if (elevatedSubs.length) {
-        const subText = elevatedSubs
-          .map((s) => `${s.label} (${s.score} of ${s.max}, cutoff >=${s.cutoff})`)
-          .join(', ');
-        interpParts.push(
-          `The following subscale${elevatedSubs.length > 1 ? 's are' : ' is'} at or above threshold and indicate${elevatedSubs.length > 1 ? '' : 's'} elevated risk: ${subText}.`
-        );
-      } else {
-        interpParts.push('No individual subscale is at or above its screening threshold.');
-      }
-      if (unscored) {
-        interpParts.push(
-          `Note: ${unscored} item${unscored === 1 ? ' was' : 's were'} not scored, which may underestimate the affected subscale totals.`
-        );
-      }
-      const interpretationSection = interpParts.join(' ');
-
-      let recommendationSection;
-      if (totalElevated || elevatedSubs.length) {
-        recommendationSection =
-          'Recommend follow-up clinical evaluation to confirm the screening signal, complete a comprehensive psychosocial assessment, and identify appropriate supports. '
-          + 'Cutoffs are screening thresholds and are not diagnostic; final determinations require a full clinical assessment.';
-      } else {
-        recommendationSection =
-          'No follow-up clinical evaluation is indicated by this screening at this time. Continue routine monitoring and rescreen if concerns arise. '
-          + 'Cutoffs are screening thresholds and are not diagnostic.';
-      }
-
-      interpretation = `${scoreSection}\n\n${interpretationSection}\n\n${recommendationSection}`;
-    }
-
-    return {
-      total,
-      totalMax: 34,
-      totalElevated,
-      cutoffs: PSC17_CUTOFFS,
-      subscales,
-      scored,
-      unscored,
-      interpretation
-    };
-  });
+  const psc17Summary = computed(() => summarizePsc17((clinicalSections.value || []).find(isPscSection)));
 
   const psc17InterpretationParagraphs = computed(() => {
     const text = psc17Summary.value?.interpretation || '';
@@ -318,12 +152,12 @@ export function useClientClinicalResponses(client, options = {}) {
     const allergy = findFieldByLabel([/allerg/i]);
     const meds = findFieldByLabel([/medication/i, /medicine/i, /current med/i]);
     const pharmacy = findFieldByLabel([/pharmacy/i]);
-    if (allergy?.value) items.push({ label: 'Allergies', value: allergy.value });
-    if (meds?.value) items.push({ label: 'Current medications', value: meds.value });
-    if (pharmacy?.value) items.push({ label: 'Pharmacy', value: pharmacy.value });
+    if (hasRecordedClinicalValue(allergy?.value)) items.push({ label: 'Allergies reported at enrollment', value: allergy.value });
+    if (hasRecordedClinicalValue(meds?.value)) items.push({ label: 'Medications reported at enrollment', value: meds.value });
+    if (hasRecordedClinicalValue(pharmacy?.value)) items.push({ label: 'Pharmacy', value: pharmacy.value });
     if (!items.length && medicalSection.value) {
       const preview = (medicalSection.value.fields || [])
-        .filter((f) => String(f?.value || '').trim())
+        .filter((f) => hasRecordedClinicalValue(f?.value))
         .slice(0, 3);
       for (const f of preview) {
         items.push({ label: f.label, value: f.value });
@@ -335,14 +169,14 @@ export function useClientClinicalResponses(client, options = {}) {
   const goalsPreview = computed(() => {
     const fields = goalsSection.value?.fields || [];
     return fields
-      .filter((f) => String(f?.value || '').trim())
+      .filter((f) => hasRecordedClinicalValue(f?.value))
       .slice(0, 3)
       .map((f) => ({ label: f.label, value: f.value }));
   });
 
   const clinicalSummaryText = computed(() => {
     const parts = [];
-    const questions = findSection((t) => t.includes('clinical question') || t.includes('clinical intake'));
+    const questions = findSection((t) => t.includes('clinical question') || t.includes('clinical enrollment') || t.includes('clinical intake'));
     if (questions?.fields?.length) {
       const narrative = questions.fields
         .filter((f) => String(f?.value || '').trim().length > 40)
@@ -358,29 +192,36 @@ export function useClientClinicalResponses(client, options = {}) {
     return parts.join('\n\n');
   });
 
-  const riskLevelLabel = computed(() => {
-    if (psc17Summary.value?.totalElevated) return 'Elevated';
-    if (psc17Summary.value) return 'Within normal range';
-    return '—';
-  });
+  const riskLevelLabel = computed(() => psc17Summary.value?.statusLabel || '—');
 
   async function fetchClinicalResponses(force = false) {
     const c = unref(client);
-    if (!c?.id) return;
-    if (!unref(isClinicalLike)) {
+    const requestScope = scopeKey();
+    if (!force && loadedScope === requestScope && clinicalSections.value.length > 0) return;
+    const requestSequence = ++clinicalRequestSequence;
+    if (loadedScope !== requestScope || !c?.id || !unref(isClinicalLike)) {
       clinicalSections.value = [];
       clinicalCapturedAt.value = null;
       clinicalTemplateMode.value = false;
       clinicalEditable.value = false;
       clinicalEditing.value = false;
-      return;
+      clinicalEditForm.value = {};
+      clinicalEncryptionKeyMissing.value = false;
+      clinicalDebug.value = '';
+      clinicalDebugLoading.value = false;
+      clinicalSaving.value = false;
+      clinicalError.value = '';
+      clinicalLoading.value = false;
+      pscExpanded.value = false;
     }
-    if (!force && clinicalSections.value.length > 0) return;
+    loadedScope = requestScope;
+    if (!c?.id || !unref(isClinicalLike)) return;
     try {
       clinicalLoading.value = true;
       clinicalError.value = '';
       clinicalDebug.value = '';
       const r = await api.get(`/clients/${c.id}/clinical-responses`);
+      if (requestSequence !== clinicalRequestSequence || requestScope !== scopeKey()) return;
       clinicalSections.value = r.data?.sections || [];
       clinicalCapturedAt.value = r.data?.capturedAt || null;
       clinicalEncryptionKeyMissing.value = !!r.data?.encryptionKeyMissing;
@@ -388,14 +229,16 @@ export function useClientClinicalResponses(client, options = {}) {
       clinicalEditable.value = !!r.data?.editable;
       if (clinicalEditing.value) hydrateClinicalEditForm();
     } catch (e) {
+      if (requestSequence !== clinicalRequestSequence || requestScope !== scopeKey()) return;
       clinicalError.value = e.response?.data?.error?.message || 'Failed to load clinical responses';
     } finally {
-      clinicalLoading.value = false;
+      if (requestSequence === clinicalRequestSequence && requestScope === scopeKey()) clinicalLoading.value = false;
     }
   }
 
   async function saveClinicalResponses() {
     const c = unref(client);
+    const requestScope = scopeKey();
     if (!canEditClinicalResponses.value || !c?.id) return;
     try {
       clinicalSaving.value = true;
@@ -404,26 +247,32 @@ export function useClientClinicalResponses(client, options = {}) {
         responses: clinicalEditForm.value,
         reason: 'Admin updated clinical profile fields from client profile'
       });
+      if (requestScope !== scopeKey()) return;
       await fetchClinicalResponses(true);
+      if (requestScope !== scopeKey()) return;
       clinicalEditing.value = false;
     } catch (e) {
+      if (requestScope !== scopeKey()) return;
       clinicalError.value = e.response?.data?.error?.message || 'Failed to save clinical responses';
     } finally {
-      clinicalSaving.value = false;
+      if (requestScope === scopeKey()) clinicalSaving.value = false;
     }
   }
 
   async function loadClinicalDebug() {
     const c = unref(client);
+    const requestScope = scopeKey();
     if (!c?.id) return;
     try {
       clinicalDebugLoading.value = true;
       const r = await api.get(`/clients/${c.id}/clinical-responses`, { params: { debug: 1 } });
+      if (requestScope !== scopeKey()) return;
       clinicalDebug.value = JSON.stringify(r.data?._debug || r.data || {}, null, 2);
     } catch (e) {
+      if (requestScope !== scopeKey()) return;
       clinicalDebug.value = `Debug fetch failed: ${e.response?.data?.error?.message || e.message}`;
     } finally {
-      clinicalDebugLoading.value = false;
+      if (requestScope === scopeKey()) clinicalDebugLoading.value = false;
     }
   }
 
@@ -446,9 +295,9 @@ export function useClientClinicalResponses(client, options = {}) {
   }
 
   watch(
-    () => [unref(client)?.id, unref(isClinicalLike)],
+    () => [unref(client)?.id, unref(client)?.agency_id, unref(isClinicalLike)],
     () => { void fetchClinicalResponses(true); },
-    { immediate: true }
+    { immediate: true, flush: 'sync' }
   );
 
   return {
@@ -465,6 +314,7 @@ export function useClientClinicalResponses(client, options = {}) {
     clinicalEncryptionKeyMissing,
     pscExpanded,
     clinicalTotalFieldCount,
+    clinicalRecordedCounts,
     canEditClinicalResponses,
     canEditClinicalField,
     startClinicalEdit,

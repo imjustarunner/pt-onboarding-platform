@@ -38,6 +38,7 @@ vi.mock('../narrivaReview.service.js',()=>({recordNarrivaFinalization:vi.fn(asyn
 // The controller, shared guidance packer, exact service reference, authoring tool,
 // credential checks, prompt builder, section parser and encryption remain real.
 // Only external AI and the authorized database/storage boundaries are synthetic.
+import {clinicalDraftRevision} from '../../utils/clinicalDraftRevision.js';
 import {INTAKE_SECTION_TITLES} from '../../config/clinicalNotePlanOutput.js';
 import {narrivaSourceHash} from '../narrivaReviewPolicy.service.js';
 import {assertNarrivaPreGeneration} from '../narrivaReview.service.js';
@@ -50,7 +51,7 @@ const ownerExample='OWNER_EXAMPLE_CANARY: After practicing paced breathing, Clie
 const request=(body={})=>({user:{id:7,role:'provider'},body:{agencyId:2,clientId:10,clinicalSessionId:20,draftId:55,
   dateOfService:'2026-11-06',durationMinutes:60,serviceCode:'H0004',writerMode:'narriva',inputText:'Client practiced paced breathing and reported less tension.',...body}});
 const response=()=>({status:vi.fn().mockReturnThis(),json:vi.fn()});
-const invoke=async body=>{const req=request(body),res=response(),next=vi.fn();await generateClinicalNote(req,res,next);return {req,res,next};};
+const invoke=async body=>{const req=request({expectedRevision:clinicalDraftRevision(saved),...body}),res=response(),next=vi.fn();await generateClinicalNote(req,res,next);return {req,res,next};};
 let saved,care;
 beforeEach(()=>{
  vi.clearAllMocks();m.intake.mockResolvedValue({contextText:'Synthetic enrollment context',sources:[],instruments:[]});m.payerEligibility.mockImplementation(async({codes})=>({serviceCodes:codes || []}));vi.stubEnv('JWT_SECRET','synthetic-receipt-test-only');vi.stubEnv('CLIENT_CHAT_ENCRYPTION_KEY_BASE64',Buffer.alloc(32,7).toString('base64'));
@@ -71,6 +72,25 @@ beforeEach(()=>{
 afterEach(()=>vi.unstubAllEnvs());
 
 describe('actual clinical generator shared service guidance boundary',()=>{
+ it('retains the original encrypted narrative even when the model omits a source marker from its output',async()=>{
+  const source='MANUAL-09b: Client practiced paced breathing and reported less tension.';
+  const {res,next}=await invoke({inputText:source});expect(next).not.toHaveBeenCalled();
+  expect(m.model.mock.calls[0][0].prompt).toContain(source);
+  expect(maybeDecryptNotePayload(saved.input_text)).toBe(source);
+  expect(res.json.mock.calls[0][0].draftRevision).toBe(clinicalDraftRevision(saved));
+ });
+ it('refuses regeneration of an already finalized Narriva output without mutating the draft',async()=>{
+  saved={...saved,output_json:JSON.stringify({sections:{Narrative:'Reviewed text'},meta:{writerMode:'narriva',generationReceipt:'existing-generation-receipt'}})};
+  const before={...saved},{res}=await invoke();
+  expect(res.status).toHaveBeenCalledWith(409);expect(res.json.mock.calls[0][0].error.code).toBe('NARRIVA_FINALIZED');
+  expect(m.model).not.toHaveBeenCalled();expect(m.updateDraft).not.toHaveBeenCalled();expect(saved).toEqual(before);
+ });
+ it('does not acknowledge unsaved generated output when a create discovers an existing draft',async()=>{
+  const before={...saved};m.createDraft.mockResolvedValueOnce(saved);
+  const {res,next}=await invoke({draftId:null});expect(next).not.toHaveBeenCalled();
+  expect(res.status).toHaveBeenCalledWith(409);expect(res.json.mock.calls[0][0]).toEqual({error:expect.objectContaining({code:'CLINICAL_DRAFT_CONFLICT'})});
+  expect(m.updateDraft).not.toHaveBeenCalled();expect(saved).toEqual(before);
+ });
  it('does not mistake chart-loaded identifiers for newly typed termination narrative',async()=>{
   saved={...saved,clinical_session_id:null,service_code:null,output_json:JSON.stringify({sections:{},meta:{toolId:'clinical_termination'}})};
   m.client.mockResolvedValue({id:10,provider_id:7,first_name:'Protected',last_name:'Identity'});
@@ -92,7 +112,7 @@ describe('actual clinical generator shared service guidance boundary',()=>{
  it('preserves a newer autosave when the generation snapshot no longer matches and never creates a replacement draft',async()=>{
   const before=structuredClone(saved);m.updateDraft.mockResolvedValueOnce(null);
   const {res,next}=await invoke();expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(409);
-  expect(res.json).toHaveBeenCalledWith({error:expect.objectContaining({code:'NARRIVA_GENERATION_SOURCE_CHANGED'})});
+  expect(res.json).toHaveBeenCalledWith({error:expect.objectContaining({code:'CLINICAL_DRAFT_CONFLICT'})});
   expect(m.updateDraft).toHaveBeenCalledWith(expect.objectContaining({expectedSnapshot:before}));expect(m.createDraft).not.toHaveBeenCalled();expect(saved).toEqual(before);
  });
  it('blocks an unlinked progress draft before model dispatch or draft mutation',async()=>{

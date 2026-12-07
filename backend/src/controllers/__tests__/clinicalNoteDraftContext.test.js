@@ -1,4 +1,8 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+// These draft/session tests never load intake documents. Keep that external
+// source boundary isolated from optional PDF renderer/browser dependencies.
+vi.mock('../../services/noteAidIntakeSources.service.js',()=>({buildClinicalIntakeSourceContext:vi.fn()}));
+vi.mock('../../services/narrivaReview.service.js',()=>({recordNarrivaFinalization:vi.fn(),assertNarrivaPreGeneration:vi.fn(),loadDirectNarrivaWriterContext:vi.fn()}));
 vi.mock('../../services/narrivaPlatformSettings.service.js',()=>({loadNarrivaSettings:async()=>({version:1,configuration:{mappings:{},generators:{}}}),applyNarrivaWritingGuidance:async({prompt})=>({prompt,settingsVersion:1})}));
 vi.mock('../../services/clinicalAppointmentAlerts.service.js',()=>({default:{assertReviewed:vi.fn(async()=>{})}}));
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
@@ -10,6 +14,7 @@ vi.mock('../../services/staffCareEligibility.service.js', () => ({ readStaffCare
 vi.mock('../../utils/noteAidClientAgency.js', () => ({ coerceNoteAidAgencyForClient: vi.fn(async () => ({ agencyId: 450 })),
   canRemapDraftAgency: vi.fn(), listClientAgencyMembershipIds: vi.fn() }));
 vi.mock('../../services/noteAidChartAudit.service.js', () => ({ logNoteAidChartEvent: vi.fn() }));
+import {clinicalDraftRevision} from '../../utils/clinicalDraftRevision.js';
 import clinicalAppointmentAlerts from '../../services/clinicalAppointmentAlerts.service.js';
 import clinicalPool from '../../config/clinicalDatabase.js';
 import ClinicalNoteDraft from '../../models/ClinicalNoteDraft.model.js';
@@ -31,6 +36,20 @@ it('routes an explicitly selected actual session to its draft without inserting 
     clientId: 2277, agencyId: 450, officeEventId: null, dateOfService: '2026-10-19', serviceCode: '90837' }));
   expect(req.body.inputText).toBe('Previously entered clinician facts.');
   expect(clinicalPool.execute.mock.calls.every(([sql]) => sql.trim().startsWith('SELECT'))).toBe(true);
+});
+it('reports an existing draft without claiming the new local payload was saved',async()=>{
+  const existing={id:285,user_id:1433,agency_id:450,client_id:2277,clinical_session_id:140,input_text:'Earlier saved text',output_json:'{"sections":{"Narrative":"Earlier saved sections"}}'};
+  ClinicalNoteDraft.create.mockResolvedValueOnce(existing);
+  const req=request(),res=response(),next=vi.fn();await createClinicalNoteDraft(req,res,next);
+  expect(next).not.toHaveBeenCalled();expect(res.json.mock.calls[0][0]).toMatchObject({draftCreated:false,draft:{id:285,input_text:'Earlier saved text',draftRevision:clinicalDraftRevision(existing)}});
+  expect(existing.input_text).toBe('Earlier saved text');
+});
+it('marks only an actual new insert as created',async()=>{
+  const inserted={id:286,agency_id:450};Object.defineProperty(inserted,'_createdForThisRequest',{value:true});
+  ClinicalNoteDraft.create.mockResolvedValueOnce(inserted);
+  const res=response();await createClinicalNoteDraft(request(),res,vi.fn());
+  expect(res.json.mock.calls[0][0].draftCreated).toBe(true);
+  expect(res.json.mock.calls[0][0].draft).not.toHaveProperty('_createdForThisRequest');
 });
 it('requires an explicit session even when a same-day client and service match exists', async () => {
   clinicalPool.execute.mockResolvedValue([[canonical, { ...canonical, id: 141, appointment_id: 85 }]]);
@@ -77,7 +96,7 @@ it.each([null,140])('preserves legacy progress text while refusing manual save w
     service_code:'90837',date_of_service:'2026-10-19',input_text:'Original saved narrative',output_json:'{"meta":{"toolId":"clinical_psychotherapy_note"}}'};
   ClinicalNoteDraft.findByIdForUser.mockResolvedValue(legacy);
   clinicalPool.execute.mockResolvedValue([[{...canonical,appointment_id:null,office_event_id:null,billing_encounter_id:null}]]);
-  const req=request(),next=vi.fn();req.params={draftId:'285'};delete req.body.clinicalSessionId;req.body.inputText='New unsaved edit';
+  const req=request(),next=vi.fn();req.params={draftId:'285'};delete req.body.clinicalSessionId;req.body.inputText='New unsaved edit';req.body.expectedRevision=clinicalDraftRevision(legacy);
   await patchClinicalNoteDraft(req,response(),next);
   expect(next).toHaveBeenCalledWith(expect.objectContaining({status:409,code:'NOTE_SESSION_CONTEXT_REQUIRED'}));
   expect(ClinicalNoteDraft.updateForUser).not.toHaveBeenCalled();expect(legacy.input_text).toBe('Original saved narrative');
@@ -87,7 +106,42 @@ it('allows manual save after a legacy draft has been explicitly linked to a real
   const linked={id:285,user_id:1433,agency_id:450,client_id:2277,clinical_session_id:140,office_event_id:null,
     service_code:'90837',date_of_service:'2026-10-19',input_text:'Original saved narrative',output_json:'{"meta":{"toolId":"clinical_psychotherapy_note"}}'};
   ClinicalNoteDraft.findByIdForUser.mockResolvedValue(linked);ClinicalNoteDraft.updateForUser.mockResolvedValue(linked);
-  const req=request(),res=response(),next=vi.fn();req.params={draftId:'285'};
+  const req=request(),res=response(),next=vi.fn();req.params={draftId:'285'};req.body.expectedRevision=clinicalDraftRevision(linked);
   await patchClinicalNoteDraft(req,res,next);
   expect(next).not.toHaveBeenCalled();expect(ClinicalNoteDraft.updateForUser).toHaveBeenCalled();
+  expect(ClinicalNoteDraft.updateForUser).toHaveBeenCalledWith(expect.objectContaining({expectedSnapshot:linked}));
+  expect(res.json.mock.calls[0][0].draft.draftRevision).toBe(clinicalDraftRevision(linked));
+});
+
+const editableDraft=()=>({id:285,user_id:1433,agency_id:450,client_id:2277,clinical_session_id:140,office_event_id:null,
+  service_code:'90837',date_of_service:'2026-10-19',input_text:'Saved narrative',output_json:'{"sections":{"Subjective":"Original","Interventions":"Original"},"meta":{"toolId":"clinical_psychotherapy_note"}}',updated_at:new Date('2026-10-19T16:00:00Z')});
+it('requires the browser revision before accepting a legacy full draft payload',async()=>{
+  ClinicalNoteDraft.findByIdForUser.mockResolvedValue(editableDraft());
+  const req=request(),next=vi.fn();req.params={draftId:'285'};
+  await patchClinicalNoteDraft(req,response(),next);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({status:428,code:'CLINICAL_DRAFT_REVISION_REQUIRED'}));
+  expect(ClinicalNoteDraft.updateForUser).not.toHaveBeenCalled();
+});
+it.each(['Subjective','Interventions'])('rejects a stale %s save without overwriting a newer subjective edit',async field=>{
+  const original=editableDraft(),newer={...original,output_json:'{"sections":{"Subjective":"Newer clinician facts","Interventions":"Original"},"meta":{"toolId":"clinical_psychotherapy_note"}}'};
+  ClinicalNoteDraft.findByIdForUser.mockResolvedValue(newer);
+  const req=request(),next=vi.fn();req.params={draftId:'285'};req.body.expectedRevision=clinicalDraftRevision(original);
+  const output=JSON.parse(original.output_json);output.sections[field]='Stale tab edits';req.body.outputJson=output;
+  await patchClinicalNoteDraft(req,response(),next);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({status:409,code:'CLINICAL_DRAFT_CONFLICT'}));
+  expect(ClinicalNoteDraft.updateForUser).not.toHaveBeenCalled();expect(newer.output_json).toContain('Newer clinician facts');
+});
+it('reports a conflict if another save wins between the revision check and atomic update',async()=>{
+  const original=editableDraft();ClinicalNoteDraft.findByIdForUser.mockResolvedValue(original);ClinicalNoteDraft.updateForUser.mockResolvedValue(null);
+  const req=request(),next=vi.fn();req.params={draftId:'285'};req.body.expectedRevision=clinicalDraftRevision(original);
+  await patchClinicalNoteDraft(req,response(),next);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({status:409,code:'CLINICAL_DRAFT_CONFLICT'}));
+  expect(ClinicalNoteDraft.updateForUser).toHaveBeenCalledWith(expect.objectContaining({expectedSnapshot:original}));
+});
+it('does not reopen an archived draft even with its current version',async()=>{
+  const archived={...editableDraft(),archived_at:new Date('2026-10-19T16:00:00Z')};ClinicalNoteDraft.findByIdForUser.mockResolvedValue(archived);
+  const req=request(),next=vi.fn();req.params={draftId:'285'};req.body.expectedRevision=clinicalDraftRevision(archived);
+  await patchClinicalNoteDraft(req,response(),next);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({status:409,code:'CLINICAL_DRAFT_NOT_EDITABLE'}));
+  expect(ClinicalNoteDraft.updateForUser).not.toHaveBeenCalled();
 });

@@ -1,3 +1,5 @@
+import { enrollmentClinicalSource } from '../utils/enrollmentClinicalSource.js';
+import { screeningSourceFields } from '../services/h0002SourceEvidence.js';
 import { readIntakeAmendments } from '../services/intakeSectionAmendment.service.js';
 import { providerHasDirectClientAssignment as sharedProviderHasAssignedClientAccess } from '../services/clientRecordAccess.service.js';
 import { assertClientDiagnosisPolicy, saveDiagnosisReview } from '../services/clinicalDiagnosisPolicy.service.js';
@@ -289,7 +291,8 @@ async function rebuildClinicalSummaryFromSubmission({ doc, intakeData = null, li
   }
   if (!resolvedLink) return null;
 
-  let clientIndex = 0;
+  let clientIndex = null;
+  let clientIdsForSubmission = [];
   if (clientId) {
     try {
       const [iscRows] = await pool.execute(
@@ -297,6 +300,7 @@ async function rebuildClinicalSummaryFromSubmission({ doc, intakeData = null, li
         [submissionId]
       );
       const ids = (iscRows || []).map((row) => Number(row?.client_id || 0));
+      clientIdsForSubmission = ids;
       const idx = ids.indexOf(clientId);
       if (idx >= 0) clientIndex = idx;
     } catch {
@@ -307,23 +311,22 @@ async function rebuildClinicalSummaryFromSubmission({ doc, intakeData = null, li
   const rebuilt = buildClinicalSummaryText({
     link: resolvedLink,
     intakeData: resolvedIntakeData,
-    clientIndex
+    clientIndex,
+    sourceContext: { targetClientId: clientId, clientIdsForSubmission, primaryClientId: submissionRow?.client_id }
   });
   return String(rebuilt || '').trim() || null;
 }
 
 async function resolveClinicalSummaryText({ doc, storedText, intakeData = null, link = null }) {
-  if (!isClinicalSummaryPhiDoc(doc)) return storedText;
+  if (!isClinicalSummaryPhiDoc(doc) || !doc?.intake_submission_id) return storedText;
   try {
     const rebuilt = await rebuildClinicalSummaryFromSubmission({ doc, intakeData, link });
-    if (!rebuilt) return storedText;
-    if (clinicalSummaryLooksEmpty(storedText) || rebuilt.length > String(storedText || '').length) {
-      return rebuilt;
-    }
+    if (!rebuilt) return 'The original enrollment source or client association is unavailable. Review the completed packet and verify this client’s answers before using an automatic clinical summary.';
+    return rebuilt;
   } catch (err) {
     console.warn('[clientIntakeNote] clinical summary rebuild failed:', err?.message);
   }
-  return storedText;
+  return 'The original enrollment source or client association is unavailable. Review the completed packet and verify this client’s answers before using an automatic clinical summary.';
 }
 
 async function loadLatestIntakeSubmissionRow(clientId, preferredSubmissionId = null) {
@@ -335,13 +338,13 @@ async function loadLatestIntakeSubmissionRow(clientId, preferredSubmissionId = n
     const loadById = async (includeSummaryText) => {
       const summaryCol = includeSummaryText ? 'summary_text,' : '';
       const [rows] = await pool.execute(
-        `SELECT id, intake_link_id, intake_data, ${summaryCol}
+        `SELECT id, client_id, intake_link_id, intake_data, ${summaryCol}
                 payload_encrypted, payload_iv_b64, payload_auth_tag_b64, payload_key_id,
                 submitted_at, status
          FROM intake_submissions
-         WHERE id = ?
+         WHERE id = ? AND (client_id = ? OR EXISTS (SELECT 1 FROM intake_submission_clients isc WHERE isc.intake_submission_id = intake_submissions.id AND isc.client_id = ?))
          LIMIT 1`,
-        [sid]
+        [sid, cid, cid]
       );
       decryptIntakeSubmissionRows(rows);
       return rows?.[0] || null;
@@ -366,7 +369,7 @@ async function loadLatestIntakeSubmissionRow(clientId, preferredSubmissionId = n
 
   try {
     const [rows] = await pool.execute(
-      `SELECT DISTINCT s.id, s.intake_link_id, s.intake_data, s.summary_text,
+      `SELECT DISTINCT s.id, s.client_id, s.intake_link_id, s.intake_data, s.summary_text,
               s.payload_encrypted, s.payload_iv_b64, s.payload_auth_tag_b64, s.payload_key_id,
               s.submitted_at, s.status
        FROM intake_submissions s
@@ -384,7 +387,7 @@ async function loadLatestIntakeSubmissionRow(clientId, preferredSubmissionId = n
     if (msg.includes('Unknown column') || msg.includes('ER_BAD_FIELD_ERROR')) {
       try {
         const [rows] = await pool.execute(
-          `SELECT DISTINCT s.id, s.intake_link_id, s.intake_data,
+          `SELECT DISTINCT s.id, s.client_id, s.intake_link_id, s.intake_data,
                   s.payload_encrypted, s.payload_iv_b64, s.payload_auth_tag_b64, s.payload_key_id,
                   s.submitted_at, s.status
            FROM intake_submissions s
@@ -449,10 +452,29 @@ export async function resolveIntakeSummaryText({ clientId, intakeSubmissionId = 
     ? await IntakeLink.findById(submissionRow.intake_link_id)
     : null;
 
+  if (intakeData && link) {
+    let clientIdsForSubmission = [];
+    try {
+      const [rows] = await pool.execute('SELECT client_id FROM intake_submission_clients WHERE intake_submission_id = ? ORDER BY id ASC', [resolvedSubmissionId]);
+      clientIdsForSubmission = (rows || []).map(row => row.client_id);
+    } catch { /* Missing legacy associations produce a review state. */ }
+    const clinicalSource = enrollmentClinicalSource(intakeData, { targetClientId: cid, clientIdsForSubmission,
+      primaryClientId: submissionRow?.client_id }, screeningSourceFields(link));
+    return { summaryText: buildClinicalSummaryText({ link, intakeData, clinicalSource }), resolvedSubmissionId,
+      intakeData: clinicalSource.scopedData, link, sourceAttribution: clinicalSource.attribution,
+      sourceReviewRequired: clinicalSource.sourceReviewRequired, sourceNotice: clinicalSource.sourceNotice };
+  }
+
   const { clinicalSummaryDoc, intakeResponsesDoc: _ignored } = await loadLatestPhiTextDocs(
     cid,
     resolvedSubmissionId
   );
+
+  if (resolvedSubmissionId || clinicalSummaryDoc?.intake_submission_id) {
+    const sourceNotice = 'The original enrollment source or client association is unavailable. Review the completed packet and verify this client’s answers before using an automatic clinical summary.';
+    return { summaryText: sourceNotice, resolvedSubmissionId, intakeData: null, link,
+      sourceReviewRequired: true, sourceNotice, sourceAttribution: { identityReady: false, sourceReviewRequired: true } };
+  }
 
   if (clinicalSummaryDoc) {
     const storedClinicalSummaryText = await readPhiDocText(clinicalSummaryDoc);
@@ -475,33 +497,8 @@ export async function resolveIntakeSummaryText({ clientId, intakeSubmissionId = 
   if (submissionRow?.summary_text) {
     const fromColumn = String(submissionRow.summary_text).trim();
     if (fromColumn) {
-      return { summaryText: fromColumn, resolvedSubmissionId, intakeData, link };
-    }
-  }
-
-  if (intakeData && link) {
-    let clientIndex = 0;
-    if (resolvedSubmissionId) {
-      try {
-        const [iscRows] = await pool.execute(
-          `SELECT client_id FROM intake_submission_clients WHERE intake_submission_id = ? ORDER BY id ASC`,
-          [resolvedSubmissionId]
-        );
-        const ids = (iscRows || []).map((row) => Number(row?.client_id || 0));
-        const idx = ids.indexOf(cid);
-        if (idx >= 0) clientIndex = idx;
-      } catch {
-        // ignore
-      }
-    }
-    const rebuilt = buildClinicalSummaryText({ link, intakeData, clientIndex });
-    if (String(rebuilt || '').trim()) {
-      return {
-        summaryText: String(rebuilt).trim(),
-        resolvedSubmissionId,
-        intakeData,
-        link
-      };
+      const sourceNotice = 'The original enrollment source or client association is unavailable. Review the completed packet and verify this client’s answers before using an automatic clinical summary.';
+      return { summaryText: sourceNotice, resolvedSubmissionId, intakeData: null, link, sourceReviewRequired: true, sourceNotice };
     }
   }
 
@@ -914,6 +911,7 @@ export const generateClientIntakeNote = async (req, res, next) => {
 
     if (!rawSummaryText) {
       const resolved = await resolveIntakeSummaryText({ clientId, intakeSubmissionId });
+      if (resolved.sourceReviewRequired) return res.status(409).json({ error: { code: 'ENROLLMENT_SOURCE_REVIEW_REQUIRED', message: resolved.sourceNotice || 'Verify this client’s enrollment source before generating a note.' } });
       rawSummaryText = resolved.summaryText;
       resolvedSubmissionId = resolved.resolvedSubmissionId || resolvedSubmissionId;
     }
@@ -1473,13 +1471,13 @@ export const getClientRecordsCopyBlocks = async (req, res, next) => {
     const extraNames = await collectScrubExtraNames(access.client);
     const demographics = await buildDemographicsCopyBlock(access.client);
 
-    const { summaryText, resolvedSubmissionId, intakeData, link } = await resolveIntakeSummaryText({ clientId });
-    const answersText = await resolveIntakeAnswersText({
-      clientId,
-      intakeSubmissionId: resolvedSubmissionId,
-      intakeData,
-      link
-    });
+    const resolvedSummary = await resolveIntakeSummaryText({ clientId });
+    const { summaryText, resolvedSubmissionId, intakeData, link } = resolvedSummary;
+    if (resolvedSummary.sourceReviewRequired) return res.json({ demographics, clinicalDeidentified: '', intakeNarrative: resolvedSummary.sourceNotice || '',
+      sourceReviewRequired: true, sourceNotice: resolvedSummary.sourceNotice });
+    const answersText = resolvedSummary.sourceAttribution?.identityReady
+      ? buildIntakeAnswersText({ link, intakeData, clientIndex: 0 })
+      : await resolveIntakeAnswersText({ clientId, intakeSubmissionId: resolvedSubmissionId, intakeData, link });
 
     const clinicalDeidentified = answersText
       ? scrubIntakeTextForNoteWriter(answersText, { extraNames })

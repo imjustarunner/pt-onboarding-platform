@@ -11,6 +11,7 @@ import {changeClinicalSessionService,getClinicalSessionService,recordActualTreat
 import {assertNoPendingClinicalServiceChange} from '../../utils/clinicalServiceChangePolicy.js';
 import {maybeEncryptNotePayload,maybeDecryptNotePayload} from '../clinicalNoteCrypto.service.js';
 import {deriveApproved99051Decision,reviewClaim99051Policy} from '../clinicalAfterHours.service.js';
+import {clinicalDraftRevision} from '../../utils/clinicalDraftRevision.js';
 
 const socket=process.env.NARRIVA_MYSQL_SOCKET;
 const suite=socket||process.env.NARRIVA_MYSQL_TEST==='1'?describe:describe.skip;
@@ -37,7 +38,7 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
    CREATE TABLE office_events(id INT PRIMARY KEY,office_location_id INT,client_id INT,booked_provider_id INT,assigned_provider_id INT,service_code VARCHAR(32),session_context_json JSON);
    CREATE TABLE office_locations(id INT PRIMARY KEY,agency_id INT,timezone VARCHAR(80));
    CREATE TABLE office_location_agencies(office_location_id INT,agency_id INT);
-   CREATE TABLE clinical_note_drafts(id INT PRIMARY KEY,agency_id INT,user_id INT,clinical_session_id INT,service_code VARCHAR(32),output_json LONGTEXT,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
+   CREATE TABLE clinical_note_drafts(id INT PRIMARY KEY,agency_id INT,user_id INT,client_id INT,clinical_session_id INT,service_code VARCHAR(32),input_text LONGTEXT,output_json LONGTEXT,archived_at DATETIME,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
    CREATE TABLE note_aid_work_queue_items(id INT PRIMARY KEY,agency_id INT,user_id INT,clinical_session_id INT,service_code VARCHAR(32),updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
    CREATE TABLE agency_medical_service_codes(agency_id INT,service_code VARCHAR(32),is_active TINYINT,is_addon TINYINT,unit_calc_mode VARCHAR(40),unit_minutes INT,min_minutes INT,max_minutes INT,max_units_per_session INT,ladder_bands_json JSON,overflow_service_code VARCHAR(32),overflow_at_minutes INT,allowed_place_of_service_json JSON,allowed_credential_tiers_json JSON,PRIMARY KEY(agency_id,service_code));
    CREATE TABLE scheduling_service_codes(code VARCHAR(32) PRIMARY KEY,is_active TINYINT);
@@ -52,7 +53,7 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
    INSERT INTO agency_medical_service_codes(agency_id,service_code,is_active,is_addon,unit_calc_mode,unit_minutes,min_minutes,max_minutes,max_units_per_session) VALUES(1,'H2011',1,0,'MEDICAID_8_MINUTE_LADDER',15,8,247,16);
    INSERT INTO note_aid_work_queue_items(id,agency_id,user_id,clinical_session_id,service_code) VALUES(70,1,7,10,'H0004');`);
   const payload=maybeEncryptNotePayload(JSON.stringify({sections:{Narrative:'Preserve authored session content.'},meta:{serviceCode:'H0004',sessionContext:{serviceCode:'H0004'}}}));
-  await db.execute('INSERT INTO clinical_note_drafts(id,agency_id,user_id,clinical_session_id,service_code,output_json) VALUES(60,1,7,10,?,?)',['H0004',payload]);
+  await db.execute('INSERT INTO clinical_note_drafts(id,agency_id,user_id,client_id,clinical_session_id,service_code,output_json) VALUES(60,1,7,20,10,?,?)',['H0004',payload]);
   await db.execute('INSERT INTO clinical_notes(id,clinical_session_id,created_by_user_id,note_payload,metadata_json) VALUES(80,10,7,?,?)',[payload,JSON.stringify({serviceCode:'H0004'})]);
   d={mainDb:db,clinicalDb:db,requireAgency:vi.fn().mockResolvedValue(actor),requireClient:vi.fn().mockResolvedValue({id:20}),readEligibility:vi.fn().mockResolvedValue({canProvideCare:true,credentialTier:'bachelors'}),resolveCatalog:vi.fn().mockResolvedValue({eligibleServiceCodes:[{code:'H2011',minDurationMinutes:8,maxDurationMinutes:247}]}),setServiceCodes:vi.fn(async(id,values,connection)=>connection.execute('UPDATE appointments SET service_code=?,addon_service_codes_json=? WHERE id=?',[values.serviceCode,JSON.stringify(values.addonServiceCodes),id]))};
  });
@@ -67,6 +68,40 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
   const [[draft]]=await db.execute('SELECT * FROM clinical_note_drafts WHERE id=60');const [[note]]=await db.execute('SELECT * FROM clinical_notes WHERE id=80');const [[work]]=await db.execute('SELECT service_code FROM note_aid_work_queue_items WHERE id=70');
   expect([draft.service_code,work.service_code,note.metadata_json.serviceCode]).toEqual(['H2011','H2011','H2011']);for(const encrypted of [draft.output_json,note.note_payload])expect(JSON.parse(maybeDecryptNotePayload(encrypted))).toMatchObject({sections:{Narrative:'Preserve authored session content.'},meta:{serviceCode:'H2011',sessionContext:{serviceCode:'H2011'}}});
   expect(await changeClinicalSessionService(actor,input,d)).toMatchObject({changed:false,serviceCode:'H2011'});expect((await state()).session.metadata_json.serviceCodeChanges).toHaveLength(1);
+ });
+
+ it('returns the persisted encrypted draft revision from the same confirmed service correction',async()=>{
+  const [[before]]=await db.execute('SELECT * FROM clinical_note_drafts WHERE id=60');
+  const expectedDraftRevision=clinicalDraftRevision(before);
+  const result=await changeClinicalSessionService(actor,{...input,draftId:60,expectedDraftRevision},d);
+  const [[after]]=await db.execute('SELECT * FROM clinical_note_drafts WHERE id=60');
+  expect(result).toMatchObject({draftId:60,draftRevision:clinicalDraftRevision(after)});
+  expect(result.draftRevision).not.toBe(expectedDraftRevision);
+  expect((await state()).session.metadata_json.serviceCodeChanges[0]).toMatchObject({draftId:60,requestedDraftRevision:expectedDraftRevision});
+ });
+
+ it('rejects a stale draft revision without changing its newer content, appointment or session',async()=>{
+  const [[before]]=await db.execute('SELECT * FROM clinical_note_drafts WHERE id=60');
+  const confirmation={...input,draftId:60,expectedDraftRevision:clinicalDraftRevision(before)};
+  const newer=maybeEncryptNotePayload('A newer synthetic authored edit.');
+  await db.execute('UPDATE clinical_note_drafts SET input_text=? WHERE id=60',[newer]);
+  await expect(changeClinicalSessionService(actor,confirmation,d)).rejects.toMatchObject({status:409,code:'CLINICAL_DRAFT_CONFLICT'});
+  const [[after]]=await db.execute('SELECT * FROM clinical_note_drafts WHERE id=60');
+  expect(after.input_text).toBe(newer);
+  const saved=await state();expect(saved.appointment.service_code).toBe('H0004');expect(saved.session.service_code).toBe('H0004');
+  expect(saved.session.metadata_json.serviceCodeChangePending).toBeUndefined();
+ });
+
+ it('binds a partially committed correction to its reviewed draft and requires reload before resuming',async()=>{
+  const [[before]]=await db.execute('SELECT * FROM clinical_note_drafts WHERE id=60');
+  const confirmation={...input,draftId:60,expectedDraftRevision:clinicalDraftRevision(before)};
+  await expect(changeClinicalSessionService(actor,confirmation,{...d,mainDb:failConnection(db,()=>false,{afterCommit:true})})).rejects.toMatchObject({code:'CLINICAL_SERVICE_CHANGE_PENDING'});
+  await expect(changeClinicalSessionService(actor,confirmation,d)).rejects.toMatchObject({status:409,code:'CLINICAL_DRAFT_CONFLICT'});
+  await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:409,code:'CLINICAL_DRAFT_CONFLICT'});
+  const [[reviewed]]=await db.execute('SELECT * FROM clinical_note_drafts WHERE id=60');
+  const result=await changeClinicalSessionService(actor,{...confirmation,expectedDraftRevision:clinicalDraftRevision(reviewed)},d);
+  const [[after]]=await db.execute('SELECT * FROM clinical_note_drafts WHERE id=60');
+  expect(result).toMatchObject({draftId:60,draftRevision:clinicalDraftRevision(after),pendingServiceChange:false});
  });
 
  it('retires an unsubmitted provisional claim while preserving its history and correcting the unsigned service',async()=>{

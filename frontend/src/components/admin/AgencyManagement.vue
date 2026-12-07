@@ -1384,7 +1384,7 @@
               <ToggleSwitch v-model="agencyForm.featureFlags.platformPublicRegistrationEnabled" compact />
             </div>
             <small v-if="userRole === 'super_admin'" class="hint">
-              When off, public registration catalogs via active intake links are disabled for this tenant.
+              When off, public registration catalogs via active enrollment links are disabled for this tenant.
             </small>
 
             <div v-if="userRole === 'super_admin'" class="toggle-row" style="margin-top: 10px;">

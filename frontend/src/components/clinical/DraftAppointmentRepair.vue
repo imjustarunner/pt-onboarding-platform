@@ -1,7 +1,7 @@
 <script setup>
-import {ref,watch} from 'vue';
+import {nextTick,ref,watch} from 'vue';
 import api from '../../services/api';
-const props=defineProps({draftId:[Number,String],beforeLink:Function});
+const props=defineProps({draftId:[Number,String],draftRevision:String,beforeLink:Function});
 const emit=defineEmits(['linked','context']);
 const state=ref(null),selected=ref(''),confirmed=ref(false),busy=ref(false),error=ref('');
 let generation=0;
@@ -15,9 +15,9 @@ function label(row){
  try {if(!Number.isNaN(+date))when=`${new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'short',timeZone:row.sourceTimezone || 'UTC'}).format(date)} (${row.sourceTimezone || 'UTC'})`;}catch{}
  return `${identity} · ${when} · ${row.serviceCode || 'Service not recorded'}`;
 }
-async function link(){if(busy.value||!confirmed.value||!selected.value)return;const run=generation,id=props.draftId;busy.value=true;error.value='';
- try{await props.beforeLink?.();if(run!==generation)return;const {data}=await api.post(`/clinical-notes/drafts/${id}/appointment`,{clinicalSessionId:Number(selected.value),confirmed:true});
- if(run===generation){emit('linked',data.draft);await load();}}
+async function link(){if(busy.value||!confirmed.value||!selected.value)return;const run=generation,id=props.draftId,target=Number(selected.value);busy.value=true;error.value='';
+ try{await props.beforeLink?.();await nextTick();if(run!==generation || Number(props.draftId)!==Number(id))return;const expectedRevision=props.draftRevision;const {data}=await api.post(`/clinical-notes/drafts/${id}/appointment`,{clinicalSessionId:target,confirmed:true,expectedRevision});
+ if(run===generation && props.draftRevision===expectedRevision && Number(props.draftId)===Number(id) && Number(data?.draft?.id)===Number(id)){emit('linked',data.draft);await load();}}
  catch(e){if(run===generation)error.value=e.response?.data?.error?.message||e.message||'The draft could not be linked. Your text is preserved.';}finally{busy.value=false;}}
 </script>
 <template><section v-if="state && !state.linked || error" class="draft-appointment-repair">

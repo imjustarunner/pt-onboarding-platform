@@ -354,7 +354,7 @@ const toolCards = computed(() => [
   {
     key: 'intake-links',
     icon: '📝',
-    title: 'Public intake links',
+    title: 'Public enrollment links',
     description: 'QR codes & URLs parents use to register for events.',
     badge: intakeLinksCount.value || null
   },

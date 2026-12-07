@@ -1,13 +1,13 @@
 <template>
-  <aside class="na-client-ctx" aria-label="Client clinical context">
+  <aside class="na-client-ctx" :class="{ 'na-client-ctx--sources': sourcesOnly }" aria-label="Client clinical context">
     <div v-if="!clientId" class="na-client-ctx-empty">
-      Select an active client under Client Initials to load intake, demographics, and treatment goals.
+      Select an active client under Client Initials to load enrollment information, clinical intake, demographics, and treatment goals.
     </div>
 
     <template v-else>
       <!-- Always-visible compact chart strip (diagnoses expandable) -->
       <div class="na-chart-strip">
-        <div class="na-chart-strip-head">
+        <div v-if="!sourcesOnly" class="na-chart-strip-head">
           <div>
             <span class="na-chart-kicker">Chart client</span>
             <a
@@ -22,7 +22,7 @@
           </div>
         </div>
 
-        <details class="na-dx-details" :open="diagnosesOpenDefault">
+        <details v-if="!sourcesOnly" class="na-dx-details" :open="diagnosesOpenDefault">
           <summary>
             <span v-if="activeDiagnoses.length">
               Diagnoses ({{ activeDiagnoses.length }})
@@ -49,34 +49,49 @@
         </details>
 
         <details class="na-chart-details">
-          <summary>Chart information</summary>
+          <summary>{{ sourcesOnly ? 'Enrollment and clinical intake' : 'Chart information' }}<span v-if="sourcesOnly"> · {{ clinicalIntakeStatusText(clinicalIntakeStatus) }}</span></summary>
           <div class="na-client-ctx-actions">
-            <a v-if="clientProfileHref" class="na-btn-outline na-btn-as-link" :href="clientProfileHref" target="_blank" rel="noopener noreferrer">Open client chart for Bring up to date</a>
+            <a v-if="clientProfileHref" class="na-btn-outline na-btn-as-link" :href="clientProfileHref" target="_blank" rel="noopener noreferrer">Open client chart</a>
           </div>
 
           <div class="na-client-ctx-tabs">
-            <button type="button" :class="{ active: tab === 'demographics' }" @click="tab = 'demographics'">
+            <button v-if="!sourcesOnly" type="button" :class="{ active: tab === 'demographics' }" @click="tab = 'demographics'">
               Demographics{{ demographicsOnFile ? ' ✓' : '' }}
             </button>
             <button type="button" :class="{ active: tab === 'intake' }" @click="tab = 'intake'">
-              Intake{{ intakeOnFile ? ' ✓' : '' }}
+              Clinical intake{{ clinicalIntakeAvailable ? ' ✓' : '' }}
             </button>
-            <button type="button" :class="{ active: tab === 'goals' }" @click="tab = 'goals'">
+            <button type="button" :class="{ active: tab === 'enrollment' }" @click="tab = 'enrollment'">
+              Enrollment
+            </button>
+            <button v-if="!sourcesOnly" type="button" :class="{ active: tab === 'goals' }" @click="tab = 'goals'">
               Treatment Goals{{ planOnFile ? ' ✓' : '' }}
             </button>
           </div>
 
           <template v-if="tab === 'intake'">
-            <div v-if="loadingIntake" class="na-client-ctx-empty">Loading intake…</div>
+            <p class="na-client-ctx-hint" data-testid="clinical-intake-status">{{ clinicalIntakeStatusText(clinicalIntakeStatus) }}</p>
+            <div v-if="loadingIntake" class="na-client-ctx-empty">Loading clinical intake…</div>
             <div v-else-if="intakeError" class="na-client-ctx-empty error">{{ intakeError }}</div>
             <template v-else>
-              <p v-if="clinicalIntakePreview" class="na-client-ctx-intake">{{ clinicalIntakePreview }}</p>
-              <p v-else class="na-client-ctx-empty">No intake on file.</p>
-              <div class="na-client-ctx-actions">
-                <button v-if="clinicalIntakePreview" type="button" class="na-btn-outline" @click="$emit('use-intake')">Use intake to inform plan</button>
-                <button type="button" class="na-link-btn" @click="$emit('open-chart-intake')">Open chart intake</button>
-              </div>
+              <template v-if="clinicalIntakePreview">
+                <strong class="na-client-ctx-hint">{{ intakePreviewLabel || 'Clinical intake record' }}</strong>
+                <p class="na-client-ctx-intake">{{ clinicalIntakePreview }}</p>
+              </template>
+              <p v-else class="na-client-ctx-empty">{{ clinicalIntakeEmptyMessage }}</p>
             </template>
+            <div class="na-client-ctx-actions">
+              <button v-if="!sourcesOnly && clinicalIntakePreview && !loadingIntake && !intakeError" type="button" class="na-btn-outline" @click="$emit('use-intake')">Use clinical intake to inform plan</button>
+              <button type="button" class="na-link-btn" @click="$emit('open-chart-intake')">Open chart clinical intake</button>
+            </div>
+          </template>
+
+          <template v-else-if="tab === 'enrollment'">
+            <p class="na-client-ctx-hint">Information submitted during enrollment.</p>
+            <div v-if="loadingEnrollment" class="na-client-ctx-empty">Loading enrollment information…</div>
+            <div v-else-if="enrollmentError" class="na-client-ctx-empty error">{{ enrollmentError }}</div>
+            <p v-else-if="enrollmentSummary" class="na-client-ctx-intake" data-testid="enrollment-summary">{{ enrollmentSummary }}</p>
+            <p v-else class="na-client-ctx-empty">No enrollment information available here.</p>
           </template>
 
           <template v-else-if="tab === 'demographics'">
@@ -116,8 +131,10 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
+import { clinicalIntakeStatusText } from '../../utils/clinicalIntakeSource.js';
 
 const props = defineProps({
+  sourcesOnly: { type: Boolean, default: false },
   clientId: { type: [Number, String, null], default: null },
   goals: { type: Array, default: () => [] },
   loadingPlan: { type: Boolean, default: false },
@@ -125,6 +142,11 @@ const props = defineProps({
   loadingIntake: { type: Boolean, default: false },
   intakeError: { type: String, default: '' },
   intakeSummary: { type: String, default: '' },
+  intakePreviewLabel: { type: String, default: '' },
+  clinicalIntakeStatus: { type: String, default: 'unavailable' },
+  enrollmentSummary: { type: String, default: '' },
+  enrollmentError: { type: String, default: '' },
+  loadingEnrollment: { type: Boolean, default: false },
   primaryDiagnosis: { type: Object, default: null },
   diagnoses: { type: Array, default: () => [] },
   clientName: { type: String, default: '' },
@@ -150,22 +172,23 @@ const activeDiagnoses = computed(() => {
 });
 
 const diagnosesOpenDefault = computed(() => !activeDiagnoses.value.length);
+const clinicalIntakeAvailable = computed(() => ['signed', 'imported_available'].includes(props.clinicalIntakeStatus));
+const clinicalIntakeEmptyMessage = computed(() => {
+  if (props.clinicalIntakeStatus === 'none') return 'No clinical intake record on file.';
+  if (props.clinicalIntakeStatus === 'draft') return 'A clinical intake draft is on file. Open the chart to review it.';
+  if (clinicalIntakeAvailable.value) return 'A clinical intake record is on file. Open the chart to review it.';
+  return 'Clinical intake status could not be confirmed. Open the chart to review the record.';
+});
 
-/** Clinical / narrative only — never demographics PHI in this preview. */
+/** The caller supplies a scoped H0031/90791 record, separately from enrollment. */
 const clinicalIntakePreview = computed(() => {
-  const raw = String(props.intakeSummary || '').trim();
-  if (!raw) return '';
-  // Strip a leading Demographics block if an older payload still includes it.
-  const withoutDemo = raw
-    .replace(/^Demographics\n[\s\S]*?(?=\n\n(?:Clinical \(de-identified\)|Intake narrative)|$)/i, '')
-    .replace(/\n\nDemographics\n[\s\S]*?(?=\n\n(?:Clinical \(de-identified\)|Intake narrative)|$)/i, '')
-    .trim();
-  return withoutDemo || raw;
+  if (!['signed', 'imported_available', 'draft'].includes(props.clinicalIntakeStatus)) return '';
+  return String(props.intakeSummary || '').trim();
 });
 
 defineExpose({
   switchTab(next) {
-    if (['intake', 'demographics', 'goals'].includes(next)) tab.value = next;
+    if (['intake', 'enrollment', 'demographics', 'goals'].includes(next)) tab.value = next;
   }
 });
 
@@ -179,6 +202,13 @@ watch(() => props.clientId, () => { tab.value = 'intake'; });
   background: #fff;
   padding: 12px;
   margin-bottom: 14px;
+}
+.na-client-ctx--sources {
+  border: 0;
+  border-bottom: 1px solid #e2e8f0;
+  border-radius: 0;
+  padding: 8px 0;
+  margin-bottom: 8px;
 }
 .na-chart-strip-head {
   display: flex;

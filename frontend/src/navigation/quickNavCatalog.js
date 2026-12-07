@@ -348,7 +348,7 @@ function buildAppEntries() {
       id: 'admin-office-intake-queue',
       routeName: 'OfficeIntakeQueue',
       label: 'New Office Clients',
-      description: 'Office/clinical digital intakes awaiting provider assignment.',
+      description: 'Office/clinical enrollments awaiting provider assignment.',
       group: 'admin',
       keywords: ['office intake', 'office clients', 'digital intake', 'new clients', 'pending assignment'],
       kind: 'path',

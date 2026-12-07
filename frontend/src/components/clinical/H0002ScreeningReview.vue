@@ -10,6 +10,12 @@
           <div class="review-form">
             <p><strong>{{ data.clientType === 'school' ? 'School client' : 'Office client' }}</strong><span v-if="data.schoolName"> · {{ data.schoolName }}</span></p>
             <p class="muted">Questionnaire received: {{ data.submittedAt }}. Confirm the actual service date below (Mountain time).</p>
+            <p v-if="sourceChanged && !data.signedAt" role="alert" class="error">The enrollment source changed since this draft was saved. Your draft text is still here. Compare it with the current source and confirm the review again before signing.</p>
+            <section v-if="data.sourceReviewRequired" class="language-box" role="alert" data-testid="screening-source-review">
+              <strong>Enrollment source needs review</strong>
+              <p>{{ data.sourceNotice || 'Some enrollment answers could not be linked unambiguously to this client.' }}</p>
+              <p>Verify which answers belong to this client. For a paper source, select the client's document and confirm the transcribed answers before signing.</p>
+            </section>
             <section v-if="data.sourceLanguage === 'es'" class="language-box">
               <strong>This questionnaire was submitted in Spanish.</strong>
               <label>Answer language<select v-model="answerLanguage"><option value="en">English</option><option value="es">Spanish (original)</option><option value="both">English and Spanish</option></select></label>
@@ -36,10 +42,10 @@
               <pre v-if="data.sourceLanguage !== 'es' || answerLanguage !== 'es'">{{ englishText || (data.sourceLanguage === 'es' ? 'English translation is waiting for your review of the redacted text above.' : data.sourceText) }}</pre>
               <pre v-if="data.sourceLanguage === 'es' && answerLanguage !== 'en'" lang="es">{{ data.sourceText }}</pre>
             </details>
-            <details :open="data.roiOnly || !effectivePsc.complete || review.paperTranscription || data.packetMethod === 'paper'"><summary>Source intake packet and paper responses</summary>
-              <button type="button" @click="loadPackets">Find client intake documents</button>
+            <details :open="data.roiOnly || data.sourceReviewRequired || !effectivePsc.complete || review.paperTranscription || data.packetMethod === 'paper'"><summary>Source enrollment packet and paper responses</summary>
+              <button type="button" @click="loadPackets">Find client enrollment documents</button>
               <p v-if="packetError" role="alert">{{ packetError }}</p>
-              <button v-for="doc in packets" :key="doc.id" type="button" class="packet-link" @click="openPacket(doc)">{{ doc.document_title || doc.original_name || 'Intake document' }}{{ Number(doc.intake_submission_id) === Number(data.submissionId) ? ' · this submission' : ' · other client document' }}</button>
+              <button v-for="doc in packets" :key="doc.id" type="button" class="packet-link" @click="openPacket(doc)">{{ doc.document_title || doc.original_name || 'Enrollment document' }}{{ Number(doc.intake_submission_id) === Number(data.submissionId) ? ' · this submission' : ' · other client document' }}</button>
               <template v-if="!data.signedAt && !data.roiOnly">
                 <label class="check"><input v-model="review.paperTranscription" type="checkbox" />Transcribe a paper packet</label>
                 <template v-if="review.paperTranscription">
@@ -87,7 +93,7 @@
             </template>
             <template v-else-if="data.signedAt"><p>Signed {{ data.signedAt }}. Supervisor cosign and claim readiness are tracked separately.</p><pre>{{ data.draftText }}</pre></template>
           </div>
-          <aside v-if="packetUrl" class="packet-preview"><button type="button" @click="closePacket">Close packet</button><iframe :src="packetUrl" :sandbox="packetIsPdf ? undefined : ''" title="Source intake packet" /></aside>
+          <aside v-if="packetUrl" class="packet-preview"><button type="button" @click="closePacket">Close packet</button><iframe :src="packetUrl" :sandbox="packetIsPdf ? undefined : ''" title="Source enrollment packet" /></aside>
         </div>
       </section>
     </div>
@@ -100,6 +106,7 @@ import { onBeforeRouteLeave, matchedRouteKey } from 'vue-router';
 const props = defineProps({ sessionId: { type: Number, required: true }, agencyId: { type: Number, required: true }, hasNextInQueue: { type: Boolean, default: false } });
 const emit = defineEmits(['close', 'signed', 'saved', 'forwarded']);
 const data = ref(null), loading = ref(true), saving = ref(false), error = ref(''), saveNotice = ref('');
+const sourceChanged = ref(false);
 const englishText=ref(''),answerLanguage=ref('en'),translationText=ref(''),noIdentifiersConfirmed=ref(false),translating=ref(false),forwardProvider=ref('');
 const packets=ref([]),packetUrl=ref(''),packetError=ref(''),packetIsPdf=ref(false);
 let packetObjectUrl='',packetRequest=0;
@@ -118,7 +125,7 @@ const effectivePsc=computed(()=>{
 const suggestedOutcome=computed(()=>review.paperTranscription?(effectivePsc.value.complete&&effectivePsc.value.total>=15?'meets':'further_evaluation'):data.value?.suggestedOutcome);
 const needsSafetyReview=computed(()=>data.value?.safetyFlag || !!review.safetyConcern.trim());
 const encounterComplete=computed(()=>review.dateOfService && Number(review.durationMinutes)>0 && /^\d{2}:\d{2}$/.test(review.startTime) && /^\d{2}:\d{2}$/.test(review.endTime) && (Number(review.endTime.slice(0,2))*60+Number(review.endTime.slice(3)))-(Number(review.startTime.slice(0,2))*60+Number(review.startTime.slice(3)))===Number(review.durationMinutes) && review.participants.trim() && typeof review.patientPresent==='boolean' && review.serviceDetailsConfirmed);
-const canSign = computed(() => data.value?.coverage?.medicaid !== false && !data.value?.roiOnly && encounterComplete.value && (!review.paperTranscription || (review.paperDocumentId && review.paperSourceConfirmed)) && effectivePsc.value.complete && !Object.values(effectivePsc.value.subscales || {}).some(s=>s.score==null)
+const canSign = computed(() => data.value?.coverage?.medicaid !== false && !data.value?.roiOnly && (!data.value?.sourceReviewRequired || review.paperTranscription) && encounterComplete.value && (!review.paperTranscription || (review.paperDocumentId && review.paperSourceConfirmed)) && effectivePsc.value.complete && !Object.values(effectivePsc.value.subscales || {}).some(s=>s.score==null)
   && review.assessment.trim().length>=3 && review.followUp.trim().length>=3 && review.presentingProblem.trim().length>=3 && review.locationConfirmed
   && review.reviewConfirmed && review.accurateAndComplete && review.medicalNecessityAttested
   && (!needsSafetyReview.value || (review.safetyReviewed && review.safetyConcern.trim()))
@@ -129,9 +136,13 @@ onMounted(async()=>{
   try {
     const {data:result}=await api.get(`${endpoint()}/review`,{params:{agencyId:props.agencyId},skipGlobalLoading:true});data.value=result;
     Object.assign(review,result.encounterProposal || {},{outcome:result.suggestedOutcome,assessment:result.proposedReview?.assessment||'',followUp:result.proposedReview?.followUp||'',placeOfService:result.location?.code||'10',safetyConcern:(result.safetyConcerns||[]).join('\n'),presentingProblem:result.sourceLanguage==='es'?'':result.proposedReview?.presentingProblem||result.sourceText||''},result.savedReview||{});
+    sourceChanged.value = !!result.savedReview && result.savedReview.sourceHash !== result.sourceHash;
+    if (sourceChanged.value && !result.signedAt) {
+      for (const key of ['serviceDetailsConfirmed', 'paperSourceConfirmed', 'noConcernsConfirmed', 'reviewConfirmed', 'safetyReviewed', 'accurateAndComplete', 'medicalNecessityAttested']) review[key] = false;
+    }
     revision=Number(result.savedReview?.revision||0);englishText.value=result.sourceEnglish||'';translationText.value=result.translationPreview||'';
     savedSnapshot.value=result.savedReview?snapshot():'';await nextTick();ready=true;if(!result.signedAt && !result.roiOnly)await saveDraft();
-    if(result.roiOnly || !result.psc?.complete || result.packetMethod==='paper' || review.paperTranscription)await loadPackets();
+    if(result.roiOnly || result.sourceReviewRequired || !result.psc?.complete || result.packetMethod==='paper' || review.paperTranscription)await loadPackets();
   }catch(e){error.value=e.response?.data?.error?.message||'Could not load the screening.';}
   finally{loading.value=false;}
 });

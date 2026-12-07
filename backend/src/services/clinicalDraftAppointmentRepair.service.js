@@ -6,6 +6,7 @@ import Appointment from '../models/Appointment.model.js';
 import {parseUtcDate} from '../utils/officeEventDateTime.util.js';
 import {resolveClinicalDraftSessionContext} from './clinicalDraftSessionContext.service.js';
 import {requireActualProgressSession} from './clinicalProgressSessionGate.service.js';
+import {clinicalDraftConflict} from '../utils/clinicalDraftRevision.js';
 const fail=message=>Object.assign(new Error(message),{status:409});
 const backed=s=>s&&(s.appointment_id||s.office_event_id||s.billing_encounter_id);
 export async function draftAppointmentOptions(draft, deps={}) {
@@ -74,5 +75,7 @@ export async function linkDraftAppointment(draft, targetId, confirmed, deps={}) 
   if(other.length)throw fail('This appointment already has a draft. Open it from the schedule; no existing text was replaced.');
   // Only links change. Authored source, generated sections, prices and attendance
   // stay intact. The old orphan remains available for audit rather than deleted.
-  return drafts.updateForUser({draftId:draft.id,userId:draft.user_id,patch:{clinicalSessionId:targetId,officeEventId:target.officeEventId||null}});
+  const updated=await drafts.updateForUser({draftId:draft.id,userId:draft.user_id,patch:{clinicalSessionId:targetId,officeEventId:target.officeEventId||null},expectedSnapshot:draft});
+  if(!updated)throw clinicalDraftConflict();
+  return updated;
 }

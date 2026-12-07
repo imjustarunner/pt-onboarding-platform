@@ -69,3 +69,53 @@ it('allows an authorized future appointment to prepare its own draft without clo
  sessions.findById.mockResolvedValue({...canonical,scheduled_start_at:'2099-10-19 15:00:00'});
  await expect(resolve({clinicalSessionId:140,dateOfService:'2099-10-19'})).resolves.toMatchObject({id:140});
 });
+
+it.each([
+  new Date('2026-10-19T00:00:00.000Z'),
+  '2026-10-19T00:00:00.000Z',
+  '2026-10-19 00:00:00',
+  '2026-10-19T00:00:00-06:00'
+])('accepts a persisted SQL DATE without shifting its calendar label: %s', async dateOfService => {
+  sessions.findById.mockResolvedValue({ ...canonical, scheduled_start_at: new Date('2026-10-19T15:00:00Z') });
+  expect(await resolve({ clinicalSessionId: 140, dateOfService })).toMatchObject({ id: 140 });
+  expect(database.execute).not.toHaveBeenCalled();
+});
+
+it('finds a same-day appointment when a persisted draft date is returned by mysql2 as a Date', async () => {
+  const dateOfService = new Date('2026-10-19T00:00:00Z');
+  expect(await resolve({ dateOfService })).toMatchObject({ id: 140 });
+  expect(database.execute).toHaveBeenCalledWith(expect.any(String),
+    [450, 2277, 1433, '2026-10-18 00:00:00', '2026-10-21 00:00:00', '90837']);
+  expect(dateOfService.toISOString()).toBe('2026-10-19T00:00:00.000Z');
+});
+
+it.each([
+  '2026-11-02 06:30:00',
+  '2026-11-02T06:30:00Z',
+  '2026-11-01T23:30:00-07:00',
+  new Date('2026-11-02T06:30:00Z')
+])('compares the source-local session day to a SQL DATE across midnight: %s', async scheduledStart => {
+  sessions.findById.mockResolvedValue({ ...canonical, scheduled_start_at: scheduledStart });
+  expect(await resolve({ clinicalSessionId: 140, dateOfService: new Date('2026-11-01T00:00:00Z') })).toMatchObject({ id: 140 });
+  await expect(resolve({ clinicalSessionId: 140, dateOfService: new Date('2026-11-02T00:00:00Z') }))
+    .rejects.toMatchObject({ status: 409, code: 'NOTE_SESSION_CONTEXT_REQUIRED' });
+});
+
+it.each([
+  '2026-02-30', '2026-10-19junk', '2026-10-19T25:00:00Z',
+  'not-a-date', new Date(NaN), 20261019, true, { date: '2026-10-19' }
+])('rejects an invalid service date before querying or accepting a session: %s', async dateOfService => {
+  await expect(resolve({ clinicalSessionId: 140, dateOfService }))
+    .rejects.toMatchObject({ status: 400, code: 'NOTE_SESSION_CONTEXT_REQUIRED' });
+  expect(sessions.findById).not.toHaveBeenCalled();
+  expect(database.execute).not.toHaveBeenCalled();
+});
+
+it.each([{ agency_id: 9 }, { client_id: 9 }, { provider_user_id: 9 }])(
+  'normalizing a persisted date does not permit foreign session context: %j', async foreign => {
+    sessions.findById.mockResolvedValue({ ...canonical, ...foreign });
+    await expect(resolve({ clinicalSessionId: 140, dateOfService: new Date('2026-10-19T00:00:00Z') }))
+      .rejects.toMatchObject({ status: 403 });
+    expect(database.execute).not.toHaveBeenCalled();
+  }
+);

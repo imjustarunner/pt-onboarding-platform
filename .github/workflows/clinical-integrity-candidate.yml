@@ -1,0 +1,72 @@
+name: AuricWell clinical integrity candidate
+on:
+  push:
+    branches: [codex/auricwell-clinical-integrity-coordinated-rc-20261207]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ROOT_PASSWORD: synthetic-root-only
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33316:3306']
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      TZ: America/Denver
+      NODE_ENV: test
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      CLINICAL_DB_HOST: 127.0.0.1
+      CLINICAL_DB_PORT: '1'
+      AURICWELL_SIGNING_TEST_MYSQL_URL: mysql://root:synthetic-root-only@127.0.0.1:33316
+      CLINICAL_DRAFT_TEST_MYSQL_URL: mysql://root:synthetic-root-only@127.0.0.1:33316
+      NARRIVA_MYSQL_TEST: '1'
+      NARRIVA_MYSQL_PORT: '33316'
+      NARRIVA_MYSQL_PASSWORD: synthetic-root-only
+      CLINICAL_NOTE_VERSION_MYSQL_TEST: '1'
+      CLINICAL_NOTE_VERSION_MYSQL_CI: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: |
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend
+      - name: Package and supervision regressions including native MySQL
+        run: |
+          for side in backend frontend; do
+            node frontend/node_modules/vitest/vitest.mjs run --config "$side/vitest.clinical-integrity-coordinated.config.js" --reporter=default --reporter=json --outputFile="/tmp/$side.json"
+            node -e 'const r=require(process.argv[1]); if (!r.success || r.numPendingTests || r.numTodoTests || !r.numPassedTests) process.exit(1)' "/tmp/$side.json"
+          done
+          node --test --test-force-exit backend/src/services/__tests__/clinicalNoteVersion.mysql.test.js
+      - name: Isolated Chrome workflow acceptance
+        run: CHROME_PATH="$(command -v google-chrome)" node frontend/scripts/clinical-integrity/accept.mjs
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { service: backend, context: '.', file: backend/Dockerfile }
+          - { service: frontend, context: frontend, file: frontend/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build candidate application image without publishing
+        run: docker build --build-arg VITE_API_URL=/api --build-arg VITE_APP_BUILD_ID="${{ github.sha }}" -f "${{ matrix.file }}" -t "clinical-candidate:${{ matrix.service }}" "${{ matrix.context }}"

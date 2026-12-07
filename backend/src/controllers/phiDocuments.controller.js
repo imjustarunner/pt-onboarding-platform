@@ -50,7 +50,7 @@ function clinicalSummaryLooksEmpty(text) {
   return /no clinical responses captured/i.test(raw);
 }
 
-async function rebuildClinicalSummaryFromSubmission({ doc, intakeData = null, link = null }) {
+async function rebuildClinicalSummaryFromSubmission({ doc, intakeData = null, link = null, primaryClientId = null }) {
   const submissionId = Number(doc?.intake_submission_id || 0);
   const clientId = Number(doc?.client_id || 0);
   if (!submissionId) return null;
@@ -79,7 +79,8 @@ async function rebuildClinicalSummaryFromSubmission({ doc, intakeData = null, li
   }
   if (!resolvedLink) return null;
 
-  let clientIndex = 0;
+  let clientIndex = null;
+  let clientIdsForSubmission = [];
   if (clientId) {
     try {
       const [iscRows] = await pool.execute(
@@ -87,6 +88,7 @@ async function rebuildClinicalSummaryFromSubmission({ doc, intakeData = null, li
         [submissionId]
       );
       const ids = (iscRows || []).map((row) => Number(row?.client_id || 0));
+      clientIdsForSubmission = ids;
       const idx = ids.indexOf(clientId);
       if (idx >= 0) clientIndex = idx;
     } catch {
@@ -98,23 +100,22 @@ async function rebuildClinicalSummaryFromSubmission({ doc, intakeData = null, li
   const rebuilt = buildClinicalSummaryText({
     link: resolvedLink,
     intakeData: resolvedIntakeData,
-    clientIndex
+    clientIndex,
+    sourceContext: { targetClientId: clientId, clientIdsForSubmission, primaryClientId: primaryClientId ?? submissionRow?.client_id }
   });
   return String(rebuilt || '').trim() || null;
 }
 
-async function resolveClinicalSummaryText({ doc, storedText, intakeData = null, link = null }) {
-  if (!isClinicalSummaryPhiDoc(doc)) return storedText;
+async function resolveClinicalSummaryText({ doc, storedText, intakeData = null, link = null, primaryClientId = null }) {
+  if (!isClinicalSummaryPhiDoc(doc) || !doc?.intake_submission_id) return storedText;
   try {
-    const rebuilt = await rebuildClinicalSummaryFromSubmission({ doc, intakeData, link });
-    if (!rebuilt) return storedText;
-    if (clinicalSummaryLooksEmpty(storedText) || rebuilt.length > String(storedText || '').length) {
-      return rebuilt;
-    }
+    const rebuilt = await rebuildClinicalSummaryFromSubmission({ doc, intakeData, link, primaryClientId });
+    if (!rebuilt) return 'The original enrollment source or client association is unavailable. Review the completed packet and verify this client’s answers before using an automatic clinical summary.';
+    return rebuilt;
   } catch (err) {
     console.warn('[phiDocuments] clinical summary rebuild failed:', err?.message);
   }
-  return storedText;
+  return 'The original enrollment source or client association is unavailable. Review the completed packet and verify this client’s answers before using an automatic clinical summary.';
 }
 
 async function providerHasAssignedClientAccess({ requestingUserId, client }) {
@@ -502,6 +503,7 @@ export const listClientIntakeResponses = async (req, res, next) => {
       const [result] = await pool.execute(
         `SELECT
            s.id,
+           s.client_id,
            s.intake_link_id,
            s.status,
            s.signer_name,
@@ -523,7 +525,7 @@ export const listClientIntakeResponses = async (req, res, next) => {
          WHERE (s.client_id = ? OR isc.client_id = ?)
            AND (s.intake_data IS NOT NULL OR s.payload_encrypted IS NOT NULL)
          GROUP BY
-           s.id, s.intake_link_id, s.status, s.signer_name, s.signer_email,
+           s.id, s.client_id, s.intake_link_id, s.status, s.signer_name, s.signer_email,
            s.submitted_at, s.created_at, s.updated_at, s.intake_data,
            s.payload_encrypted, s.payload_iv_b64, s.payload_auth_tag_b64, s.payload_key_id,
            l.title, l.form_type, l.scope_type
@@ -537,6 +539,7 @@ export const listClientIntakeResponses = async (req, res, next) => {
       const [fallbackRows] = await pool.execute(
         `SELECT
            s.id,
+           s.client_id,
            s.intake_link_id,
            s.status,
            s.signer_name,
@@ -639,6 +642,7 @@ export const listClientIntakeResponses = async (req, res, next) => {
           ? { ...clinicalSummaryDoc, client_id: clientId }
           : { intake_submission_id: submissionId, client_id: clientId, document_title: 'Clinical Intake Summary' },
         storedText: storedClinicalSummaryText,
+        primaryClientId: row.client_id,
         intakeData,
         link: row.intake_link_id ? await IntakeLink.findById(row.intake_link_id) : null
       });
@@ -831,6 +835,11 @@ export const viewPhiDocument = async (req, res, next) => {
         });
       } catch {
         // best-effort logging
+      }
+      if (isPlainText && isClinicalSummaryPhiDoc(doc) && doc.intake_submission_id) {
+        const text = await resolveClinicalSummaryText({ doc, storedText: decryptedBuffer?.toString('utf8') || '' });
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(`<h1>Clinical Enrollment Summary</h1><pre>${escapeHtml(text)}</pre>`);
       }
       return res.send(decryptedBuffer);
     }

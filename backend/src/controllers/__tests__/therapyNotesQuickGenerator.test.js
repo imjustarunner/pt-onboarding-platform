@@ -14,6 +14,7 @@ vi.mock('../../services/clinicalNoteWriter.service.js', () => ({ buildPromptForT
 vi.mock('../../services/speechTranscription.service.js', () => ({ transcribeLongAudio: vi.fn(async () => 'Clinician dictated session notes.') }));
 vi.mock('../../services/noteAidChartAudit.service.js', () => ({ logNoteAidChartEvent: vi.fn(async () => {}) }));
 
+import {clinicalDraftRevision} from '../../utils/clinicalDraftRevision.js';
 import Agency from '../../models/Agency.model.js';
 import User from '../../models/User.model.js';
 import ClinicalNoteDraft from '../../models/ClinicalNoteDraft.model.js';
@@ -149,7 +150,7 @@ describe('separate saved Therapy Notes generator', () => {
   });
 
   it('saves edited section text encrypted and leaves every chart/session link empty',async()=>{
-    await generated();const req=request(),res=response();req.params.id='42';req.body.sections={Subjective:'Clinician reviewed wording.'};
+    await generated();const req=request(),res=response();req.params.id='42';req.body.sections={Subjective:'Clinician reviewed wording.'};req.body.expectedRevision=clinicalDraftRevision(saved);
     await updateTherapyNotesQuickCopyNote(req,res,vi.fn());
     expect(res.json).toHaveBeenCalledWith({note:expect.objectContaining({outputJson:expect.objectContaining({sections:{Subjective:'Clinician reviewed wording.'}})})});
     expect(saved.output_json).not.toContain('Clinician reviewed wording.');expect(saved.client_id).toBeNull();
@@ -157,9 +158,31 @@ describe('separate saved Therapy Notes generator', () => {
   });
 
   it('updates only a verified owned quick-copy note when regenerating',async()=>{
-    await generated();const req=request(),res=response();req.body.quickCopyNoteId=42;
+    await generated();const req=request(),res=response();req.body.quickCopyNoteId=42;req.body.expectedRevision=clinicalDraftRevision(saved);
     await generateTherapyNotesQuickCopy(req,res,vi.fn());
     expect(ClinicalNoteDraft.create).toHaveBeenCalledTimes(1);expect(ClinicalNoteDraft.updateForUser).toHaveBeenCalledWith(expect.objectContaining({draftId:42,userId:501}));
+  });
+
+  it('rejects a legacy saved-note update without a version and preserves the note',async()=>{
+    await generated();const before={...saved},req=request(),res=response();req.params.id='42';req.body.sections={Subjective:'Unsaved edits'};
+    await updateTherapyNotesQuickCopyNote(req,res,vi.fn());
+    expect(res.status).toHaveBeenCalledWith(428);expect(res.json.mock.calls[0][0].error.code).toBe('CLINICAL_DRAFT_REVISION_REQUIRED');
+    expect(ClinicalNoteDraft.updateForUser).not.toHaveBeenCalled();expect(saved).toEqual(before);
+  });
+  it('does not overwrite newer quick-copy sections from a stale editor',async()=>{
+    await generated();const expectedRevision=clinicalDraftRevision(saved);saved={...saved,input_text:'different sealed text'};
+    const req=request(),res=response();req.params.id='42';req.body.expectedRevision=expectedRevision;req.body.sections={Subjective:'Stale editor'};
+    await updateTherapyNotesQuickCopyNote(req,res,vi.fn());
+    expect(res.status).toHaveBeenCalledWith(409);expect(res.json.mock.calls[0][0].error.code).toBe('CLINICAL_DRAFT_CONFLICT');
+    expect(ClinicalNoteDraft.updateForUser).not.toHaveBeenCalled();
+  });
+  it('does not create a replacement or return generated text when a concurrent save wins',async()=>{
+    await generated();const before={...saved},req=request(),res=response();req.body.quickCopyNoteId=42;req.body.expectedRevision=clinicalDraftRevision(saved);
+    ClinicalNoteDraft.updateForUser.mockResolvedValueOnce(null);
+    await generateTherapyNotesQuickCopy(req,res,vi.fn());
+    expect(res.status).toHaveBeenCalledWith(409);expect(res.json.mock.calls[0][0]).toEqual({error:expect.objectContaining({code:'CLINICAL_DRAFT_CONFLICT'})});
+    expect(ClinicalNoteDraft.create).toHaveBeenCalledTimes(1);expect(ClinicalNoteDraft.updateForUser).toHaveBeenCalledWith(expect.objectContaining({expectedSnapshot:before}));
+    expect(saved).toEqual(before);
   });
 
   it.each([

@@ -28,6 +28,7 @@ export async function getH0002ScreeningReview(req, res, next) {
       safetyConcerns: source.safetyConcerns, transferProviders: handoff.providers, billingSupervisor: handoff.supervisor,
       sessionId: session.id, noteId: note.id, agencyId: session.agency_id, signedAt: note.provider_signed_at,
       clientCode: source.taskMeta.h0002Code, submittedAt: source.submittedAt, sourceHash: source.sourceHash,
+      sourceAttribution: source.sourceAttribution, sourceReviewRequired: source.sourceReviewRequired, sourceNotice: source.sourceNotice,
       sourceText: source.summary, draftText: maybeDecryptNotePayload(note.note_payload), psc: source.psc,
       suggestedOutcome: source.suggestedOutcome, reportedConcerns: source.reportedConcerns, safetyFlag: source.safetyFlag,
       encounterProposal:screeningEncounterProposal(source), proposedReview: proposedScreeningReview(source),

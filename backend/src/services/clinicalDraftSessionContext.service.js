@@ -1,15 +1,28 @@
 import clinicalPool from '../config/clinicalDatabase.js';
 import ClinicalSession from '../models/clinical/ClinicalSession.model.js';
-import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
+import { isValidTimeZone, utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import { assertNoPendingClinicalServiceChange } from '../utils/clinicalServiceChangePolicy.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { normalizeClinicalServiceDate } from '../utils/clinicalServiceDate.js';
 
 const fail = (message, status = 409) => Object.assign(new Error(message), { status, code: 'NOTE_SESSION_CONTEXT_REQUIRED' });
 const code = value => String(value || '').trim().toUpperCase();
-function sessionDate(session) {
+export function sessionDate(session) {
   const raw = session?.scheduled_start_at;
-  const instant = parseUtcDate(raw);
-  return utcDateToZonedYmd(instant, session?.source_timezone || 'America/Denver');
+  const zone = session?.source_timezone || 'America/Denver';
+  // A timezone-less serialized SQL DATETIME has the same UTC meaning as the
+  // driver's Date object, including on application hosts outside UTC.
+  let clock = raw;
+  if (typeof raw === 'string') {
+    const stamp = raw.trim().match(/^(\d{4}-\d{2}-\d{2})[T ]((?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?)(Z|[+-]\d{2}:?\d{2})?$/i);
+    clock = stamp ? stamp[1] + 'T' + stamp[2] + (stamp[3] || 'Z') : null;
+    if (stamp && new Date(stamp[1] + 'T00:00:00Z').toJSON()?.slice(0, 10) !== stamp[1]) clock = null;
+  }
+  const day = isValidTimeZone(zone) ? utcDateToZonedYmd(parseUtcDate(clock), zone) : null;
+  if (!day) {
+    throw fail('The linked encounter has no verifiable service date. Review its scheduled start and timezone before continuing.');
+  }
+  return day;
 }
 function assertScope(session, input) {
   if (!session || Number(session.agency_id) !== Number(input.agencyId)
@@ -21,7 +34,7 @@ function assertScope(session, input) {
   if (input.officeEventId && Number(session.office_event_id) !== Number(input.officeEventId)) {
     throw fail('The selected appointment and clinical session do not match. Reopen the appointment from the schedule.');
   }
-  if (input.dateOfService && sessionDate(session) !== String(input.dateOfService).slice(0, 10)) {
+  if (input.dateOfService && sessionDate(session) !== input.dateOfService) {
     throw fail('The selected session is on a different service date. Reopen the correct appointment from the schedule.');
   }
   if (code(input.serviceCode) && code(session.service_code) && code(input.serviceCode) !== code(session.service_code)) {
@@ -32,6 +45,11 @@ function assertScope(session, input) {
 
 /** Resolve existing context only. This never creates a session, changes attendance or edits authored notes. */
 export async function resolveClinicalDraftSessionContext(input, dependencies = {}) {
+  const dateOfService = normalizeClinicalServiceDate(input.dateOfService);
+  if (input.dateOfService != null && input.dateOfService !== '' && !dateOfService) {
+    throw fail('Select a valid date of service before opening this session.', 400);
+  }
+  input = { ...input, dateOfService };
   const sessions = dependencies.sessions || ClinicalSession;
   const database = dependencies.database || clinicalPool;
   if (input.clinicalSessionId || input.officeEventId) {
@@ -45,7 +63,7 @@ export async function resolveClinicalDraftSessionContext(input, dependencies = {
   if (!input.clientId || !input.dateOfService || !code(input.serviceCode)) return null;
   // The broad UTC window covers every possible local service date. Compare the
   // actual source timezone below, avoiding DATE(UTC) errors at midnight/DST.
-  const date = String(input.dateOfService).slice(0, 10);
+  const date = input.dateOfService;
   const from = new Date(`${date}T00:00:00Z`);
   const until = new Date(from);
   from.setUTCDate(from.getUTCDate() - 1);

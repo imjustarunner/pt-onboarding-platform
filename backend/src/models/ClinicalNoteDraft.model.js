@@ -1,5 +1,6 @@
 import pool from '../config/database.js';
 import { visibleClinicalWork, assertClinicalWorkActive } from '../services/clinicalWorkArchiveRead.service.js';
+import { CLINICAL_DRAFT_SNAPSHOT_COLUMNS, CLINICAL_DRAFT_BINARY_COLUMNS, clinicalDraftConflict } from '../utils/clinicalDraftRevision.js';
 
 // Public marker only; all clinical content and the client label remain encrypted.
 const quickCopyMarkerSql = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(d.output_json) THEN d.output_json ELSE '{}' END, '$._quickCopy')), 'false')";
@@ -79,7 +80,9 @@ class ClinicalNoteDraft {
       if (dos && !reusable.date_of_service) patch.dateOfService = dos;
       if (svc && !reusable.service_code) patch.serviceCode = svc;
       if (Object.keys(patch).length) {
-        return this.updateForUser({ draftId: reusable.id, userId: uid, patch });
+        const linked=await this.updateForUser({ draftId: reusable.id, userId: uid, patch, expectedSnapshot: reusable });
+        if (!linked) throw clinicalDraftConflict();
+        return linked;
       }
       return reusable;
     }
@@ -268,16 +271,41 @@ class ClinicalNoteDraft {
     values.push(id, uid);
     // Generated text must never overwrite a newer autosave or a deleted/archived
     // draft. Compare the original persisted bytes and scope in the same UPDATE.
-    const snapshotColumns = ['agency_id', 'client_id', 'office_event_id', 'clinical_session_id', 'service_code', 'program_id', 'date_of_service', 'input_text', 'output_json', 'archived_at'];
-    const snapshotWhere = expectedSnapshot ? snapshotColumns.map(column => ['input_text', 'output_json'].includes(column) ? `BINARY ${column} <=> BINARY ?` : `${column} <=> ?`).join(' AND ') : '';
+    const snapshotColumns = CLINICAL_DRAFT_SNAPSHOT_COLUMNS;
+    const snapshotWhere = expectedSnapshot ? snapshotColumns.map(column => CLINICAL_DRAFT_BINARY_COLUMNS.has(column) ? `BINARY ${column} <=> BINARY ?` : `${column} <=> ?`).join(' AND ') : '';
     if (expectedSnapshot) values.push(...snapshotColumns.map(column => expectedSnapshot[column] ?? null));
-    const [result] = await pool.execute(
+    const sql =
       `UPDATE clinical_note_drafts
        SET ${updates.join(', ')}
-       WHERE id = ? AND user_id = ?${snapshotWhere ? ` AND ${snapshotWhere}` : ''}
-       LIMIT 1`,
-      values
-    );
+       WHERE id = ? AND user_id = ?${snapshotWhere ? ` AND archived_at IS NULL AND ${snapshotWhere}` : ''}
+       LIMIT 1`;
+
+    if (expectedSnapshot) {
+      // Hold the successful UPDATE's row lock through the readback, so the
+      // response and its revision describe this acknowledged save rather than
+      // a different writer's later save. The UPDATE is the atomic compare/set;
+      // the preliminary controller check alone would have a race.
+      const db = await pool.getConnection();
+      try {
+        await db.beginTransaction();
+        await assertClinicalWorkActive({ id, archiveResourceType: 'draft' }, { db, currentRead: true });
+        const [result] = await db.execute(sql, values);
+        if ((result?.affectedRows || 0) < 1) {
+          await db.rollback();
+          return null;
+        }
+        const [rows] = await db.execute('SELECT * FROM clinical_note_drafts WHERE id = ? AND user_id = ? LIMIT 1', [id, uid]);
+        await db.commit();
+        return rows?.[0] || null;
+      } catch (error) {
+        await db.rollback();
+        throw error;
+      } finally {
+        db.release();
+      }
+    }
+
+    const [result] = await pool.execute(sql, values);
 
     if ((result?.affectedRows || 0) < 1) return null;
     return this.findByIdForUser({ draftId: id, userId: uid });

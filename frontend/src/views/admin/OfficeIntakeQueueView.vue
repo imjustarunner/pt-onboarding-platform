@@ -3,8 +3,8 @@
     <header class="oiq-header">
       <div>
         <p class="oiq-eyebrow">Office Client Management</p>
-        <h1 class="oiq-title">Intake Queue</h1>
-        <p class="oiq-subtitle">New office intakes awaiting review and assignment.</p>
+        <h1 class="oiq-title">Enrollment Queue</h1>
+        <p class="oiq-subtitle">New office enrollments awaiting review and assignment.</p>
       </div>
       <div class="ocm-hub-header-actions">
         <nav class="ocm-hub-switcher" aria-label="Office tools">

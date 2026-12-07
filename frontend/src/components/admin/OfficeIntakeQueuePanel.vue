@@ -131,7 +131,7 @@
               <span
                 v-if="c.createdViaDevFill"
                 class="oiq-pill oiq-pill--dev-fill"
-                title="Created via Dev Fill (test/fake intake)"
+                title="Created via Dev Fill (test enrollment)"
               >Dev Fill</span>
             </template>
 
@@ -142,7 +142,7 @@
                   <span
                     v-if="c.createdViaDevFill"
                     class="oiq-pill oiq-pill--dev-fill"
-                    title="Created via Dev Fill (test/fake intake)"
+                    title="Created via Dev Fill (test enrollment)"
                   >Dev Fill</span>
                   <span class="oiq-pill oiq-pill--type">{{ clientTypeLabel(c.clientType) }}</span>
                   <span class="oiq-pill oiq-pill--pathway">{{ enrollmentSourceLabel(c.source) }}</span><span class="oiq-pill oiq-pill--type">{{ enrollmentCareSetting(c) }}<template v-if="scopedAgencyIds.length > 1 && c.agencyName"> · {{ c.agencyName }}</template><template v-if="c.organizationName"> · {{ c.organizationName }}</template></span>
@@ -190,7 +190,7 @@
               <span
                 v-if="selected.createdViaDevFill"
                 class="oiq-pill oiq-pill--dev-fill"
-                title="Created via Dev Fill (test/fake intake)"
+                title="Created via Dev Fill (test enrollment)"
               >Dev Fill</span>
               <span class="oiq-pill oiq-pill--type">{{ clientTypeLabel(selected.clientType) }}</span>
               <span class="oiq-pill oiq-pill--pathway">{{ pathwayLabel(selected) }}</span>
@@ -371,7 +371,7 @@
           </div>
           <div v-if="isProspectivePathway(selected)" class="oiq-convert-section">
             <p class="oiq-convert-hint">
-              Email a full intake link that opens with their interest-form details already filled in.
+              Email a full enrollment link that opens with their interest-form details already filled in.
             </p>
             <div class="oiq-convert-actions">
               <button
@@ -380,7 +380,7 @@
                 :disabled="convertingId === selected.id"
                 @click="convertToFull(selected, true)"
               >
-                {{ convertingId === selected.id ? 'Sending…' : 'Email full intake link' }}
+                {{ convertingId === selected.id ? 'Sending…' : 'Email full enrollment link' }}
               </button>
               <button
                 type="button"
@@ -393,7 +393,7 @@
             </div>
             <p v-if="conversionMessages[selected.id]" class="oiq-convert-ok">{{ conversionMessages[selected.id] }}</p>
             <div v-if="conversionLinks[selected.id]" class="oiq-convert-link">
-              <a :href="conversionLinks[selected.id]" target="_blank" rel="noopener">Open full intake →</a>
+              <a :href="conversionLinks[selected.id]" target="_blank" rel="noopener">Open full enrollment →</a>
               <button type="button" class="oiq-btn oiq-btn--ghost" @click="copyConversionLink(selected.id)">Copy link</button>
             </div>
           </div>
@@ -568,7 +568,7 @@ function clientTypeLabel(t) {
 function pathwayLabel(c) {
   if (c.pathway === 'quick_prospective' || c.source === 'ADAPTIVE_QUICK_PROSPECTIVE') return 'Quick Prospective';
   if (c.source === 'PUBLIC_BOOKING_INQUIRY') return 'Booking inquiry';
-  if (c.source === 'PUBLIC_OFFICE_INTAKE') return 'Office intake';
+  if (c.source === 'PUBLIC_OFFICE_INTAKE') return 'Office enrollment';
   return c.source || '—';
 }
 
@@ -761,13 +761,13 @@ async function convertToFull(client, sendEmail = true) {
     const path = res.data?.inviteUrl || res.data?.intakeUrlPath;
     if (path) conversionLinks[client.id] = path;
     if (res.data?.emailed) {
-      conversionMessages[client.id] = `Intake link emailed to ${res.data.emailedTo}.`;
+      conversionMessages[client.id] = `Enrollment link emailed to ${res.data.emailedTo}.`;
       await loadContactNotes(client.id);
     } else {
-      conversionMessages[client.id] = 'Intake link ready — copy or open below.';
+      conversionMessages[client.id] = 'Enrollment link ready — copy or open below.';
     }
   } catch (e) {
-    error.value = e?.response?.data?.error?.message || e?.message || 'Failed to prepare full intake link';
+    error.value = e?.response?.data?.error?.message || e?.message || 'Failed to prepare full enrollment link';
   } finally {
     convertingId.value = null;
   }

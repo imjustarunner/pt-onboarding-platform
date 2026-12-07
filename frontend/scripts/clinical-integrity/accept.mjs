@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { createServer } from 'vite';
+import vue from '@vitejs/plugin-vue';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const requireBackend = createRequire(new URL('../../../backend/package.json', import.meta.url));
+const puppeteer = requireBackend('puppeteer');
+const cacheDir = await mkdtemp(join(tmpdir(), 'clinical-integrity-vite-'));
+const server = await createServer({ configFile: false, root, cacheDir, plugins: [vue()],
+  resolve: { alias: { '@': join(root, 'src') } }, define: { 'import.meta.env.VITE_API_URL': JSON.stringify('/api') },
+  server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }, logLevel: 'error' });
+let browser;
+const receipts = [];
+const posts = [];
+const unexpectedWrites = [];
+const blocked = [];
+const errors = [];
+let saveFails = true;
+let saved;
+const marker = 'Synthetic narrative edited before switching.';
+function fixture(path, method, body) {
+  const review = /screening-sessions\/(11|12)\/review$/.exec(path);
+  if (review && method === 'GET') {
+    const own = review[1] === '12';
+    return { clientCode: own ? 'SYN-B' : 'SYN-A', clientId: own ? 102 : 101,
+      clientType: 'office', sourceHash: own ? 'hash-b' : 'hash-a',
+      sourceReviewRequired: !own, sourceNotice: own ? '' : 'Shared family answers were withheld.',
+      sourceText: own ? 'Only child B reported a synthetic concern.' : '',
+      psc: { complete: own, answered: own ? 17 : 0, total: own ? 11 : null, subscales: {} },
+      encounterProposal: { dateOfService: '2026-11-03', durationMinutes: 10, startTime: '10:00', endTime: '10:10', participants: 'Guardian', patientPresent: false },
+      suggestedOutcome: 'further_evaluation', location: { code: '10' },
+      proposedReview: { presentingProblem: own ? 'Only child B reported a synthetic concern.' : '', assessment: 'Synthetic reviewed assessment', followUp: 'Review in office.' } };
+  }
+  if (/screening-sessions\/(11|12)\/draft$/.test(path) && method === 'PUT') {
+    return { review: { ...body, revision: (body.revision || 0) + 1 } };
+  }
+  if (path.endsWith('/documents')) return [];
+  if (path.endsWith('/versions')) return { originalRevisionId: 701, effectiveRevisionId: 701, revisions: [{ id: 701, revisionNumber: 1, status: 'approved' }] };
+  if (path.endsWith('/document-reviews/note/71')) return { canCosign: true, contentHash: 'fixture-hash', reviewSnapshotToken: 'fixture-review',
+    content: JSON.stringify({ note: { sections: { Narrative: 'Current synthetic signed narrative.' } } }) };
+  if (path.endsWith('/medical-billing/notes/71')) return { note: { id: 71, agencyId: 7, reviewSnapshotToken: 'fixture-review',
+    providerSignedAt: '2026-11-03T17:00:00Z', providerSignedByUserId: 71, clientName: 'Synthetic child',
+    dateOfService: '2026-11-03', durationMinutes: 45, serviceCode: '90834', serviceLocationId: 5,
+    locationLabel: 'Synthetic office', placeOfService: '11', startTime: '10:00', endTime: '10:45', structuredChart: { participants: 'Client only', patientPresent: true } } };
+  if (path.endsWith('/cosign') && method === 'POST') {
+    posts.push(body);
+    return { cosignedAt: '2026-11-03T19:00:00Z' };
+  }
+  if (path.endsWith('/drafts/511') && method === 'PATCH') {
+    if (saveFails) return { httpStatus: 409, error: { code: 'CLINICAL_DRAFT_CONFLICT', message: 'Synthetic revision conflict' } };
+    saved = body;
+    return { id: 511, draftRevision: 'fixture-511-updated', draft: { id: 511, draftRevision: 'fixture-511-updated' } };
+  }
+  if (path.endsWith('/service-locations')) return { items: [{ id: 5, name: 'Synthetic office', is_active: 1, place_of_service: '11' }] };
+  if (path.endsWith('/termination-workflow')) return { workflows: [] };
+  if (path.endsWith('/agencies') || path.endsWith('/my-agencies')) return [{ id: 7, name: 'Synthetic practice' }];
+  if (method !== 'GET') unexpectedWrites.push(method + ' ' + path);
+  return {};
+}
+try {
+  await server.listen();
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
+  browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH, headless: 'new',
+    args: ['--disable-background-networking','--disable-sync','--no-first-run', ...(process.env.CI ? ['--no-sandbox'] : [])] });
+  async function open(scenario) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(30000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setRequestInterception(true);
+    page.on('request', async request => {
+      const url = new URL(request.url());
+      if (url.protocol === 'data:' || url.protocol === 'blob:') return request.continue();
+      if (url.origin !== origin) { blocked.push(url.origin); return request.abort(); }
+      if (!url.pathname.startsWith('/api/')) return request.continue();
+      const data = fixture(url.pathname, request.method(), JSON.parse(request.postData() || '{}'));
+      return request.respond({ status: data.httpStatus || 200, contentType: 'application/json', body: JSON.stringify(data) });
+    });
+    await page.goto(origin + '/scripts/clinical-integrity/browser.html?scenario=' + scenario);
+    await page.waitForSelector('body[data-ready="' + scenario + '"]');
+    return page;
+  }
+  const a = await open('child-a');
+  await a.waitForSelector('[data-testid="screening-source-review"]');
+  assert.match(await a.$eval('h2', el => el.textContent), /SYN-A/);
+  assert.equal(await a.$eval('.btn-primary', el => el.disabled), true);
+  assert.doesNotMatch(await a.$eval('body', el => el.innerText), /Only child B/);
+  await a.close();
+  const b = await open('child-b');
+  await b.waitForFunction(() => document.querySelector('h2')?.textContent.includes('SYN-B'));
+  assert.equal(await b.$('[data-testid="screening-source-review"]'), null);
+  assert.ok(await b.$$eval('textarea', els => els.some(el => el.value.includes('Only child B'))));
+  await b.close();
+  receipts.push('Two child-specific screening views, ambiguous source blocks signature');
+  const supervisor = await open('supervisor');
+  await supervisor.waitForSelector('[data-testid="cosign"]');
+  assert.equal(await supervisor.$eval('[data-testid="cosign"]', el => el.disabled), true);
+  assert.ok((await supervisor.$eval('body', el => el.innerText)).includes('Current synthetic signed narrative.'));
+  await supervisor.click('[data-testid="supervisor-attestation"]');
+  await supervisor.click('[data-testid="cosign"]');
+  await supervisor.waitForFunction(() => document.body.innerText.includes('Supervisor approved'));
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].contentHash, 'fixture-hash');
+  assert.equal(posts[0].reviewSnapshotToken, 'fixture-review');
+  assert.equal(posts[0].reviewedAndApproved, true);
+  await supervisor.close();
+  receipts.push('Supervisor approval requires attestation and sends the reviewed snapshot');
+  const draft = await open('draft');
+  const input = 'textarea[aria-label="Session Narrative"]';
+  await draft.waitForSelector(input, { visible: true });
+  await draft.click(input, { clickCount: 3 });
+  await draft.keyboard.type(marker);
+  await draft.click('#fixture-open-next');
+  await draft.waitForSelector('[data-testid="workspace-navigation-status"] [type="button"]');
+  assert.match(await draft.$eval(input, el => el.value), /edited before switching/);
+  assert.match(await draft.$eval('[data-testid="workspace-navigation-status"]', el => el.innerText), /Keep editing/);
+  const unload = new Promise(resolve => draft.once('dialog', async dialog => { await dialog.dismiss(); resolve(dialog.type()); }));
+  await draft.evaluate(() => { setTimeout(() => location.reload(), 0); });
+  assert.equal(await Promise.race([unload, new Promise((_, reject) => { const t = setTimeout(() => reject(Error('Browser did not warn before unloading dirty draft')), 5000); t.unref(); })]), 'beforeunload');
+  receipts.push('Draft text survives a revision conflict and real browser reload cancellation');
+  // Explicitly discard the retained text only after checking the conflict and reload guard.
+  await draft.$$eval('[data-testid="workspace-navigation-status"] button', buttons => buttons.find(el => el.textContent.startsWith('Discard unsaved')).click());
+  await draft.waitForFunction(selector => document.querySelector(selector)?.value === 'Stored draft 612', {}, input);
+  await draft.close();
+  receipts.push('Deliberate discard opens the selected draft and its own narrative');
+  saveFails = false;
+  const acknowledged = await open('draft');
+  await acknowledged.waitForSelector(input, { visible: true });
+  await acknowledged.click(input, { clickCount: 3 });
+  await acknowledged.keyboard.type(marker);
+  await acknowledged.click('#fixture-open-next');
+  await acknowledged.waitForFunction(selector => document.querySelector(selector)?.value === 'Stored draft 612', {}, input);
+  assert.equal(saved.inputText, marker);
+  assert.equal(saved.expectedRevision, 'fixture-511');
+  await acknowledged.close();
+  receipts.push('Navigation saves the latest narrative against draft A before opening draft B');
+  assert.deepEqual(unexpectedWrites, []);
+  assert.deepEqual(blocked, []);
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ browser: await browser.version(), scope: 'production components with isolated synthetic HTTP responses', passed: receipts }));
+} catch (error) {
+  console.error('Completed browser scenarios', receipts, 'page errors', errors, 'unhandled fixture writes', unexpectedWrites, 'blocked origins', blocked);
+  throw error;
+} finally {
+  await browser?.close();
+  await server.close();
+  await rm(cacheDir, { recursive: true, force: true });
+}

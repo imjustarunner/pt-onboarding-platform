@@ -22,6 +22,24 @@ describe('scoped mobile clinical writer',()=>{
     await w.findAll('button').find(b=>b.text()==='Save draft').trigger('click');await flushPromises();
     const call=api.post.mock.calls.find(([url])=>url.endsWith('/clinical/drafts'));expect(call[1]).toMatchObject({agencyId:7,clientId:31,clinicalSessionId:82,writerMode:'manual'});expect(call[2].headers).toEqual({'X-Quick-View-Session':'scoped'});expect(call[1].outputJson.meta.narrivaContext.consentConfirmed).toBe(false);w.unmount();
   });
+  it('binds mobile saves to the loaded revision and retains edits after a conflict without retries',async()=>{
+    const data=fixture();data.draft={id:61,draftRevision:'loaded-version',inputText:'Saved source',outputJson:{sections:{Narrative:'Saved source'},meta:{writerMode:'manual'}}};api.get.mockResolvedValue({data});
+    api.patch.mockRejectedValue({response:{status:409,data:{error:{code:'CLINICAL_DRAFT_CONFLICT',message:'Another window changed this draft. Keep your unsaved text.'}}}});
+    const {w}=await mountWriter();const editor=w.get('textarea[aria-label="Narrative note section"]');await editor.setValue('Local unsaved edits');
+    await w.findAll('button').find(button=>button.text()==='Save draft').trigger('click');await flushPromises();
+    expect(api.patch).toHaveBeenCalledWith('/api/quick-view/clinical/drafts/61',expect.objectContaining({expectedRevision:'loaded-version'}),expect.anything());
+    expect(editor.element.value).toBe('Local unsaved edits');expect(w.text()).toContain('Another window changed this draft');
+    await editor.setValue('More unsaved edits');await w.findAll('button').find(button=>button.text()==='Save draft').trigger('click');await flushPromises();
+    expect(api.patch).toHaveBeenCalledTimes(1);expect(editor.element.value).toBe('More unsaved edits');w.unmount();
+  });
+  it('preserves local text when a lost create response reopens an existing draft',async()=>{
+    api.post.mockImplementation(async url=>({data:url.endsWith('/drafts')?{draftCreated:false,draft:{id:61,draftRevision:'existing-version',input_text:'Earlier saved source'}}:{}}));
+    const {w}=await mountWriter();const editor=w.get('textarea[aria-label="Narrative note section"]');await editor.setValue('Local unsaved source');
+    await w.findAll('button').find(button=>button.text()==='Save draft').trigger('click');await flushPromises();
+    expect(w.text()).toContain('A saved draft already exists');expect(editor.element.value).toBe('Local unsaved source');
+    await editor.setValue('More local source');await w.findAll('button').find(button=>button.text()==='Save draft').trigger('click');await flushPromises();
+    expect(api.patch).not.toHaveBeenCalled();w.unmount();
+  });
   it('collects risk beside the narrative and requires an explicit observation for every objective before the private draft',async()=>{
     const data=fixture();
     data.preferences.defaultMode='narriva';
@@ -113,6 +131,17 @@ describe('scoped mobile clinical writer',()=>{
     await w.get('.mn-service-confirm textarea').setValue('An unscheduled crisis intervention was delivered.');await w.findAll('button').find(b=>b.text()==='Confirm service change').trigger('click');await flushPromises();expect(api.post).toHaveBeenCalledWith('/api/quick-view/clinical/sessions/82/service',expect.objectContaining({serviceCode:'H2011',previousServiceCode:'90834',confirmed:true,justification:'An unscheduled crisis intervention was delivered.',durationMinutes:45}),expect.objectContaining({headers:{'X-Quick-View-Session':'scoped'}}));
     await w.findAll('button').find(b=>b.text()==='Save draft').trigger('click');await flushPromises();expect(api.post.mock.calls.find(([url])=>url.endsWith('/clinical/drafts'))[1].serviceCode).toBe('H2011');w.unmount();
   });
+  it('binds a service correction to its draft revision before saving local note edits',async()=>{
+    const data=fixture();data.serviceCodes.push({code:'H2011',label:'Crisis',serviceInfo:{code:'H2011',status:'available'}});
+    data.draft={id:61,draftRevision:'before-service',inputText:'Saved source',outputJson:{sections:{Narrative:'Saved source'},meta:{writerMode:'manual'}}};
+    api.get.mockResolvedValue({data});api.post.mockImplementation(async url=>({data:url.endsWith('/service')?{draftId:61,draftRevision:'confirmed-service',serviceCode:'H2011',session:{id:82,serviceCode:'H2011'}}:{}}));
+    const {w}=await mountWriter();await w.get('textarea[aria-label="Narrative note section"]').setValue('Local edits retained during correction');await w.findAll('select')[0].setValue('H2011');
+    await w.get('.mn-service-confirm textarea').setValue('An unscheduled crisis intervention was delivered.');await w.findAll('button').find(button=>button.text()==='Confirm service change').trigger('click');await flushPromises();
+    expect(api.post).toHaveBeenCalledWith('/api/quick-view/clinical/sessions/82/service',expect.objectContaining({draftId:61,expectedDraftRevision:'before-service'}),expect.anything());
+    expect(w.get('textarea[aria-label="Narrative note section"]').element.value).toBe('Local edits retained during correction');
+    await w.findAll('button').find(button=>button.text()==='Save draft').trigger('click');await flushPromises();
+    expect(api.patch).toHaveBeenCalledWith('/api/quick-view/clinical/drafts/61',expect.objectContaining({expectedRevision:'confirmed-service',serviceCode:'H2011'}),expect.anything());w.unmount();
+  });
   it('honors manual-writing profile restrictions while keeping an existing manual draft readable',async()=>{
     const data=fixture();data.preferences.features.manualAllowed=false;data.draft={id:61,inputText:'',outputJson:{sections:{Narrative:'Existing clinician-authored text.'},meta:{writerMode:'manual',manualSections:true}}};api.get.mockResolvedValue({data});
     const {w}=await mountWriter();expect(w.findComponent(NarrivaModeChooser).props('allowManual')).toBe(false);expect(w.get('textarea[aria-label="Narrative note section"]').element.disabled).toBe(true);expect(w.get('textarea[aria-label="Narrative note section"]').element.value).toBe('Existing clinician-authored text.');w.unmount();
@@ -135,7 +164,7 @@ describe('scoped mobile clinical writer',()=>{
   });
   it('preserves newly typed narrative when an earlier generation returns late',async()=>{
     let finish;api.post.mockImplementation(async (url,body)=>url.endsWith('/generate')?await new Promise(resolve=>{finish=resolve;}):{data:url.endsWith('/drafts')?{draft:{id:61}}:url.endsWith('/narriva/reviews')?{review:review(body?.phase)}:{}});
-    const {w}=await mountWriter();w.findComponent(NarrivaModeChooser).vm.$emit('update:modelValue','narriva');await flushPromises();await w.get('textarea[aria-label="Session Narrative"]').setValue('Original source describes the intervention.');await w.get('.mn-generate').trigger('click');await flushPromises();await w.get('textarea[aria-label="Session Narrative"]').setValue('New text typed while generation was running.');await flushPromises();finish({data:{outputJson:{sections:{Narrative:'Earlier source output'}}}});await flushPromises();expect(w.get('textarea[aria-label="Session Narrative"]').element.value).toBe('New text typed while generation was running.');expect(w.text()).toContain('changed while generating');expect(w.find('textarea[aria-label="Narrative note section"]').exists()).toBe(false);w.unmount();
+    const {w}=await mountWriter();w.findComponent(NarrivaModeChooser).vm.$emit('update:modelValue','narriva');await flushPromises();await w.get('textarea[aria-label="Session Narrative"]').setValue('Original source describes the intervention.');await w.get('.mn-generate').trigger('click');await flushPromises();await w.get('textarea[aria-label="Session Narrative"]').setValue('New text typed while generation was running.');await flushPromises();finish({data:{outputJson:{sections:{Narrative:'Earlier source output'}}}});await flushPromises();expect(w.get('textarea[aria-label="Session Narrative"]').element.value).toBe('New text typed while generation was running.');expect(w.text()).toContain('text changed while generation was in progress');expect(api.patch).not.toHaveBeenCalled();expect(w.find('textarea[aria-label="Narrative note section"]').exists()).toBe(false);w.unmount();
   });
 });
 

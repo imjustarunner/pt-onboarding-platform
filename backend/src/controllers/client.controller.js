@@ -1,4 +1,7 @@
 import { chartRecordDate } from '../utils/chartRecordDate.js';
+import { clientDirectoryProviderScope } from '../utils/clientDirectoryProviderScope.js';
+import { projectClientPscFields } from '../utils/clinicalPscProjection.js';
+import { screeningSourceFields } from '../services/h0002SourceEvidence.js';
 import { terminationWorkflowContext, initiateClientTermination, terminationStaff, readTerminationWorkflowNote, readCompletedTerminationNote } from '../services/clientTerminationWorkflow.service.js';
 import { supervisorCanAccessClient } from '../utils/supervisorSchoolAccess.js';
 import { canReadClientCareContext } from '../services/clientCareReadAccess.service.js';
@@ -514,9 +517,7 @@ async function attachRosterAssignmentAudit(rows) {
 export const getClients = async (req, res, next) => {
   try {
     const { status, organization_id, search, client_status_id, paperwork_status_id, insurance_type_id, skills, agency_id, client_type } = req.query;
-    const ownCaseload = req.query.caseload === 'mine';
-    if (ownCaseload && !(Number(req.user.id) > 0)) return res.json([]);
-    const provider_id = ownCaseload ? req.user.id : req.query.provider_id;
+    const { ownCaseload, providerId: provider_id } = clientDirectoryProviderScope(req.user, req.query);
     const clientStatusKeyRaw = String(req.query.client_status_key || req.query.clientStatusKey || '').trim().toLowerCase();
     // agency_ids: comma-separated list of agency IDs for platform-mode filtered queries (super_admin only).
     const agencyIdsParam = req.query.agency_ids
@@ -6226,7 +6227,7 @@ function mergeClinicalSectionsWithTemplate({ sections, templateFieldDefs, includ
     }
   }
 
-  return resultSections.filter((section) => (section.fields || []).length > 0);
+  return resultSections.filter((section) => section.sourceReviewRequired === true || (section.fields || []).length > 0);
 }
 
 function isClinicalLikeClientType(clientType) {
@@ -6361,7 +6362,7 @@ export const getClientClinicalResponses = async (req, res, next) => {
     const encryptedSnapshotById = new Map();
     try {
       [submRows] = await pool.execute(
-        `SELECT DISTINCT s.id, s.intake_data, s.intake_link_id, s.submitted_at, s.status,
+        `SELECT DISTINCT s.id, s.client_id, s.intake_data, s.intake_link_id, s.submitted_at, s.status,
                 s.payload_encrypted, s.payload_iv_b64, s.payload_auth_tag_b64, s.payload_key_id
          FROM intake_submissions s
          LEFT JOIN intake_submission_clients isc ON isc.intake_submission_id = s.id
@@ -6430,13 +6431,14 @@ export const getClientClinicalResponses = async (req, res, next) => {
     // Cache: link_id → { intakeFields, formConfig, categoryMap }
     const linkCache = new Map();
     const loadLink = async (linkId) => {
-      if (!linkId) return { intakeFields: [], formConfig: { intakeSteps: [] }, categoryMap: new Map() };
+      if (!linkId) return { intakeFields: [], pscSourceFields: [], formConfig: { intakeSteps: [] }, categoryMap: new Map() };
       if (linkCache.has(linkId)) return linkCache.get(linkId);
       let intakeFields = [];
+      let pscSourceFields = [];
       let formConfig = { intakeSteps: [] };
       try {
         const [linkRows] = await pool.execute(
-          `SELECT intake_fields, intake_steps FROM intake_links WHERE id = ? LIMIT 1`,
+          `SELECT intake_fields, intake_steps, scope_type, form_type, inherits_school_master, inherits_office_master, master_channel, custom_messages FROM intake_links WHERE id = ? LIMIT 1`,
           [linkId]
         );
         if (linkRows.length) {
@@ -6448,10 +6450,11 @@ export const getClientClinicalResponses = async (req, res, next) => {
             const raw = JSON.parse(linkRows[0].intake_fields || '[]');
             intakeFields = Array.isArray(raw) ? raw : [];
           } catch { /* ignore */ }
+          pscSourceFields = screeningSourceFields(linkRows[0]);
         }
       } catch { /* ignore */ }
       const categoryMap = buildEffectiveCategoryMap(intakeFields, formConfig.intakeSteps);
-      const out = { intakeFields, formConfig, categoryMap };
+      const out = { intakeFields, pscSourceFields, formConfig, categoryMap };
       linkCache.set(linkId, out);
       return out;
     };
@@ -6607,7 +6610,7 @@ export const getClientClinicalResponses = async (req, res, next) => {
       }
 
       if (!best || score > best.score) {
-        best = { row, submissionData, clientResponses, intakeFields, formConfig: (await loadLink(row.intake_link_id)).formConfig, score };
+        best = { row, submissionData, clientResponses, clientIdsForSubmission, intakeFields, formConfig: (await loadLink(row.intake_link_id)).formConfig, score };
       }
     }
 
@@ -6624,6 +6627,7 @@ export const getClientClinicalResponses = async (req, res, next) => {
           clientIdsForSubmission: [],
           targetClientId: clientId
         }),
+        clientIdsForSubmission: [],
         intakeFields: link.intakeFields,
         formConfig: link.formConfig,
         score: 0
@@ -6722,7 +6726,7 @@ export const getClientClinicalResponses = async (req, res, next) => {
         }
       }
       for (const [key, value] of Object.entries(clinicalResponses)) {
-        if (!hasVal(value)) continue;
+        if (matchPscKey(key) || !hasVal(value)) continue;
         newClinicalFields.push({ key, label: clinicalLabelMap.get(key) || key, value: String(value) });
       }
     }
@@ -6741,6 +6745,7 @@ export const getClientClinicalResponses = async (req, res, next) => {
     const legacyScopedResults = [];
     const allSub = buildScopedResponseBag({ submissionData, clientResponses });
     for (const f of clinicalFieldsByCategory) {
+      if (matchPscKey(f.key)) continue;
       const value = allSub[f.key];
       if (!hasVal(value)) continue;
       // Skip if already covered by clinical_questions step bucket above.
@@ -6748,40 +6753,20 @@ export const getClientClinicalResponses = async (req, res, next) => {
       legacyScopedResults.push({ key: f.key, label: f.label || f.key, value: String(value).trim() });
     }
     if (legacyScopedResults.length) {
-      sections.push({ title: 'Clinical Intake Fields', fields: legacyScopedResults });
+      sections.push({ title: 'Clinical Enrollment Fields', fields: legacyScopedResults });
     }
 
-    // ── 3. PSC-17 items (tolerant key matching) ─────────────────────────────
-    // Look in BOTH the per-child bag and the top-level submission/guardian bag,
-    // since older forms stored PSC at submission level.
-    const labelMap = new Map(intakeFields.map((f) => [String(f.key || ''), f.label || f.key]));
-    const pscByItem = new Map(); // itemNumber → { key, label, value }
-    const considerPscBag = (bag) => {
-      if (!bag || typeof bag !== 'object') return;
-      for (const [k, v] of Object.entries(bag)) {
-        const item = matchPscKey(k);
-        if (!item) continue;
-        if (!hasVal(v)) continue;
-        if (pscByItem.has(item)) continue;
-        const label = labelMap.get(k) || `PSC item ${item}`;
-        pscByItem.set(item, { key: k, label, value: String(v).trim() });
-      }
-    };
-    considerPscBag(clientResponses);
-    considerPscBag(getSubmissionBag(submissionData));
-    considerPscBag(getGuardianBag(submissionData));
-    // Also try every per-child responses bag so a misordered submission still surfaces.
-    for (const c of getClientsArray(submissionData)) considerPscBag(c);
-    // Last-ditch: scan the raw envelope's top-level keys so a PSC saved outside
-    // any known bag (e.g. flattened directly on intake_data) still surfaces.
-    if (submissionData && typeof submissionData === 'object') {
-      considerPscBag(submissionData);
-    }
-    const pscFields = Array.from(pscByItem.entries())
-      .sort(([a], [b]) => a - b)
-      .map(([, v]) => v);
-    if (pscFields.length) {
-      sections.push({ title: 'PSC-17 Behavioral Assessment', fields: pscFields });
+    // ── 3. PSC-17 evidence linked to this client ──────────────────────────
+    const pscProjection = projectClientPscFields({
+      data: submissionData,
+      clientIdsForSubmission: best.clientIdsForSubmission,
+      targetClientId: clientId,
+      primaryClientId: sub.client_id,
+      sourceFields: (await loadLink(sub.intake_link_id)).pscSourceFields
+    });
+    const pscFields = pscProjection.fields;
+    if (pscFields.length || pscProjection.sourceReviewRequired) {
+      sections.push({ title: 'PSC-17 Behavioral Assessment', ...pscProjection });
     }
 
     // ── 4. Explicit: trauma / abuse history ─────────────────────────────────
@@ -6840,7 +6825,7 @@ export const getClientClinicalResponses = async (req, res, next) => {
     });
     if (generalClinicalFields.length) {
       sections.push({
-        title: 'Additional Intake Responses',
+        title: 'Additional Enrollment Responses',
         fields: generalClinicalFields.map(({ key, label, value }) => ({ key, label, value }))
       });
     }

@@ -32,11 +32,11 @@ import { assertClinicalSigner, CLINICAL_SIGNER_ROLES } from '../services/clinica
 import { getApprovedClinicalContext, assertClinicalVersionSubmission, clinicalVersionReference, approvedVersionBillingBlockers } from '../services/clinicalNoteVersionBilling.service.js';
 import { screeningEncounterProposal } from '../services/h0002EncounterDetails.js';
 import { logNoteAidChartEvent } from '../services/noteAidChartAudit.service.js';
-import { fullProgressNoteRequiresSession, assertActualProgressSessionSnapshot } from '../services/clinicalProgressSessionGate.service.js';
+import { fullProgressNoteRequiresSession, assertActualProgressSessionSnapshot, progressNoteServiceDate } from '../services/clinicalProgressSessionGate.service.js';
 import { assertLiveClearinghouseAgency, isSyntheticClearinghouseAgency } from '../services/syntheticClearinghouseGuard.service.js';
 import { parseObject } from '../services/supervisedBillingPolicy.service.js';
 import { sessionLocationLabel, reviewSnapshotToken, reviewRequestsForDisplay, effectiveServiceDetails, pendingServiceDetails, assertNoUnresolvedChanges, appendReviewRequest, assertServiceDetailsComplete, markSupervisorQueue, synchronizeSupervisorQueue } from '../services/clinicalSupervisorReview.service.js';
-import { validateScreeningSignature, completeH0002Screening, loadScreeningSource, H0002_SOURCE } from '../services/h0002ScreeningWorkflow.service.js';
+import { validateScreeningSignature, validateCurrentScreeningSourceForSignature, completeH0002Screening, loadScreeningSource, H0002_SOURCE } from '../services/h0002ScreeningWorkflow.service.js';
 import { clientPrimaryCoverage } from '../services/clientPrimaryCoverage.service.js';
 import { providerBillingNpi } from '../services/providerBillingNpi.service.js';
 import { assignedNoteLocations } from '../services/assignedNoteLocations.service.js';
@@ -2294,9 +2294,11 @@ export const signClinicalNote = async (req, res, next) => {
     if (delivery === 'phone' && (typeof audioReason !== 'string' || !audioReason.trim() || audioReason.length > 2000)) {
       throw Object.assign(new Error('Document why audio only was used in the clinical note before signing.'), { status: 400 });
     }
+    let verifiedProgressDay;
     if(isProgressClinicalNote(note,sourceMeta) || fullProgressNoteRequiresSession({toolId:sourceMeta.toolId,
       serviceCode:sourceMeta.serviceCode || lockedSession?.service_code,noteKind:note.note_type || sourceMeta.noteType})) {
       assertActualProgressSessionSnapshot(lockedSession,{providerUserId:req.user.id});
+      verifiedProgressDay = progressNoteServiceDate(lockedSession, sourceMeta);
     }
     if (!req.body?.signingToken || req.body.signingToken!==clinicalNoteSnapshotHash(note,lockedSession || {})) throw Object.assign(new Error('This draft or its service context changed. Reload and review the current version before signing.'),{status:409});
     const accurate = req.body?.accurateAndComplete === true || req.body?.accurateAndComplete === 'true';
@@ -2317,6 +2319,7 @@ export const signClinicalNote = async (req, res, next) => {
       if (noteMeta?.serviceCode === 'H0002') assertServiceDetailsComplete(note,screenSession || {});
       if (screenMeta?.source === H0002_SOURCE && noteMeta?.source !== H0002_SOURCE) throw Object.assign(new Error('Use the digital screening review to sign this encounter.'),{status:409});
     }
+    if (parseObject(note.metadata_json).source === H0002_SOURCE) await validateCurrentScreeningSourceForSignature(note);
     validateScreeningSignature(note);
     if(parseObject(note.metadata_json).source===H0002_SOURCE) {
       const coverage=await clientPrimaryCoverage({clientId:note.client_id,agencyId:note.agency_id,dateOfService:parseObject(note.metadata_json).dateOfService});
@@ -2325,15 +2328,8 @@ export const signClinicalNote = async (req, res, next) => {
     await assertNarrivaRiskBeforeSignature(note);
     const plain = maybeDecryptNotePayload(note.note_payload);
     const hash = contentHash(plain);
-    let meta = {};
-    try {
-      meta =
-        typeof note.metadata_json === 'string'
-          ? JSON.parse(note.metadata_json || '{}')
-          : note.metadata_json || {};
-    } catch {
-      meta = {};
-    }
+    const meta = { ...sourceMeta };
+    if (verifiedProgressDay) meta.dateOfService = verifiedProgressDay;
 
     if (terminationNote && meta.termination) {
       validateTermination(meta.termination);
@@ -2347,14 +2343,12 @@ export const signClinicalNote = async (req, res, next) => {
     delete meta.treatmentPlanException;
     delete meta.acknowledgePlanException;
     if (isProgressClinicalNote(note, meta)) {
-      const sessionMetadata = parseObject(lockedSession?.metadata_json);
-      const serviceDate = meta.dateOfService || sessionMetadata.serviceDate || (lockedSession?.scheduled_start_at ? new Intl.DateTimeFormat('en-CA', { timeZone: lockedSession.source_timezone || 'America/Denver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(lockedSession.scheduled_start_at)) : null);
       if (clinicalServiceRequirements({ serviceCode: meta.underlyingServiceCode || meta.serviceCode || lockedSession?.service_code }).requireExistingGoals) {
         meta.treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({
           agencyId: note.agency_id,
           clientId: note.client_id,
           providerUserId: note.created_by_user_id,
-          dateOfService: serviceDate,
+          dateOfService: verifiedProgressDay,
           referencePlanId: Number(meta.selectedTreatmentPlanId) || null,
           acknowledgePlanException: req.body?.acknowledgePlanException === true
         });
@@ -2364,7 +2358,7 @@ export const signClinicalNote = async (req, res, next) => {
           meta.treatmentPlanException = {
             acknowledgedByUserId: req.user.id,
             acknowledgedAt: new Date().toISOString(),
-            dateOfService: serviceDate,
+            dateOfService: verifiedProgressDay,
             code: meta.treatmentPlanEligibility.code,
             planId: meta.treatmentPlanEligibility.pendingPlanId || null,
             statement: meta.treatmentPlanEligibility.pendingPlanId

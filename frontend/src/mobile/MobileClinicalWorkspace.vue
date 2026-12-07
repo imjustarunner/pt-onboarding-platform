@@ -54,6 +54,8 @@ const treatmentPlanRequired=ref(false);
 const acknowledgePlanException = ref(false);
 const selection=computed(()=>Object.fromEntries(['workId','clinicalSessionId','officeEventId','clientId','draftId','noteId','recordingId'].filter(key=>route.query[key]).map(key=>[key,route.query[key]])));
 const agencyId=computed(()=>context.value?.agencyId),draftId=ref(null),mode=ref('manual'),defaultMode=ref('manual'),preferenceSaving=ref(false),preferenceError=ref('');
+const draftRevision=ref(null),draftWriteConflict=ref('');
+const revisionConflictCodes=new Set(['CLINICAL_DRAFT_CONFLICT','CLINICAL_DRAFT_REVISION_REQUIRED','CLINICAL_DRAFT_NOT_EDITABLE','CLINICAL_WORK_ARCHIVED']);
 const sessionPresentingProblemOverride=ref(null);
 const assessmentContext=ref(null),assessmentKind=ref('initial'),assessmentKindConfirmed=ref(false),diagnosesConfirmed=ref(false);let assessmentRequest=0;
 const intakeDocumentationReviewed=ref(null);
@@ -235,6 +237,7 @@ function chartMetadata() {
 }
 function draftPayload() {
   return {
+    ...(draftId.value ? { expectedRevision: draftRevision.value } : {}),
     agencyId: agencyId.value, clientId: context.value?.client?.id, clinicalSessionId: context.value?.session?.id || null,
     officeEventId: context.value?.session?.officeEventId || null, dateOfService: encounter.dateOfService, serviceCode: encounter.serviceCode,
     writerMode: mode.value, inputText: mode.value !== 'manual' ? generationInput()
@@ -258,27 +261,29 @@ const chartRecordSections=computed(()=>{
   return record;
 });
 async function save(explicit=false){
+  if(draftWriteConflict.value){error.value=draftWriteConflict.value;stashRecovery();return false;}
   if(signing.value && !explicit)return false;
   if(recoveryNeedsSave.value && explicit!==true){stashRecovery();return false;}
   if(serviceVerificationError.value){error.value=serviceVerificationError.value;stashRecovery();return false;}
   if(serviceChanged.value){error.value='Confirm the service-code change below before saving or generating.';stashRecovery();return false;}
   if(manualBlocked.value)return false;
-  clearTimeout(saveTimer);if(savePromise){await savePromise;if(dirty.value)return save(explicit);return !!draftId.value;}
+  clearTimeout(saveTimer);if(savePromise){const saved=await savePromise;if(!saved)return false;if(dirty.value)return save(explicit);return !!draftId.value;}
   if(!dirty.value && !draftId.value && context.value && !readOnly.value && (generationInput().trim() || hasContent.value || currentRatings().length)){dirty.value=true;revision++;}
   if(!dirty.value || !context.value || readOnly.value)return !!draftId.value;
   if(!generationInput().trim() && !hasContent.value && !currentRatings().length && !draftId.value){dirty.value=false;return true;}
-  const version=revision,key=selectionKey(),payload=JSON.parse(JSON.stringify(draftPayload())),target=draftId.value;
+  const version=revision,key=selectionKey(),requestGeneration=generation,payload=JSON.parse(JSON.stringify(draftPayload())),target=draftId.value;
   saving.value=true;error.value='';
-  savePromise=(async()=>{try{const {data}=target?await api.value.patch(`/drafts/${target}`,payload):await api.value.post('/drafts',payload);if(disposed || key!==selectionKey())return false;const id=data?.draft?.id || data?.draftId || data?.id || target;if(!id)throw new Error('Draft not confirmed');draftId.value=id;const sessionId=data.draft?.clinicalSessionId || data.draft?.clinical_session_id;if(sessionId && context.value)context.value={...context.value,session:{...(context.value.session || {}),id:Number(sessionId)}};if(version===revision){dirty.value=false;recoveryNeedsSave.value=false;recoveryWarning.value='';discardClinicalRecovery(recoveryIdentity());}notice.value='Draft saved';return true;}catch(e){if(!disposed && key===selectionKey())error.value=e.response?.data?.error?.message || 'Your draft could not be saved. Keep this page open and retry.';return false;}finally{saving.value=false;savePromise=null;}})();
+  savePromise=(async()=>{try{const {data}=target?await api.value.patch(`/drafts/${target}`,payload):await api.value.post('/drafts',payload);if(disposed || requestGeneration!==generation || key!==selectionKey())return false;const id=data?.draft?.id || data?.draftId || data?.id || target;if(!id)throw new Error('Draft not confirmed');draftId.value=id;draftRevision.value=data?.draft?.draftRevision || data?.draftRevision || null;if(!target && data?.draftCreated===false){draftWriteConflict.value='A saved draft already exists for this session. Your edits remain here. Keep this window open and compare them with the saved draft before continuing.';error.value=draftWriteConflict.value;stashRecovery();return false;}const sessionId=data.draft?.clinicalSessionId || data.draft?.clinical_session_id;if(sessionId && context.value)context.value={...context.value,session:{...(context.value.session || {}),id:Number(sessionId)}};if(version===revision){dirty.value=false;recoveryNeedsSave.value=false;recoveryWarning.value='';discardClinicalRecovery(recoveryIdentity());}notice.value=version===revision?'Draft saved':'Earlier changes saved; current edits are still pending.';return true;}catch(e){if(!disposed && requestGeneration===generation && key===selectionKey()){const issue=e.response?.data?.error;error.value=issue?.message || 'Your draft could not be saved. Keep this page open and retry.';if(revisionConflictCodes.has(issue?.code))draftWriteConflict.value=error.value;}return false;}finally{saving.value=false;savePromise=null;}})();
   return savePromise;
 }
 async function load(){
+  serviceSaving.value=false;generating.value=false;
   showReturnRequest.value=false;returnReason.value='';mobileCorrection.value={};mobileReviewAction.value='changes_needed';
   const current=++generation;treatmentPlanRequired.value=false;pendingAuthorSignature=null;savedRatingBatch=null;editingNoteSection.value='';clearTimeout(completionTimer);savedSignature.value=null;hydrating=true;loading.value=true;error.value='';notice.value='';context.value=null;sessionPresentingProblemOverride.value=null;receiptMatches.value=false;invalidate();clearTimeout(saveTimer);dirty.value=false;
   try{const {data}=await api.value.get('/context',{params:selection.value});if(current!==generation)return;context.value=data;const saved=data.draft?.outputJson || data.note?.outputJson || {sections:{Narrative:''},meta:{}};output.value=typeof saved==='string'?JSON.parse(saved):saved;output.value.sections ||= {Narrative:''};output.value.meta ||= {};
     acknowledgePlanException.value = output.value.meta.acknowledgePlanException === true;
     sessionPresentingProblemOverride.value=typeof output.value.meta.narrivaContext?.presentingProblemOverride==='string'?output.value.meta.narrivaContext.presentingProblemOverride:null;
-    draftId.value=data.draft?.id || null;defaultMode.value=data.preferences?.defaultMode || 'manual';mode.value=output.value.meta.writerMode || output.value.meta.narrivaContext?.writerMode || (data.draft || data.note?(output.value.meta.manualSections?'manual':'narriva'):defaultMode.value);if(!data.draft && !data.note && mode.value==='manual' && data.preferences?.features?.manualAllowed===false)mode.value='narriva';
+    draftId.value=data.draft?.id || null;draftRevision.value=data.draft?.draftRevision || null;draftWriteConflict.value='';defaultMode.value=data.preferences?.defaultMode || 'manual';mode.value=output.value.meta.writerMode || output.value.meta.narrivaContext?.writerMode || (data.draft || data.note?(output.value.meta.manualSections?'manual':'narriva'):defaultMode.value);if(!data.draft && !data.note && mode.value==='manual' && data.preferences?.features?.manualAllowed===false)mode.value='narriva';
     const session={...(data.session || {}),...(output.value.meta.sessionContext || {})},narriva=output.value.meta.narrivaContext || {};
     intakeDocumentationReviewed.value=narriva.intakeDocumentationReviewed ?? null;
     assessmentKind.value=narriva.assessmentKind || 'initial';assessmentKindConfirmed.value=narriva.assessmentKindConfirmed===true;diagnosesConfirmed.value=narriva.diagnosesConfirmed===true;
@@ -385,7 +390,7 @@ async function generate(){
   const input=generationInput();
   if(!input.trim()){error.value='Add the session content before generating.';return;}
   generating.value=true;error.value='';treatmentPlanRequired.value=false;const current=generation;
-  try{if(!await save(true))return;const requestRevision=revision;const {data}=await api.value.post('/generate',{...draftPayload(),...(planExceptionAccepted.value?{acknowledgePlanException:true}:{}),durationMinutes:encounter.durationMinutes,includeInteractiveComplexity:selectedComplexity.value,draftId:Number(draftId.value),backgroundReview:true,inputText:input,underlyingServiceCode:underlyingCode.value || undefined,aidId:output.value.meta?.aidId,toolId:mode.value==='smart_notes'?'clinical_cs_note_build':/^custom_\d+$/.test(String(output.value.meta?.aidId || ''))?output.value.meta?.toolId:undefined,treatmentPlanContext:context.value.treatmentPlan?.presentingProblem || '',objectiveRatingsContext:JSON.stringify(currentRatings())});if(current!==generation)return;if(requestRevision!==revision){dirty.value=true;await save();error.value='Your Session Narrative changed while generating. Your current text is preserved; generate again when ready.';return;}if(!data.outputJson?.sections)throw new Error('Generation was not completed');const preserved=metadata();
+  try{if(!await save(true))return;const requestRevision=revision;const {data}=await api.value.post('/generate',{...draftPayload(),...(planExceptionAccepted.value?{acknowledgePlanException:true}:{}),durationMinutes:encounter.durationMinutes,includeInteractiveComplexity:selectedComplexity.value,draftId:Number(draftId.value),backgroundReview:true,inputText:input,underlyingServiceCode:underlyingCode.value || undefined,aidId:output.value.meta?.aidId,toolId:mode.value==='smart_notes'?'clinical_cs_note_build':/^custom_\d+$/.test(String(output.value.meta?.aidId || ''))?output.value.meta?.toolId:undefined,treatmentPlanContext:context.value.treatmentPlan?.presentingProblem || '',objectiveRatingsContext:JSON.stringify(currentRatings())});if(current!==generation)return;if(requestRevision!==revision){dirty.value=true;draftWriteConflict.value='Your text changed while generation was in progress. Keep this window open and compare your current edits with the saved generated draft before continuing.';error.value=draftWriteConflict.value;stashRecovery();return;}if(!data.outputJson?.sections)throw new Error('Generation was not completed');const preserved=metadata();
     if(aidKind(encounterAid.value)==='intake'){
       const diagnoses=intakeDiagnoses(data.outputJson.sections).filter(diagnosisAllowed);
       if (diagnoses.length) {
@@ -395,9 +400,10 @@ async function generate(){
         });
       }
     }
-    output.value={...data.outputJson,meta:{...preserved,...(data.outputJson.meta || {}),writerMode:mode.value,narrivaContext:preserved.narrivaContext,structuredChart:preserved.structuredChart}};draftId.value=data.draftId || draftId.value;await nextTick();markDirty();await refreshGeneration();if(await save(true)){invalidate();await nextTick();notePanel.value?.scrollIntoView?.({block:'start'});if(mode.value==='narriva' && context.value?.preferences?.features?.compliance!==false)void runReview({draftId:Number(draftId.value),phase:'output',backgroundQuality:true});}}catch(e){if(current===generation){
+    output.value={...data.outputJson,meta:{...preserved,...(data.outputJson.meta || {}),writerMode:mode.value,narrivaContext:preserved.narrivaContext,structuredChart:preserved.structuredChart}};draftId.value=data.draftId || draftId.value;draftRevision.value=data.draftRevision || null;await nextTick();markDirty();await refreshGeneration();if(await save(true)){invalidate();await nextTick();notePanel.value?.scrollIntoView?.({block:'start'});if(mode.value==='narriva' && context.value?.preferences?.features?.compliance!==false)void runReview({draftId:Number(draftId.value),phase:'output',backgroundQuality:true});}}catch(e){if(current===generation){
     const issue=e.response?.data?.error;
     error.value=issue?.message || 'Narriva could not generate the note. Your source text is preserved.';
+    if(revisionConflictCodes.has(issue?.code))draftWriteConflict.value=error.value;
     treatmentPlanRequired.value=issue?.code==='treatment_plan_required' || /^A completed treatment plan is not on file/.test(error.value);
   }}finally{if(current===generation)generating.value=false;}
 }
@@ -479,7 +485,7 @@ function finishAuthorSignature(result,note,recordSections) {
   pendingAuthorSignature=null;
   discardClinicalRecovery(recoveryIdentity());
   context.value={...context.value,note:{...note,readOnly:true}};
-  draftId.value=null;
+  draftId.value=null;draftRevision.value=null;draftWriteConflict.value='';
   output.value.sections=recordSections;
   narrative.value='';
   invalidate();
@@ -547,7 +553,44 @@ function beforeHidden(){if(document.visibilityState==='hidden'){stashRecovery();
 function pageHidden(){stashRecovery();void save();}
 function beforeUnload(event){if(dirty.value){stashRecovery();event.preventDefault();event.returnValue='';}}
 async function refreshServiceStatus(){const sessionId=context.value?.session?.id,current=generation;if(!sessionId)return;try{const {data}=await api.value.get(`/sessions/${sessionId}/service`);if(current!==generation)return;pendingConfirmation.value=data.pendingConfirmation || data.session?.pendingConfirmation || null;servicePendingOther.value=!!(data.pendingServiceChange || data.session?.pendingServiceChange) && !pendingConfirmation.value;serviceVerificationError.value='';if(pendingConfirmation.value){encounter.serviceCode=pendingConfirmation.value.serviceCode;serviceReason.value=pendingConfirmation.value.justification;invalidate();}if(data.serviceCode || data.session?.serviceCode)context.value={...context.value,session:{...context.value.session,...data.session,serviceCode:data.serviceCode || data.session.serviceCode}};}catch(e){if(current===generation)serviceVerificationError.value=e.response?.data?.error?.message || 'The actual encounter service could not be verified. Retry before saving or generating.';}}
-async function confirmService(){if(serviceSaving.value || servicePendingOther.value || serviceReason.value.trim().length<5 || !serviceChanged.value)return;serviceSaving.value=true;error.value='';try{let sessionId=context.value.session?.id;if(!sessionId){const linked=await api.value.post('/sessions/bootstrap',{agencyId:agencyId.value,clientId:context.value.client.id,officeEventId:context.value.session?.officeEventId});sessionId=linked.data.session?.id || linked.data.clinicalSessionId;if(!sessionId)throw new Error('The real encounter could not be linked.');}const {data}=await api.value.post(`/sessions/${sessionId}/service`,{serviceCode:pendingConfirmation.value?.serviceCode || encounter.serviceCode,previousServiceCode:pendingConfirmation.value?.expectedOldServiceCode || context.value.session?.serviceCode || '',confirmed:true,justification:pendingConfirmation.value?.justification || serviceReason.value.trim(),durationMinutes:Number(encounter.durationMinutes),modality:encounter.modality});context.value={...context.value,session:{...context.value.session,...data.session,id:sessionId,serviceCode:data.serviceCode || data.session?.serviceCode || encounter.serviceCode}};encounter.serviceCode=data.serviceCode || data.session?.serviceCode || encounter.serviceCode;pendingConfirmation.value=null;servicePendingOther.value=false;serviceReason.value='';markDirty();notice.value='Service change confirmed. Review or regenerate the note for the selected service.';}catch(e){error.value=e.response?.data?.error?.message || 'The encounter service was not changed. Review its eligibility and try again.';}finally{serviceSaving.value=false;}}
+async function confirmService(){
+  if(serviceSaving.value || servicePendingOther.value || serviceReason.value.trim().length<5 || !serviceChanged.value)return;
+  if(draftWriteConflict.value){error.value=draftWriteConflict.value;return;}
+  serviceSaving.value=true;error.value='';const current=generation;
+  try{
+    if(savePromise && !await savePromise)return;
+    if(current!==generation)return;
+    const target=draftId.value;
+    let sessionId=context.value.session?.id;
+    if(!sessionId){
+      const linked=await api.value.post('/sessions/bootstrap',{agencyId:agencyId.value,clientId:context.value.client.id,officeEventId:context.value.session?.officeEventId});
+      if(current!==generation)return;
+      sessionId=linked.data.session?.id || linked.data.clinicalSessionId;
+      if(!sessionId)throw new Error('The real encounter could not be linked.');
+    }
+    const {data}=await api.value.post(`/sessions/${sessionId}/service`,{
+      ...(target?{draftId:target,expectedDraftRevision:draftRevision.value}:{}),
+      serviceCode:pendingConfirmation.value?.serviceCode || encounter.serviceCode,
+      previousServiceCode:pendingConfirmation.value?.expectedOldServiceCode || context.value.session?.serviceCode || '',
+      confirmed:true,justification:pendingConfirmation.value?.justification || serviceReason.value.trim(),
+      durationMinutes:Number(encounter.durationMinutes),modality:encounter.modality
+    });
+    if(current!==generation || Number(draftId.value)!==Number(target))return;
+    if(target){
+      if(Number(data.draftId)!==Number(target) || !data.draftRevision){
+        draftWriteConflict.value='The service changed but its saved draft version could not be confirmed. Preserve your edits and reopen the saved draft before saving.';
+        error.value=draftWriteConflict.value;return;
+      }
+      draftRevision.value=data.draftRevision;
+    }
+    context.value={...context.value,session:{...context.value.session,...data.session,id:sessionId,serviceCode:data.serviceCode || data.session?.serviceCode || encounter.serviceCode}};
+    encounter.serviceCode=data.serviceCode || data.session?.serviceCode || encounter.serviceCode;
+    pendingConfirmation.value=null;servicePendingOther.value=false;serviceReason.value='';markDirty();
+    notice.value='Service change confirmed. Review or regenerate the note for the selected service.';
+  }catch(e){
+    if(current===generation){const issue=e.response?.data?.error;error.value=issue?.message || 'The encounter service was not changed. Review its eligibility and try again.';if(revisionConflictCodes.has(issue?.code))draftWriteConflict.value=error.value;}
+  }finally{if(current===generation)serviceSaving.value=false;}
+}
 async function back() {
   if (saving.value || signing.value || generating.value) return;
   if (dirty.value && (!await save(true) || dirty.value)) return;

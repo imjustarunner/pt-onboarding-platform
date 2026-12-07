@@ -46,7 +46,8 @@ import { createSessionNote, bootstrapClinicalSession } from '../clinicalData.con
 import ClinicalNoteDraft from '../../models/ClinicalNoteDraft.model.js';
 
 const originalSession = { id: 20, agency_id: 2, client_id: 10, provider_user_id: 7,
-  office_event_id: 30, service_code: '90837', metadata_json: '{}' };
+  office_event_id: 30, service_code: '90837', metadata_json: '{}',
+  source_timezone: 'America/Denver', scheduled_start_at: '2026-11-04 03:30:00' };
 let currentSession, storedNote, attachedDraft, timeline;
 const request = () => ({ params: { sessionId: '20' }, user: { id: 7, role: 'provider' },
   body: { title: 'Session note', notePayload: 'Clinician-authored session content.',
@@ -181,4 +182,35 @@ it.each([{code:'F91.8',attach:true},{code:'F41.1',attach:false}])('attaches only
  const req=request();req.body.primaryDiagnosisId=34;req.body.metadata.structuredChart={diagnoses:[{id:34,code:'F91.8',isPrimary:true,justification:'Frozen reviewed rationale'}]};req.body.metadata.diagnosisCodes=['F91.8'];
  const {next}=await invoke(req);expect(next).not.toHaveBeenCalled();expect(m.execute.mock.calls.find(([sql])=>sql.includes('FROM clinical_diagnoses WHERE id='))).toEqual([expect.stringContaining('AND agency_id=? AND client_id=?'),[34,2,10]]);
  if(attach)expect(m.attachDiagnosis).toHaveBeenCalledWith({noteId:100,primaryDiagnosisId:34,diagnosticJustification:'Frozen reviewed rationale'});else expect(m.attachDiagnosis).not.toHaveBeenCalled();
+});
+
+it.each(['insert', 'update'])('checks the locked encounter date before a progress note %s', async operation => {
+  if (operation === 'update') attachedDraft = { id: 100, clinical_session_id: 20, agency_id: 2, client_id: 10, created_by_user_id: 7 };
+  const req = request();
+  req.body.metadata.dateOfService = '2026-11-03';
+  // Same client and session ID, rescheduled onto the next local calendar day.
+  m.alerts.mockImplementation(async () => { currentSession.scheduled_start_at = '2026-11-04 16:00:00'; });
+  const { next } = await invoke(req);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 409, message: expect.stringMatching(/date/i) }));
+  expect(timeline).not.toContain(operation);
+  expect(m.rollback).toHaveBeenCalledOnce();
+  expect(m.ref).not.toHaveBeenCalled();
+});
+
+it('attaches a progress note with its local service date across UTC midnight', async () => {
+  const { next } = await invoke();
+  expect(next).not.toHaveBeenCalled();
+  expect(JSON.parse(storedNote.metadata_json).dateOfService).toBe('2026-11-03');
+});
+
+it('preserves an older saved draft when its SQL DATE conflicts with the rescheduled encounter', async () => {
+  ClinicalNoteDraft.findByIdForUser.mockResolvedValueOnce({
+    id: 55, agency_id: 2, client_id: 10, clinical_session_id: 20, date_of_service: new Date('2026-11-02T00:00:00Z')
+  });
+  const req = request();
+  req.body.metadata.dateOfService = '2026-11-03';
+  const { next } = await invoke(req);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 409, message: expect.stringMatching(/date/) }));
+  expect(storedNote).toBeNull();
+  expect(m.rollback).toHaveBeenCalledOnce();
 });

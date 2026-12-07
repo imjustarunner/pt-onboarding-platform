@@ -7,6 +7,50 @@ const fixture=()=>({clientCode:'SAMPLE',clientId:5,clientType:'school',schoolNam
 async function open(overrides={}){api.get.mockResolvedValue({data:{...fixture(),...overrides}});const w=mount(Review,{props:{sessionId:12,agencyId:2},global:{stubs:{Teleport:true}}});await flushPromises();return w;}
 const label=(w,text)=>w.findAll('label').find(node=>node.text().startsWith(text));
 beforeEach(()=>{vi.clearAllMocks();api.put.mockImplementation(async(url,body)=>({data:{review:{...body,revision:body.revision+1},noteId:99}}));api.post.mockResolvedValue({data:{ok:true}});});
+describe('enrollment source attribution', () => {
+ it('shows an attribution warning and blocks digital signing even when the PSC answers are complete', async () => {
+  const w = await open({ sourceReviewRequired: true, sourceNotice: 'Shared family answers were withheld.' });
+  expect(w.get('[data-testid="screening-source-review"]').text()).toContain('Shared family answers were withheld.');
+  for (const text of ['I confirmed the actual service', 'I confirmed the client', 'I reviewed the screening', 'The note is accurate', 'This screening service']) await label(w, text).get('input').setValue(true);
+  expect(w.get('.btn-primary').element.disabled).toBe(true);
+  await w.get('.btn-primary').trigger('click');
+  expect(api.post).not.toHaveBeenCalled();
+  expect(api.get.mock.calls.some(([url]) => url.endsWith('/documents'))).toBe(true);
+  w.unmount();
+ });
+ it('keeps the confirmed paper-source workflow available when digital attribution needs review', async () => {
+  const source = { ...fixture(), sourceReviewRequired: true, sourceNotice: 'Digital answers need source review.',
+   pscItems: Array.from({ length: 17 }, (_, i) => ({ key: `psc_${i + 1}`, label: `Question ${i + 1}` })), clinicalFields: [], submissionId: 22 };
+  api.get.mockImplementation(async url => ({ data: url.endsWith('/review') ? source
+   : url.endsWith('/documents') ? [{ id: 45, intake_submission_id: 22, document_type: 'Intake Packet' }]
+   : { url: 'https://example.test/packet.pdf' } }));
+  const w = mount(Review, { props: { sessionId: 12, agencyId: 2 }, global: { stubs: { Teleport: true } } });
+  await flushPromises();
+  await label(w, 'Transcribe a paper').get('input').setValue(true);
+  for (let i = 1; i <= 17; i++) await label(w, `Question ${i}`).get('select').setValue(0);
+  await label(w, 'Clinical assessment').get('textarea').setValue('Reviewed the selected client paper record.');
+  for (const text of ['I confirmed the actual service', 'I confirmed the client', 'I reviewed the screening', 'The note is accurate', 'This screening service']) await label(w, text).get('input').setValue(true);
+  expect(w.get('.btn-primary').element.disabled).toBe(true);
+  await label(w, 'I checked the question wording').get('input').setValue(true);
+  expect(w.get('.btn-primary').element.disabled).toBe(false);
+  await w.get('.btn-primary').trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/medical-billing/screening-sessions/12/sign', expect.objectContaining({ paperTranscription: true, paperDocumentId: 45, paperSourceConfirmed: true, sourceHash: 'v1' }), expect.anything());
+  w.unmount();
+ });
+ it('retains draft text but clears review confirmations when the enrollment source hash changed', async () => {
+  const w = await open({ sourceHash: 'current-source', savedReview: { revision: 3, sourceHash: 'old-source', assessment: 'Retained clinician draft',
+   followUp: 'Retained follow-up', presentingProblem: 'Retained concern', serviceDetailsConfirmed: true, paperSourceConfirmed: true,
+   reviewConfirmed: true, accurateAndComplete: true, medicalNecessityAttested: true } });
+  expect(w.text()).toContain('The enrollment source changed since this draft was saved.');
+  expect(label(w, 'Clinical assessment').get('textarea').element.value).toBe('Retained clinician draft');
+  for (const text of ['I confirmed the actual service', 'I reviewed the screening', 'The note is accurate', 'This screening service']) expect(label(w, text).get('input').element.checked).toBe(false);
+  expect(w.get('.btn-primary').element.disabled).toBe(true);
+  expect(api.post).not.toHaveBeenCalled();
+  expect(api.put).not.toHaveBeenCalled();
+  w.unmount();
+ });
+});
 describe('ROI disposition and source documents',()=>{
  it('previews an encrypted PDF returned as bytes and releases it when closed',async()=>{
   const create=vi.fn(()=> 'blob:test-packet'),revoke=vi.fn();
@@ -29,7 +73,7 @@ describe('ROI disposition and source documents',()=>{
   api.get.mockImplementation(async url=>({data:url.endsWith('/review')?{...fixture(),submissionId:22,psc:{complete:false,answered:0},pscItems:[],clinicalFields:[]}:url.endsWith('/view')?{url:'https://example.test/packet.pdf'}:[{id:1,intake_submission_id:22,document_type:'Intake Packet',document_title:'Current packet'},{id:2,intake_submission_id:21,document_title:'Earlier paper scan'}]}));
   const w=mount(Review,{props:{sessionId:12,agencyId:2},global:{stubs:{Teleport:true}}});await flushPromises();
   expect(w.get('iframe').attributes('src')).toBe('https://example.test/packet.pdf');expect(w.text()).toContain('Earlier paper scan');
-  expect(w.findAll('details').find(d=>d.text().includes('Find client intake documents')).attributes('open')).toBeDefined();w.unmount();
+  expect(w.findAll('details').find(d=>d.text().includes('Find client enrollment documents')).attributes('open')).toBeDefined();w.unmount();
  });
  it('requires the paper source confirmation as well as all answers before signing',async()=>{
   const w=await open({pscItems:Array.from({length:17},(_,i)=>({key:`psc_${i+1}`,label:`Question ${i+1}`})),clinicalFields:[]});

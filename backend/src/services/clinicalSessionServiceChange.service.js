@@ -15,6 +15,7 @@ import {decryptChatText} from './chatEncryption.service.js';
 import {isClinicalAddon} from '../utils/clinicalServiceCodeCatalog.js';
 import {isServiceCodeDeniedForTier} from '../utils/clinicalServiceCodeEligibility.js';
 import {reconcileClinicalAfterHours} from './clinicalAfterHours.service.js';
+import {assertClinicalDraftRevision,clinicalDraftConflict,clinicalDraftRevision} from '../utils/clinicalDraftRevision.js';
 export {assertNoPendingClinicalServiceChange} from '../utils/clinicalServiceChangePolicy.js';
 
 const code=value=>String(value||'').trim().toUpperCase();
@@ -61,6 +62,13 @@ function checkedInput(input,write=false) {
   const result={...input,agencyId:positiveId(input.agencyId),sessionId:positiveId(input.sessionId)};
   if(!result.agencyId||!result.sessionId)throw failure('Choose a workspace and encounter.',400);
   if(!write)return result;
+  if(input.draftId!==undefined&&input.draftId!==null&&input.draftId!==''){
+    result.draftId=positiveId(input.draftId);
+    if(!result.draftId)throw failure('Choose a valid draft for this service change.',400);
+  }else{
+    result.draftId=null;
+    if(input.expectedDraftRevision!==undefined&&input.expectedDraftRevision!==null)throw failure('A draft revision must identify its draft.',400);
+  }
   result.serviceCode=code(input.serviceCode);
   result.expectedOldServiceCode=code(input.expectedOldServiceCode||input.previousServiceCode);
   result.justification=String(input.justification||'').trim();
@@ -69,6 +77,21 @@ function checkedInput(input,write=false) {
   if(result.serviceCode===result.expectedOldServiceCode && !(result.serviceCode==='90834' && input.extendedUnitsReviewed===true && Number(input.durationMinutes)>=75))throw failure('Choose a different service before confirming.',400);
   return result;
 }
+async function lockServiceChangeDraft(main,session,input) {
+  if(!input.draftId)return null;
+  const [[draft]]=await main.execute('SELECT * FROM clinical_note_drafts WHERE id=? FOR UPDATE',[input.draftId]);
+  if(!draft||Number(draft.agency_id)!==Number(input.agencyId)
+    ||Number(draft.user_id)!==Number(session.provider_user_id)
+    ||Number(draft.client_id)!==Number(session.client_id)
+    ||Number(draft.clinical_session_id)!==Number(session.id)){
+    throw failure('Your draft is not available for this encounter in this workspace.',404);
+  }
+  return draft;
+}
+function assertOperationDraft(operation,input) {
+  if(operation?.draftId&&Number(operation.draftId)!==Number(input.draftId))throw clinicalDraftConflict();
+}
+const draftReceipt=draft=>draft?{draftId:Number(draft.id),draftRevision:clinicalDraftRevision(draft)}:{};
 export async function getClinicalSessionService(user,input,overrides={}) {
   const d=dependencies(overrides),scoped=checkedInput(input),session=await authorizedSession(d.clinicalDb,user,scoped,d);
   const summary=clinicalServiceChangeSummary(session);
@@ -230,11 +253,16 @@ export async function changeClinicalSessionService(user,rawInput,overrides={}) {
     operation=meta.serviceCodeChangePending||null;
     const reasonHash=hash(input.justification);
     if(operation&&(operation.actorUserId!==Number(user.id)||operation.from!==input.expectedOldServiceCode||operation.to!==input.serviceCode||operation.reasonHash!==reasonHash || !!operation.extendedUnitsReviewed !== (input.extendedUnitsReviewed === true)))throw failure('A different service change is pending. Resume its original confirmation before continuing.',409,'CLINICAL_SERVICE_CHANGE_PENDING');
-    if(!operation&&code(session.service_code)===input.serviceCode&&(!input.extendedUnitsReviewed || clinicalServiceChangeSummary(session).extendedUnitsReviewed)&&array(meta.serviceCodeChanges).some(change=>change.from===input.expectedOldServiceCode&&change.to===input.serviceCode&&change.actorUserId===Number(user.id)&&change.reasonHash===reasonHash)){
+    assertOperationDraft(operation,input);
+    const reviewedDraft=await lockServiceChangeDraft(main,session,input);
+    if(reviewedDraft)assertClinicalDraftRevision(reviewedDraft,input.expectedDraftRevision);
+    const completedOperation=array(meta.serviceCodeChanges).slice().reverse().find(change=>change.from===input.expectedOldServiceCode&&change.to===input.serviceCode&&change.actorUserId===Number(user.id)&&change.reasonHash===reasonHash);
+    if(!operation&&code(session.service_code)===input.serviceCode&&(!input.extendedUnitsReviewed || clinicalServiceChangeSummary(session).extendedUnitsReviewed)&&completedOperation){
+      assertOperationDraft(completedOperation,input);
       await eligibleTarget(main,session,user,input,d);
       await lockMainSources(main,session,{...input,expectedOldServiceCode:input.serviceCode});
       await clinical.commit();clinicalOpen=false;await main.commit();mainOpen=false;
-      const summary=clinicalServiceChangeSummary(session);return {...summary,session:summary,changed:false};
+      const summary=clinicalServiceChangeSummary(session);return {...summary,session:summary,changed:false,...draftReceipt(reviewedDraft)};
     }
     if(!operation&&code(session.service_code)!==input.expectedOldServiceCode)throw failure('The original service changed. Reload the encounter before confirming.');
     if(operation&&![operation.from,operation.to].includes(code(session.service_code)))throw failure('The pending encounter changed and needs manual review.',409,'CLINICAL_SERVICE_CHANGE_PENDING');
@@ -242,17 +270,30 @@ export async function changeClinicalSessionService(user,rawInput,overrides={}) {
     const target=await eligibleTarget(main,session,user,input,d);
     const sources=await lockMainSources(main,session,input,{resume:!!operation});
     if(!operation){
-      operation={operationId:d.uuid(),...(target.extended?{extendedUnitsReviewed:true}:{}),from:input.expectedOldServiceCode,to:input.serviceCode,actorUserId:Number(user.id),reasonHash,reasonCiphertext:d.encrypt(input.justification),requestedAt:d.now()};newOperation=true;
+      operation={operationId:d.uuid(),...(target.extended?{extendedUnitsReviewed:true}:{}),...(reviewedDraft?{draftId:Number(reviewedDraft.id),requestedDraftRevision:input.expectedDraftRevision}:{}),from:input.expectedOldServiceCode,to:input.serviceCode,actorUserId:Number(user.id),reasonHash,reasonCiphertext:d.encrypt(input.justification),requestedAt:d.now()};newOperation=true;
+      meta={...meta,serviceCodeChangePending:operation};
+      await clinical.execute('UPDATE clinical_sessions SET metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[JSON.stringify(meta),session.id]);
+    }else if(reviewedDraft&&!operation.draftId){
+      // A legacy pending operation may be resumed from a reviewed draft. Once
+      // bound, retries cannot drop or substitute that draft to skip its check.
+      operation={...operation,draftId:Number(reviewedDraft.id),requestedDraftRevision:input.expectedDraftRevision};
       meta={...meta,serviceCodeChangePending:operation};
       await clinical.execute('UPDATE clinical_sessions SET metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[JSON.stringify(meta),session.id]);
     }
     pendingWritten=true;await clinical.commit();clinicalOpen=false;
     await synchronizeMain(main,sources,session,input,d);
+    const synchronizedDraft=await lockServiceChangeDraft(main,session,input);
+    const synchronizedReceipt=draftReceipt(synchronizedDraft);
     mainCommitAttempted=true;await main.commit();mainOpen=false;mainCommitted=true;
 
     // Lock canonical sources again before clearing the fail-closed journal.
     await main.beginTransaction();mainOpen=true;
     await lockMainSources(main,session,{...input,expectedOldServiceCode:input.serviceCode});
+    // Never issue the latest token for an unrelated write between the commits.
+    // A lost acknowledgment likewise requires a reviewed reload before retry:
+    // every invocation must pass its own original revision check above.
+    const confirmedDraft=await lockServiceChangeDraft(main,session,input);
+    if(confirmedDraft)assertClinicalDraftRevision(confirmedDraft,synchronizedReceipt.draftRevision);
     await clinical.beginTransaction();clinicalOpen=true;
     session=await ownedSession(clinical,user,input,{lock:true});meta=parse(session.metadata_json);
     if(meta.serviceCodeChangePending?.operationId!==operation.operationId)throw failure('The pending service change no longer matches this request.');
@@ -275,7 +316,7 @@ export async function changeClinicalSessionService(user,rawInput,overrides={}) {
     await clinical.commit();clinicalOpen=false;
     await main.commit();mainOpen=false;
     const summary=clinicalServiceChangeSummary({...session,service_code:input.serviceCode,metadata_json:meta});
-    return {...summary,session:summary,changed:true};
+    return {...summary,session:summary,changed:true,...synchronizedReceipt};
   }catch(error){
     if(mainOpen)try{await main.rollback();}catch{mainRollbackFailed=true;}
     if(clinicalOpen)try{await clinical.rollback();}catch{clinicalRollbackFailed=true;}

@@ -20,6 +20,7 @@ export function validateScreeningDraft(input, source) {
   if (result.durationMinutes !== '' && (!Number.isInteger(result.durationMinutes) || result.durationMinutes<1 || result.durationMinutes>1440)) fail('Invalid screening duration.');
   result.patientPresent = typeof input.patientPresent === 'boolean' ? input.patientPresent : null;
   result.serviceDetailsConfirmed = input.serviceDetailsConfirmed === true;
+  if (input.paperTranscription != null && typeof input.paperTranscription !== 'boolean') fail('Choose whether to transcribe a paper packet.');
   result.paperTranscription = input.paperTranscription === true;
   if (input.paperDocumentId != null && (!Number.isSafeInteger(Number(input.paperDocumentId)) || Number(input.paperDocumentId) < 1)) fail('Invalid paper document.');
   result.paperDocumentId = input.paperDocumentId ? Number(input.paperDocumentId) : null;
@@ -32,7 +33,7 @@ export function validateScreeningDraft(input, source) {
   }
   return result;
 }
-export function applyScreeningTranscription(source, input) {
+export function applyScreeningTranscription(source, input, { sourceVerified = false } = {}) {
   if (!input.paperTranscription) return { ...source, safetyFlag: source.safetyFlag || !!String(input.safetyConcern || '').trim() };
   validateScreeningDraft(input, source);
   const values = input.paperResponses || {};
@@ -40,6 +41,9 @@ export function applyScreeningTranscription(source, input) {
   const psc = scorePsc17(items, new Map(source.pscItems.map(i => [i.key, i])));
   const lines = source.clinicalFields.map(field => `${field.label}: ${values[field.key] ?? 'Not transcribed'}`);
   const safetyFlag = source.safetyFlag || !!String(input.safetyConcern || '').trim() || Object.entries(values).some(([key,value]) => /harm|suicid|abuse|neglect/i.test(key) && /^(yes|sí|si|true|1)$/i.test(String(value)));
-  return { ...source, psc, safetyFlag, reportedConcerns: true, suggestedOutcome: suggestScreeningOutcome(psc),
+  return { ...source, psc, safetyFlag, reportedConcerns: true,
+    sourceReviewRequired: sourceVerified ? false : source.sourceReviewRequired,
+    sourceAttribution: source.sourceAttribution ? { ...source.sourceAttribution, sourceReviewRequired: sourceVerified ? false : source.sourceReviewRequired, ...(sourceVerified ? { resolution: 'verified_paper_transcription' } : {}) } : undefined,
+    suggestedOutcome: suggestScreeningOutcome(psc),
     summary: ['Paper packet transcription — reviewed against the source by the clinician.', ...items.map(i => `${i.label}: ${i.score == null ? 'Unanswered' : ['Never','Sometimes','Often'][i.score]}`), ...lines].join('\n') };
 }

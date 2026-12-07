@@ -12,7 +12,7 @@ const tools = [
   { id: 'clinical_psychotherapy_plan', name: 'Treatment plan writer', description: 'Treatment goals and objectives.', serviceCodes: [] }
 ];
 const sections = { Subjective: 'Client described school stress.', Objective: 'Client practiced a coping skill.', Interventions: 'Skills coaching', Plan: 'Practice the skill this week.' };
-const savedNote = (overrides = {}) => ({ id: 42, clientName: 'Alex Sample', dateOfService: '2026-11-14',
+const savedNote = (overrides = {}) => ({ id: 42, draftRevision: 'revision-42-v1', clientName: 'Alex Sample', dateOfService: '2026-11-14',
   toolId: tools[0].id, toolName: tools[0].name, serviceCode: 'H0004', inputText: 'Client practiced coping.',
   outputJson: { sections: { ...sections }, meta: { toolId: tools[0].id, quickCopyOnly: true, clientName: 'Alex Sample' } }, ...overrides });
 const summary = note => ({ id: note.id, clientName: note.clientName, dateOfService: note.dateOfService, toolId: note.toolId, toolName: note.toolName });
@@ -46,7 +46,7 @@ beforeEach(() => {
     return { data: { note: structuredClone(stored) } };
   });
 });
-afterEach(() => { wrappers.forEach(wrapper => wrapper.unmount()); wrappers = []; vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); wrappers.forEach(wrapper => wrapper.unmount()); wrappers = []; vi.unstubAllGlobals(); });
 
 async function generator() {
   const wrapper = mount(TherapyNotesQuickGenerator, { props: { agency } });
@@ -269,4 +269,114 @@ describe('separate Therapy Notes generator', () => {
     expect(api.get).toHaveBeenCalledTimes(1);
     expect(wrapper.find('form').exists()).toBe(false);
   });
+  it('starts a distinct saved record for the next client without patching the prior note', async () => {
+    const records = new Map();
+    let nextId = 100;
+    api.get.mockImplementation(async url => {
+      if (url.endsWith('/catalog')) return { data: { enabled: true, tools } };
+      if (url.endsWith('/recent')) return { data: { notes: [...records.values()].map(summary) } };
+      const id = Number(url.split('/').at(-1));
+      return { data: { note: structuredClone(records.get(id)) } };
+    });
+    api.post.mockImplementation(async (_url, body) => {
+      const id = body.quickCopyNoteId || ++nextId;
+      const note = savedNote({ id, draftRevision: `revision-${id}`, clientName: body.clientName, inputText: body.inputText });
+      records.set(id, note);
+      return { data: { note: structuredClone(note) } };
+    });
+    const wrapper = await generator();
+    await generate(wrapper);
+    await wrapper.find('[data-testid="new-note-bottom"]').trigger('click');
+    await flushPromises();
+    await author(wrapper);
+    await wrapper.find('[name="quick-copy-client-name"]').setValue('Jordan Synthetic');
+    await wrapper.find('[name="quick-copy-input"]').setValue('Different synthetic encounter and response.');
+    expect(api.patch).not.toHaveBeenCalled();
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+    expect(api.post.mock.calls.map(([, body]) => body.quickCopyNoteId)).toEqual([undefined, undefined]);
+    expect(api.post.mock.calls.map(([, body]) => body.expectedRevision)).toEqual([undefined, undefined]);
+    expect([...records.keys()]).toEqual([101, 102]);
+    expect(records.get(101).clientName).toBe('Alex Sample');
+    expect(records.get(101).inputText).toBe('Client practiced coping.');
+    expect(records.get(102).clientName).toBe('Jordan Synthetic');
+    expect(wrapper.findAll('.tng-history__note')).toHaveLength(2);
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('keeps edits made during a delayed save and sends the returned revision on the following save', async () => {
+    const wrapper = await generator();
+    await generate(wrapper);
+    let finish;
+    api.patch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await wrapper.find('.tng-section textarea').setValue('First reviewed wording.');
+    await button(wrapper, 'Save changes').trigger('click');
+    await flushPromises();
+    expect(api.patch.mock.calls[0][1].expectedRevision).toBe('revision-42-v1');
+    await wrapper.find('.tng-section textarea').setValue('New wording entered while saving.');
+    finish({ data: { note: savedNote({ draftRevision: 'revision-42-v2' }) } });
+    await flushPromises();
+    expect(wrapper.find('.tng-section textarea').element.value).toBe('New wording entered while saving.');
+    expect(wrapper.find('.tng-save-status').text()).toContain('Changes awaiting save');
+    await wrapper.vm.prepareToLeave();
+    expect(api.patch.mock.calls[1][1]).toMatchObject({ expectedRevision: 'revision-42-v2', sections: { Subjective: 'New wording entered while saving.' } });
+  });
+
+  it('preserves a conflicting local edit, pauses automatic retries, and requires a confirmed reload', async () => {
+    const wrapper = await generator();
+    await generate(wrapper);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await wrapper.find('.tng-section textarea').setValue('Local wording that must remain available.');
+    api.patch.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'CLINICAL_DRAFT_CONFLICT', message: 'Another editor saved.' } } } });
+    await button(wrapper, 'Save changes').trigger('click');
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('.tng-section textarea').element.value).toBe('Local wording that must remain available.');
+    expect(wrapper.find('.tng-save-status').text()).toContain('Saving paused');
+    expect(wrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+    await expect(wrapper.vm.prepareToLeave()).resolves.toBe(false);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      await button(wrapper, 'Reload saved version').trigger('click');
+      expect(wrapper.find('.tng-section textarea').element.value).toBe('Local wording that must remain available.');
+      stored = savedNote({ draftRevision: 'revision-42-v2', outputJson: { sections: { Subjective: 'Latest saved wording.' } } });
+      confirm.mockReturnValue(true);
+      await button(wrapper, 'Reload saved version').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.tng-section textarea').element.value).toBe('Latest saved wording.');
+      await wrapper.find('.tng-section textarea').setValue('Reviewed combined wording.');
+      await wrapper.vm.prepareToLeave();
+      expect(api.patch.mock.calls[1][1].expectedRevision).toBe('revision-42-v2');
+    } finally { confirm.mockRestore(); }
+  });
+
+  it('regenerates an existing note only with its loaded revision', async () => {
+    const wrapper = await generator();
+    await wrapper.find('.tng-history__note').trigger('click');
+    await flushPromises();
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+    expect(api.post).toHaveBeenCalledWith('/clinical-notes/quick-copy/generate', expect.objectContaining({
+      quickCopyNoteId: 42, expectedRevision: 'revision-42-v1'
+    }), expect.any(Object));
+  });
+
+  it('does not apply a delayed generated note after the organization changes', async () => {
+    const wrapper = await generator();
+    await author(wrapper);
+    let finish;
+    api.post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+    await wrapper.setProps({ agency: { id: 9, name: 'Other synthetic organization' } });
+    finish({ data: { note: savedNote({ id: 99, inputText: 'Old response should not replace current text.' }) } });
+    await flushPromises();
+    expect(wrapper.find('.tng-output').exists()).toBe(false);
+    expect(wrapper.find('[name="quick-copy-input"]').element.value).toBe('Client practiced coping.');
+    expect(wrapper.find('[role="alert"]').text()).toContain('organization changed');
+    expect(api.patch).not.toHaveBeenCalled();
+    await expect(wrapper.vm.prepareToLeave()).resolves.toBe(false);
+  });
+
 });

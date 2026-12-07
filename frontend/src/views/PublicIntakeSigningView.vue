@@ -2086,7 +2086,7 @@
             <DigitalFormNotice
               variant="warn"
               :title="tx('Clinical review before provider matching')"
-              :body="tx('Based on answers in this intake, a clinician will review your information before matching you with a provider. You can continue — no provider selection is needed right now.')"
+              :body="tx('Based on answers in this enrollment, a clinician will review your information before matching you with a provider. You can continue — no provider selection is needed right now.')"
             />
           </div>
           <template v-else>
@@ -2505,7 +2505,7 @@
               @click="addAnotherChildFromReview"
             >+ {{ t('addAnotherChild') }}</button>
             <p class="muted" style="margin-top: 8px;">
-              {{ tx("We'll ask the same questions about this dependent separately so each person has their own intake and care record.") }}
+              {{ tx("We'll ask the same questions about this dependent separately so each person has their own enrollment and care record.") }}
             </p>
           </div>
         </div>
@@ -2775,7 +2775,7 @@
                   <p class="intake-inline-editor-label">Edit this PDF email (From, subject, and body for this organization)</p>
                   <label>From
                     <select v-model="officePdfEmailDraft.senderIdentityId">
-                      <option value="">Use the default intake / notifications mailbox</option>
+                      <option value="">Use the default enrollment / notifications mailbox</option>
                       <option v-for="identity in officePdfEmailIdentities" :key="identity.id" :value="String(identity.id)">
                         {{ identity.displayName }} &lt;{{ identity.fromEmail }}&gt;
                       </option>

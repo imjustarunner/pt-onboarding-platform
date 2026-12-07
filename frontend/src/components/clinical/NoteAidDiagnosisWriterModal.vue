@@ -174,9 +174,11 @@ async function saveDraft() {
       dateOfService: new Date().toISOString().slice(0, 10)
     }, { skipGlobalLoading: true });
     const draft = createRes?.data?.draft || null;
+    if (createRes?.data?.draftCreated === false) throw new Error('A saved draft already exists. Your edits remain here; review that saved draft before applying them.');
     const draftId = draft?.id;
     if (draftId) {
       await api.patch(`/clinical-notes/drafts/${draftId}`, {
+        expectedRevision: draft.draftRevision,
         agencyId: Number(props.agencyId),
         outputJson: JSON.stringify(outputObj),
         initials: String(draftInitials.value || '').trim() || null
