@@ -1,13 +1,21 @@
 import crypto from 'crypto';
 import { KeyManagementServiceClient } from '@google-cloud/kms';
 
-let kmsClient = null;
+let readyKmsClient;
 
+// The SDK starts a detached initialization promise inside encrypt and decrypt.
+// Await initialization first so unavailable credentials fail only this request.
 function getKmsClient() {
-  if (!kmsClient) {
-    kmsClient = new KeyManagementServiceClient();
+  if (!readyKmsClient) {
+    const client = new KeyManagementServiceClient();
+    readyKmsClient = client.initialize().then(() => client).catch(() => {
+      readyKmsClient = undefined;
+      throw Object.assign(new Error('Document encryption is temporarily unavailable.'), {
+        status: 503, code: 'DOCUMENT_ENCRYPTION_UNAVAILABLE'
+      });
+    });
   }
-  return kmsClient;
+  return readyKmsClient;
 }
 
 function getReferralKmsKeyName() {
@@ -54,7 +62,8 @@ class DocumentEncryptionService {
     const ciphertext = Buffer.concat([cipher.update(buffer), cipher.final()]);
     const authTag = cipher.getAuthTag();
 
-    const [encryptResponse] = await getKmsClient().encrypt({
+    const kms = await getKmsClient();
+    const [encryptResponse] = await kms.encrypt({
       name: keyName,
       plaintext: dataKey
     });
@@ -75,7 +84,8 @@ class DocumentEncryptionService {
       throw new Error('Referral encryption key not configured (REFERRAL_KMS_KEY)');
     }
 
-    const [decryptResponse] = await getKmsClient().decrypt({
+    const kms = await getKmsClient();
+    const [decryptResponse] = await kms.decrypt({
       name: keyName,
       ciphertext: Buffer.from(String(encryptionWrappedKeyB64 || ''), 'base64')
     });
