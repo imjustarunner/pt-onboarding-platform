@@ -1,4 +1,4 @@
-import {beforeEach,it,expect,vi} from 'vitest';
+import {beforeAll,afterAll,beforeEach,it,expect,vi} from 'vitest';
 import {JSDOM} from '../../../../frontend/node_modules/jsdom/lib/api.js';
 const m=vi.hoisted(()=>({context:vi.fn(),submit:vi.fn()}));
 vi.mock('../appointmentEmailActions.service.js',()=>({appointmentEmailActionContext:m.context,submitAppointmentEmailAction:m.submit,appointmentEmailActions:school=>school?['cancel']:['confirm','cancel','reschedule'],actionLabels:{confirm:'Confirm',cancel:'Cancel',reschedule:'New time'}}));
@@ -9,6 +9,22 @@ vi.mock('../clinicalPortalSetupEmail.service.js',()=>({readClinicalPortalSetup:v
 import router from '../../routes/publicAppointmentResponse.routes.js';
 import express from 'express';
 import {createRequire} from 'node:module';
+const runSignedOutBrowser = process.env.NLU_EMAIL_BROWSER === '1';
+let signedOutBrowser, signedOutPage;
+beforeAll(async () => {
+ if (!runSignedOutBrowser) return;
+ const started = Date.now();
+ const {default:puppeteer} = await import('puppeteer');
+ signedOutBrowser = await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:'new',args:['--no-sandbox'],timeout:30000});
+ signedOutPage = await signedOutBrowser.newPage();
+ await signedOutPage.bringToFront();
+ console.log(JSON.stringify({fixture:'family-portal-browser-lifecycle',phase:'ready',elapsedMs:Date.now()-started}));
+},45000);
+afterAll(async () => {
+ const started = Date.now();
+ await signedOutBrowser?.close();
+ if (runSignedOutBrowser) console.log(JSON.stringify({fixture:'family-portal-browser-lifecycle',phase:'closed',elapsedMs:Date.now()-started}));
+},30000);
 const handler=method=>router.stack.find(l=>l.route?.path === '/:token' && l.route.methods[method]).route.stack[0].handle;
 let res,req;
 beforeEach(()=>{
@@ -46,7 +62,7 @@ it('accepts an explicit same-origin response and redirects to its receipt',async
  req.body={confirm:'yes',action:'confirm'};req.get=h=>h==='origin'?'https://portal.example.test':'portal.example.test';
  await handler('post')(req,res);expect(m.submit).toHaveBeenCalledWith(req.params.token,'confirm',{reason:undefined,reasonDetail:undefined});expect(res.redirect).toHaveBeenCalledWith(303,`${req.baseUrl}/${req.params.token}`);
 });
-it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('confirms through an actual signed-out browser POST without a null Origin',async()=>{
+it.skipIf(!runSignedOutBrowser)('confirms through an actual signed-out browser POST without a null Origin',async()=>{
  const stages=[],started=Date.now(),stage=name=>stages.push({name,elapsedMs:Date.now()-started});
  const app=express();let decorativeRequests=0;const decorativeUrl='https://assets.example.test/fixture-logo.png';
  app.use(express.urlencoded({extended:false}));app.use('/api/public/appointment-response',router);
@@ -54,11 +70,11 @@ it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('confirms through an actual signe
  const origin='http://127.0.0.1:'+server.address().port,actionUrl=origin+'/api/public/appointment-response/'+req.params.token;
  const context={row:{status:'ready'},appt:{},setting:{isSchool:false},context:{tenant:{name:'NLU QA'},brand:{name:'NLU QA',products:[],agencyLogo:decorativeUrl},url:()=>origin}};
  m.context.mockImplementation(async()=>context);m.submit.mockImplementation(async()=>{context.row={status:'completed',result_message:'Your appointment is confirmed.'};});
- let browser;const origins=[];
+ const origins=[];
  try{
-  stage('launch');const {default:puppeteer}=await import('puppeteer');
-  browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:'new',args:['--no-sandbox']});
-  const page=await browser.newPage();await page.bringToFront();await page.setRequestInterception(true);
+  // Chrome process startup/teardown have their own bounded fixture hooks. The
+  // application test and each browser request retain their original deadlines.
+  stage('browser_ready');const page=signedOutPage;await page.setRequestInterception(true);
   // Keep a permitted decorative image pending without making an external request.
   page.on('request',request=>{if(request.url()===decorativeUrl){decorativeRequests++;return;}if(request.method()==='POST')origins.push(request.headers().origin);return request.url().startsWith(origin+'/')?request.continue():request.abort();});
   for(const action of ['confirm','cancel','reschedule']){
@@ -74,7 +90,7 @@ it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('confirms through an actual signe
   expect(m.submit).toHaveBeenCalledTimes(3);expect(origins).toEqual([origin,origin,origin]);expect(decorativeRequests).toBeGreaterThan(0);await page.waitForFunction(()=>document.readyState!=='loading',{timeout:5000});
   stage('read_receipt');const receipt=await fetch(actionUrl);expect(receipt.headers.get('referrer-policy')).toBe('strict-origin');await receipt.arrayBuffer();
  }catch(error){console.error(JSON.stringify({fixture:'family-portal-browser',stages,submitted:m.submit.mock.calls.length,postRequests:origins.length}));throw error;}
- finally{stage('cleanup');await browser?.close();server.closeAllConnections?.();await new Promise(resolve=>server.close(resolve));}
+ finally{stage('cleanup');server.closeAllConnections?.();await new Promise(resolve=>server.close(resolve));console.log(JSON.stringify({fixture:'family-portal-browser',stages,submitted:m.submit.mock.calls.length,postRequests:origins.length}));}
 },20000);
 
 it('reviews the exact tutoring appointment and join action without signing in or changing it',async()=>{m.context.mockResolvedValue({row:{status:'ready',client_id:2545,guardian_user_id:1785},appt:{id:498,businessType:'tutoring',modality:'VIRTUAL',status:'scheduled',startAt:'2030-01-02T20:00:00Z',endAt:'2030-01-02T21:00:00Z'},setting:{isSchool:false},context:{learning:true,tenant:{name:'NLU QA'},brand:{name:'NLU QA',products:[]}}});req.query={action:'review'};await handler('get')(req,res);const html=res.send.mock.lastCall[0];expect(html).toContain('Appointment #498');expect(html).toContain('Finley QA');expect(html).toContain('60 minutes');expect(html).toContain('Join tutoring session');expect(html).not.toContain('<script');expect(m.submit).not.toHaveBeenCalled();});
