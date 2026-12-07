@@ -27,3 +27,20 @@ it.each(['clean','pending'])('recognizes the registered paper packet even with a
  expect(result.artifacts.find(a=>a.kind==='intake_responses').title).toBe('Enrollment responses');
  expect(result.artifacts.find(a=>a.kind==='hipaa_notice').missing).toBe(true);
 });
+
+it('derives upload and signature labels from separate sources and keeps multiple unsigned uploads visible',async()=>{
+ const {default:templates}=await import('../../models/IntakeSubmissionDocument.model.js');
+ const source={client_id:4,agency_id:2,document_type:'other',uploaded_at:'2026-11-03'};
+ Documents.findSchoolPaperPacketsForClient.mockResolvedValue([]);
+ Documents.findByClientId.mockResolvedValue([
+   {...source,id:41,original_name:'Consent (Signed).pdf',has_signature:'0'},
+   {...source,id:42,original_name:'Disclosure.pdf'},
+   {...source,id:43,original_name:'Uploaded form',storage_path:'verified/file.pdf'},
+   {...source,id:44,original_name:'Another upload'}
+ ]);
+ templates.listSignedForClient.mockResolvedValueOnce([{id:800,signed_pdf_path:'verified/file.pdf',signed_at:'2026-11-01',document_template_name:'Verified form'}]);
+ const {artifacts}=await assembleClientChartArtifacts({clientId:4,client:{id:4,agency_id:2}});
+ for (const id of [41,42,44]) expect(artifacts.find(a=>a.viewKey==='phi-'+id)).toMatchObject({kind:'uploaded_document',hasSignature:false,signedAt:null});
+ expect(artifacts.find(a=>a.viewKey==='phi-43')).toMatchObject({kind:'signed_form',hasSignature:true,signedAt:'2026-11-01T00:00:00.000Z',uploadedAt:'2026-11-03T00:00:00.000Z'});
+ expect(artifacts.filter(a=>['phi-43','isd-800'].includes(a.viewKey))).toHaveLength(1);
+});

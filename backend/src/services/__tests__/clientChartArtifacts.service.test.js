@@ -42,7 +42,8 @@ test('classifyChartArtifact maps clinical summary and leftover signed forms', ()
     classifyChartArtifact({ documentType: 'clinical_summary', title: 'Clinical Intake Summary' }),
     'clinical_summary'
   );
-  assert.equal(classifyChartArtifact({ originalName: 'Consent to Treat (Signed)' }), 'signed_form');
+  assert.equal(classifyChartArtifact({ originalName: 'Consent to Treat (Signed)' }), 'uploaded_document');
+  assert.equal(classifyChartArtifact({ originalName: 'Consent to Treat', hasSignature:true }), 'signed_form');
 });
 
 test('session materials retain their type even when the title resembles a signed form', () => {

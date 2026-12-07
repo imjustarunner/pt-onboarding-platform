@@ -34,3 +34,30 @@ it('retains the ordinary empty list message outside the restricted school view',
 it('preserves a school document denial without treating it as an empty receipt list or requesting another document scope',async()=>{
  actor.role='school_staff';api.get.mockRejectedValue({response:{status:403,data:{error:{message:'Not authorized'}}}});wrapper=mount(Panel,{props:{clientId:30,section:'files',ownOnly:true}});await flushPromises();expect(wrapper.text()).toContain('Other referral documents are not available with your current access');expect(wrapper.text()).not.toContain('No packets found');expect(api.get).toHaveBeenCalledTimes(1);expect(api.post).not.toHaveBeenCalled();
 });
+
+const chartFiles = [1,2].map(id=>({id,client_id:30,document_type:'other',mime_type:'application/pdf',scan_status:'clean',original_name:'File '+id+'.pdf'}));
+const job = (id,status) => ({id:100+id,client_id:30,phi_document_id:id,status,extractionMode:'whole_document',...(status==='completed'?{result_text:'Synthetic text'}:{})});
+async function openFiles(){
+ api.get.mockImplementation(async url=>({data:url==='/phi-documents/clients/30'?chartFiles:{requests:[]}}));
+ wrapper=mount(Panel,{props:{clientId:30,section:'files'}});await flushPromises();
+}
+const extract = id => wrapper.get('[data-document-id="'+id+'"]').findAll('button').find(b=>/Extract Text|Extracting/.test(b.text()));
+it('extracts a second file while the first is running and retries a failed file independently',async()=>{
+ let release;
+ api.post.mockImplementation(async (url,body)=>{
+   if(url.endsWith('/ocr')) return {data:{request:job(body.phiDocumentId,'queued')}};
+   if(url.endsWith('/101/process')) return new Promise(resolve=>{release=()=>resolve({data:{request:{...job(1,'failed'),error_message:'Retry this file'}}});});
+   return {data:{request:job(2,'completed')}};
+ });
+ await openFiles();await extract(1).trigger('click');await flushPromises();
+ expect(extract(1).attributes('disabled')).toBeDefined();expect(extract(2).attributes('disabled')).toBeUndefined();
+ await extract(2).trigger('click');await flushPromises();expect(wrapper.get('[data-document-id="2"]').text()).toContain('Extraction ready.');
+ release();await flushPromises();expect(wrapper.get('[data-document-id="1"]').text()).toContain('Retry this file');
+ api.post.mockResolvedValueOnce({data:{request:job(1,'completed')}});
+ await extract(1).trigger('click');await flushPromises();expect(wrapper.get('[data-document-id="1"]').text()).toContain('Extraction ready.');
+});
+it('does not start processing after the clinician switches away from the requesting chart',async()=>{
+ let release;api.post.mockImplementation(async()=>await new Promise(resolve=>{release=resolve;}));
+ await openFiles();await extract(1).trigger('click');await wrapper.setProps({clientId:31});release({data:{request:job(1,'queued')}});await flushPromises();
+ expect(api.post).toHaveBeenCalledTimes(1);expect(wrapper.text()).not.toContain('File 1.pdf');
+});

@@ -28,7 +28,7 @@
         <strong class="cdg-card__title">{{ card.title }}</strong>
         <div class="cdg-card__meta muted tiny">
           <span v-if="card.signedAt">Signed {{ formatAuditTimestamp(card.signedAt) }}</span>
-          <span v-else-if="card.uploadedAt">Uploaded {{ formatAuditTimestamp(card.uploadedAt) }}</span>
+          <span v-if="card.uploadedAt">{{ card.eventLabel || 'Uploaded' }} {{ formatAuditTimestamp(card.uploadedAt) }}</span>
           <span v-else-if="card.missing">Not on file</span>
           <span v-if="card.hasSignature" class="cdg-sig">Signature on file</span>
           <span v-if="card.kind === 'session_material' && card.available === false">Opening is unavailable. Open the session’s Supporting materials for security scan and retention status and recovery.</span>
@@ -95,7 +95,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import api from '../../../services/api';
 import { formatAuditTimestamp } from '../../../utils/formatDate.js';
 import { operationalClientDocuments } from '../../../utils/operationalClientDocuments.js';
@@ -123,39 +123,47 @@ const selectedPacket = ref(null);
 
 const cards = computed(() => artifacts.value || []);
 
+let loadVersion = 0;
 async function loadArtifacts() {
+  const version = ++loadVersion;
+  artifacts.value = []; signedPackets.value = []; selectedPacket.value = null; openError.value = ''; openFallbackUrl.value = '';
   const id = Number(props.clientId || 0);
-  if (!id) return;
+  if (!id) { loading.value = false; return; }
   loading.value = true;
   error.value = '';
   try {
     if (props.operationalOnly) {
-      artifacts.value=await operationalClientDocuments(api,id,{school:props.school||props.paperPacket});signedPackets.value=[];
+      const operational = await operationalClientDocuments(api,id,{school:props.school||props.paperPacket});
+      if (version === loadVersion) artifacts.value = operational;
       return;
     }
     const resp = await api.get(`/phi-documents/clients/${id}/chart-artifacts`, { skipGlobalLoading: true });
+    if (version !== loadVersion) return;
     artifacts.value = Array.isArray(resp.data?.artifacts) ? resp.data.artifacts : [];
     signedPackets.value = Array.isArray(resp.data?.packets) ? resp.data.packets : [];
   } catch (e) {
+    if (version !== loadVersion) return;
     if (e.response?.status === 403) {
       try {
         const receipts = await api.get(`/phi-documents/clients/${id}/enrollment-receipts`, { skipGlobalLoading: true });
+        if (version !== loadVersion) return;
         artifacts.value = enrollmentReceiptCards(receipts.data);
         signedPackets.value = [];
         error.value = artifacts.value.length ? '' : 'No signed enrollment receipt is on this chart yet.';
         return;
       } catch (receiptError) {
+        if (version !== loadVersion) return;
         error.value = receiptError.response?.data?.error?.message || 'Could not open the enrollment receipt.';
         artifacts.value = [];
         signedPackets.value = [];
         return;
       }
     }
-    error.value = e.response?.data?.error?.message || 'Failed to load signed documents';
+    error.value = e.response?.data?.error?.message || 'Failed to load documents';
     artifacts.value = [];
     signedPackets.value = [];
   } finally {
-    loading.value = false;
+    if (version === loadVersion) loading.value = false;
   }
 }
 
@@ -296,8 +304,8 @@ function reload() {
 
 defineExpose({ openViewKey, reload });
 
-onMounted(reload);
-watch(() => props.clientId, reload);
+watch([() => props.clientId, () => props.operationalOnly, () => props.school, () => props.paperPacket], reload, {immediate:true,flush:'sync'});
+onBeforeUnmount(() => { loadVersion++; });
 </script>
 
 <style scoped>

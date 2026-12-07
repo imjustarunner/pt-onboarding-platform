@@ -420,6 +420,17 @@ async function assertPhiClientAccess(req, clientId) {
   return { client, isSchoolStaff, schoolStaffAccessState };
 }
 
+// OCR history must observe the same document visibility as the client's Files tab.
+export async function visibleChartOcrDocuments(req, clientId) {
+  const {client,isSchoolStaff,schoolStaffAccessState} = await assertPhiClientAccess(req,clientId);
+  const rows = await ClientPhiDocument.findByClientId(clientId);
+  const visible = isSchoolStaff ? filterPhiDocsForSchoolStaff(rows,{userId:req.user.id,state:schoolStaffAccessState}) : rows;
+  return visible.filter(doc => Number(doc.client_id) === Number(clientId) && Number(doc.agency_id) === Number(client.agency_id)
+    && !doc.removed_at && !doc.quarantine_path && (!doc.scan_status || doc.scan_status === 'clean')
+    && (!doc.expires_at || new Date(doc.expires_at).getTime() > Date.now())
+    && !['session_supporting_material','private_client_medical_history'].includes(doc.document_type));
+}
+
 export const listClientChartArtifacts = async (req, res, next) => {
   try {
     const clientId = parseInt(req.params.clientId, 10);

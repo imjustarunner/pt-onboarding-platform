@@ -17,11 +17,15 @@ export function useMedicalRecordHistory(clientId, agencyId) {
     const sources = [
       ['Clinical forms','/clinical-forms/filed',data=>(data.forms||[]).map(form=>
         entry(form.category,form.id+':'+(form.version||form.source),form.signedAt,form.title,'medical-record',form.source==='request-file'?'request-file':'clinical-form',
-          {sourceId:form.id,version:form.version,respondent:form.respondent,recordStatus:form.revoked?'Revoked':form.reviewStatus==='pending'?'Awaiting review':'Signed'}))],
-      ['Documents', '/phi-documents/clients/' + id + '/chart-artifacts', data => (data.artifacts || []).filter(d => !d.missing && d.viewKey)
-        .map(d => entry(({smart_roi:'School release of information',disclosure:'Provider disclosure',clinical_summary:'Clinical summary',intake_responses:'Enrollment responses',packet:'Enrollment packet',session_material:'Session material',questionnaire_responses:'Questionnaire answers'})[d.kind]||'Document', d.viewKey, d.signedAt || d.uploadedAt, d.title, 'documents','document'))],
+          {sourceId:form.id,version:form.version,respondent:form.respondent,dateLabel:'Signed',recordStatus:form.revoked?'Revoked':form.reviewStatus==='pending'?'Awaiting review':'Signed'}))],
+      ['Documents', '/phi-documents/clients/' + id + '/chart-artifacts', data => (data.artifacts || []).filter(d => !d.missing && d.viewKey && (d.source !== 'smart_disclosure_live' || d.hasSignature || d.signedAt))
+        .map(d => entry(({smart_roi:'School release of information',disclosure:'Provider disclosure',clinical_summary:'Clinical summary',intake_responses:'Enrollment responses',packet:'Enrollment packet',session_material:'Session material',questionnaire_responses:'Questionnaire answers'})[d.kind]||'Document', d.viewKey, d.signedAt || d.uploadedAt, d.title, 'documents','document', {
+          dateLabel:d.signedAt ? 'Signed' : d.eventLabel || 'Uploaded',
+          recordStatus:d.hasSignature || d.signedAt ? 'Signature on file' : d.source === 'phi' ? 'Uploaded document' : 'On file',
+          uploadedAt:d.uploadedAt, signedAt:d.signedAt
+        }))],
       ['Treatment plans','/medical-billing/clients/' + id + '/chart', data => (data.plans || [])
-        .map(p => entry('Treatment plan', p.id, p.effective_date || p.created_at, p.title || 'Treatment plan', 'treatment-plans','plan'))],
+        .map(p => entry('Treatment plan', p.id, p.effective_date || p.created_at, p.title || 'Treatment plan', 'treatment-plans','plan', {dateLabel:p.effective_date ? 'Effective' : 'Created',recordStatus:p.status || null}))],
       ['Assessments','/assessment-deliverables/clients/' + id, data => [
         ...(data.assessments || []).map(a => entry('Assessment', a.family + '-' + a.id, a.completedAt || a.createdAt, a.title, 'assessments')),
         ...(data.deliverables || []).map(d => entry('Assessment report', d.id, d.updatedAt || d.createdAt, d.title, 'assessments','assessment'))]],
@@ -33,7 +37,8 @@ export function useMedicalRecordHistory(clientId, agencyId) {
     ];
     await Promise.all(sources.map(async ([label, path, map]) => {
       try {
-        const {data} = await api.get(path,config);
+        const options = label === 'Clinical forms' ? {...config, params:{...config.params, clientId:id}} : config;
+        const {data} = await api.get(path,options);
         if (own === generation) entries.value.push(...map(data));
       } catch {
         if (own === generation) unavailable.value.push(label);

@@ -1,3 +1,4 @@
+import { renderDocumentPages } from './chartDocumentOcr.service.js';
 import { paperDemographicsTableText } from '../utils/paperDemographicsTable.js';
 import { ImageAnnotatorClient } from '@google-cloud/vision';
 import dommatrixPkg from 'dommatrix';
@@ -6,17 +7,24 @@ import { createRequire } from 'module';
 import { PDFDocument } from 'pdf-lib';
 import { paperInsuranceTableText } from '../utils/paperInsuranceTable.js';
 
-let visionClient = null;
+let readyVisionClient;
 
 function getVisionClient() {
-  if (!visionClient) {
-    visionClient = new ImageAnnotatorClient();
+  if (!readyVisionClient) {
+    const client = new ImageAnnotatorClient();
+    // Await the SDK's shared stub before its RPC methods start detached initialization.
+    readyVisionClient = client.initialize().then(() => client).catch(() => {
+      readyVisionClient = undefined;
+      throw Object.assign(new Error('Document OCR is temporarily unavailable.'), {
+        status: 503, code: 'DOCUMENT_OCR_UNAVAILABLE'
+      });
+    });
   }
-  return visionClient;
+  return readyVisionClient;
 }
 
 class ReferralOcrService {
-  static async extractText({ buffer, mimeType, languageHint }) {
+  static async extractText({ buffer, mimeType, languageHint, wholeDocument = false }) {
     if (typeof globalThis.DOMMatrix === 'undefined') {
       const candidates = [
         dommatrixPkg?.DOMMatrix,
@@ -33,6 +41,11 @@ class ReferralOcrService {
     }
     const type = String(mimeType || '').toLowerCase();
     if (type.includes('pdf')) {
+      if (wholeDocument) {
+        const pageCount = await this.getPdfPageCount(buffer);
+        if (!pageCount) throw new Error('The document page count could not be verified.');
+        return this.extractPdfWithVision({buffer, languageHint, expectedPageCount:pageCount});
+      }
       const { pagesToScan, printedLines } = await this.getPdfPageSelection(buffer);
       const visionText = await this.extractPdfWithVision({ buffer, pagesToScan, languageHint });
       if (!visionText || !visionText.trim()) {
@@ -48,8 +61,10 @@ class ReferralOcrService {
       image: { content: buffer },
       ...(languageHint ? { imageContext: { languageHints: Array.isArray(languageHint)?languageHint:[languageHint] } } : {})
     };
-    const [res] = await getVisionClient().textDetection(request);
+    const vision = await getVisionClient();
+    const [res] = await vision.textDetection(request);
     const text = res?.fullTextAnnotation?.text || res?.textAnnotations?.[0]?.description || '';
+    if (wholeDocument && !text.trim()) throw new Error('No readable text was found in this image.');
     return text || '';
   }
 
@@ -185,7 +200,7 @@ class ReferralOcrService {
     return filteredText || text;
   }
 
-  static async extractPdfWithVision({ buffer, pagesToScan, languageHint, includePaperInsurance = false, includePageText = false, includePaperDemographics = false }) {
+  static async extractPdfWithVision({ buffer, pagesToScan, languageHint, includePaperInsurance = false, includePageText = false, includePaperDemographics = false, expectedPageCount = null }) {
     const bucket = await StorageService.getGCSBucket();
     const prefix = `referrals_ocr_tmp/${Date.now()}-${Math.random().toString(36).slice(2)}/`;
     const gcsUri = `gs://${bucket.name}/${prefix}`;
@@ -202,7 +217,8 @@ class ReferralOcrService {
         }
       });
       const imageContext = languageHint ? { languageHints: Array.isArray(languageHint)?languageHint:[languageHint] } : undefined;
-      const [operation] = await getVisionClient().asyncBatchAnnotateFiles({
+      const vision = await getVisionClient();
+      const [operation] = await vision.asyncBatchAnnotateFiles({
         requests: [
           {
             inputConfig: {
@@ -221,12 +237,15 @@ class ReferralOcrService {
       const [listed] = await bucket.getFiles({ prefix });
       files = listed || [];
       const chunks = [];
+      const allResponses = [];
       let insuranceText='', demographicsText='';
       for (const file of files) {
+        if (expectedPageCount && !file.name.endsWith('.json')) continue;
         try {
           const [content] = await file.download();
           const json = JSON.parse(content.toString('utf8'));
           const responses = Array.isArray(json?.responses) ? json.responses : [];
+          if (expectedPageCount) { allResponses.push(...responses); continue; }
           responses.forEach((r) => {
             const txt = r?.fullTextAnnotation?.text || r?.textAnnotations?.[0]?.description || '';
             if (txt) chunks.push({ text: txt, page: Number(r?.context?.pageNumber) || chunks.length + 1 });
@@ -234,9 +253,11 @@ class ReferralOcrService {
             if(includePaperDemographics && !demographicsText)demographicsText=paperDemographicsTableText(r?.fullTextAnnotation);
           });
         } catch {
-          // ignore malformed chunk
+          if (expectedPageCount) throw new Error('A document page could not be read. Retry the extraction.');
+          // Older referral packet extraction tolerates malformed chunks.
         }
       }
+      if (expectedPageCount) return renderDocumentPages(allResponses, expectedPageCount);
       chunks.sort((a,b)=>a.page-b.page);
       const text=chunks.map(item=>item.text).join('\n').trim();
       return includePageText||includePaperInsurance||includePaperDemographics?{text,...(includePaperDemographics?{demographicsText}:{}),...(includePageText?{pages:chunks}:{}),...(includePaperInsurance?{insuranceText}:{})}:text;

@@ -21,11 +21,13 @@ export function enrollmentReceiptCards(docs) {
     .map((doc) => ({
       id: `receipt-${doc.id}`,
       kind: 'packet',
-      kindLabel: 'Signed enrollment',
+      kindLabel: 'Enrollment receipt',
       title: receiptTitle(doc),
       viewKey: `receipt-${doc.id}`,
       missing: false,
-      signedAt: doc.created_at || doc.uploaded_at || null,
+      signedAt: doc.signed_at || null,
+      uploadedAt: doc.uploaded_at || doc.created_at || null,
+      eventLabel: doc.uploaded_at ? 'Uploaded' : 'Created',
       available: true
     }));
 }

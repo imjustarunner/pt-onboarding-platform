@@ -46,6 +46,7 @@ export const ARTIFACT_KIND_LABELS = Object.freeze({
   clinical_summary: 'Clinical summary',
   intake_responses: 'Enrollment responses',
   session_material: 'Session material',
+  uploaded_document: 'Uploaded document',
   signed_form: 'Signed form'
 });
 
@@ -76,7 +77,7 @@ function looksLikeRoiBlob(blob) {
     || /\broi\b/.test(text);
 }
 
-export function classifyChartArtifact({ documentType, title, originalName, templateName } = {}) {
+export function classifyChartArtifact({ documentType, title, originalName, templateName, hasSignature = false } = {}) {
   if (documentType === 'session_supporting_material') return 'session_material';
   const blob = `${documentType || ''} ${title || ''} ${originalName || ''} ${templateName || ''}`.toLowerCase();
   if ((blob.includes('clinical') && blob.includes('summary')) || blob.includes('clinician summary')) {
@@ -107,7 +108,7 @@ export function classifyChartArtifact({ documentType, title, originalName, templ
     return 'packet';
   }
   if (blob.includes('intake') && blob.includes('response')) return 'intake_responses';
-  return 'signed_form';
+  return hasSignature ? 'signed_form' : 'uploaded_document';
 }
 
 function formatIso(value) {
@@ -123,6 +124,7 @@ function makeArtifact({
   viewKey = null,
   signedAt = null,
   uploadedAt = null,
+  eventLabel = null,
   hasSignature = false,
   source = '',
   missing = false
@@ -135,6 +137,7 @@ function makeArtifact({
     viewKey: missing ? null : viewKey,
     signedAt: formatIso(signedAt),
     uploadedAt: formatIso(uploadedAt),
+    ...(eventLabel ? {eventLabel} : {}),
     hasSignature: Boolean(hasSignature),
     source,
     missing: Boolean(missing)
@@ -468,19 +471,26 @@ export async function assembleClientChartArtifacts({ clientId, client }) {
     else extra.push(artifact);
   };
 
+  const signedByPath = new Map();
+  for (const row of signedTemplates || []) {
+    if (row.signed_pdf_path && !signedByPath.has(row.signed_pdf_path)) signedByPath.set(row.signed_pdf_path, row);
+  }
   for (const d of activePhi) {
+    const signedCopy = signedByPath.get(d.storage_path);
+    const signedAt = d.signed_at || d.signature_at || signedCopy?.signed_at || null;
+    const hasSignature = Boolean(signedAt || signedCopy || Number(d.has_signature) === 1);
     const kind = paperIds.has(Number(d.id)) ? 'packet' : classifyChartArtifact({
       documentType: d.document_type,
       title: d.document_title,
-      originalName: d.original_name
+      originalName: d.original_name, hasSignature
     });
     const artifact = makeArtifact({
       kind,
       title: d.document_title || d.original_name || `Document #${d.id}`,
       viewKey: `phi-${d.id}`,
-      signedAt: d.signed_at || d.signature_at || null,
+      signedAt,
       uploadedAt: d.uploaded_at,
-      hasSignature: Boolean(d.signed_at || d.signature_at || d.has_signature),
+      hasSignature,
       source: 'phi'
     });
     if(paperIds.has(Number(d.id))) {
@@ -498,14 +508,11 @@ export async function assembleClientChartArtifacts({ clientId, client }) {
     }
     usedPhiIds.add(Number(d.id));
     if (kind === 'disclosure') {
-      extra.push({
-        ...artifact,
-        kind: 'signed_form',
-        kindLabel: ARTIFACT_KIND_LABELS.signed_form
-      });
+      const fileKind = artifact.hasSignature ? 'signed_form' : 'uploaded_document';
+      extra.push({ ...artifact, kind:fileKind, kindLabel:ARTIFACT_KIND_LABELS[fileKind] });
       continue;
     }
-    if (kind === 'signed_form') extra.push(artifact);
+    if (kind === 'signed_form' || kind === 'uploaded_document') extra.push(artifact);
     else take(kind, artifact);
   }
 
@@ -522,13 +529,13 @@ export async function assembleClientChartArtifacts({ clientId, client }) {
         : classifyChartArtifact({
           title: row.document_template_name || trail.documentName,
           originalName: row.document_template_name || trail.documentName,
-          templateName: row.document_template_name || trail.documentName
+          hasSignature:true, templateName: row.document_template_name || trail.documentName
         }));
     if (matchingPhi && usedPhiIds.has(Number(matchingPhi.id))) {
       const phiKind = classifyChartArtifact({
         documentType: matchingPhi.document_type,
         title: matchingPhi.document_title,
-        originalName: matchingPhi.original_name
+        hasSignature:true, originalName: matchingPhi.original_name
       });
       if (phiKind === kind || kind === 'disclosure') {
         usedIsdIds.add(isdId);
@@ -545,14 +552,11 @@ export async function assembleClientChartArtifacts({ clientId, client }) {
     });
     usedIsdIds.add(isdId);
     if (kind === 'disclosure') {
-      extra.push({
-        ...artifact,
-        kind: 'signed_form',
-        kindLabel: ARTIFACT_KIND_LABELS.signed_form
-      });
+      const fileKind = artifact.hasSignature ? 'signed_form' : 'uploaded_document';
+      extra.push({ ...artifact, kind:fileKind, kindLabel:ARTIFACT_KIND_LABELS[fileKind] });
       continue;
     }
-    if (kind === 'signed_form') extra.push(artifact);
+    if (kind === 'signed_form' || kind === 'uploaded_document') extra.push(artifact);
     else take(kind, artifact);
   }
 
@@ -687,8 +691,7 @@ export async function assembleClientChartArtifacts({ clientId, client }) {
         kind: 'packet',
         title: 'Full enrollment packet',
         viewKey: `intake-html-${interviewSubmission.id}`,
-        signedAt: interviewSubmittedAt,
-        hasSignature: Boolean(interviewSignals.hasPacketBody || interviewSignals.hasDisclosure || interviewSignals.hasRoi || signals.hasPacketBody || signals.hasDisclosure || signals.hasRoi),
+        uploadedAt: interviewSubmittedAt, eventLabel: interviewSubmission.submitted_at ? 'Submitted' : 'Created',
         source: 'branded_intake_record'
       }));
     }
@@ -699,8 +702,7 @@ export async function assembleClientChartArtifacts({ clientId, client }) {
       kind: 'intake_responses',
       title: 'Enrollment responses',
       viewKey: `intake-answers-${interviewSubmission.id}`,
-      uploadedAt: interviewSubmittedAt,
-      hasSignature: Boolean(interviewSubmission.status === 'submitted' || interviewSignals.hasRoi || signals.hasRoi),
+      uploadedAt: interviewSubmittedAt, eventLabel: interviewSubmission.submitted_at ? 'Submitted' : 'Created',
       source: 'intake_submission'
     }));
   }
@@ -711,14 +713,14 @@ export async function assembleClientChartArtifacts({ clientId, client }) {
       kind: 'clinical_summary',
       title: 'Clinical Intake Summary',
       viewKey: `clinical-html-${clinicalRow.id}`,
-      uploadedAt: clinicalRow.submitted_at || clinicalRow.created_at || interviewSubmittedAt,
+      uploadedAt: clinicalRow.submitted_at || clinicalRow.created_at, eventLabel: clinicalRow.submitted_at ? 'Submitted' : 'Created',
       source: 'intake_submission'
     }));
   }
 
   const paperReading=paperReadingForStaff(client);
   if(paperReading?.reviewedAt && paperReading.responses.length && paperIds.has(Number(paperReading.documentId))) {
-    take('intake_responses',makeArtifact({kind:'intake_responses',title:'Enrollment responses from paper',viewKey:`paperanswers-${paperReading.documentId}`,uploadedAt:paperReading.reviewedAt,source:'reviewed_paper_responses'}));
+    take('intake_responses',makeArtifact({kind:'intake_responses',title:'Enrollment responses from paper',viewKey:`paperanswers-${paperReading.documentId}`,uploadedAt:paperReading.reviewedAt,eventLabel:'Reviewed',source:'reviewed_paper_responses'}));
   }
 
   const artifacts = [];

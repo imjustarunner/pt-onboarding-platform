@@ -86,10 +86,10 @@
             :class="{ 'cc-enc-list-item--active': encounterKey(row) === selectedId }"
             @click="toggleEncounter(row)"
           >
-            <span class="timeline-date">{{ row.service_date ? formatEncounterDate(row.service_date) : 'Date unavailable' }}</span>
+            <span class="timeline-date">{{ row.service_date ? [row.dateLabel, formatEncounterDate(row.service_date)].filter(Boolean).join(' · ') : 'Date unavailable' }}</span>
             <span class="timeline-title">
               <strong>{{ recordTitle(row) }}</strong>
-              <span v-if="row.respondent || (!row.historyKind && encounterScheduleLabel(row))" class="muted">{{ row.respondent || encounterScheduleLabel(row) }}</span>
+              <span v-if="row.respondent || (!row.historyKind && encounterScheduleLabel(row))" class="muted">{{ row.respondent ? 'Respondent · ' + row.respondent : encounterScheduleLabel(row) }}</span>
             </span>
             <span class="timeline-provider">{{ row.historyKind ? '' : recordedProvider(row) }}</span>
             <span class="timeline-service">{{ row.historyKind ? recordKind(row) : row.service_code || 'Code unrecorded' }}</span>
@@ -98,7 +98,7 @@
           </button>
           <template v-if="encounterKey(row) === selectedId">
       <section v-if="selectedRow?.historyKind" class="cc-enc-detail-panel">
-        <h3>{{ selectedRow.title }}</h3><p>{{ selectedRow.historyKind }} · {{ formatEncounterDate(selectedRow.service_date) }}</p>
+        <h3>{{ selectedRow.title }}</h3><p>{{ selectedRow.historyKind }} · {{ selectedRow.service_date ? [selectedRow.dateLabel, formatEncounterDate(selectedRow.service_date)].filter(Boolean).join(' · ') : 'Date unavailable' }}</p>
         <button type="button" class="btn btn-secondary" @click="openHistoryEntry(selectedRow)">Open {{ selectedRow.historyKind.toLowerCase() }}</button>
         <button v-if="['assessment','conversation','message'].includes(selectedRow.action)" type="button" class="btn btn-secondary" @click="downloadEntry(selectedRow)">Download this record</button>
         <ClinicalRecordDownloads v-if="selectedRow.action==='plan'" :agency-id="agencyId" :client-id="clientId" :plan-id="selectedRow.sourceId" />

@@ -199,12 +199,13 @@
               <button
                 class="btn btn-secondary btn-sm"
                 type="button"
-                :disabled="ocrSubmitting || !canRequestOcr(d)"
+                :disabled="activeExtractions.has(d.id) || !canRequestOcr(d)"
                 :title="ocrDisabledReason(d)"
                 @click="requestOcr(d)"
               >
-                Extract Text
+                {{ activeExtractions.has(d.id) ? 'Extracting…' : 'Extract Text' }}
               </button>
+              <span v-if="extractionMessages[d.id]" role="status">{{ extractionMessages[d.id] }}</span>
               <button v-if="intakeReviewRole && reviewableExtraction(d)" class="btn btn-secondary btn-sm" type="button" @click="startIntakeReview(reviewableExtraction(d))">Review as intake</button>
             </td>
           </tr>
@@ -317,7 +318,9 @@
         <div v-for="r in ocrRequests" :key="r.id" class="ocr-item">
           <div class="ocr-meta">
             <div>
-              <strong>{{ formatDateTime(r.created_at) }}</strong>
+              <strong>{{ docs.find(d => Number(d.id) === Number(r.phi_document_id))?.original_name || 'Document #' + r.phi_document_id }}</strong>
+              <span>{{ formatDateTime(r.created_at) }}</span>
+              <span>{{ r.extractionMode === 'whole_document' ? 'Whole document' : 'Referral or earlier extraction' }}</span>
               <span class="ocr-status">{{ r.status }}</span>
             </div>
             <div class="ocr-actions">
@@ -331,13 +334,13 @@
                 Copy
               </button>
               <button
-                v-if="r.result_text"
+                v-if="r.result_text || ['queued','processing'].includes(r.status)"
                 class="btn btn-secondary btn-sm"
                 type="button"
                 :disabled="ocrWiping"
                 @click="clearOcrRequest(r)"
               >
-                {{ ocrWiping ? 'Wiping…' : 'Wipe' }}
+                {{ ocrWiping ? 'Clearing…' : r.result_text ? 'Wipe' : 'Discard extraction' }}
               </button>
             </div>
           </div>
@@ -396,7 +399,7 @@
 import NoteAidIntakeImportReview from '../clinical/NoteAidIntakeImportReview.vue';
 import ClinicalDocumentShareDialog from '../enrollment/ClinicalDocumentShareDialog.vue';
 import PortalFileSharing from './PortalFileSharing.vue';
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import api from '../../services/api';
 import { useAuthStore } from '../../store/auth';
 
@@ -459,7 +462,9 @@ const ocrLoading = ref(false);
 const intakeLoading = ref(false);
 const opening = ref(false);
 const uploading = ref(false);
-const ocrSubmitting = ref(false);
+const activeExtractions = ref(new Set());
+const extractionMessages = ref({});
+let chartGeneration = 0;
 const ocrWiping = ref(false);
 const error = ref('');
 const auditError = ref('');
@@ -491,14 +496,17 @@ const uploadTypeOptions = [
 ];
 
 const reloadDocs = async () => {
+  const generation = chartGeneration;
   try {
     loading.value = true;
     error.value = '';
     receiptOnly.value = false;
     const resp = await api.get(`/phi-documents/clients/${props.clientId}`);
+    if (generation !== chartGeneration) return;
     docs.value = resp.data || [];
     receiptOnly.value = false;
   } catch (e) {
+    if (generation !== chartGeneration) return;
     if (e.response?.status === 403 && props.ownOnly && roleNorm.value === 'school_staff') {
       docs.value = [];
       error.value = 'This ROI level only allows documents you uploaded. Other referral documents are not available with your current access.';
@@ -507,31 +515,36 @@ const reloadDocs = async () => {
     if (e.response?.status === 403) {
       try {
         const receipts = await api.get(`/phi-documents/clients/${props.clientId}/enrollment-receipts`);
+        if (generation !== chartGeneration) return;
         docs.value = receipts.data || [];
         receiptOnly.value = true;
         error.value = '';
         return;
       } catch (receiptError) {
+        if (generation !== chartGeneration) return;
         error.value = receiptError.response?.data?.error?.message || 'Failed to load the enrollment receipt';
         return;
       }
     }
     error.value = e.response?.data?.error?.message || 'Failed to load packets';
   } finally {
-    loading.value = false;
+    if (generation === chartGeneration) loading.value = false;
   }
 };
 
 const reloadAudit = async () => {
+  const generation = chartGeneration;
   try {
     auditLoading.value = true;
     auditError.value = '';
     const resp = await api.get(`/phi-documents/clients/${props.clientId}/audit`);
+    if (generation !== chartGeneration) return;
     auditStatements.value = resp.data?.documents || [];
   } catch (e) {
+    if (generation !== chartGeneration) return;
     auditError.value = e.response?.data?.error?.message || 'Failed to load document audit';
   } finally {
-    auditLoading.value = false;
+    if (generation === chartGeneration) auditLoading.value = false;
   }
 };
 
@@ -555,12 +568,23 @@ function reviewableExtraction(doc) {
   if (!doc || Number(doc.client_id) !== Number(props.clientId) || doc.removed_at || doc.referral_draft_id || doc.intake_submission_id || doc.scan_status !== 'clean'
       || !/^(client_document|general_document|assessment|other)$/i.test(doc.document_type || '')) return null;
   return ocrRequests.value.find(r => Number(r.client_id) === Number(props.clientId) && Number(r.phi_document_id) === Number(doc.id)
-    && r.status === 'completed' && r.result_text && Date.parse(r.expires_at) > Date.now());
+    && r.extractionMode === 'whole_document' && r.status === 'completed' && r.result_text && Date.parse(r.expires_at) > Date.now());
 }
 function startIntakeReview(row) { intakeSource.value = { id:row.id, phi_document_id:row.phi_document_id }; importedIntake.value = null; }
 function finishIntakeReview(result) { intakeSource.value = null; importedIntake.value = result.draftId; }
 let ocrRun = 0;
-watch(() => props.clientId, () => { ocrRun++; ocrRequests.value = []; intakeSource.value = null; importedIntake.value = null; }, { flush: 'sync' });
+function resetChart() {
+  chartGeneration++;
+  ocrRun++;
+  activeExtractions.value = new Set();
+  extractionMessages.value = {};
+  ocrRequests.value = []; docs.value = []; auditStatements.value = []; intakeSubmissions.value = [];
+  selectedSignedPacket.value = null; signedSchoolPackets.value = []; confirmingDoc.value = null;
+  openModalLink.value = ''; showOcrLinesById.value = {};
+  intakeSource.value = null; importedIntake.value = null; ocrWiping.value = false;
+  intakeLoading.value = false; auditLoading.value = false; ocrLoading.value = false;
+  ocrError.value = ''; auditError.value = ''; intakeError.value = '';
+}
 const reloadOcr = async () => {
   const run = ++ocrRun;
   try {
@@ -576,32 +600,41 @@ const reloadOcr = async () => {
 };
 
 const reloadIntakeResponses = async () => {
+  const generation = chartGeneration;
   try {
     intakeLoading.value = true;
     intakeError.value = '';
     const resp = await api.get(`/phi-documents/clients/${props.clientId}/intake-responses`);
+    if (generation !== chartGeneration) return;
     intakeSubmissions.value = resp.data?.submissions || [];
   } catch (e) {
+    if (generation !== chartGeneration) return;
     intakeError.value = e.response?.data?.error?.message || 'Failed to load enrollment responses';
   } finally {
-    intakeLoading.value = false;
+    if (generation === chartGeneration) intakeLoading.value = false;
   }
 };
 
 const reloadSignedSchoolPackets = async () => {
+  const generation = chartGeneration;
   try {
     const resp = await api.get(`/phi-documents/clients/${props.clientId}/signed-school-packets`);
+    if (generation !== chartGeneration) return;
     signedSchoolPackets.value = Array.isArray(resp.data?.packets) ? resp.data.packets : [];
   } catch {
+    if (generation !== chartGeneration) return;
     signedSchoolPackets.value = [];
   }
 };
 
 const openSignedPacket = async (p) => {
+  const generation = chartGeneration;
   try {
     const resp = await api.get(`/phi-documents/signed-school-packets/${p.id}`);
+    if (generation !== chartGeneration) return;
     selectedSignedPacket.value = resp.data?.packet || p;
   } catch {
+    if (generation !== chartGeneration) return;
     selectedSignedPacket.value = p;
   }
 };
@@ -866,45 +899,46 @@ const formatIntakePayload = (entry) => {
 };
 
 const canRequestOcr = (doc) => {
-  if (!doc) return false;
-  if (doc.removed_at) return false;
-  if (doc.scan_status && doc.scan_status !== 'clean') return false;
-  return true;
+  return !ocrDisabledReason(doc);
 };
 
 const ocrDisabledReason = (doc) => {
-  if (!doc) return 'Document not available';
-  if (doc.removed_at) return 'Document removed';
-  if (doc.scan_status && doc.scan_status !== 'clean') return 'Waiting for security scan';
-  return 'Request OCR';
+  if (!doc || doc.removed_at || receiptOnly.value) return 'Document unavailable';
+  if (doc.scan_status !== 'clean') return 'Waiting for a clean scan';
+  if (!['application/pdf','image/png','image/jpeg','image/jpg'].includes(doc.mime_type)) return 'Extraction supports PDF, PNG and JPG';
+  return '';
 };
 
 const requestOcr = async (doc) => {
-  if (!doc?.id) return;
+  if (!canRequestOcr(doc) || !docs.value.includes(doc) || activeExtractions.value.has(doc.id)) return;
+  const generation = chartGeneration;
+  const clientId = props.clientId;
+  const url = `/referrals/${clientId}/ocr`;
+  const current = () => generation === chartGeneration;
+  activeExtractions.value.add(doc.id);
+  extractionMessages.value[doc.id] = '';
   try {
-    ocrSubmitting.value = true;
-    ocrError.value = '';
-    const existing = await api.get(`/referrals/${props.clientId}/ocr`);
-    const requests = existing.data?.requests || [];
-    const latest = requests.find((r) => Number(r.phi_document_id) === Number(doc.id));
-    if (latest?.status === 'completed' && latest?.result_text) {
-      await reloadOcr();
-      return;
+    const {data} = await api.post(url, {phiDocumentId:doc.id, extractionMode:'whole_document'});
+    if (!current()) return;
+    let row = data?.request;
+    const matches = request => request && Number(request.client_id) === Number(clientId) && Number(request.phi_document_id) === Number(doc.id)
+      && Number.isSafeInteger(Number(request.id)) && Number(request.id) > 0;
+    if (!matches(row)) throw Error('The server did not confirm this document. Refresh and retry.');
+    if (row.status === 'queued') {
+      const requestId = row.id;
+      const response = await api.post(`${url}/${requestId}/process`, {}, {timeout:180000,skipGlobalLoading:true});
+      if (!current()) return;
+      row = response.data?.request;
+      if (!matches(row) || Number(row.id) !== Number(requestId)) throw Error('The server did not confirm this extraction.');
     }
-    if (latest?.status && latest.status !== 'completed') {
-      ocrError.value = latest.error_message || 'Extraction already queued. Please wait.';
-      return;
-    }
-    const req = await api.post(`/referrals/${props.clientId}/ocr`, { phiDocumentId: doc.id });
-    const reqId = req.data?.request?.id;
-    if (reqId) {
-      await api.post(`/referrals/${props.clientId}/ocr/${reqId}/process`);
-    }
+    extractionMessages.value[doc.id] = row.status === 'completed' && row.result_text && row.extractionMode === 'whole_document'
+      ? 'Extraction ready.' : row.status === 'processing' ? 'Extraction in progress. Check again for the result.'
+        : row.error_message || 'Extraction did not complete. Retry this file.';
     await reloadOcr();
   } catch (e) {
-    ocrError.value = e.response?.data?.error?.message || 'Failed to extract text';
+    if (current()) extractionMessages.value[doc.id] = e.response?.data?.error?.message || e.message || 'Extraction could not finish. Retry this file.';
   } finally {
-    ocrSubmitting.value = false;
+    if (current()) activeExtractions.value.delete(doc.id);
   }
 };
 
@@ -932,22 +966,26 @@ const ocrLines = (text) => {
 };
 
 const clearOcrRequest = async (request) => {
-  if (!request?.id) return;
+  if (!request?.id || !ocrRequests.value.includes(request)) return;
+  const generation = chartGeneration;
   if (!window.confirm('Wipe extracted OCR text for this request? This cannot be undone.')) return;
   try {
     ocrWiping.value = true;
     ocrError.value = '';
     await api.post(`/referrals/${props.clientId}/ocr/${request.id}/clear`);
-    await reloadOcr();
+    if (generation === chartGeneration) await reloadOcr();
   } catch (e) {
-    ocrError.value = e.response?.data?.error?.message || 'Failed to wipe OCR text';
+    if (generation === chartGeneration) ocrError.value = e.response?.data?.error?.message || 'Failed to wipe OCR text';
   } finally {
-    ocrWiping.value = false;
+    if (generation === chartGeneration) ocrWiping.value = false;
   }
 };
 
-onMounted(reload);
-watch(() => props.clientId, reload);
+watch([() => props.clientId, () => props.agencyId, () => props.ownOnly, () => authStore.user?.id, roleNorm], () => {
+  resetChart();
+  void reload();
+}, {immediate:true,flush:'sync'});
+onBeforeUnmount(resetChart);
 
 watch(
   () => [props.highlightDocumentId, docs.value],

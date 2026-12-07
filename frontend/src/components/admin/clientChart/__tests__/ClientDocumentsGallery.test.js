@@ -42,3 +42,15 @@ it('renders signature and upload dates in the document list', async () => {
   expect(wrapper.find('.cdg-list').text()).toContain('Uploaded Nov 21, 2026');
   wrapper.unmount();
 });
+
+it('displays both dates on a verified copy and drops an earlier chart response',async()=>{
+ let finish;
+ api.get.mockImplementation(async url=>url.includes('/42/')?await new Promise(r=>{finish=r;}):{data:{artifacts:[
+   {id:'new',title:'Current signed copy',kindLabel:'Signed form',uploadedAt:'2026-12-02',signedAt:'2026-12-01',hasSignature:true}]}});
+ const wrapper=mount(Gallery,{props:{clientId:42},global:{plugins:[createPinia()]}});
+ await wrapper.setProps({clientId:43});await flushPromises();
+ finish({data:{artifacts:[{id:'old',title:'Earlier chart'}]}});await flushPromises();
+ expect(wrapper.text()).toContain('Current signed copy');expect(wrapper.text()).not.toContain('Earlier chart');
+ expect(wrapper.text()).toContain('Signed Dec 1, 2026');expect(wrapper.text()).toContain('Uploaded Dec 2, 2026');
+ wrapper.unmount();
+});

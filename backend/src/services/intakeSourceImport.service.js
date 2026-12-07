@@ -24,11 +24,13 @@ export async function readIntakeOcrSource({ clientId, agencyId, requestId, docum
   if (!request || !doc || Number(request.id) !== requestId || Number(doc.id) !== documentId
     || Number(request.client_id) !== clientId || Number(doc.client_id) !== clientId || Number(doc.agency_id) !== agencyId
     || Number(request.phi_document_id) !== documentId || request.referral_draft_id || doc.referral_draft_id || doc.intake_submission_id
-    || doc.removed_at || doc.scan_status !== 'clean' || !/^(client_document|general_document|assessment|other)$/i.test(doc.document_type || '')
+    || doc.removed_at || doc.quarantine_path || (doc.expires_at && !(new Date(doc.expires_at).getTime() > Date.now()))
+    || doc.scan_status !== 'clean' || !/^(client_document|general_document|assessment|other)$/i.test(doc.document_type || '')
     || request.status !== 'completed' || !request.is_encrypted || !request.result_text_encrypted
     || !request.expires_at || !(new Date(request.expires_at).getTime() > Date.now())) throw unavailable();
   let binding;
   try { binding = JSON.parse(request.encryption_aad); } catch { throw unavailable(); }
+  if (binding?.mode !== 'whole_document') throw Object.assign(new Error('Extract the whole document before reviewing it as an intake.'), {status:409});
   if (binding?.type !== 'referral_ocr' || Number(binding.clientId) !== clientId || Number(binding.requestId) !== requestId || Number(binding.phiDocumentId) !== documentId) throw unavailable();
   const bytes = await DocumentEncryptionService.decryptBuffer({ encryptedBuffer: request.result_text_encrypted, encryptionKeyId: request.encryption_key_id,
     encryptionWrappedKeyB64: request.encryption_wrapped_key, encryptionIvB64: request.encryption_iv,

@@ -15,7 +15,7 @@ import {intakeSourceHandler} from '../intakeSourceImport.controller.js';
 import {requestLoggingMiddleware} from '../../middleware/requestLogging.middleware.js';
 const source='Coverage/condition: Meridian\nDiagnosis: F99 Source description';
 const args={requestId:33,documentId:12,serviceCode:'90791'};
-const aad=JSON.stringify({type:'referral_ocr',clientId:9,requestId:33,phiDocumentId:12});
+const aad=JSON.stringify({mode:'whole_document',type:'referral_ocr',clientId:9,requestId:33,phiDocumentId:12});
 let row,doc;
 async function call(apply, body, {id=7,client=9}={}) {
   const res={set:vi.fn().mockReturnThis(),status:vi.fn().mockReturnThis(),json:vi.fn()}, next=vi.fn();
@@ -44,8 +44,9 @@ it('previews, compares, imports and retries one unsigned document without chart/
 it.each([
  ['different chart',()=>{row.client_id=10;}],['different agency',()=>{doc.agency_id=4;}],['wrong request',()=>{row.phi_document_id=77;}],
  ['private history',()=>{doc.document_type='private_client_medical_history';}],['unscanned',()=>{doc.scan_status='pending';}],['removed',()=>{doc.removed_at='2026-01-01';}],
+ ['expired source document',()=>{doc.expires_at='2020-01-01';}],['quarantined source',()=>{doc.quarantine_path='pending/synthetic';}],
  ['family packet',()=>{doc.intake_submission_id=6;}],['draft packet',()=>{row.referral_draft_id=6;}],['expired',()=>{row.expires_at='2020-01-01';}],
- ['wiped',()=>{row.result_text_encrypted=null;}],['different AAD',()=>{row.encryption_aad=aad.replace('33','34');}],['source permission',()=>m.documentAccess.mockResolvedValue(false)]
+ ['earlier partial extraction',()=>{row.encryption_aad=aad.replace('whole_document','legacy');}],['wiped',()=>{row.result_text_encrypted=null;}],['different AAD',()=>{row.encryption_aad=aad.replace('33','34');}],['source permission',()=>m.documentAccess.mockResolvedValue(false)]
 ])('refuses %s before disclosing or saving the bytes',async(_,mutate)=>{mutate();const r=await call(false,args);expect(r.error.status).toBeGreaterThanOrEqual(400);expect(m.decrypt).not.toHaveBeenCalled();expect(m.create).not.toHaveBeenCalled();});
 it('rejects changed version, actor, service, text substitution, or missing deliberate review',async()=>{
  const p=(await call(false,args)).data;const apply={...args,fingerprint:p.fingerprint,sourceReviewed:true};

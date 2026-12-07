@@ -1,7 +1,7 @@
 name: AuricWell clinical integrity candidate
 on:
   push:
-    branches: [codex/auricwell-clinical-integrity-coordinated-rc-20261207, codex/auricwell-clinical-integrity-03-04-20261207]
+    branches: [codex/auricwell-clinical-integrity-coordinated-rc-20261207, codex/auricwell-clinical-integrity-03-04-20261207, codex/auricwell-clinical-integrity-05-integrated-20261207]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,6 +29,7 @@ jobs:
       CLINICAL_DB_PORT: '1'
       AURICWELL_SIGNING_TEST_MYSQL_URL: mysql://root:synthetic-root-only@127.0.0.1:33316
       CLINICAL_DRAFT_TEST_MYSQL_URL: mysql://root:synthetic-root-only@127.0.0.1:33316
+      AURICWELL_PACKAGE05_MYSQL_URL: mysql://root:synthetic-root-only@127.0.0.1:33316
       PACKAGE03_HISTORY_MYSQL_URL: mysql://root:synthetic-root-only@127.0.0.1:33316
       NARRIVA_MYSQL_TEST: '1'
       NARRIVA_MYSQL_PORT: '33316'
@@ -56,7 +57,7 @@ jobs:
             node frontend/node_modules/vitest/vitest.mjs run --config "$side/vitest.clinical-integrity-coordinated.config.js" --reporter=default --reporter=json --outputFile="/tmp/$side.json"
             node -e 'const r=require(process.argv[1]); if (!r.success || r.numPendingTests || r.numTodoTests || !r.numPassedTests) process.exit(1)' "/tmp/$side.json"
           done
-          node --test backend/src/services/__tests__/noteAidImportParsers.test.js
+          node --test --test-force-exit backend/src/services/__tests__/clientChartArtifacts.service.test.js backend/src/services/__tests__/noteAidImportParsers.test.js
           node --test --test-force-exit backend/src/services/__tests__/clinicalNoteVersion.mysql.test.js
       - name: Isolated Chrome workflow acceptance
         run: CHROME_PATH="$(command -v google-chrome)" node frontend/scripts/clinical-integrity/accept.mjs
