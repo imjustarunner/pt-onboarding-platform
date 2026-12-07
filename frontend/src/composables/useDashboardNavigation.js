@@ -101,7 +101,7 @@ export function useDashboardNavigation({ user, agency, organizations, brandingSt
     }
     if (!club.value && canLoadClinicalSupervision(person,unref(agency)) && !isSupervisor(person)) requests.push(load('supervision', '/supervision/my-history-status', undefined, data => !!data?.hasClinicalSupervision));
     if (!club.value && agencyId && complete.value) {
-      if (access.value.coordinatorTools) requests.push(load('coordinatorPrograms', '/availability/admin/skill-builders/options', { params: { agencyId } }, data =>
+      if (access.value.coordinatorTools && access.value.skillBuilders) requests.push(load('coordinatorPrograms', '/availability/admin/skill-builders/options', { params: { agencyId } }, data =>
         (Array.isArray(data?.organizations) ? data.organizations : []).filter(org => String(org.organizationType || '').toLowerCase() !== 'school')));
       if (access.value.provider && access.value.skillBuilders) requests.push(load('assignedPrograms', '/skill-builders/me/assigned-program-orgs', { params: { agencyId } }, data =>
         Array.isArray(data?.organizations) ? data.organizations : []));

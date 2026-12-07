@@ -333,7 +333,7 @@ onMounted(async () => {
 
   if (authStore.user?.role === 'super_admin') {
     await agencyStore.fetchAgencies();
-  } else if (roleNorm.value !== 'school_staff' && authStore.user?.id && authStore.user?.type !== 'approved_employee') {
+  } else if (roleNorm.value !== 'school_staff' && authStore.user?.id && authStore.user?.type !== 'approved_employee' && !agencyStore.userAgencies?.length) {
     await agencyStore.fetchAgencies(authStore.user.id);
   }
 

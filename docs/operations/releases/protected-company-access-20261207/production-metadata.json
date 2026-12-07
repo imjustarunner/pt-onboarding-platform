@@ -1,0 +1,48 @@
+{
+  "project": "ptonboard-dev",
+  "region": "us-west3",
+  "service": "onboarding-backend",
+  "iamOperator": "Established cloud operator; principal retained in local private read receipt.",
+  "queriedAt": "2026-12-07T16:30:59.219904+00:00",
+  "fields": "nextPageToken,entries(timestamp,trace,spanId,httpRequest(status,latency))",
+  "signature": "Server-side match on the three static fragments already recorded in the release receipt; payloads were excluded by field mask.",
+  "windows": [
+    {
+      "window": "candidate",
+      "revision": "onboarding-backend-codex55c70cd1f55c",
+      "start": "2026-12-07T15:06:17.237638Z",
+      "end": "2026-12-07T15:16:17.237638Z",
+      "stderrErrors": 15,
+      "knownSignature": 15,
+      "knownWithTrace": 0,
+      "http403": 106,
+      "http403WithTrace": 106,
+      "matches": {
+        "sameTrace403": 0,
+        "oneOverlapping403": 2,
+        "multipleOverlapping403": 0,
+        "noOverlapping403": 13
+      }
+    },
+    {
+      "window": "restored",
+      "revision": "onboarding-backend-rb90ebe6c888e0-20261207",
+      "start": "2026-12-07T15:24:26.463580Z",
+      "end": "2026-12-07T15:29:57.067922Z",
+      "stderrErrors": 8,
+      "knownSignature": 7,
+      "knownWithTrace": 0,
+      "http403": 37,
+      "http403WithTrace": 37,
+      "matches": {
+        "sameTrace403": 0,
+        "oneOverlapping403": 0,
+        "multipleOverlapping403": 0,
+        "noOverlapping403": 7
+      }
+    }
+  ],
+  "writes": 0,
+  "applicationIdentity": null,
+  "accessCreated": false
+}

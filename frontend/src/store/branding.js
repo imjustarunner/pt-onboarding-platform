@@ -596,14 +596,13 @@ export const useBrandingStore = defineStore('branding', () => {
     if (!skipRouteSlugGuard) {
       // Guard: if we're on a slug-prefixed route for a DIFFERENT org (e.g. superadmin on
       // /nlu/admin/... while currentAgency is still ITSCO), do NOT clobber the route's theme.
+      // Only fall back to portalAgency.slug when no activeRouteSlug is set — otherwise a stale
+      // portalAgency from an aborted rapid org switch blocks restoring the active route's palette.
       const routeSlug = activeRouteSlug.value;
+      const agSlug = String(a.slug || a.portal_url || a.portalUrl || '').trim().toLowerCase();
       if (routeSlug) {
-        const agSlug = String(a.slug || a.portal_url || a.portalUrl || '').trim().toLowerCase();
         if (agSlug && agSlug !== routeSlug) return;
-      }
-      // Legacy guard: also check portalAgency.slug mismatch.
-      if (portalAgency.value?.slug) {
-        const agSlug = String(a.slug || a.portal_url || a.portalUrl || '').trim().toLowerCase();
+      } else if (portalAgency.value?.slug) {
         const pSlug = String(portalAgency.value.slug).trim().toLowerCase();
         if (agSlug && pSlug && agSlug !== pSlug) return;
       }

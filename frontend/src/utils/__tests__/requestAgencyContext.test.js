@@ -15,3 +15,16 @@ it('uses the navigation workspace only without a request tenant, and never rescu
   expect(requestAgencyId({data:{agencyId:'invalid'}},99)).toBeNull();
   expect(requestAgencyId({params:{agencyId:-7}},99)).toBeNull();
 });
+it.each(['/agencies/463', '/billing/463/addons', '/plotline/companies/463'])('binds %s to its named resource before using the shell default', url => {
+  expect(requestAgencyId({ url }, 464)).toBe(463);
+  expect(requestAgencyId({ url, headers: { 'X-Agency-Id': '450' } }, 464)).toBe(450);
+});
+it('does not carry a previous company into authentication, cookie bootstrap or another public slug', () => {
+  const maple = { id:464, slug:'maple' };
+  for (const url of ['/auth/identify','/auth/login','/agencies/portal/juniper/theme','/agencies/slug/juniper']) {
+    expect(requestAgencyId({url},maple)).toBeNull();
+  }
+  expect(requestAgencyId({url:'/users/me',skipStoredAgency:true},maple)).toBeNull();
+  expect(requestAgencyId({url:'/agencies/portal/maple/theme'},maple)).toBe(464);
+  expect(requestAgencyId({url:'/users/me'},maple)).toBe(464);
+});

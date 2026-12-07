@@ -30,7 +30,7 @@ import { useOrganizationStore } from '../store/organization';
 import { getDashboardRoute } from '../utils/router';
 import {providerSchoolPortalDestination} from '../utils/providerSchoolPortalDestination.js';
 import { scopedSchoolCareBridgeDestination, isSchoolCareBridgeOnly } from '../utils/schoolCareBridgeTenant.js';
-import { workingOrganizationForNavigation, readChosenOrganizationId } from '../utils/workingOrganization.js';
+import { activeMemberships, namedMembership, workingOrganizationForNavigation, readChosenOrganizationId } from '../utils/workingOrganization.js';
 import { extractAdminPageFromPath } from '../utils/normalizeAdminPageKey.js';
 import { useIndirectTimeSessionStore } from '../store/indirectTimeSession';
 import { getLoginUrl, getCurrentPortalSlugFromHostCache } from '../utils/loginRedirect';
@@ -261,6 +261,8 @@ const getDefaultOrganizationSlug = () => {
       if (fromLocal && isPortalOrg(fromLocal) && pickSlug(fromLocal)) return pickSlug(fromLocal);
     }
 
+    const named = agencyStore.routeOrganization;
+    if (!isSchoolStaff && named && isTenantOrganizationType(named) && !isBookClubAgency(named)) return pickSlug(named);
     const curAgency = agencyStore.currentAgency;
     const storedList = JSON.parse(localStorage.getItem('userAgencies') || '[]');
     const storedArr = Array.isArray(storedList) ? storedList : [];
@@ -1675,7 +1677,7 @@ const routes = [
     path: '/:organizationSlug/messages',
     name: 'OrganizationMessages',
     component: () => import('../views/admin/PlatformChatsView.vue'),
-    meta: {
+    meta: { conversaWorkspace: true,
       requiresAuth: true,
       organizationSlug: true,
       requiresRole: ['admin', 'support', 'super_admin', 'clinical_practice_assistant', 'schedule_manager', 'provider', 'provider_plus', 'staff', 'school_staff', 'intern', 'intern_plus', 'supervisor']
@@ -1789,7 +1791,7 @@ const routes = [
     path: '/:organizationSlug/dashboard',
     name: 'OrganizationDashboard',
     component: () => import('../views/OrganizationDashboardView.vue'),
-    meta: { requiresAuth: true, organizationSlug: true }
+    meta: { companyDashboard: true, requiresAuth: true, organizationSlug: true }
   },
   {
     path: '/:organizationSlug/client-dashboard',
@@ -2378,14 +2380,14 @@ const routes = [
     path: '/:organizationSlug/admin',
     name: 'OrganizationAdminDashboard',
     component: () => import('../views/admin/AdminDashboard.vue'),
-    meta: { requiresAuth: true, requiresRole: ['admin', 'support', 'super_admin', 'club_manager', 'provider_plus', 'clinical_practice_assistant'], organizationSlug: true }
+    meta: { companyDashboard: true, requiresAuth: true, requiresRole: ['admin', 'support', 'super_admin', 'club_manager', 'provider_plus', 'clinical_practice_assistant'], organizationSlug: true }
   },
   {
     path: '/:organizationSlug/admin-dashboard',
     name: 'OrganizationTenantAdminDashboard',
     component: () => import('../views/admin/TenantAdminDashboard.vue'),
     meta: { 
-      requiresAuth: true, 
+      requiresAuth: true,
       requiresRole: ['admin', 'support', 'super_admin', 'club_manager', 'provider_plus', 'clinical_practice_assistant'], 
       organizationSlug: true 
     }
@@ -2893,7 +2895,7 @@ const routes = [
     path: '/:organizationSlug/admin/communications',
     name: 'OrganizationCommunicationsHub',
     component: () => import('../views/admin/CommunicationsCenterView.vue'),
-    meta: {
+    meta: { conversaWorkspace: true,
       requiresAuth: true,
       requiresRole: ['admin', 'support', 'super_admin', 'clinical_practice_assistant', 'provider_plus'],
       organizationSlug: true
@@ -5299,7 +5301,7 @@ const userHasSlugAccess = (slug, agencyStore, authStore) => {
   const agencies = Array.isArray(fromStore) && fromStore.length > 0 ? fromStore : getStoredUserAgencies();
 
   // Some records use `portal_url` as the slug-ish value
-  if (agencies.some((a) => a?.slug === slug || a?.portal_url === slug)) return true;
+  if (namedMembership(agencies, slug)) return true;
   // Supervisors can access their supervisees' school portals
   const superviseeSlugs = agencyStore.superviseePortalSlugs?.value ?? agencyStore.superviseePortalSlugs ?? [];
   if (Array.isArray(superviseeSlugs) && superviseeSlugs.includes(slug)) return true;
@@ -5422,7 +5424,7 @@ router.beforeEach(async (to, from, next) => {
     cookieBootstrapAttempted = true;
     const bootstrapIsCurrent = captureOrganizationNavigation(authStore, navigation);
     try {
-      const resp = await api.get('/users/me', { skipGlobalLoading: true, skipAuthRedirect: true, timeout: 10000 });
+      const resp = await api.get('/users/me', { skipStoredAgency: true, skipGlobalLoading: true, skipAuthRedirect: true, timeout: 10000 });
       if (!bootstrapIsCurrent()) return authStore.isAuthenticated;
       const u = resp?.data || null;
       if (!u || (!u.id && !u.email)) return false;
@@ -5510,6 +5512,13 @@ router.beforeEach(async (to, from, next) => {
   if (to.meta.plotlineSupport) { next(); return; }
   if (to.meta.plotlineEntry) {
     await tryBootstrapAuthFromCookie();
+    if (!captureOrganizationNavigation(authStore, navigation)()) return next(false);
+    if (authStore.isAuthenticated && to.name === 'PlotlineCompany') {
+      const rows = agencyStore.userAgencies?.length ? agencyStore.userAgencies : authStore.user?.agencies;
+      const target = activeMemberships(rows).find(org => Number(org.id) === Number(to.params.agencyId));
+      agencyStore.setNavigationSlug(target?.portal_url || target?.slug);
+      if (target) agencyStore.setCurrentAgency(target);
+    }
     if(to.meta.requiresAuth && !authStore.isAuthenticated){next({path:'/login',query:{redirect:to.fullPath,product:'plotline'},replace:true});return;}
     if (authStore.isAuthenticated && authStore.user?.requiresPasswordChange === true) {
       next({ path: '/change-password', query: { redirect: '/plotline/app' }, replace: true }); return;
@@ -5735,6 +5744,18 @@ router.beforeEach(async (to, from, next) => {
   // current navigation may apply a workspace result or issue a redirect.
   const organizationIsCurrent = captureOrganizationNavigation(authStore, navigation);
   if (!organizationIsCurrent()) return next(false);
+  const namedSlug = to.meta.requiresAuth ? to.params.organizationSlug : '';
+  agencyStore.setNavigationSlug(namedSlug);
+  if (namedSlug && authStore.isAuthenticated && !['school_staff', 'club_manager'].includes(authStore.user?.role)) {
+    const rows = agencyStore.userAgencies?.length ? agencyStore.userAgencies : authStore.user?.agencies;
+    const target = namedMembership(rows, namedSlug);
+    if (target && to.name === 'OrganizationSettings' && to.query.agencyId
+        && String(to.query.agencyId) !== String(target.id) && authStore.user?.role !== 'super_admin') {
+      return next({ name: to.name, params: to.params, query: { ...to.query, agencyId: String(target.id) }, hash: to.hash, replace: true });
+    }
+    if (target && isTenantOrganizationType(target) && !isBookClubAgency(target)
+        && Number(target.id) !== Number(agencyStore.currentAgency?.id)) agencyStore.setCurrentAgency(target);
+  }
   // Assistants have a separate, closed navigation surface. This runs before
   // tenant routing and avoids hydrating staff organizations or employee widgets.
   if (String(authStore.user?.role || '').toLowerCase() === 'assistant') {
@@ -5998,6 +6019,9 @@ router.beforeEach(async (to, from, next) => {
     // for the new org — even before fetchAgencyTheme resolves.
     const previousBrandSlug = brandingStore.activeRouteSlug;
     brandingStore.setActiveRouteSlug(typeof slug === 'string' ? slug : '');
+    if (typeof slug === 'string' && slug && authStore.isAuthenticated) {
+      brandingStore.syncDocumentThemeFromSelectedAgency();
+    }
 
     // Query-only updates (e.g. Skill Builders event portal hub cards set ?section=) must not re-run
     // theme + org hydration — that caused repeated global loading and "stuck" section switches.
@@ -6077,7 +6101,7 @@ router.beforeEach(async (to, from, next) => {
             // Superadmins touring authenticated tenant routes (Management → Admin Dashboard)
             // must scope currentAgency to that tenant; otherwise HQ shells/APIs stay platform-mode.
             if (to.meta.requiresAuth && isTenantOrganizationType(org)) {
-              agencyStore.setCurrentAgency(org);
+              agencyStore.setCurrentAgency({ ...namedMembership(agencyStore.userAgencies, slug), ...org });
             }
           } else if (org && authStore.isAuthenticated && !isSuperAdminUser) {
             // IMPORTANT: Do NOT overwrite the user's current agency context just because they visited a public
@@ -6117,9 +6141,9 @@ router.beforeEach(async (to, from, next) => {
                   const fallbackTenant = memberships.find((a) => isTenantOrganizationType(a));
                   if (fallbackTenant) agencyStore.setCurrentAgency(fallbackTenant);
                 }
-              } else {
+              } else if (userHasSlugAccess(slug, agencyStore, authStore) || namedMembership(authStore.user?.agencies, slug)) {
                 // Full tenants + SSTC clubs (summit chrome) may own currentAgency.
-                agencyStore.setCurrentAgency(org);
+                agencyStore.setCurrentAgency({ ...namedMembership(agencyStore.userAgencies, slug), ...org });
               }
             }
           }

@@ -1,6 +1,6 @@
 import { isBookClubAgency } from './bookClubAgency.js';
-import { pickFirstNonDemoTenant, pickOrgSlug } from './demoTenant.js';
-import { isTenantOrganizationType } from './organizationTypes.js';
+import { pickFirstNonDemoTenant } from './demoTenant.js';
+import { isTenantOrganizationType, orgMatchesSlug } from './organizationTypes.js';
 import { isSchoolCareBridgeOnly } from './schoolCareBridgeTenant.js';
 
 /** One saved choice per person. URL and host hints never replace it. */
@@ -43,17 +43,33 @@ export function clearChosenOrganization() {
   }
 }
 
-/**
- * The organization this person is working in.
- *
- * 1. School staff and club managers keep their existing landing rules.
- * 2. An explicit choice wins for everyone else, including after reload.
- * 3. A URL slug selects only when nobody has chosen yet (opening a link).
- * 4. The last persisted organization is kept when it is still a membership.
- * 5. Otherwise prefer a full agency over a SchoolCareBridge-only company,
- *    including a QA agency whose slug contains "demo".
- */
-/** Router and the organization menu share this so they cannot disagree. */
+/** An explicit URL can select an active membership. A saved choice is a default for unscoped entry. */
+export function activeMemberships(rows) {
+  return (Array.isArray(rows) ? rows : []).filter(org => org && ![org.is_active, org.isActive, org.membership_is_active].some(flag => [false, 0, '0'].includes(flag)));
+}
+
+export function namedMembership(rows, slug) {
+  return activeMemberships(rows).find(org => orgMatchesSlug(org, slug)) || null;
+}
+
+export function isStandalonePlotline(org) {
+  const flags = org?.feature_flags ?? org?.featureFlags;
+  try { return (typeof flags === 'string' ? JSON.parse(flags) : flags)?.plotlineOnly === true; }
+  catch { return false; }
+}
+
+export function conversaCompanyIds(current, memberships, resourceId = current?.id) {
+  // A secure client link or existing email draft can name an authorized
+  // resource outside the shell. Its endpoint still checks resource access.
+  const rows = Array.isArray(memberships) ? memberships : [];
+  const id = Number(resourceId);
+  const selected = rows.find(org => Number(org?.id) === id) || (Number(current?.id) === id ? current : null);
+  const eligibleSelected = !selected || (activeMemberships([selected]).length && !isStandalonePlotline(selected));
+  const tenantIds = activeMemberships(rows).filter(org => !isStandalonePlotline(org) && isTenantOrganizationType(org))
+    .map(org => Number(org.agency_id || org.id));
+  return [...new Set([...(eligibleSelected ? [id] : []), ...tenantIds].filter(n => Number.isSafeInteger(n) && n > 0))];
+}
+
 export function workingOrganizationForNavigation(to, authStore, agencyStore) {
   const memberships = agencyStore?.userAgencies?.length
     ? agencyStore.userAgencies
@@ -75,7 +91,7 @@ export function resolveWorkingOrganization({
   routeSlug = '',
   role = ''
 } = {}) {
-  const list = (Array.isArray(memberships) ? memberships : []).filter(Boolean);
+  const list = activeMemberships(memberships);
   if (!list.length) return null;
   const roleNorm = String(role || '').toLowerCase();
   const byId = (id) => list.find((org) => Number(org?.id) === Number(id)) || null;
@@ -89,14 +105,10 @@ export function resolveWorkingOrganization({
     if (affiliation) return affiliation;
   }
 
+  const named = namedMembership(list, routeSlug);
+  if (named) return named;
   const chosen = byId(chosenOrganizationId);
   if (chosen) return chosen;
-
-  const route = String(routeSlug || '').trim().toLowerCase();
-  if (route) {
-    const fromRoute = list.find((org) => pickOrgSlug(org).toLowerCase() === route);
-    if (fromRoute) return fromRoute;
-  }
 
   const current = byId(currentOrganization?.id);
   if (current) return current;
