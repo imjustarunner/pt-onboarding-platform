@@ -40,6 +40,16 @@ describe('workspace transitions', () => {
     expect(api.post).toHaveBeenCalledWith('/auth/brand-switch/handoff', { targetHost: 'plottwisthq.com', rememberGoogle: true }, expect.any(Object));
   });
 
+  it('ignores a late cross-host handoff when another workspace has already been chosen', async () => {
+    let finish;
+    api.post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const old = navigateWorkspace({ hostname: 'plottwisthq.com', path: '/older/admin' }, router);
+    await navigateWorkspace({ hostname: location.hostname, path: '/latest/admin' }, router);
+    finish({ data: {} });
+    await old;
+    expect(location.assign.mock.calls).toEqual([['https://app.itsco.health/latest/admin']]);
+  });
+
   it('lets the destination require login when handoff is unavailable', async () => {
     api.post.mockRejectedValue(new Error('Unavailable'));
     await navigateWorkspace({ hostname: 'plottwisthq.com', path: '/admin' }, router);

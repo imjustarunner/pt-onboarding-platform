@@ -1,3 +1,4 @@
+import { captureOrganizationNavigation } from '../utils/organizationNavigation.js';
 import { AURICWELL_MARK_URL } from '../constants/auricwellBrand.js';
 import { isMentalHealthPractice } from '../config/noteAidAccess.js';
 import { PLATFORM_BRAND, normalizePlatformBranding } from '../config/platformBrand.js';
@@ -174,10 +175,13 @@ export const useBrandingStore = defineStore('branding', () => {
    * Set by the router guard's beforeEach on EVERY navigation so computeds re-fire correctly.
    * Using window.location.pathname is NOT reactive — that's why colors only changed once.
    */
+  let themeRequest = 0;
   const activeRouteSlug = ref('');
   const activeWorkspaceSlug = computed(() => activeRouteSlug.value || portalHostPortalUrl.value || '');
   const setActiveRouteSlug = (slug) => {
-    activeRouteSlug.value = String(slug || '').trim().toLowerCase();
+    const next = String(slug || '').trim().toLowerCase();
+    if (activeRouteSlug.value !== next) themeRequest++;
+    activeRouteSlug.value = next;
   };
 
   /**
@@ -349,10 +353,17 @@ export const useBrandingStore = defineStore('branding', () => {
     }
   };
   
+  const currentThemeRequest = () => {
+    const request = ++themeRequest;
+    const navigationIsCurrent = captureOrganizationNavigation(authStore);
+    return () => request === themeRequest && navigationIsCurrent();
+  };
+
   // Fetch agency theme by portal URL.
   // Concurrent calls for the same slug+context share one in-flight request; results are
   // cached for THEME_CACHE_TTL_MS to absorb rapid re-navigations (e.g. redirect chains).
   const fetchAgencyTheme = async (portalUrl, options = {}) => {
+    const isCurrent = currentThemeRequest();
     if (!portalUrl) {
       portalAgency.value = null;
       portalTheme.value = null;
@@ -360,7 +371,7 @@ export const useBrandingStore = defineStore('branding', () => {
     }
 
     const pageContext = String(options.pageContext || '').trim().toLowerCase();
-    const cacheKey = pageContext ? `${portalUrl}::${pageContext}` : portalUrl;
+    const cacheKey = JSON.stringify([authStore.user?.id, authStore.loginVisitId, portalUrl, pageContext]);
 
     // Apply cached theme immediately (zero-flash on rapid re-navigation)
     const cached = _themeCache.get(cacheKey);
@@ -376,42 +387,27 @@ export const useBrandingStore = defineStore('branding', () => {
       return;
     }
 
-    // Coalesce concurrent requests for the same key
-    if (_themeInflight.has(cacheKey)) {
-      return _themeInflight.get(cacheKey);
-    }
-
-    const promise = (async () => {
-      try {
+    try {
+      if (!_themeInflight.has(cacheKey)) {
         const params = pageContext ? { pageContext } : {};
-        const response = await api.get(`/agencies/portal/${portalUrl}/theme`, {
-          params,
-          skipGlobalLoading: true,
-          timeout: 15000
-        });
-        _themeCache.set(cacheKey, { data: response.data, ts: Date.now() });
-        _themeFailUntil.delete(cacheKey);
-        _applyThemeData(response.data, portalUrl);
-      } catch (err) {
-        const status = Number(err?.response?.status || 0);
-        // Negative-cache the failure so a reactive re-trigger can't loop on it.
-        _themeFailUntil.set(cacheKey, Date.now() + THEME_FAIL_COOLDOWN_MS);
-        if (import.meta.env.DEV && status !== 401 && status !== 403) {
-          console.error('Failed to fetch agency theme:', err);
-        }
-        // Keep any already-applied branding; only clear if nothing is applied yet
-        // so we don't wipe a working theme on a transient blip.
-        if (!portalTheme.value) {
-          portalAgency.value = null;
-          portalTheme.value = null;
-        }
-      } finally {
-        _themeInflight.delete(cacheKey);
+        _themeInflight.set(cacheKey, api.get(`/agencies/portal/${portalUrl}/theme`, {
+          params, skipGlobalLoading: true, timeout: 15000
+        }).finally(() => _themeInflight.delete(cacheKey)));
       }
-    })();
-
-    _themeInflight.set(cacheKey, promise);
-    return promise;
+      const { data } = await _themeInflight.get(cacheKey);
+      if (!isCurrent()) return;
+      _themeCache.set(cacheKey, { data, ts: Date.now() });
+      _themeFailUntil.delete(cacheKey);
+      _applyThemeData(data, portalUrl);
+    } catch (err) {
+      if (!isCurrent()) return;
+      const status = Number(err?.response?.status || 0);
+      _themeFailUntil.set(cacheKey, Date.now() + THEME_FAIL_COOLDOWN_MS);
+      if (import.meta.env.DEV && status !== 401 && status !== 403) {
+        console.error('Failed to fetch agency theme:', err);
+      }
+      if (!portalTheme.value) portalAgency.value = null;
+    }
   };
 
   const _applyThemeData = (data, portalUrl) => {
@@ -468,6 +464,7 @@ export const useBrandingStore = defineStore('branding', () => {
 
   /** Public marketing hub (/p/:slug) — theme from `/public/marketing-pages/:slug/theme`. */
   const fetchPublicMarketingHubTheme = async (hubSlug) => {
+    const isCurrent = currentThemeRequest();
     const s = String(hubSlug || '').trim().toLowerCase();
     if (!s) {
       portalAgency.value = null;
@@ -481,6 +478,7 @@ export const useBrandingStore = defineStore('branding', () => {
         skipAuthRedirect: true,
         timeout: 15000
       });
+      if (!isCurrent()) return;
       portalTheme.value = response.data;
       portalAgency.value = {
         name: response.data.agencyName,
@@ -492,6 +490,7 @@ export const useBrandingStore = defineStore('branding', () => {
       };
       applyTheme(response.data);
     } catch (err) {
+      if (!isCurrent()) return;
       const status = Number(err?.response?.status || 0);
       if (import.meta.env.DEV && status !== 401 && status !== 403) {
         console.error('Failed to fetch public marketing hub theme:', err);
@@ -655,9 +654,11 @@ export const useBrandingStore = defineStore('branding', () => {
   /** Re-apply platform default colors to :root when superadmin leaves a tenant (Platform chip). */
   const syncDocumentThemeFromPlatformBranding = async () => {
     if (!authStore.isAuthenticated) return;
+    const isCurrent = currentThemeRequest();
     if (!platformBranding.value) {
       await fetchPlatformBranding(false);
     }
+    if (!isCurrent()) return;
     const pb = platformBranding.value;
     if (!pb) return;
     applyTheme({
@@ -680,6 +681,7 @@ export const useBrandingStore = defineStore('branding', () => {
 
   const setPortalThemeData = (themeData) => {
     if (!themeData) return;
+    themeRequest++;
     portalTheme.value = themeData;
     const slugKey = String(
       themeData.slug ||
@@ -739,6 +741,7 @@ export const useBrandingStore = defineStore('branding', () => {
   };
 
   const clearPortalTheme = () => {
+    themeRequest++;
     portalAgency.value = null;
     portalTheme.value = null;
 
@@ -771,6 +774,10 @@ export const useBrandingStore = defineStore('branding', () => {
     if (/^\/p\/[^/]+(?:\/|$)/.test(window.location.pathname)) return;
     if (portalThemeInitPromise) return portalThemeInitPromise;
 
+    const navigationIsCurrent = captureOrganizationNavigation(authStore);
+    const applyHostTheme = (portal) => {
+      if (navigationIsCurrent() && (!activeRouteSlug.value || activeRouteSlug.value === portal)) return fetchAgencyTheme(portal);
+    };
     portalThemeInitPromise = (async () => {
       try {
         // Local dev hosts must never be treated as a BYOD/custom-domain portal.
@@ -806,7 +813,7 @@ export const useBrandingStore = defineStore('branding', () => {
           } catch {
             /* ignore */
           }
-          await fetchAgencyTheme(subdomainPortal);
+          await applyHostTheme(subdomainPortal);
           return;
         }
 
@@ -826,7 +833,7 @@ export const useBrandingStore = defineStore('branding', () => {
                 sessionStorage.setItem(cacheKey, cachedRaw);
                 localStorage.setItem(cacheKey, cachedRaw);
               } catch { /* ignore */ }
-              await fetchAgencyTheme(cachedPortal);
+              await applyHostTheme(cachedPortal);
               return;
             }
           } catch { /* malformed cache entry — fall through to network */ }
@@ -861,7 +868,7 @@ export const useBrandingStore = defineStore('branding', () => {
           } catch {
             // ignore
           }
-          await fetchAgencyTheme(portal);
+          await applyHostTheme(portal);
         }
       } catch {
         // best effort; do not block app load

@@ -2325,6 +2325,7 @@ import './styles/nluTutoring.css';
 import { serviceWorkspace } from './utils/nluWorkspace.js';
 import { useAgencyStore } from './store/agency';
 import { useOrganizationStore } from './store/organization';
+import { captureOrganizationNavigation } from './utils/organizationNavigation.js';
 import { useTutorialStore } from './store/tutorial';
 import HowToVideoWidget from './components/HowToVideoWidget.vue';
 import { useNotificationStore } from './store/notifications';
@@ -3751,7 +3752,7 @@ const stayOnSurfaceWithTenantSlug = (slug) => {
     : '';
 
   // Already on this tenant's scoped URL — do not navigate.
-  if (currentSlug && currentSlug === slugNorm) return;
+  if (currentSlug && currentSlug === slugNorm) return router.replace({ path: route.path, query: route.query, hash: route.hash, force: true });
 
   const routeName = route.name ? String(route.name) : '';
   if (routeName && (currentSlug || ORGANIZATION_ROUTE_NAME_MAP[routeName])) {
@@ -3782,7 +3783,7 @@ const selectAgencyBrand = async (a) => {
       await openTenantWorkspace(a, router);
       return;
     }
-    let full = a;
+    const full = a;
     const slug = full.slug || full.portal_url;
     if (!slug) return;
     const slugNorm = String(slug).trim().toLowerCase();
@@ -3793,7 +3794,7 @@ const selectAgencyBrand = async (a) => {
       Number(agencyStore.currentAgency?.id) === Number(full.id)
       && (!currentSlug || currentSlug === slugNorm);
 
-    agencyStore.setCurrentAgency(full);
+    agencyStore.chooseOrganization(full);
 
     // Tenant selection must restore that org's theme (never leave Platform HQ palette/dark shell).
     try {
@@ -3808,14 +3809,14 @@ const selectAgencyBrand = async (a) => {
 
     // Re-selecting the active tenant while already on its surface: no navigation.
     if (alreadyThisTenant && isPreservableWorkSurfacePath(route.path)) {
-      return;
+      return router.replace({ path: route.path, query: route.query, hash: route.hash, force: true });
     }
 
     // Stay on schedule / My Schedule when switching brand there — never bounce to admin.
     // Appointment editors also use a local tenant field and must not hard-navigate.
     if (isScheduleSurfacePath(route.path)) {
       if (route.params.organizationSlug) {
-        if (currentSlug === slugNorm) return;
+        if (currentSlug === slugNorm) return router.replace({ path: route.path, query: route.query, hash: route.hash, force: true });
         const nextParams = { ...route.params, organizationSlug: slugNorm };
         router.push({ name: route.name, params: nextParams, query: route.query }).catch(() => {});
         return;
@@ -5499,7 +5500,7 @@ async function goToTenantAdminDashboard(agency) {
   const slug = agencySlugOf(agency);
   if (!slug) return;
   try {
-    agencyStore.setCurrentAgency(agency);
+    agencyStore.chooseOrganization(agency);
     brandingStore.setActiveRouteSlug(slug.toLowerCase());
     brandingStore.syncDocumentThemeFromSelectedAgency({ skipRouteSlugGuard: true });
   } catch { /* ignore */ }
@@ -6713,6 +6714,7 @@ watch(() => route.params.organizationSlug, async (newSlug) => {
 });
 
 onMounted(async () => {
+  const initialOrganizationIsCurrent = captureOrganizationNavigation(authStore);
   document.addEventListener('click', onDocumentClick);
   window.addEventListener('app:just-logged-in', handleFreshLoginSignal);
   window.addEventListener('school-clients-pending-changed', fetchSchoolClientsPendingCount);
@@ -6741,6 +6743,7 @@ onMounted(async () => {
     void loadDirectoryEventPortals();
     void loadNavActiveSeason();
     // Organization context from route
+    if (!initialOrganizationIsCurrent()) return;
     const slug = route.params.organizationSlug;
     if (isSchoolOnboardingDemoRoute(route)) {
       // Hogwarts demo sets organization + ITSCO branding in SchoolOnboardingDemoView.
@@ -6774,7 +6777,7 @@ onMounted(async () => {
       const routeSlug = typeof route.params.organizationSlug === 'string'
         ? String(route.params.organizationSlug).trim()
         : '';
-      if (routeSlug) {
+      if (routeSlug && initialOrganizationIsCurrent()) {
         await brandingStore.fetchAgencyTheme(routeSlug);
       }
     } catch {

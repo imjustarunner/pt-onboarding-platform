@@ -1,4 +1,5 @@
 import api from './api';
+import { beginOrganizationNavigation, captureOrganizationNavigation } from '../utils/organizationNavigation.js';
 import { useAuthStore } from '../store/auth';
 import { useBrandingStore } from '../store/branding';
 import { appendBrandSwitchHandoff } from '../utils/brandSwitchUrl';
@@ -10,6 +11,7 @@ import {
 } from '../utils/workspaceDestination';
 
 export async function navigateWorkspace(destination, router, { agencyId, replace = false } = {}) {
+  const isCurrent = captureOrganizationNavigation(useAuthStore(), beginOrganizationNavigation());
   const { hostname, externalPath, ...route } = destination;
   const here = window.location.hostname;
   if (isLocalWorkspaceHost(here)) return router[replace ? 'replace' : 'push'](route);
@@ -26,6 +28,7 @@ export async function navigateWorkspace(destination, router, { agencyId, replace
     }
   }
   // Reload across workspaces, including HQ slug changes, to discard tenant-local view state.
+  if (!isCurrent()) return;
   window.location[replace ? 'replace' : 'assign'](url);
 }
 

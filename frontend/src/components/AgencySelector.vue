@@ -72,6 +72,7 @@
 </template>
 
 <script setup>
+import { beginOrganizationNavigation, captureOrganizationNavigation } from '../utils/organizationNavigation.js';
 import { openTenantWorkspace } from '../services/workspaceNavigation';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useAgencyStore } from '../store/agency';
@@ -212,6 +213,7 @@ const navigateToTenantOrganization = (agency) => {
   if (!agency) return;
   if (roleNorm.value === 'super_admin') return openTenantWorkspace(agency, router);
   agencyStore.chooseOrganization(agency);
+  const isCurrent = captureOrganizationNavigation(authStore);
 
   const slug = getOrgSlug(agency);
   if (!slug) return;
@@ -249,7 +251,9 @@ const navigateToTenantOrganization = (agency) => {
       : '';
 
     // Already on this tenant — keep the page.
-    if (currentSlug && currentSlug === slugNorm) return;
+    if (currentSlug && currentSlug === slugNorm) {
+      return router.replace({ path: route.path, query: route.query, hash: route.hash, force: true });
+    }
 
     if (route.params.organizationSlug && route.name) {
       const nextParams = { ...route.params, organizationSlug: slugNorm };
@@ -269,7 +273,7 @@ const navigateToTenantOrganization = (agency) => {
           params: { ...route.params, organizationSlug: slugNorm },
           query: route.query
         }).catch(() => {
-          router.push({ path: `/${slugNorm}${path}`, query: route.query });
+          if (isCurrent()) router.push({ path: `/${slugNorm}${path}`, query: route.query });
         });
         return;
       }
@@ -278,17 +282,21 @@ const navigateToTenantOrganization = (agency) => {
     return;
   }
 
+  if (route.fullPath === nextDashboard) return router.replace({ path: nextDashboard, force: true });
   router.push(nextDashboard);
 };
 
 const openNestedPortal = async (org) => {
   if (!org?.id) return;
+  const isCurrent = captureOrganizationNavigation(authStore, beginOrganizationNavigation());
   const nav = resolveNestedOrgNavigation(org, allMembershipOrgs.value);
   if (nav.setCurrentAgencyToNested) {
     try {
       const hydrated = await agencyStore.hydrateAgencyById?.(org.id);
+      if (!isCurrent()) return;
       agencyStore.setCurrentAgency(hydrated || org);
     } catch {
+      if (!isCurrent()) return;
       agencyStore.setCurrentAgency(org);
     }
   } else if (nav.setCurrentAgencyToParent && nav.parent) {

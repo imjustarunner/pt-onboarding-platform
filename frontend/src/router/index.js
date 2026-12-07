@@ -1,3 +1,4 @@
+import { beginOrganizationNavigation, captureOrganizationNavigation } from '../utils/organizationNavigation.js';
 import {secureReferralPages,secureReferralUrl} from '../utils/secureReferrals';
 import {legacyFamilyPortalDestination} from '../utils/legacyFamilyPortal.js';
 import { ownsIndependentBusiness } from '../utils/independentBusinessAccess.js';
@@ -64,6 +65,7 @@ import { signalFreshLogin } from '../composables/useReminderSnooze.js';
 import {
   isTenantOrganizationType,
   isNestedOrganizationType,
+  orgMatchesSlug,
   getParentAgencyFromOrg,
   getOrgSlug
 } from '../utils/organizationTypes.js';
@@ -5373,6 +5375,7 @@ function isFreshLoginWindow(now = Date.now()) {
 }
 
 router.beforeEach(async (to, from, next) => {
+  const navigation = beginOrganizationNavigation();
   if (to.query.item === 'auricwell-transition' && to.path.endsWith('/admin/settings')) { next({ path: '/practice-transition', replace: true }); return; }
   // A guest payment capability does not use the visitor's application identity.
   if (to.name === 'EmploymentNotice') { next(); return; }
@@ -5417,8 +5420,10 @@ router.beforeEach(async (to, from, next) => {
     if (cookieBootstrapAttempted) return authStore.isAuthenticated;
     if (authStore.isAuthenticated && String(to.query?.sso || '') !== '1') return true;
     cookieBootstrapAttempted = true;
+    const bootstrapIsCurrent = captureOrganizationNavigation(authStore, navigation);
     try {
       const resp = await api.get('/users/me', { skipGlobalLoading: true, skipAuthRedirect: true, timeout: 10000 });
+      if (!bootstrapIsCurrent()) return authStore.isAuthenticated;
       const u = resp?.data || null;
       if (!u || (!u.id && !u.email)) return false;
       authStore.setAuth(null, u, localStorage.getItem('sessionId') || null);
@@ -5442,6 +5447,7 @@ router.beforeEach(async (to, from, next) => {
   // Consume it before any early-return surface; otherwise copied query strings
   // re-bootstrap auth and reopen the login briefing on every click.
   const ssoArrival = await consumeSsoHandoff(to, tryBootstrapAuthFromCookie);
+  if (!captureOrganizationNavigation(authStore, navigation)()) return next(false);
   if (ssoArrival) {
     next(ssoArrival);
     return;
@@ -5723,7 +5729,12 @@ router.beforeEach(async (to, from, next) => {
   // Custom domain / subdomain portals: never keep /{portalSlug}/… in the path (host is already the bucket).
   // Use resolveHostPortalSlug so app.itsco.health ≡ itsco even when /agencies/resolve returns null.
   // Resolve cookie/SSO identity before workspace, branding, and role guards run.
-  if (to.meta.requiresAuth || ['ConversaEvent', 'CompanyEventStaff', 'ConversaLogin'].includes(to.name)) await tryBootstrapAuthFromCookie();
+  const marketingEdit = to.meta.publicMarketingHub && (to.query.editWebsite === '1' || to.query.sso === '1');
+  if (to.meta.requiresAuth || marketingEdit || ['ConversaEvent', 'CompanyEventStaff', 'ConversaLogin'].includes(to.name)) await tryBootstrapAuthFromCookie();
+  // Cookie bootstrap can establish the actor. From here on, only this actor's
+  // current navigation may apply a workspace result or issue a redirect.
+  const organizationIsCurrent = captureOrganizationNavigation(authStore, navigation);
+  if (!organizationIsCurrent()) return next(false);
   // Assistants have a separate, closed navigation surface. This runs before
   // tenant routing and avoids hydrating staff organizations or employee widgets.
   if (String(authStore.user?.role || '').toLowerCase() === 'assistant') {
@@ -5743,6 +5754,7 @@ router.beforeEach(async (to, from, next) => {
   if (authStore.isAuthenticated && isSuperadminRole(authStore.user?.role) &&
       ['Settings', 'OrganizationSettings'].includes(String(to.name)) && Number(to.query.agencyId) > 0) {
     const selected = await agencyStore.hydrateAgencyById(Number(to.query.agencyId));
+    if (!organizationIsCurrent()) return next(false);
     const selectedSlug = getAgencyPortalKey(selected);
     if (selectedSlug && selectedSlug !== (routeWorkspaceSlug || hostPortalEarly)) {
       await navigateWorkspace(tenantWorkspaceDestination({
@@ -5763,6 +5775,7 @@ router.beforeEach(async (to, from, next) => {
   )) {
     const target = findKnownAgencyByPortalKey(routeWorkspaceSlug, agencyStore, authStore)
       || await organizationStore.fetchBySlug(routeWorkspaceSlug);
+    if (!organizationIsCurrent()) return next(false);
     if (target && isTenantOrganizationType(target)) {
       const prefix = `/${routeWorkspaceSlug}`;
       const path = to.path.startsWith(`${prefix}/`) ? to.path.slice(prefix.length) : '/admin';
@@ -5840,12 +5853,14 @@ router.beforeEach(async (to, from, next) => {
         let hostAgency = findKnownAgencyByPortalKey(hostPortalEarly, agencyStore, authStore);
         if (!hostAgency) {
           hostAgency = await organizationStore.fetchBySlug(hostPortalEarly);
+          if (!organizationIsCurrent()) return next(false);
         }
         if (hostAgency && isTenantOrganizationType(hostAgency)) {
           agencyStore.setCurrentAgency(hostAgency);
           organizationStore.setCurrentOrganization(hostAgency);
           if (!brandingStore.portalAgency || String(brandingStore.portalAgency?.slug || '').trim().toLowerCase() !== hostPortalEarly) {
             await brandingStore.fetchAgencyTheme(hostPortalEarly);
+            if (!organizationIsCurrent()) return next(false);
           }
         }
       } catch {
@@ -5889,6 +5904,7 @@ router.beforeEach(async (to, from, next) => {
       let list = agencyStore.userAgencies?.value ?? agencyStore.userAgencies ?? [];
       if (!Array.isArray(list)) list = [];
       if (list.length === 0) await agencyStore.fetchUserAgencies();
+      if (!organizationIsCurrent()) return next(false);
       const orgs = agencyStore.userAgencies?.value ?? agencyStore.userAgencies ?? [];
       const orgList = Array.isArray(orgs) ? orgs : [];
       if (orgList.length === 1) {
@@ -5929,6 +5945,7 @@ router.beforeEach(async (to, from, next) => {
       if (hostPortal && portalSlug !== hostPortal) {
         try {
           await brandingStore.fetchAgencyTheme(hostPortal);
+          if (!organizationIsCurrent()) return next(false);
         } catch {
           // best effort
         }
@@ -5947,11 +5964,11 @@ router.beforeEach(async (to, from, next) => {
 
   // Public marketing hub: apply hub theme (not org slug theme).
   if (to.meta.publicMarketingHub) {
-    if (to.query.editWebsite === '1' || to.query.sso === '1') await tryBootstrapAuthFromCookie();
     const hubSlug = String(to.params.hubSlug || '').trim();
     if (hubSlug) {
       try {
         await brandingStore.fetchPublicMarketingHubTheme(hubSlug);
+        if (!organizationIsCurrent()) return next(false);
       } catch {
         // best effort
       }
@@ -5964,6 +5981,7 @@ router.beforeEach(async (to, from, next) => {
     if (s) {
       try {
         await brandingStore.fetchAgencyTheme(s, { pageContext: 'public_events' });
+        if (!organizationIsCurrent()) return next(false);
       } catch {
         // best effort
       }
@@ -5972,11 +5990,13 @@ router.beforeEach(async (to, from, next) => {
 
   // On slug-prefixed routes, load org context + apply branding.
   // This is what keeps the portal branded consistently across all authenticated pages.
+  if (!organizationIsCurrent()) return next(false);
   if (to.meta.organizationSlug) {
     const slug = to.params.organizationSlug;
 
     // Always update the reactive activeRouteSlug FIRST so color computeds re-fire immediately
     // for the new org — even before fetchAgencyTheme resolves.
+    const previousBrandSlug = brandingStore.activeRouteSlug;
     brandingStore.setActiveRouteSlug(typeof slug === 'string' ? slug : '');
 
     // Query-only updates (e.g. Skill Builders event portal hub cards set ?section=) must not re-run
@@ -5991,13 +6011,19 @@ router.beforeEach(async (to, from, next) => {
 
     // Reuse established tenant context between authenticated pages. Refetching
     // branding and the same organization here blocked every return to a client list.
+    const currentOrg = organizationStore.currentOrganization;
+    const matchesOrganization = orgMatchesSlug(currentOrg, slug);
     const sameAuthenticatedTenant = authStore.isAuthenticated && to.meta.requiresAuth && from.meta?.requiresAuth
-      && typeof slug==='string' && !!slug && String(from.params?.organizationSlug || '')===slug
-      && [organizationStore.currentOrganization?.slug, organizationStore.currentOrganization?.portal_url].some(value=>String(value || '').toLowerCase()===slug.toLowerCase());
-    if (!queryOnlySameOrgRoute && !sameAuthenticatedTenant) {
+      && typeof slug === 'string' && !!slug && from.params?.organizationSlug === slug && matchesOrganization;
+    // A canceled switch may have applied branded chrome before its slug lookup finished.
+    const differentBrand = [previousBrandSlug, brandingStore.portalAgency?.slug]
+      .some(value => value && String(value).toLowerCase() !== String(slug).toLowerCase());
+    const reuseOrganization = sameAuthenticatedTenant || (queryOnlySameOrgRoute && (!currentOrg || matchesOrganization));
+    if (differentBrand || !reuseOrganization) {
       const isProviderPlus = String(authStore.user?.role || '').toLowerCase() === 'provider_plus';
       if (typeof slug === 'string' && slug && authStore.isAuthenticated && authStore.user && (isSupervisor(authStore.user) || isProviderPlus)) {
         await agencyStore.fetchSuperviseePortalSlugs();
+        if (!organizationIsCurrent()) return next(false);
       }
       if (typeof slug === 'string' && slug) {
         // Apply portal branding for all slug routes (public + authenticated).
@@ -6037,11 +6063,14 @@ router.beforeEach(async (to, from, next) => {
           // best effort: do not block navigation
         }
 
+        if (!organizationIsCurrent()) return next(false);
+
         // Keep organization store aligned to the slug for portal pages.
         // Nested orgs (school/program/learning/book club) must NOT become currentAgency —
         // keep the parent tenant for nav/theme/data scoping.
         try {
           const org = await organizationStore.fetchBySlug(slug);
+          if (!organizationIsCurrent()) return next(false);
           const roleLower = String(authStore.user?.role || '').toLowerCase();
           const isSuperAdminUser = roleLower === 'super_admin' || roleLower === 'superadmin';
           if (org && authStore.isAuthenticated && isSuperAdminUser) {
@@ -6106,6 +6135,7 @@ router.beforeEach(async (to, from, next) => {
   if (authStore.isAuthenticated && authStore.user?.agencyAccess &&
       Number(authStore.user.agencyAccess.agencyId) !== Number(agencyStore.currentAgency?.id) &&
       agencyStore.currentAgency?.id) await authStore.refreshUser();
+  if (!organizationIsCurrent()) return next(false);
 
   // Tools & Aids is agency-only and must not run in school/program/learning portals.
   if (isToolsAidsRoute(to)) {
@@ -6121,6 +6151,7 @@ router.beforeEach(async (to, from, next) => {
         currentOrg && currentOrgSlug === scopedSlug
           ? currentOrg
           : await organizationStore.fetchBySlug(scopedSlug);
+      if (!organizationIsCurrent()) return next(false);
       scopedOrgType = String(org?.organization_type || org?.organizationType || '').toLowerCase();
     } else {
       const current = agencyStore.currentAgency?.value || agencyStore.currentAgency || null;
@@ -6781,7 +6812,8 @@ router.beforeEach(async (to, from, next) => {
   }
 });
 
-router.afterEach((to) => {
+router.afterEach((to, from, failure) => {
+  if (failure) return;
   if (to.name === 'EmploymentNotice') return;
   updateItscoDocumentMeta(document, window.location.hostname, to.fullPath);
   const authStore = useAuthStore();

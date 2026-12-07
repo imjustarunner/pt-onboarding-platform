@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import api from '../services/api';
+import { beginOrganizationNavigation } from '../utils/organizationNavigation.js';
 import { getCached, setCached, clearAdminApiCache } from '../utils/adminApiCache';
 import {
   DEMO_WINDOW_AGENCY_KEY,
@@ -301,6 +302,7 @@ export const useAgencyStore = defineStore('agency', () => {
 
   /** Explicit organization change. This is the only choice later reloads honor. */
   const chooseOrganization = (agency) => {
+    beginOrganizationNavigation();
     setCurrentAgency(agency);
     if (agency?.id) rememberChosenOrganization(signedInUserId(), agency.id);
   };
