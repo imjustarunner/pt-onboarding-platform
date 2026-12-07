@@ -244,7 +244,7 @@
           <span><strong>Credential:</strong> {{ loadingContext ? 'Loading…' : contextError ? 'Unavailable — retry setup' : (providerCredentialText || 'Not set') }}</span>
           <span v-if="dateOfService"><strong>Date of service</strong> {{ dateOfService }}</span>
           <span v-if="currentDraftCreatedAt"><strong>Created:</strong> {{ formatCreatedDisplay(currentDraftCreatedAt) }}</span>
-          <span v-if="lastSavedAt"><strong>Saved:</strong> {{ lastSavedAt }}</span>
+          <span v-if="lastSavedAt"><strong>Last server save:</strong> {{ lastSavedAt }}</span>
           <span v-else-if="draftId" class="muted">Draft #{{ draftId }}</span>
           <button
             v-if="canDeleteCurrentDraft"
@@ -342,7 +342,7 @@
             <span v-else-if="draftId" class="na-draft-badge">Draft</span>
           </div>
           <div class="na-workspace-actions">
-            <span v-if="lastSavedAt" class="na-autosave-hint">Saved {{ lastSavedAt }}</span>
+            <span v-if="draftSaveStatus" class="na-autosave-hint" role="status" data-testid="draft-save-status">{{ draftSaveStatus }}</span>
           </div>
         </header>
 
@@ -400,7 +400,27 @@
           <p v-else>Enter the actual duration or select an applicable service code.</p>
         </div>
         <div v-if="workspaceHydrateDepth && !showAidPicker" class="na-session-loading" role="status">Loading the saved session and note…</div>
-        <p v-if="autosaveState && !workspaceHydrateDepth" class="na-autosave-status" role="status">{{ autosaveState }}</p>
+        <section v-if="!chartNoteReadOnly && !demoPresentation && !workspaceHydrateDepth" class="na-draft-continuity" aria-label="Draft saving and recovery">
+          <p v-if="draftSaveFailure" role="alert">{{ draftSaveFailure }} <button type="button" class="na-btn-outline" :disabled="autosaveState === 'Saving…' || !!draftSaveConflict" @click="saveDraftNow">Try saving again</button></p>
+          <p v-if="pendingTextRestore" role="status" data-testid="draft-restore-review">Restored text is open for review and has not been saved to the server. Review the note, then <button type="button" class="na-btn-outline" :disabled="autosaveState === 'Saving…'" @click="saveDraftNow">Save restored text</button>.</p>
+          <p v-if="recoveryStatus" role="status" data-testid="draft-recovery-status">{{ recoveryStatus }}</p>
+          <p v-if="recoveryError" role="alert" data-testid="draft-recovery-error">{{ recoveryError }}</p>
+          <section v-if="recoveryEntries.length" class="na-recovery-offer" data-testid="draft-recovery-offer">
+            <strong>Unsaved text is available from this browser</strong>
+            <p>Connect and sign in to review a recovery copy. It is not a server-saved or signed note.</p>
+            <ul><li v-for="record in recoveryEntries" :key="record.id">
+              <span>{{ recoveryTimeLabel(record.createdAt) }}</span>
+              <button type="button" class="na-btn-outline" :disabled="recoveryBusy || autosaveState === 'Saving…'" @click="reviewRecoveryCopy(record)">Review recovered text</button>
+              <button type="button" class="na-link-btn" :disabled="recoveryBusy" @click="discardRecoveryCopy(record)">Discard this recovery copy</button>
+            </li></ul>
+          </section>
+          <DraftTextComparison v-if="recoveryPreview" :current-text="workspaceAuthoredText" :selected-text="recoveryPreview.text"
+            selected-label="Recovered text" :description="recoveryPreview.captureKind === 'unlinked' ? 'This text was captured before it was linked to an appointment. Confirm that it belongs in this note before using it.' : recoveryPreview.serverChanged ? 'The server draft has changed since this copy was recorded. Compare both versions before using recovered text.' : 'Compare recovered text with the current draft before choosing what to keep.'"
+            :disabled="recoveryBusy || autosaveState === 'Saving…' || !!draftSaveConflict || narrivaServiceSaving || scrubbingIdentifiers" @choose="applyRecoveryCopy" @cancel="recoveryPreview = null" />
+          <ClinicalDraftHistory v-if="draftId && !currentDraftArchivedAt" :draft-id="draftId" :agency-id="noteAidAgencyId || currentAgencyId"
+            :scope-key="draftContinuityScopeKey" :current-text="workspaceAuthoredText" :disabled="autosaveState === 'Saving…' || generating || approvingNote || narrivaServiceSaving || scrubbingIdentifiers"
+            :restore-blocked-reason="historyRestoreBlockedReason" @restore="applySavedDraftText" />
+        </section>
         <div v-if="scheduledTimingDiffers && !chartNoteReadOnly && !signedNoteViewerId && !workspaceHydrateDepth && !showAidPicker" class="na-autosave-status na-scheduled-time" role="status">
           <span>Booked for {{ scheduledEncounterTiming.start }}–{{ scheduledEncounterTiming.end }} ({{ scheduledEncounterTiming.minutes }} min). The note has different documented times.</span>
           <button type="button" class="na-btn-outline" @click="restoreScheduledEncounterTiming">Use scheduled time</button>
@@ -1782,6 +1802,9 @@ import ConfidentialClinicalEntries from '../../components/clinical/ConfidentialC
 import ClinicalDiagnosisSearch from '../../components/clinical/ClinicalDiagnosisSearch.vue';
 import SessionSupportingMaterials from '../../components/clinical/SessionSupportingMaterials.vue';
 import { privateSpeechRecognition } from '../../utils/privateSpeechRecognition.js';
+import ClinicalDraftHistory from '../../components/clinical/ClinicalDraftHistory.vue';
+import DraftTextComparison from '../../components/clinical/DraftTextComparison.vue';
+import { createClinicalDraftRecovery } from '../../utils/clinicalDraftRecovery.js';
 import { DURATION_PRESETS, durationLabel, projectedDurationMonths, setObjectiveCompletionTime } from '../../utils/treatmentPlanDuration';
 import { narrivaIdentifierMatches } from '../../utils/narrivaIdentifierMatches.js';
 import { diagnosesMissingEventMonth, intakeSection, intakeDiagnoses, intakeAssessments, mergeGeneratedAssessment, generatedTreatmentPlan, intakeSectionsForRecord } from '../../utils/noteAidIntakeIntegration';
@@ -4477,12 +4500,14 @@ const canLaunchConsentSession = computed(() =>
 const draftId = ref(null);
 const draftRevision = ref(null);
 const draftSaveConflict = ref('');
+const draftSourceUnreadable = ref(false);
 const draftConflictReloading = ref(false);
 const draftConflictReloadError = ref('');
 let workspaceDisposed = false;
 watch(draftId, () => {
   draftRevision.value = null;
   draftSaveConflict.value = '';
+  draftSourceUnreadable.value = false;
   draftConflictReloadError.value = '';
 }, { flush: 'sync' });
 function rememberDraftRevision(draft) {
@@ -4570,6 +4595,207 @@ let persistClientUnlink = false;
 let lastSavedAttendanceInput = '';
 let lastSavedDraftFingerprint = '';
 let lastSavedDraftId = null;
+let lastSavedDraftPayload = null;
+const draftSaveReceiptVersion = ref(0);
+const draftSaveFailure = ref('');
+const workspaceOnline = ref(typeof navigator === 'undefined' || navigator.onLine !== false);
+const pendingTextRestore = ref(null);
+let applyingDraftText = false;
+let recoveryMounted = false;
+let recoveryCaptureSequence = 0;
+let recoveryLoadSequence = 0;
+let lastRecoveryCapture = null;
+const recoveryVault = createClinicalDraftRecovery({ api });
+const recoveryEntries = ref([]), recoveryPreview = ref(null), recoveryStatus = ref(''), recoveryError = ref(''), recoveryBusy = ref(false);
+
+function draftContinuityScope() {
+  const userId = Number(authStore.user?.id || 0), agencyId = Number(noteAidAgencyId.value || currentAgencyId.value || 0);
+  if (!userId || !agencyId) return null;
+  return { userId, agencyId, clientId: Number(effectiveClientId.value || 0) || null,
+    draftId: Number(draftId.value || 0) || null, clinicalSessionId: workspaceClinicalSessionId.value,
+    officeEventId: workspaceOfficeEventId.value, toolId: String(selectedAid.value?.toolId || selectedAid.value?.id || '') || null };
+}
+const draftContinuityScopeKey = computed(() => JSON.stringify(draftContinuityScope()));
+const recoveryGuidedExcluded = new Set(['startTime', 'endTime', 'startConfirmed', 'endConfirmed', 'participantsMode',
+  'participantsDetail', 'participantsConfirmed', 'telehealthRequired', 'telehealthVerification', 'planAccepted',
+  'interventionsProposed', 'planProposed', 'goalProgress']);
+function authoredGuidedAnswers() {
+  if (!useCsNoteBuildPathway.value) return undefined;
+  return Object.fromEntries(Object.entries(csNoteBuildState.value || {}).filter(([key]) =>
+    Object.hasOwn(createEmptyCsNoteBuildState(), key) && !recoveryGuidedExcluded.has(key)));
+}
+function cleanDraftText(value, { guided = false } = {}) {
+  if (!value || typeof value.inputText !== 'string' || !value.sections || typeof value.sections !== 'object' || Array.isArray(value.sections)
+    || Object.values(value.sections).some(text => typeof text !== 'string')) return null;
+  const sections = Object.fromEntries(Object.entries(value.sections).filter(([key]) => !['__proto__', 'prototype', 'constructor'].includes(key)));
+  const text = { inputText: value.inputText, sections };
+  if (guided && value.smartNotes && typeof value.smartNotes === 'object' && !Array.isArray(value.smartNotes)) {
+    text.smartNotes = Object.fromEntries(Object.entries(value.smartNotes).filter(([key]) =>
+      Object.hasOwn(createEmptyCsNoteBuildState(), key) && !recoveryGuidedExcluded.has(key)));
+  }
+  return JSON.parse(JSON.stringify(text));
+}
+const workspaceAuthoredText = computed(() => ({ inputText: String(inputText.value || ''),
+  sections: Object.fromEntries(Object.entries({ ...(outputObj.value?.sections || {}), ...sectionOverrides })
+    .filter(([key, value]) => typeof value === 'string' && !['__proto__', 'prototype', 'constructor'].includes(key))),
+  ...(useCsNoteBuildPathway.value ? { smartNotes: authoredGuidedAnswers() } : {}) }));
+const workspaceDraftDirty = computed(() => { draftSaveReceiptVersion.value; return hasUnsavedWorkspaceDraft(); });
+const draftSaveStatus = computed(() => {
+  if (chartNoteReadOnly.value || props.demoPresentation || isWorkspaceHydrating()) return '';
+  if (draftSourceUnreadable.value) return 'Saving paused — saved text could not be opened';
+  if (draftSaveConflict.value) return 'Saving paused — review the saved version';
+  if (autosaveState.value === 'Saving…') return 'Saving to server…';
+  if (pendingTextRestore.value) return 'Restored text — review before saving';
+  if (draftSaveFailure.value) return workspaceOnline.value ? 'Changes not saved to server' : 'Offline — changes not saved to server';
+  if (workspaceDraftDirty.value) return workspaceOnline.value ? 'Changes waiting to save' : 'Offline — changes not saved to server';
+  return lastSavedAt.value ? 'Saved to server' : '';
+});
+const historyRestoreBlockedReason = computed(() => {
+  if (draftSourceUnreadable.value) return 'The current saved text could not be opened. Reload it before restoring a version.';
+  if (draftSaveConflict.value) return 'Resolve the current save conflict before restoring a saved version.';
+  if (pendingTextRestore.value) return 'Review and save the restored text before choosing another saved version.';
+  if (narrivaServiceSaving.value || scrubbingIdentifiers.value) return 'Wait for the current note operation to finish before restoring text.';
+  if (workspaceDraftDirty.value || hasUnsavedChartEdits.value) return 'Save your current changes before restoring a saved version.';
+  return '';
+});
+const recoveryTimeLabel = value => {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : 'Recovery copy';
+};
+function canCaptureWorkspaceRecovery() {
+  return recoveryMounted && !workspaceDisposed && !props.demoPresentation && !isWorkspaceHydrating()
+    && !chartNoteReadOnly.value && !draftSourceUnreadable.value && !currentDraftArchivedAt.value && !treatmentSummaryProviderSignedAt.value
+    && !!draftContinuityScope() && ((draftId.value && hasUnsavedWorkspaceDraft()) || hasAuthoredWorkspaceDraft(draftSavePayload().payload) || hasUnpersistedSmartNotesAnswers());
+}
+async function captureWorkspaceRecovery() {
+  if (!canCaptureWorkspaceRecovery()) return null;
+  const scope = draftContinuityScope(), scopeKey = JSON.stringify(scope), text = cleanDraftText(workspaceAuthoredText.value, { guided: true });
+  const baseRevision = draftRevision.value, fingerprint = JSON.stringify(text);
+  if (!text) return null;
+  if (lastRecoveryCapture?.scopeKey === scopeKey && lastRecoveryCapture.fingerprint === fingerprint) return lastRecoveryCapture.promise;
+  const sequence = ++recoveryCaptureSequence;
+  recoveryStatus.value = 'Saving text recovery on this device…';
+  const promise = (async () => {
+    try {
+      await recoveryVault.prepare(scope);
+      if (workspaceDisposed || scopeKey !== draftContinuityScopeKey.value || sequence !== recoveryCaptureSequence) return null;
+      const record = await recoveryVault.save(scope, text, { baseRevision });
+      if (!record || record.superseded) return null;
+      if (!workspaceDisposed && scopeKey === draftContinuityScopeKey.value && sequence === recoveryCaptureSequence) {
+        recoveryStatus.value = 'Text recovery saved on this device. Server save status is shown separately.';
+        recoveryError.value = '';
+      }
+      return { record, scope, textFingerprint: fingerprint };
+    } catch (error) {
+      if (!workspaceDisposed && scopeKey === draftContinuityScopeKey.value && sequence === recoveryCaptureSequence) {
+        recoveryStatus.value = '';
+        recoveryError.value = error?.message || 'This browser could not keep a recovery copy. Keep the note open until the server save succeeds.';
+      }
+      if (lastRecoveryCapture?.promise === promise) lastRecoveryCapture = null;
+      return null;
+    }
+  })();
+  lastRecoveryCapture = { scopeKey, fingerprint, promise };
+  return promise;
+}
+async function acknowledgeWorkspaceRecovery(capture, recoverySource = null) {
+  const saved = await capture;
+  if (!saved?.record?.id) return;
+  try {
+    await recoveryVault.acknowledge(saved.scope, saved.record.id);
+    if (recoverySource?.record?.id && recoverySource.snapshotFingerprint
+      && recoverySource.snapshotFingerprint === saved.record.snapshotFingerprint) {
+      await recoveryVault.acknowledge(recoverySource.scope, recoverySource.record.id);
+      if (!workspaceDisposed) recoveryEntries.value = recoveryEntries.value.filter(record => record.id !== recoverySource.record.id);
+    }
+    if (lastRecoveryCapture?.scopeKey === JSON.stringify(saved.scope) && lastRecoveryCapture.fingerprint === saved.textFingerprint) lastRecoveryCapture = null;
+    if (JSON.stringify(saved.scope) === draftContinuityScopeKey.value && !workspaceDisposed) {
+      recoveryEntries.value = recoveryEntries.value.filter(record => record.id !== saved.record.id);
+      if (!workspaceDraftDirty.value) recoveryStatus.value = '';
+    }
+  } catch {
+    // A local cleanup failure never changes a successful server receipt.
+    if (!workspaceDisposed && JSON.stringify(saved.scope) === draftContinuityScopeKey.value) recoveryError.value = 'Your server save succeeded. A recovery copy remains on this device and can be reviewed or discarded.';
+  }
+}
+async function loadWorkspaceRecovery() {
+  if (!recoveryMounted || workspaceDisposed || props.demoPresentation || isWorkspaceHydrating() || chartNoteReadOnly.value) return;
+  const scope = draftContinuityScope(), scopeKey = JSON.stringify(scope), request = ++recoveryLoadSequence;
+  if (!scope) return;
+  try {
+    const records = await recoveryVault.list(scope);
+    if (request !== recoveryLoadSequence || scopeKey !== draftContinuityScopeKey.value || workspaceDisposed) return;
+    recoveryEntries.value = records || [];
+    await recoveryVault.prepare(scope);
+  } catch (error) {
+    if (request === recoveryLoadSequence && scopeKey === draftContinuityScopeKey.value && !workspaceDisposed) recoveryError.value = error?.message || 'Browser recovery is unavailable. Server saving remains available.';
+  }
+}
+async function reviewRecoveryCopy(record) {
+  if (recoveryBusy.value || !workspaceOnline.value || isWorkspaceHydrating() || chartNoteReadOnly.value) {
+    if (!workspaceOnline.value) recoveryError.value = 'Connect to the internet and sign in to unlock recovered text.';
+    return;
+  }
+  const scope = draftContinuityScope(), scopeKey = JSON.stringify(scope), fingerprint = JSON.stringify(workspaceAuthoredText.value);
+  recoveryBusy.value = true; recoveryError.value = ''; recoveryPreview.value = null;
+  try {
+    const result = await recoveryVault.unlock(scope, record);
+    if (workspaceDisposed || scopeKey !== draftContinuityScopeKey.value) return;
+    const text = cleanDraftText(result?.snapshot, { guided: true });
+    if (!text) throw new Error('This recovery copy could not be verified. Your current text is unchanged.');
+    recoveryPreview.value = { text, scopeKey, record, scope, snapshotFingerprint: result.snapshotFingerprint || null,
+      captureKind: result.captureKind || record.captureKind || 'exact', serverChanged: result.serverChanged === true || result.baseRevision !== draftRevision.value, requestedFingerprint: fingerprint };
+  } catch (error) {
+    if (!workspaceDisposed && scopeKey === draftContinuityScopeKey.value) recoveryError.value = error?.response?.data?.error?.message || error?.message || 'Recovered text could not be unlocked. Your current note is unchanged.';
+  } finally { if (scopeKey === draftContinuityScopeKey.value) recoveryBusy.value = false; }
+}
+async function discardRecoveryCopy(record) {
+  if (recoveryBusy.value || !window.confirm('Permanently discard this browser recovery copy? This does not change the current or server-saved draft.')) return;
+  const scope = draftContinuityScope(), scopeKey = JSON.stringify(scope);
+  recoveryBusy.value = true;
+  try {
+    await recoveryVault.discard(scope, record);
+    if (scopeKey !== draftContinuityScopeKey.value || workspaceDisposed) return;
+    recoveryEntries.value = recoveryEntries.value.filter(item => item.id !== record.id);
+    if (recoveryPreview.value?.record?.id === record.id) recoveryPreview.value = null;
+  } catch (error) { if (scopeKey === draftContinuityScopeKey.value) recoveryError.value = error?.message || 'This recovery copy could not be discarded.'; }
+  finally { if (scopeKey === draftContinuityScopeKey.value) recoveryBusy.value = false; }
+}
+async function useDraftText(text, { historyId = null, scopeKey, comparisonFingerprint, recoverySource = null } = {}) {
+  if (scopeKey !== draftContinuityScopeKey.value || comparisonFingerprint !== JSON.stringify(workspaceAuthoredText.value)
+    || chartNoteReadOnly.value || draftSourceUnreadable.value || currentDraftArchivedAt.value || isWorkspaceHydrating() || autosaveBusy || generating.value || approvingNote.value
+    || narrivaServiceSaving.value || scrubbingIdentifiers.value
+    || treatmentSummaryProviderSignedAt.value || draftSaveConflict.value || hasUnsavedChartEdits.value) return false;
+  const clean = cleanDraftText(text, { guided: !historyId });
+  if (!clean || (historyId && historyRestoreBlockedReason.value)) return false;
+  const basePayload = JSON.parse(JSON.stringify(lastSavedDraftPayload || draftSavePayload().payload));
+  cancelPendingAutosave(); autosaveRequested = false; applyingDraftText = true;
+  pendingTextRestore.value = { historyId, scopeKey, basePayload, recoverySource };
+  inputText.value = clean.inputText;
+  const meta = { ...(outputObj.value?.meta || {}) };
+  for (const key of Object.keys(meta)) if (/generationReceipt|reviewToken|reviewId|reviewReceipt|quickSign|complianceReview|approvedReview|sectionOverrides|draftApproval|approvalToken|narrivaReview|narrivaPreflight/i.test(key)) delete meta[key];
+  outputObj.value = { ...(outputObj.value || {}), meta, sections: clean.sections };
+  if (clean.smartNotes && useCsNoteBuildPathway.value) csNoteBuildState.value = { ...csNoteBuildState.value, ...clean.smartNotes,
+    startConfirmed: false, endConfirmed: false, participantsConfirmed: false, planAccepted: false };
+  narrivaDraftApproval.value = null; pendingChartSignature = null; invalidateNarrivaReview();
+  attestAccurateAndComplete.value = false; attestAiContentReviewed.value = false;
+  draftSaveFailure.value = ''; approvalMessage.value = ''; approvalError.value = '';
+  recoveryPreview.value = null;
+  await nextTick(); applyingDraftText = false; cancelPendingAutosave();
+  if (scopeKey === draftContinuityScopeKey.value) void captureWorkspaceRecovery();
+  return true;
+}
+async function applySavedDraftText(value) { return useDraftText(value.text, value); }
+async function applyRecoveryCopy({ comparisonFingerprint }) {
+  const selected = recoveryPreview.value;
+  if (!selected) return false;
+  return useDraftText(selected.text, { scopeKey: selected.scopeKey, comparisonFingerprint, recoverySource: { record: selected.record, scope: selected.scope, snapshotFingerprint: selected.snapshotFingerprint } });
+}
+function onWorkspaceConnectivity() {
+  workspaceOnline.value = navigator.onLine !== false;
+  if (workspaceOnline.value && !isWorkspaceHydrating() && !pendingTextRestore.value) scheduleAutosave(0);
+}
+
 
 function isWorkspaceHydrating() {
   return workspaceHydrateDepth.value > 0;
@@ -4586,7 +4812,11 @@ function endWorkspaceHydration() {
   if (!workspaceHydrateDepth.value) {
     lastSavedAttendanceInput = String(inputText.value || '');
     lastSavedDraftId = draftId.value;
-    lastSavedDraftFingerprint = draftPayloadFingerprint(draftSavePayload().payload);
+    lastSavedDraftPayload = JSON.parse(JSON.stringify(draftSavePayload().payload));
+    lastSavedDraftFingerprint = draftPayloadFingerprint(lastSavedDraftPayload);
+    draftSaveReceiptVersion.value++;
+    draftSaveFailure.value = '';
+    if (recoveryMounted) void loadWorkspaceRecovery();
     if (draftId.value && !lastSavedAt.value) lastSavedAt.value = 'Previously saved';
     if (signatureNavigationAllowed && signatureNavigationScope !== workspaceNavigationScope()) {
       // The signature belongs to the editor we just left. The next editor can
@@ -4599,6 +4829,8 @@ function endWorkspaceHydration() {
 }
 
 function scheduleAutosave(delayMs = 600) {
+  if (recoveryMounted && !applyingDraftText) void captureWorkspaceRecovery();
+  if (pendingTextRestore.value || applyingDraftText) return;
   if (!canUseTool.value || isWorkspaceHydrating() || approvingNote.value || treatmentSummaryProviderSignedAt.value || draftSaveConflict.value || workspaceDisposed) return;
   if (autosaveDebounceTimer) clearTimeout(autosaveDebounceTimer);
   if(!autosaveQueuedAt)autosaveQueuedAt=Date.now();
@@ -4624,7 +4856,7 @@ function cancelPendingAutosave() {
 }
 
 // Navigation must not invalidate a save's owner before its result is known.
-// This protects the open editor only; it is not persistent offline recovery.
+// Browser recovery checkpoints are separate from an acknowledged server save.
 const workspaceNavigationMessage = ref('');
 const workspaceNavigationSaving = ref(false);
 const pendingWorkspaceNavigation = ref(null);
@@ -4635,7 +4867,7 @@ let signatureNavigationScope = '';
 let approvedWorkspaceRoute = null;
 const workspaceNavigationScope = () => JSON.stringify([
   draftLoadSeq, workQueueActivateSeq, effectiveClientId.value,
-  noteAidAgencyId.value || currentAgencyId.value
+  noteAidAgencyId.value || currentAgencyId.value, authStore.user?.id
 ]);
 
 function workspaceRouteApproval(fullPath) {
@@ -4695,6 +4927,10 @@ async function retryWorkspaceNavigation() {
   const pending = pendingWorkspaceNavigation.value;
   if (!pending || workspaceNavigationSaving.value || pending.scope !== workspaceNavigationScope()) return;
   pendingWorkspaceNavigation.value = null;
+  if (pendingTextRestore.value) {
+    await saveDraftNow();
+    if (pendingTextRestore.value) { pendingWorkspaceNavigation.value = pending; return; }
+  }
   await pending.resume();
 }
 
@@ -4740,14 +4976,6 @@ async function prepareWorkspaceNavigation(key, resume) {
   autosaveRequested = false;
   const deadline = Date.now() + 10000;
   try {
-    if (hasUnpersistedSmartNotesAnswers() && !hasAuthoredWorkspaceDraft(draftSavePayload().payload)) {
-      workspaceNavigationMessage.value = 'These Smart Notes answers have not been saved. Draft autosave cannot save guided answers by themselves yet. Keep editing to finish the note, or explicitly discard the answers to continue.';
-      pendingWorkspaceNavigation.value = { key, scope, resume };
-      workspaceNavigationSaving.value = false;
-      await nextTick();
-      navigationKeepEditingButton.value?.focus();
-      return false;
-    }
     // A newer edit during a save must itself be acknowledged before navigation.
     // Bound retries so continuous typing or a missing save receipt cannot spin.
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -6234,7 +6462,7 @@ const displayPanels = computed(() => {
 });
 
 watch(outputObj, () => {
-  if (!isWorkspaceHydrating()) synchronizeIntakeFields();
+  if (!isWorkspaceHydrating() && !applyingDraftText) synchronizeIntakeFields();
 }, { flush: 'post' });
 
 const canSaveTreatmentPlanToChart = computed(() => {
@@ -6804,7 +7032,7 @@ function draftSavePayload() {
   };
   // Persist session context (location, duration, times) into draft output_json.meta.
   if (targetDraftId || outputObj.value || (skipAiAid.value && Object.keys(manualSectionDefaults.value).length)
-    || rawInput.trim() || sessionObjectiveRatings.value.length || hasAuthoredStructuredChart(draftStructuredChart())) {
+    || rawInput.trim() || hasUnpersistedSmartNotesAnswers() || sessionObjectiveRatings.value.length || hasAuthoredStructuredChart(draftStructuredChart())) {
     payload.outputJson = {
       ...(outputObj.value && typeof outputObj.value === 'object' ? outputObj.value : {}),
       meta: {
@@ -6847,10 +7075,10 @@ function draftSavePayload() {
     payload.unlinkClient = true;
   }
 
-  // Always persist typed or dictated session notes. On patch, omit when empty so we never wipe saved text.
-  if (rawInput.trim()) {
+  // A deliberate clear is an authored change protected by the current revision.
+  if (targetDraftId || rawInput.trim()) {
     payload.inputText = rawInput;
-    if (rawInput !== lastSavedAttendanceInput && !isReviewOnlyAid.value) {
+    if (rawInput.trim() && rawInput !== lastSavedAttendanceInput && !isReviewOnlyAid.value) {
       payload.attendanceIntent = 'authored_session_draft';
     }
   } else if (!targetDraftId) {
@@ -6868,11 +7096,17 @@ function draftSavePayload() {
 }
 function draftPayloadFingerprint(payload) {
   const { attendanceIntent, expectedRevision, ...content } = payload;
+  if (Object.hasOwn(content, 'inputText')) content.inputText = String(content.inputText || '');
   return JSON.stringify(content);
 }
 
-const autosave = async ({ forApproval = false, forGeneration = false } = {}) => {
+const autosave = async ({ forApproval = false, forGeneration = false, confirmRestoredText = false } = {}) => {
   if (workspaceDisposed || draftSaveConflict.value) return false;
+  if (draftSourceUnreadable.value || looksEncryptedEnvelope(inputText.value)) {
+    draftSaveFailure.value = approvalError.value = 'Saved draft text could not be opened. Saving is paused to preserve it. Reload the saved draft before editing.';
+    return false;
+  }
+  if (pendingTextRestore.value && !confirmRestoredText) return false;
   if (generating.value && !forGeneration) return;
   if ((approvingNote.value && !forApproval) || treatmentSummaryProviderSignedAt.value) return;
   if (needsActualProgressSession.value) return;
@@ -6886,9 +7120,10 @@ const autosave = async ({ forApproval = false, forGeneration = false } = {}) => 
   const targetDraftId = draftId.value;
   let savedDraftId = targetDraftId;
   const clientId = effectiveClientId.value;
+  const actorId = authStore.user?.id;
   const agencyId = noteAidAgencyId.value || currentAgencyId.value;
   const isCurrentSave = () => !workspaceDisposed && seq === workQueueActivateSeq && loadSeq === draftLoadSeq
-    && clientId === effectiveClientId.value && agencyId === (noteAidAgencyId.value || currentAgencyId.value)
+    && actorId === authStore.user?.id && clientId === effectiveClientId.value && agencyId === (noteAidAgencyId.value || currentAgencyId.value)
     && String(savedDraftId || '') === String(draftId.value || '');
 
   const { payload: currentPayload, rawInput } = draftSavePayload();
@@ -6900,18 +7135,26 @@ const autosave = async ({ forApproval = false, forGeneration = false } = {}) => 
 
   // Create only after the clinician writes or dictates — client/initials/DOS
   // from a work-queue click must not spawn a new empty draft each time.
-  const hasNoteBody = hasAuthoredDraftPayload(payload);
+  const hasNoteBody = hasAuthoredDraftPayload(payload) || hasUnpersistedSmartNotesAnswers();
   if (!targetDraftId && !hasNoteBody) return;
   if (seq !== workQueueActivateSeq) return;
 
+  const restoreAtSave = pendingTextRestore.value;
+  const capture = captureWorkspaceRecovery();
   autosaveBusy = true;
   autosaveState.value='Saving…';
+  let acknowledgedDraft = null;
   try {
     if (!targetDraftId) {
-      const res = await api.post('/clinical-notes/drafts', payload, { skipGlobalLoading: true });
+      const createPayload = restoreAtSave?.recoverySource ? { ...payload, restoreSource: 'device',
+        restoredText: { inputText: rawInput, sections: payload.outputJson?.sections || {},
+          ...(useCsNoteBuildPathway.value ? { smartNotes: JSON.parse(JSON.stringify(authoredGuidedAnswers())) } : {}) } } : payload;
+      const res = await api.post('/clinical-notes/drafts', createPayload, { skipGlobalLoading: true });
       if (!isCurrentSave() || isWorkspaceHydrating()) return;
       if (payload.attendanceIntent) draftAttendanceNotice.value = noteDraftAttendanceNotice(res?.data?.attendance);
       const created = res?.data?.draft || null;
+      if (!created?.id || !created.draftRevision) throw new Error('The server did not confirm this draft save. Your text is still here.');
+      acknowledgedDraft = created;
       draftId.value = created?.id || null;
       savedDraftId = draftId.value;
       currentDraftCreatedAt.value = created?.created_at || new Date().toISOString();
@@ -6948,9 +7191,17 @@ const autosave = async ({ forApproval = false, forGeneration = false } = {}) => 
       }
     } else {
       if (String(draftId.value || '') !== String(targetDraftId)) return;
-      const res = await api.patch(`/clinical-notes/drafts/${targetDraftId}`, payload, { skipGlobalLoading: true });
+      const requestPayload = restoreAtSave ? { agencyId, expectedRevision: payload.expectedRevision,
+        ...(restoreAtSave.historyId ? { restoredFromHistoryId: restoreAtSave.historyId } : { restoreSource: 'device' }),
+        restoredText: { inputText: rawInput, sections: payload.outputJson?.sections || {},
+          ...(!restoreAtSave.historyId && useCsNoteBuildPathway.value ? { smartNotes: authoredGuidedAnswers() } : {}) } } : payload;
+      const res = await api.patch(`/clinical-notes/drafts/${targetDraftId}`, JSON.parse(JSON.stringify(requestPayload)), { skipGlobalLoading: true });
       if (!isCurrentSave()) return;
-      rememberDraftRevision(res?.data?.draft);
+      acknowledgedDraft = res?.data?.draft;
+      if (String(acknowledgedDraft?.id || '') !== String(targetDraftId) || !acknowledgedDraft?.draftRevision) {
+        throw new Error('The server did not confirm this draft save. Your text is still here.');
+      }
+      rememberDraftRevision(acknowledgedDraft);
       if (payload.attendanceIntent) draftAttendanceNotice.value = noteDraftAttendanceNotice(res?.data?.attendance);
       recentDrafts.value = (recentDrafts.value || []).map((d) =>
         String(d.id) === String(targetDraftId)
@@ -6978,9 +7229,36 @@ const autosave = async ({ forApproval = false, forGeneration = false } = {}) => 
     delete persistedPayload.clinicalSessionId;
     delete persistedPayload.officeEventId;
     if (persistedPayload.unlinkClient) { delete persistedPayload.unlinkClient; delete persistedPayload.clientId; }
-    lastSavedDraftFingerprint = draftPayloadFingerprint(persistedPayload);
+    // History restoration deliberately writes only text. Other edits made after
+    // choosing that version must remain dirty and take the ordinary save path.
+    if (restoreAtSave && targetDraftId) {
+      const restoredPayload = JSON.parse(JSON.stringify(restoreAtSave.basePayload));
+      restoredPayload.inputText = rawInput;
+      restoredPayload.outputJson = { ...(restoredPayload.outputJson || {}),
+        sections: JSON.parse(JSON.stringify(payload.outputJson?.sections || {})) };
+      if (!restoreAtSave.historyId && payload.outputJson?.meta?.smartNotes) {
+        restoredPayload.outputJson.meta ||= {};
+        const answers = Object.fromEntries(Object.entries(payload.outputJson.meta.smartNotes).filter(([key]) =>
+          Object.hasOwn(createEmptyCsNoteBuildState(), key) && !recoveryGuidedExcluded.has(key)));
+        restoredPayload.outputJson.meta.smartNotes = { ...(restoredPayload.outputJson.meta.smartNotes || {}), ...answers,
+          startConfirmed: false, endConfirmed: false, participantsConfirmed: false, planAccepted: false };
+      }
+      for (const key of Object.keys(restoredPayload.outputJson.meta || {})) {
+        if (/generationReceipt|reviewToken|reviewId|reviewReceipt|quickSign|complianceReview|approvedReview|sectionOverrides|draftApproval|approvalToken|narrivaReview|narrivaPreflight/i.test(key)) delete restoredPayload.outputJson.meta[key];
+      }
+      lastSavedDraftPayload = restoredPayload;
+      lastSavedDraftFingerprint = draftPayloadFingerprint(restoredPayload);
+    } else {
+      lastSavedDraftPayload = JSON.parse(JSON.stringify(persistedPayload));
+      lastSavedDraftFingerprint = draftPayloadFingerprint(persistedPayload);
+    }
+    if (pendingTextRestore.value === restoreAtSave) pendingTextRestore.value = null;
     persistClientUnlink = false;
     lastSavedAt.value = new Date().toLocaleString();
+    draftSaveFailure.value = ''; approvalError.value = '';
+    draftSaveReceiptVersion.value++;
+    void acknowledgeWorkspaceRecovery(capture, restoreAtSave?.recoverySource);
+    if (hasUnsavedWorkspaceDraft()) autosaveRequested = true;
     return true;
   } catch (e) {
     if (!isCurrentSave()) return;
@@ -6993,11 +7271,11 @@ const autosave = async ({ forApproval = false, forGeneration = false } = {}) => 
       autosaveRequested = false;
       cancelPendingAutosave();
     }
-    approvalError.value = draftSaveConflict.value || e?.response?.data?.error?.message || 'Draft could not be saved. Keep this page open and retry.';
-    lastSavedAt.value = '';
+    approvalError.value = draftSaveConflict.value || e?.response?.data?.error?.message || e?.message || 'Draft could not be saved. Keep this page open and retry.';
+    draftSaveFailure.value = approvalError.value;
   } finally {
     autosaveBusy = false;
-    if (isCurrentSave()) autosaveState.value = draftSaveConflict.value ? 'Saving paused' : lastSavedAt.value ? 'Saved automatically' : '';
+    if (isCurrentSave()) autosaveState.value = draftSaveConflict.value ? 'Saving paused' : draftSaveFailure.value ? 'Not saved' : hasUnsavedWorkspaceDraft() ? 'Changes waiting to save' : lastSavedAt.value ? 'Saved to server' : '';
     if (autosaveRequested && isCurrentSave() && !draftSaveConflict.value) { autosaveRequested=false; scheduleAutosave(0); }
   }
 };
@@ -7017,8 +7295,8 @@ async function saveDraftNow() {
   approvalError.value = '';
   try {
     await persistNarrivaActualTime();
-    const saved = await autosave();
-    if (saved && draftId.value && lastSavedAt.value) {
+    const saved = await autosave({ confirmRestoredText: !!pendingTextRestore.value });
+    if (saved && draftId.value && lastSavedAt.value && !hasUnsavedWorkspaceDraft()) {
       approvalMessage.value = `Draft saved (${lastSavedAt.value}).`;
     } else if (!draftId.value) {
       approvalMessage.value =
@@ -10803,6 +11081,7 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   viewingChartNote.value = null;
   clearSignedNoteViewer();
   draftId.value = d.id || null;
+  draftSourceUnreadable.value = looksEncryptedEnvelope(d.input_text) || (typeof d.output_json === 'object' ? d.output_json?._enc === true : looksEncryptedEnvelope(d.output_json));
   draftSaveConflict.value = '';
   rememberDraftRevision(d);
   props.demoPresentation?.onSelection?.({kind:'draft',id:draftId.value});
@@ -11035,7 +11314,7 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
     await nextTick();
     endWorkspaceHydration();
   }
-  if (isCurrentLoad()) rememberOpenDraftRoute(draftId.value);
+  if (isCurrentLoad()) { rememberOpenDraftRoute(draftId.value); void loadWorkspaceRecovery(); }
   if (isCurrentLoad() && narrivaPreGenerationRequired.value && draftId.value) {
     const version=narrivaEditVersion, id=draftId.value;
     try {
@@ -11831,6 +12110,16 @@ watch(chartRecordSections, (next, previous) => {
   attestAiContentReviewed.value = false;
 });
 watch([draftId,effectiveClientId,noteAidAgencyId,() => authStore.user?.id], () => { narrivaEditVersion++; pendingChartSignature=null; invalidateNarrivaReview(); });
+watch(draftContinuityScopeKey, () => {
+  recoveryCaptureSequence++; recoveryLoadSequence++; lastRecoveryCapture = null;
+  recoveryVault.deactivate();
+  recoveryEntries.value = []; recoveryPreview.value = null; recoveryStatus.value = ''; recoveryError.value = ''; recoveryBusy.value = false;
+  pendingTextRestore.value = null; draftSaveFailure.value = '';
+  if (recoveryMounted && !isWorkspaceHydrating()) void loadWorkspaceRecovery();
+}, { flush: 'sync' });
+watch(workspaceAuthoredText, () => {
+  if (recoveryMounted && !isWorkspaceHydrating() && !applyingDraftText && workspaceDraftDirty.value) void captureWorkspaceRecovery();
+}, { deep: true, flush: 'sync' });
 
 watch(sectionOverrides, () => { if (!isWorkspaceHydrating()) scheduleAutosave(600); }, {deep:true});
 watch([chartMentalStatus, chartRiskAssessment, chartMedications, chartDiagnosticJustification], () => {
@@ -11857,6 +12146,10 @@ watch([diagnosisCheckKey, () => !!displayPanels.value.length], () => {
 const workspaceRoutePath = route.path;
 let removeWorkspaceRouteGuard;
 onMounted(() => {
+  recoveryMounted = true;
+  void loadWorkspaceRecovery();
+  window.addEventListener('online', onWorkspaceConnectivity);
+  window.addEventListener('offline', onWorkspaceConnectivity);
   window.addEventListener('beforeunload', warnBeforeWorkspaceUnload);
   removeWorkspaceRouteGuard = router.beforeEach(async (to, from) => {
     if (workspaceDisposed || from.path !== workspaceRoutePath || to.fullPath === from.fullPath || isWorkspaceHydrating()) return true;
@@ -11880,6 +12173,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   workspaceDisposed = true;
+  recoveryMounted = false; recoveryCaptureSequence++; recoveryLoadSequence++;
+  void Promise.resolve(recoveryVault.dispose()).catch(() => {});
+  recoveryPreview.value = null;
+  window.removeEventListener('online', onWorkspaceConnectivity);
+  window.removeEventListener('offline', onWorkspaceConnectivity);
   pendingWorkspaceNavigation.value = null;
   approvedWorkspaceRoute = null;
   removeWorkspaceRouteGuard?.();
@@ -11914,6 +12212,11 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.na-draft-continuity { margin: .5rem 0; font-size: .875rem; color: #334155; }
+.na-draft-continuity p { line-height: 1.5; }
+.na-recovery-offer { padding: .75rem; border: 1px solid #b9cbd9; border-radius: 6px; background: #f4f8fb; }
+.na-recovery-offer li { margin-block: .4rem; }
+.na-recovery-offer button { margin-left: .4rem; }
 .na-secondary-action, .na-review-disclosure > summary { color: #194e78; cursor: pointer; font: inherit; font-weight: 600; }
 .na-secondary-action { background: transparent; border: 0; padding: .4rem 0; text-decoration: underline; }
 .na-review-disclosure { margin-block: .5rem; }

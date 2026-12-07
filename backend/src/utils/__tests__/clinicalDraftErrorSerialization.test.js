@@ -36,4 +36,18 @@ describe('production clinical draft error responses',()=>{
     await middleware({status:409,code:'UNRECOGNIZED_INTERNAL_DETAIL',message:'The request could not be completed.',quiet:true},{path:'/api/clinical-notes/drafts/51'},res,vi.fn());
     expect(res.json.mock.calls[0][0].error).not.toHaveProperty('code');
   });
+  it.each([
+    ['CLINICAL_DRAFT_HISTORY_UNAVAILABLE',503],['CLINICAL_DRAFT_HISTORY_DISABLED',409],
+    ['CLINICAL_DRAFT_HISTORY_SCOPE',404],['CLINICAL_DRAFT_HISTORY_TEXT',422],
+    ['CLINICAL_DRAFT_HISTORY_CHANGED',409],['CLINICAL_DRAFT_HISTORY_LEGACY_SCOPE',409],
+    ['CLINICAL_RECOVERY_UNAVAILABLE',503],['CLINICAL_RECOVERY_KEY_UNAVAILABLE',503],
+    ['CLINICAL_RECOVERY_INVALID',400],['CLINICAL_RECOVERY_SCOPE_CHANGED',403],
+    ['CLINICAL_RECOVERY_NOT_EDITABLE',409],['CLINICAL_RECOVERY_TOO_LARGE',413]
+  ])('preserves the actionable %s recovery code without returning ciphertext or clinical text',async(code,status)=>{
+    const res={headersSent:false,status:vi.fn().mockReturnThis(),json:vi.fn(),removeHeader:vi.fn(),setHeader:vi.fn()};
+    const message='Your recovery copy was retained. Review this draft before continuing.';
+    await middleware({status,code,message,quiet:true,envelope:{ciphertext:'SYNTHETIC_CIPHERTEXT'},snapshot:{inputText:'SYNTHETIC_PRIVATE_TEXT'}},
+      {path:'/api/clinical-notes/recovery/unlock'},res,vi.fn());
+    expect(res.status).toHaveBeenCalledWith(status);expect(res.json).toHaveBeenCalledWith({error:{code,message}});
+  });
 });

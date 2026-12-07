@@ -10,6 +10,9 @@ import { INTAKE_SECTION_TITLES } from '../../../../../backend/src/config/clinica
 import { parseNoteSections } from '../../../../../backend/src/services/clinicalNoteSections.service.js';
 
 const agencyFixture = vi.hoisted(() => ({ additionalAgencies: [] }));
+const recoveryFixture = vi.hoisted(() => ({ prepare: vi.fn(), save: vi.fn(), list: vi.fn(), unlock: vi.fn(), discard: vi.fn(), acknowledge: vi.fn(), deactivate: vi.fn(), dispose: vi.fn() }));
+const actorFixture = vi.hoisted(() => ({ id: 501 }));
+vi.mock('../../../utils/clinicalDraftRecovery.js', () => ({ createClinicalDraftRecovery: () => recoveryFixture }));
 
 vi.mock('../../../services/api', () => ({
   default: {
@@ -33,7 +36,7 @@ vi.mock('../../../store/agency', () => ({
 
 vi.mock('../../../store/auth', () => ({
   useAuthStore: () => ({
-    user: { id: 501, role: 'admin', first_name: 'Test', last_name: 'User' },
+    user: { get id() { return actorFixture.id; }, role: 'admin', first_name: 'Test', last_name: 'User' },
     isAuthenticated: true
   })
 }));
@@ -44,10 +47,18 @@ describe('ClinicalNoteGeneratorView smoke', () => {
   beforeAll(async () => { View = (await import('../ClinicalNoteGeneratorView.vue')).default; }, 30000);
   beforeEach(() => {
     agencyFixture.additionalAgencies = [];
+    actorFixture.id = 501;
+    recoveryFixture.prepare.mockReset().mockResolvedValue({ enabled: true });
+    recoveryFixture.save.mockReset().mockImplementation(async (_scope, snapshot) => ({ id: `recovery-${recoveryFixture.save.mock.calls.length}`, createdAt: '2026-12-07T16:00:00Z' }));
+    recoveryFixture.list.mockReset().mockResolvedValue([]);
+    recoveryFixture.unlock.mockReset().mockRejectedValue(new Error('No recovery selected'));
+    recoveryFixture.discard.mockReset().mockResolvedValue(true);
+    recoveryFixture.acknowledge.mockReset().mockResolvedValue(true);
+    recoveryFixture.deactivate.mockReset(); recoveryFixture.dispose.mockReset();
     vi.stubGlobal('crypto', webcrypto);
     setActivePinia(createPinia());
     vi.mocked(api.post).mockReset().mockImplementation(async (url,body)=>({data:url==='/clinical-notes/scrub-input'?{fields:body.fields,changed:false}:{}}));
-    vi.mocked(api.patch).mockReset().mockResolvedValue({ data: {} });
+    vi.mocked(api.patch).mockReset().mockImplementation(async (url, body) => ({ data: /\/clinical-notes\/drafts\/\d+$/.test(url) ? { draft: { id: Number(url.split('/').at(-1)), draftRevision: 'synthetic-ack-revision', input_text: body.inputText, output_json: body.outputJson } } : {} }));
     vi.mocked(api.get).mockReset().mockImplementation(async url => ({ data: url.endsWith('/termination-workflow') ? { workflows: [] } : {} }));
   });
 
@@ -268,7 +279,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       state.narrivaServiceSnapshot={id:82,serviceCode:'90837',durationMinutes:60,scheduledStartAt:'2026-12-01T17:20:00Z',scheduledEndAt:'2026-12-01T18:20:00Z'};
       state.narrivaServiceReason='The actual session was shorter due to school testing.';
       vi.mocked(api.patch).mockClear().mockResolvedValue({data:{durationMinutes:45,actualTreatmentTime:{startAt:'2026-12-01T17:20:00Z',endAt:'2026-12-01T18:05:00Z',durationMinutes:45,recordedAt:'2026-12-02T14:00:00Z'}}});
-      vi.mocked(api.post).mockClear().mockImplementation(async url=>({data:url.endsWith('/service')?{serviceCode:'90834',session:{id:82,serviceCode:'90834',durationMinutes:45}}:{draft:{id:65}}}));
+      vi.mocked(api.post).mockClear().mockImplementation(async url=>({data:url.endsWith('/service')?{serviceCode:'90834',session:{id:82,serviceCode:'90834',durationMinutes:45}}:{draft:{id:65, draftRevision: 'synthetic-ack-revision'}}}));
       await state.selectEncounterService('90834', 45);
       expect(api.patch).toHaveBeenCalledWith('/narriva/sessions/82/actual-time',expect.objectContaining({appointmentId:91,startAt:'2026-12-01T17:20:00.000Z',endAt:'2026-12-01T18:05:00.000Z'}),{skipGlobalLoading:true});
       expect(api.post).toHaveBeenCalledWith('/narriva/sessions/82/service',expect.objectContaining({expectedOldServiceCode:'90837',serviceCode:'90834',durationMinutes:45}),{skipGlobalLoading:true});
@@ -482,7 +493,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
   });
 
   it('saves a selected underlying clinical service without changing Pro Bono funding',async()=>{
-    const {wrapper,state}=await workspace();state.sessionClinicalSessionId=90;state.sessionAppointmentId=190;state.eligibleServiceCodes=['90834','PRO-BONO SERVICE','99051'];state.otherServiceCode='PRO-BONO SERVICE';state.selectedServiceCode='__other__';state.inputText='An actual intervention and response were documented.';state.outputObj={sections:{Narrative:'Documented clinical session.'},meta:{}};state.narrivaUnderlyingServiceCode='90834';await nextTick();expect(state.narrivaUnderlyingOptions.map(item=>item.code)).toEqual(['90834']);vi.mocked(api.post).mockImplementation(async()=>({data:{draft:{id:66}}}));await state.autosave();const saved=vi.mocked(api.post).mock.calls.find(([url])=>url==='/clinical-notes/drafts');expect(saved).toBeTruthy();expect(saved[1]).toMatchObject({serviceCode:'PRO-BONO SERVICE',outputJson:{meta:{underlyingServiceCode:'90834',narrivaContext:{underlyingServiceCode:'90834'}}}});state.onNarrivaFindingAction({checkId:'service_code',finding:{action:'clinical_service'}});await nextTick();expect(state.configExpanded).toBe(true);expect(state.noteWizardStep).toBe(1);expect(state.actualServiceCode).toBe('PRO-BONO SERVICE');expect(state.narrivaUnderlyingServiceCode).toBe('90834');expect(vi.mocked(api.post).mock.calls.some(([url])=>url.endsWith('/service'))).toBe(false);wrapper.unmount();
+    const {wrapper,state}=await workspace();state.sessionClinicalSessionId=90;state.sessionAppointmentId=190;state.eligibleServiceCodes=['90834','PRO-BONO SERVICE','99051'];state.otherServiceCode='PRO-BONO SERVICE';state.selectedServiceCode='__other__';state.inputText='An actual intervention and response were documented.';state.outputObj={sections:{Narrative:'Documented clinical session.'},meta:{}};state.narrivaUnderlyingServiceCode='90834';await nextTick();expect(state.narrivaUnderlyingOptions.map(item=>item.code)).toEqual(['90834']);vi.mocked(api.post).mockImplementation(async()=>({data:{draft:{id:66, draftRevision: 'synthetic-ack-revision'}}}));await state.autosave();const saved=vi.mocked(api.post).mock.calls.find(([url])=>url==='/clinical-notes/drafts');expect(saved).toBeTruthy();expect(saved[1]).toMatchObject({serviceCode:'PRO-BONO SERVICE',outputJson:{meta:{underlyingServiceCode:'90834',narrivaContext:{underlyingServiceCode:'90834'}}}});state.onNarrivaFindingAction({checkId:'service_code',finding:{action:'clinical_service'}});await nextTick();expect(state.configExpanded).toBe(true);expect(state.noteWizardStep).toBe(1);expect(state.actualServiceCode).toBe('PRO-BONO SERVICE');expect(state.narrivaUnderlyingServiceCode).toBe('90834');expect(vi.mocked(api.post).mock.calls.some(([url])=>url.endsWith('/service'))).toBe(false);wrapper.unmount();
   });
 
   it('saves and reloads an H0004 structured-only draft without inventing narrative or switching to psychotherapy',async()=>{
@@ -491,7 +502,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     vi.mocked(api.get).mockImplementation(async url=>({data:url==='/clients/202'?{id:202,agency_id:7,client_type:'clinical'}:{}}));
     await flushPromises();vi.mocked(api.post).mockClear();await state.autosave();expect(vi.mocked(api.post).mock.calls.some(([url])=>url==='/clinical-notes/drafts')).toBe(false);
     state.chartMedications.commentsHtml='Synthetic QA structured-only persistence check.';
-    vi.mocked(api.post).mockImplementation(async()=>({data:{draft:{id:66,updated_at:'2026-11-12T10:00:00Z'}}}));
+    vi.mocked(api.post).mockImplementation(async()=>({data:{draft:{id:66, draftRevision: 'synthetic-ack-revision',updated_at:'2026-11-12T10:00:00Z'}}}));
     await state.saveDraftNow();const call=vi.mocked(api.post).mock.calls.find(([url])=>url==='/clinical-notes/drafts');expect(call).toBeTruthy();
     const payload=JSON.parse(JSON.stringify(call[1]));expect(payload.serviceCode).toBe('H0004');expect(payload.outputJson.meta.billingPrimaryUnits).toBe(4);expect(payload.outputJson.meta.structuredChart.medications.commentsHtml).toContain('structured-only');expect(payload.attendanceIntent).toBeUndefined();
     await state.loadDraftIntoWorkspace({id:66,client_id:202,agency_id:7,service_code:'H0004',output_json:payload.outputJson,input_text:''});await flushPromises();
@@ -499,11 +510,11 @@ describe('ClinicalNoteGeneratorView smoke', () => {
   });
 
   it('requires explicit confirmation before changing the linked encounter service',async()=>{
-    const {wrapper,state}=await workspace();state.inputText='Synthetic crisis documentation.';state.sessionClinicalSessionId=82;await nextTick();state.narrivaServiceSnapshot={id:82,serviceCode:'90834'};state.otherServiceCode='H2011';state.selectedServiceCode='__other__';await nextTick();expect(state.narrivaServicePending).toBe(true);vi.mocked(api.post).mockClear();await state.saveDraftNow();expect(api.post).not.toHaveBeenCalled();state.narrivaServiceReason='The unscheduled crisis required immediate intervention.';vi.mocked(api.post).mockImplementation(async url=>({data:url.endsWith('/service')?{session:{id:82,serviceCode:'H2011'},serviceCode:'H2011'}:{draft:{id:66}}}));await state.confirmNarrivaService();expect(api.post).toHaveBeenCalledWith('/narriva/sessions/82/service',expect.objectContaining({agencyId:7,serviceCode:'H2011',expectedOldServiceCode:'90834',confirmed:true,justification:'The unscheduled crisis required immediate intervention.'}),{skipGlobalLoading:true});expect(state.narrivaServicePending).toBe(false);wrapper.unmount();
+    const {wrapper,state}=await workspace();state.inputText='Synthetic crisis documentation.';state.sessionClinicalSessionId=82;await nextTick();state.narrivaServiceSnapshot={id:82,serviceCode:'90834'};state.otherServiceCode='H2011';state.selectedServiceCode='__other__';await nextTick();expect(state.narrivaServicePending).toBe(true);vi.mocked(api.post).mockClear();await state.saveDraftNow();expect(api.post).not.toHaveBeenCalled();state.narrivaServiceReason='The unscheduled crisis required immediate intervention.';vi.mocked(api.post).mockImplementation(async url=>({data:url.endsWith('/service')?{session:{id:82,serviceCode:'H2011'},serviceCode:'H2011'}:{draft:{id:66, draftRevision: 'synthetic-ack-revision'}}}));await state.confirmNarrivaService();expect(api.post).toHaveBeenCalledWith('/narriva/sessions/82/service',expect.objectContaining({agencyId:7,serviceCode:'H2011',expectedOldServiceCode:'90834',confirmed:true,justification:'The unscheduled crisis required immediate intervention.'}),{skipGlobalLoading:true});expect(state.narrivaServicePending).toBe(false);wrapper.unmount();
   });
 
   it('rehydrates a pending encounter confirmation without automatically submitting it',async()=>{
-    const {wrapper,state}=await workspace();const pending={expectedOldServiceCode:'90834',serviceCode:'H2011',justification:'Original crisis documentation confirmation.'};vi.mocked(api.get).mockImplementation(async url=>({data:url.endsWith('/narriva/sessions/82/service')?{session:{id:82,serviceCode:'H2011',pendingServiceChange:true},serviceCode:'H2011',pendingServiceChange:true,pendingConfirmation:pending}:{}}));state.sessionClinicalSessionId=82;await flushPromises();expect(state.narrivaPendingConfirmation).toEqual(pending);expect(state.narrivaServiceReason).toBe(pending.justification);expect(state.narrivaServicePending).toBe(true);expect(vi.mocked(api.post).mock.calls.some(([url])=>url.endsWith('/service'))).toBe(false);vi.mocked(api.post).mockImplementation(async url=>({data:url.endsWith('/service')?{session:{id:82,serviceCode:'H2011'},serviceCode:'H2011'}:{draft:{id:61}}}));await state.confirmNarrivaService();expect(api.post).toHaveBeenCalledWith('/narriva/sessions/82/service',expect.objectContaining({expectedOldServiceCode:'90834',serviceCode:'H2011',justification:pending.justification,confirmed:true}),{skipGlobalLoading:true});wrapper.unmount();
+    const {wrapper,state}=await workspace();const pending={expectedOldServiceCode:'90834',serviceCode:'H2011',justification:'Original crisis documentation confirmation.'};vi.mocked(api.get).mockImplementation(async url=>({data:url.endsWith('/narriva/sessions/82/service')?{session:{id:82,serviceCode:'H2011',pendingServiceChange:true},serviceCode:'H2011',pendingServiceChange:true,pendingConfirmation:pending}:{}}));state.sessionClinicalSessionId=82;await flushPromises();expect(state.narrivaPendingConfirmation).toEqual(pending);expect(state.narrivaServiceReason).toBe(pending.justification);expect(state.narrivaServicePending).toBe(true);expect(vi.mocked(api.post).mock.calls.some(([url])=>url.endsWith('/service'))).toBe(false);vi.mocked(api.post).mockImplementation(async url=>({data:url.endsWith('/service')?{session:{id:82,serviceCode:'H2011'},serviceCode:'H2011'}:{draft:{id:61, draftRevision: 'synthetic-ack-revision'}}}));await state.confirmNarrivaService();expect(api.post).toHaveBeenCalledWith('/narriva/sessions/82/service',expect.objectContaining({expectedOldServiceCode:'90834',serviceCode:'H2011',justification:pending.justification,confirmed:true}),{skipGlobalLoading:true});wrapper.unmount();
   });
 
   it('keeps the legacy guidance aid on the explicit service without asking AI to choose a billed code',async()=>{
@@ -525,7 +536,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.latestTreatmentPlan = plan; state.chartDiagnoses = [existingDiagnosis]; state.inputText = 'The clinician documented the actual intervention and response.';
     await state.applyNarrivaInlineUpdate({ presentingProblem: 'Recent worry interferes with sleep and school participation.' });
     await state.applyNarrivaInlineUpdate({ diagnosis: { icd10_code: 'F41.1', description: 'Generalized anxiety disorder', justification: 'Provider confirmed duration, symptoms and functional impact.' } });
-    vi.mocked(api.post).mockImplementation(async (url,body) => ({ data: url === '/clinical-notes/scrub-input'?{fields:body.fields,changed:false}:url === '/narriva/reviews' ? { review: { id: 72, phase: 'pre_generation', status: 'passed' } } : { draft: { id: 66, updated_at: '2026-11-06T12:00:00Z' } } }));
+    vi.mocked(api.post).mockImplementation(async (url,body) => ({ data: url === '/clinical-notes/scrub-input'?{fields:body.fields,changed:false}:url === '/narriva/reviews' ? { review: { id: 72, phase: 'pre_generation', status: 'passed' } } : { draft: { id: 66, draftRevision: 'synthetic-ack-revision', updated_at: '2026-11-06T12:00:00Z' } } }));
     await state.saveDraftNow();
     const saved = vi.mocked(api.post).mock.calls.find(([url]) => url === '/clinical-notes/drafts')[1];
     expect(saved.outputJson.meta.narrivaContext).toMatchObject({ presentingProblem: 'Recent worry interferes with sleep and school participation.', presentingProblemOverride: 'Recent worry interferes with sleep and school participation.' });
@@ -1368,7 +1379,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     expect(wrapper.get('textarea[aria-label="Plan"]').exists()).toBe(true);
     await wrapper.get('textarea[aria-label="Family History"]').setValue('Synthetic new manual history.');
     vi.mocked(api.post).mockClear();
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { draft: { id: 881 } } });
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { draft: { id: 881, draftRevision: 'synthetic-ack-revision' } } });
     await state.autosave();
     expect(api.post).toHaveBeenCalledWith('/clinical-notes/drafts', expect.objectContaining({
       outputJson: expect.objectContaining({
@@ -1862,7 +1873,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     const { wrapper, state } = await workspace();
     try {
       await state.loadDraftIntoWorkspace({ id: 43, agency_id: 7, clinical_session_id: 10, office_event_id: 110, service_code: '90834', input_text: 'Preserved source' });
-      api.patch.mockReset().mockResolvedValue({ data: {} });
+      api.patch.mockReset().mockResolvedValue({ data: { draft: { id: 43, draftRevision: 'saved-repair-source' } } });
       await expect(state.prepareDraftAppointmentRepair()).resolves.toBeUndefined();
       expect(api.patch).not.toHaveBeenCalled();
       state.inputText = 'Reviewed correction awaiting appointment link.';
@@ -2897,7 +2908,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally { wrapper.unmount(); }
   });
 
-  it('navigation protection retains new guided answers until the clinician explicitly discards them', async () => {
+  it('navigation protection retains new guided answers after failed saving until the clinician explicitly discards them', async () => {
     const { wrapper, state } = await workspace();
     try {
       state.sessionClinicalSessionId = 942;
@@ -2914,8 +2925,8 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       await state.onLibrarySidebarSelect(target); await nextTick();
       expect(state.draftId).toBeNull();
       expect(state.csNoteBuildState.sessionFocus).toBe('Unfinished synthetic guided answer.');
-      expect(wrapper.get('[data-testid="workspace-navigation-status"]').text()).toContain('cannot save guided answers by themselves yet');
-      expect(api.post.mock.calls.some(([url]) => url === '/clinical-notes/drafts')).toBe(false);
+      expect(wrapper.get('[data-testid="workspace-navigation-status"]').text()).toContain('server did not confirm this draft save');
+      expect(api.post.mock.calls.some(([url]) => url === '/clinical-notes/drafts')).toBe(true);
       expect(api.patch).not.toHaveBeenCalled();
       const dirty = new Event('beforeunload', { cancelable: true });
       window.dispatchEvent(dirty); expect(dirty.defaultPrevented).toBe(true);
@@ -3031,7 +3042,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       chart: { treatmentPlanIntakeStatus: 'imported_available', intakeNotes: [
         { id: 717, service_code: 'H0031', status: 'draft', records_import: true, available_for_care: true }
       ] },
-      draft: { id: 717, serviceCode: 'H0031', status: 'draft', recordsImport: true,
+      draft: { id: 717, draftRevision: 'synthetic-ack-revision', serviceCode: 'H0031', status: 'draft', recordsImport: true,
         sections: [{ label: 'Assessment', body: clinicalText }] },
       enrollment: { intakeNarrative: 'ENROLLMENT-ONLY: Separate synthetic paperwork summary.' }
     });
@@ -3056,7 +3067,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       chart: agencyId => Number(agencyId) === 8
         ? { treatmentPlanIntakeStatus: status, intakeNotes: [{ id: 718, service_code: 'H0031', status: 'final' }], intakeContext: { presentingProblem: 'Active agency context.' } }
         : { treatmentPlanIntakeStatus: 'signed', intakeNotes: [foreign], intakeContext: { presentingProblem: 'FOREIGN-AGENCY context.' } },
-      draft: { id: 999, serviceCode: 'H0031', status: 'final', sections: [{ label: 'Assessment', body: 'FOREIGN-AGENCY clinical intake.' }] }
+      draft: { id: 999, draftRevision: 'synthetic-ack-revision', serviceCode: 'H0031', status: 'final', sections: [{ label: 'Assessment', body: 'FOREIGN-AGENCY clinical intake.' }] }
     });
     try {
       expect(state.chartAgencyIdForSave).toBe(8);
@@ -3102,7 +3113,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       await vi.waitFor(() => expect(oldResponses.length).toBeGreaterThan(0));
       // Model a previously shown old preview while the old refresh is pending.
       state.enrollmentSummary = 'OLD-SCOPE previously shown enrollment.';
-      state.clinicalIntakeDraftSource = { clientId: 22, agencyId: 7, draft: { id: 722, serviceCode: 'H0031', status: 'final', sections: [{ body: 'OLD-SCOPE previous clinical intake.' }] } };
+      state.clinicalIntakeDraftSource = { clientId: 22, agencyId: 7, draft: { id: 722, draftRevision: 'synthetic-ack-revision', serviceCode: 'H0031', status: 'final', sections: [{ body: 'OLD-SCOPE previous clinical intake.' }] } };
       state.chartIntakeSource = { clientId: 22, agencyId: 7, status: 'signed', intakeNotes: [{ id: 722, service_code: 'H0031', status: 'final' }] };
       if (scope === 'client') {
         state.selectedClient = { id: 23, agency_id: 7 }; state.selectedClientId = 23;
@@ -3130,6 +3141,295 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       for (const finish of oldResponses) finish();
       wrapper.unmount();
     }
+  });
+
+
+  it.each([{}, { draft: { id: 511 } }, { draft: { id: 999, draftRevision: 'wrong-note' } }])('Package03 never reports a malformed save receipt as saved: %j', async response => {
+    const { wrapper, state } = await revisionWorkspace();
+    const before = state.inputText;
+    api.patch.mockResolvedValueOnce({ data: response });
+    try {
+      expect(await state.autosave()).not.toBe(true);
+      expect(state.inputText).toBe(before);
+      expect(state.draftRevision).toBe('revision-511-v1');
+      expect(state.draftSaveFailure).toContain('server did not confirm');
+      expect(state.workspaceDraftDirty).toBe(true);
+      expect(state.draftSaveStatus).toContain('not saved');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 ignores a save acknowledgment after the signed-in actor changes', async () => {
+    const { wrapper, state } = await revisionWorkspace(); let finish;
+    api.patch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      const saving = state.autosave();
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+      actorFixture.id = 502;
+      finish({ data: { draft: syntheticDraft(511, 'old-actor-result') } });
+      await saving;
+      expect(state.draftRevision).toBe('revision-511-v1');
+      expect(state.inputText).toContain('Current synthetic narrative');
+      expect(state.autosaveState).not.toBe('Saved to server');
+    } finally { actorFixture.id = 501; wrapper.unmount(); }
+  });
+
+  it('Package03 distinguishes an acknowledged older save from newer unsaved typing', async () => {
+    const { wrapper, state } = await revisionWorkspace(); let finish;
+    api.patch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      const saving = state.autosave();
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+      state.inputText += ' New text while the request is in flight.';
+      await nextTick();
+      finish({ data: { draft: syntheticDraft(511, 'ack-v2') } });
+      await saving;
+      expect(state.workspaceDraftDirty).toBe(true);
+      expect(state.draftSaveStatus).toBe('Changes waiting to save');
+      expect(state.inputText).toContain('New text while');
+      state.cancelPendingAutosave();
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 saves a deliberate narrative clear with the current revision', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    try {
+      state.inputText = '';
+      await nextTick(); state.cancelPendingAutosave();
+      await state.autosave();
+      const sent = api.patch.mock.calls.find(([url]) => url === '/clinical-notes/drafts/511')[1];
+      expect(sent.inputText).toBe('');
+      expect(sent.expectedRevision).toBe('revision-511-v1');
+      expect(sent.attendanceIntent).toBeUndefined();
+      expect(state.workspaceDraftDirty).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 saves unfinished Smart Notes answers even before a narrative exists', async () => {
+    const { wrapper, state } = await workspace();
+    try {
+      state.sessionClinicalSessionId = 942; state.sessionAppointmentId = 1942;
+      state.noteWriterMode = 'smart_notes'; state.outputObj = null; state.inputText = '';
+      await nextTick();
+      state.csNoteBuildState = { ...state.csNoteBuildState, sessionFocus: 'An unfinished synthetic guided answer.' };
+      await nextTick(); state.cancelPendingAutosave();
+      api.post.mockImplementation(async (url, body) => ({ data: url === '/clinical-notes/drafts'
+        ? { draftCreated: true, draft: { id: 700, draftRevision: 'guided-revision', input_text: '', output_json: body.outputJson } } : {} }));
+      expect(await state.autosave()).toBe(true);
+      const sent = api.post.mock.calls.find(([url]) => url === '/clinical-notes/drafts')[1];
+      expect(sent.outputJson.meta.smartNotes.sessionFocus).toBe('An unfinished synthetic guided answer.');
+      expect(sent.attendanceIntent).toBeUndefined();
+      expect(state.draftId).toBe(700);
+      expect(state.draftRevision).toBe('guided-revision');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 copies only reviewed historical text and waits for an explicit restore save', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    try {
+      state.outputObj = { sections: { Narrative: 'Current authored section.' }, meta: { writerMode: 'narriva', generationReceipt: 'current-generation', narrivaPreflight: { reviewId: 88, sourceHash: 'old-review' }, clinicalSessionId: 942 } };
+      state.chartMentalStatus = { Appearance: 'Current chart value' };
+      state.sessionStartTimeLocal = '10:00'; state.sessionEndTimeLocal = '11:00';
+      await nextTick(); state.endWorkspaceHydration(); state.cancelPendingAutosave();
+      state.narrivaDraftApproval = { token: 'current-review' };
+      state.narrivaReview = { id: 88, status: 'passed', quickSignEligible: true };
+      const expectedRevision = state.draftRevision;
+      const beforeScope = state.draftContinuityScopeKey;
+      const restored = await state.applySavedDraftText({ historyId: '101', scopeKey: beforeScope,
+        comparisonFingerprint: JSON.stringify(state.workspaceAuthoredText),
+        text: { inputText: 'Earlier source narrative.', sections: { Narrative: 'Earlier authored section.' },
+          meta: { clinicalSessionId: 666, generationReceipt: 'historic-secret', structuredChart: { mentalStatusExam: { Appearance: 'Wrong' } } },
+          dateOfService: '1999-01-01' } });
+      expect(restored).toBe(true);
+      expect(state.inputText).toBe('Earlier source narrative.');
+      expect(state.outputObj.sections.Narrative).toBe('Earlier authored section.');
+      expect(state.outputObj.meta.generationReceipt).toBeUndefined();
+      expect(state.outputObj.meta.narrivaPreflight).toBeUndefined();
+      expect(state.chartMentalStatus).toEqual({ Appearance: 'Current chart value' });
+      expect(state.sessionClinicalSessionId).toBe(942);
+      expect(state.dateOfService).toBe('2026-11-06');
+      expect(state.draftRevision).toBe(expectedRevision);
+      expect(state.narrivaDraftApproval).toBeNull(); expect(state.narrivaReview).toBeNull();
+      api.patch.mockClear();
+      expect(await state.autosave()).toBe(false);
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(state.pendingTextRestore.historyId).toBe('101');
+      await state.autosave({ confirmRestoredText: true });
+      expect(api.patch).toHaveBeenCalledWith('/clinical-notes/drafts/511', {
+        agencyId: 7, expectedRevision, restoredFromHistoryId: '101',
+        restoredText: { inputText: 'Earlier source narrative.', sections: { Narrative: 'Earlier authored section.' } }
+      }, expect.anything());
+      expect(state.pendingTextRestore).toBeNull();
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 rejects stale comparisons, dirty-history restoration, and signed-note restoration', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    try {
+      const choice = { historyId: '101', scopeKey: state.draftContinuityScopeKey,
+        comparisonFingerprint: JSON.stringify(state.workspaceAuthoredText), text: { inputText: 'Earlier text', sections: {} } };
+      const before = state.inputText;
+      expect(await state.applySavedDraftText(choice)).toBe(false);
+      expect(state.inputText).toBe(before);
+      await state.autosave(); state.cancelPendingAutosave();
+      const stale = { ...choice, comparisonFingerprint: JSON.stringify(state.workspaceAuthoredText) };
+      state.inputText += ' A later edit'; await nextTick();
+      expect(await state.applySavedDraftText(stale)).toBe(false);
+      // Actual signed state is derived from the signed-note viewer, not a writable flag.
+      state.signedNoteViewerId = 901;
+      expect(await state.applySavedDraftText({ ...stale, comparisonFingerprint: JSON.stringify(state.workspaceAuthoredText) })).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 unlocks recovery for the active scope and offers comparison without applying it', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    const record = { id: 'prior-copy', createdAt: '2026-12-07T16:00:00Z' };
+    recoveryFixture.unlock.mockResolvedValue({ snapshot: { inputText: 'Recovered source text.', sections: { Narrative: 'Recovered section.' } }, baseRevision: 'older-base' });
+    try {
+      const before = state.inputText;
+      await state.reviewRecoveryCopy(record);
+      expect(recoveryFixture.unlock).toHaveBeenCalledWith(expect.objectContaining({ userId: 501, agencyId: 7, draftId: 511, clinicalSessionId: 942 }), record);
+      expect(state.inputText).toBe(before);
+      expect(state.recoveryPreview.serverChanged).toBe(true);
+      expect(await state.applyRecoveryCopy({ comparisonFingerprint: 'stale-comparison' })).toBe(false);
+      expect(await state.applyRecoveryCopy({ comparisonFingerprint: JSON.stringify(state.workspaceAuthoredText) })).toBe(true);
+      expect(state.inputText).toBe('Recovered source text.');
+      expect(state.draftRevision).toBe('revision-511-v1');
+      expect(state.pendingTextRestore).not.toBeNull();
+      expect(await state.autosave()).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 does not disclose recovery returned after changing drafts', async () => {
+    const { wrapper, state } = await revisionWorkspace(); let finish;
+    recoveryFixture.unlock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      const unlocking = state.reviewRecoveryCopy({ id: 'old-copy' });
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+      await state.loadDraftIntoWorkspace({ ...syntheticDraft(612, 'next'), clinical_session_id: 1042 });
+      finish({ snapshot: { inputText: 'Old recovery must stay private.', sections: {} }, baseRevision: 'old' });
+      await unlocking;
+      expect(state.recoveryPreview).toBeNull();
+      expect(state.inputText).not.toContain('Old recovery');
+      expect(recoveryFixture.deactivate).toHaveBeenCalled();
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 reports recovery storage failure without claiming a device save', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    recoveryFixture.save.mockRejectedValue(new Error('Device recovery storage is full. Existing copies were kept.'));
+    try {
+      state.inputText += ' A new recovery candidate.'; await nextTick();
+      await state.captureWorkspaceRecovery(); await flushPromises();
+      expect(state.recoveryError).toContain('storage is full');
+      expect(state.recoveryStatus).not.toContain('Text recovery saved');
+      expect(state.inputText).toContain('new recovery candidate');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 clears only the recovery copy corresponding to an acknowledged save', async () => {
+    const { wrapper, state } = await revisionWorkspace(); let finish;
+    try {
+      await flushPromises();
+      recoveryFixture.save.mockResolvedValue({ id: 'copy-before-request', createdAt: '2026-12-07T16:00:00Z' });
+      state.inputText += ' Snapshot one.'; await nextTick(); await state.captureWorkspaceRecovery();
+      api.patch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      recoveryFixture.acknowledge.mockClear();
+      const saving = state.autosave(); await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+      recoveryFixture.save.mockResolvedValue({ id: 'copy-after-request', createdAt: '2026-12-07T16:01:00Z' });
+      state.inputText += ' Snapshot two.'; await nextTick(); await state.captureWorkspaceRecovery();
+      finish({ data: { draft: syntheticDraft(511, 'ack-old-content') } });
+      await saving; state.cancelPendingAutosave(); await flushPromises();
+      expect(recoveryFixture.acknowledge.mock.calls.some(([, id]) => id === 'copy-before-request')).toBe(true);
+      expect(recoveryFixture.acknowledge.mock.calls.some(([, id]) => id === 'copy-after-request')).toBe(false);
+      expect(state.inputText).toContain('Snapshot two.');
+      expect(state.workspaceDraftDirty).toBe(true);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 requires connectivity for recovery unlock and preserves the CAS token on reconnect', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      window.dispatchEvent(new Event('offline'));
+      await state.reviewRecoveryCopy({ id: 'offline-copy' });
+      expect(recoveryFixture.unlock).not.toHaveBeenCalled();
+      expect(state.recoveryError).toContain('Connect to the internet');
+      expect(state.draftSaveStatus).toContain('Offline');
+      online.mockReturnValue(true); window.dispatchEvent(new Event('online'));
+      await nextTick(); state.cancelPendingAutosave();
+      await state.autosave();
+      expect(api.patch.mock.calls.at(-1)[1].expectedRevision).toBe('revision-511-v1');
+    } finally { online.mockRestore(); wrapper.unmount(); }
+  });
+
+
+  it('Package03 preserves an unreadable encrypted source instead of treating it as a deliberate clear', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    try {
+      await state.loadDraftIntoWorkspace({ ...syntheticDraft(), input_text: '{"_enc":true,"ciphertext":"unreadable-synthetic"}' });
+      state.initials = 'Changed'; await nextTick(); state.cancelPendingAutosave(); api.patch.mockClear();
+      expect(await state.autosave()).toBe(false);
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(state.draftSaveStatus).toContain('saved text could not be opened');
+      expect(state.draftSaveFailure).toContain('preserve it');
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each([['matching', 'same-fingerprint', true], ['changed', 'different-fingerprint', false]])('Package03 retires a recovered source only when the accepted text matches: %s', async (_label, acceptedFingerprint, shouldClear) => {
+    const { wrapper, state } = await revisionWorkspace();
+    const source = { id: 'old-recovered-source', createdAt: '2026-12-07T16:00:00Z' };
+    recoveryFixture.unlock.mockResolvedValue({ snapshot: { inputText: 'Recovered source.', sections: {} }, baseRevision: 'older', snapshotFingerprint: 'same-fingerprint' });
+    recoveryFixture.save.mockResolvedValue({ id: 'accepted-copy', createdAt: '2026-12-07T16:01:00Z', snapshotFingerprint: acceptedFingerprint });
+    try {
+      await state.reviewRecoveryCopy(source);
+      await state.applyRecoveryCopy({ comparisonFingerprint: JSON.stringify(state.workspaceAuthoredText) });
+      recoveryFixture.acknowledge.mockClear();
+      await state.autosave({ confirmRestoredText: true });
+      state.cancelPendingAutosave(); await flushPromises();
+      expect(recoveryFixture.acknowledge.mock.calls.some(([, id]) => id === source.id)).toBe(shouldClear);
+      expect(recoveryFixture.acknowledge.mock.calls.some(([, id]) => id === 'accepted-copy')).toBe(true);
+    } finally { wrapper.unmount(); }
+  });
+
+
+  it('Package03 uses the canonical-note-guarded device restore contract and retains its copy after signing blocks the save', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    recoveryFixture.unlock.mockResolvedValue({ snapshot: { inputText: 'Recovered authored source.', sections: { Narrative: 'Recovered section.' } }, baseRevision: 'older', snapshotFingerprint: 'recovered' });
+    try {
+      await state.reviewRecoveryCopy({ id: 'guarded-recovery' });
+      await state.applyRecoveryCopy({ comparisonFingerprint: JSON.stringify(state.workspaceAuthoredText) });
+      recoveryFixture.acknowledge.mockClear();
+      api.patch.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'CLINICAL_DRAFT_NOT_EDITABLE', message: 'This note has been signed. Use the amendment workflow.' } } } });
+      await state.autosave({ confirmRestoredText: true });
+      const sent = api.patch.mock.calls.at(-1)[1];
+      expect(sent).toEqual({ agencyId: 7, expectedRevision: 'revision-511-v1', restoreSource: 'device',
+        restoredText: { inputText: 'Recovered authored source.', sections: { Narrative: 'Recovered section.' } } });
+      expect(sent).not.toHaveProperty('outputJson'); expect(sent).not.toHaveProperty('restoredFromHistoryId');
+      expect(state.inputText).toBe('Recovered authored source.');
+      expect(state.pendingTextRestore).not.toBeNull();
+      expect(recoveryFixture.acknowledge).not.toHaveBeenCalled();
+      expect(state.draftSaveFailure).toContain('signed');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('Package03 guards first-draft recovery creation and keeps current encounter context', async () => {
+    const { wrapper, state } = await workspace();
+    try {
+      state.sessionClinicalSessionId = 942; state.sessionAppointmentId = 1942;
+      state.inputText = 'Current local source.'; await nextTick(); state.cancelPendingAutosave();
+      recoveryFixture.unlock.mockResolvedValue({ snapshot: { inputText: 'Recovered initial source.', sections: {} }, baseRevision: null, snapshotFingerprint: 'initial-copy' });
+      await state.reviewRecoveryCopy({ id: 'initial-recovery' });
+      await state.applyRecoveryCopy({ comparisonFingerprint: JSON.stringify(state.workspaceAuthoredText) });
+      api.post.mockImplementation(async (url, body) => ({ data: url === '/clinical-notes/drafts'
+        ? { draftCreated: true, draft: { id: 701, draftRevision: 'new-device-revision', input_text: body.inputText, output_json: body.outputJson } } : {} }));
+      expect(await state.autosave({ confirmRestoredText: true })).toBe(true);
+      const sent = api.post.mock.calls.find(([url]) => url === '/clinical-notes/drafts')[1];
+      expect(sent.restoreSource).toBe('device');
+      expect(sent.clinicalSessionId).toBe(942);
+      expect(sent.inputText).toBe('Recovered initial source.');
+      expect(sent.restoredText).toMatchObject({ inputText: 'Recovered initial source.', sections: expect.any(Object) });
+      expect(sent).not.toHaveProperty('restoredFromHistoryId');
+    } finally { wrapper.unmount(); }
   });
 
 });

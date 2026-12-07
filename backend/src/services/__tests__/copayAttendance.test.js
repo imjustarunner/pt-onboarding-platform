@@ -16,6 +16,7 @@ vi.mock('../clientPortalEmail.service.js',()=>({clientEmailContext:vi.fn(),sendC
 import {assertSameDayCopay,meaningfulSavedSessionDraft,onSavedDraftCopay,resetPendingAttendance,assertSessionEnded,assertOccurrence,assertCopayCard,chooseCopayTerm,copayServiceDate,recordCopayAttendance,attendanceCopayTerms,pendingProviderCopays,onSignedNoteCopay,assertAttendanceCopay,assertSessionAttendanceNotSuppressed} from '../familyLedger/copayAttendance.js';
 import {assertAutomaticCopay,assertAutomaticCopayDispatchDate} from '../familyLedger/copays.js';
 import {buildProviderCopayDigest,digestDate,sendProviderCopayDigests} from '../familyLedger/copayProviderDigests.js';
+import ClinicalNoteDraft from '../../models/ClinicalNoteDraft.model.js';
 const session={id:30,agency_id:2,client_id:12,provider_user_id:45,office_event_id:80,scheduled_start_at:'2026-01-20T15:00:00Z',scheduled_end_at:'2026-01-20T16:00:00Z',encounter_status:'scheduled',service_code:'90834'};
 const term={clientId:12,serviceCode:'90834',paymentBasis:'copay',priceBasis:'visit',units:1,totalCents:2500,effectiveFrom:'2026-01-01',effectiveThrough:'2026-12-31'};
 beforeEach(()=>{
@@ -65,7 +66,7 @@ beforeEach(()=>{
   throw new Error(`Unexpected SQL: ${sql}`);
  });
 });
-afterEach(()=>vi.useRealTimers());
+afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks();});
 describe('attendance collection boundary',()=>{
  it('refuses future, missing, and impossible session end times',()=>{
   const now=new Date('2026-01-20T15:59:59Z');
@@ -219,6 +220,26 @@ describe('saved draft attendance and same-day collection',()=>{
   m.clinical.mockImplementation((sql,args)=>sql.startsWith('SELECT id FROM clinical_sessions')?Promise.resolve([[{id:30},{id:31}]]):originalClinical(sql,args));
   expect(await onSavedDraftCopay({agencyId:2,draftId:60,providerUserId:45,attendanceIntent:'authored_session_draft',explicitOfficeEventId:80})).toMatchObject({eligible:false,needsReview:true});
   expect(m.pay).not.toHaveBeenCalled();
+ });
+ it('returns only the acknowledged legacy appointment-link row instead of reloading another writer',async()=>{
+  const originalDb=m.db.getMockImplementation(),originalClinical=m.clinical.getMockImplementation();
+  const acknowledged={id:60,clinical_session_id:null,office_event_id:80,user_id:45,agency_id:2,client_id:12,input_text:'Practiced grounding.',output_json:JSON.stringify({meta:{quickNote:true}})};
+  m.db.mockImplementation((sql,args)=>sql.startsWith('SELECT * FROM clinical_note_drafts')&&!sql.includes('AND client_id=?')?Promise.resolve([[acknowledged]]):originalDb(sql,args));
+  m.clinical.mockImplementation((sql,args)=>sql.startsWith('SELECT id FROM clinical_sessions')?Promise.resolve([[{id:30}]]):originalClinical(sql,args));
+  const linked={...acknowledged,clinical_session_id:30,historyCheckpointId:'19'},callback=vi.fn();
+  const update=vi.spyOn(ClinicalNoteDraft,'updateForUser').mockResolvedValue(linked);
+  await onSavedDraftCopay({agencyId:2,draftId:60,providerUserId:45,attendanceIntent:'authored_session_draft',explicitOfficeEventId:80,acknowledgedDraft:acknowledged,onLinkedDraft:callback});
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({expectedSnapshot:acknowledged,patch:{clinicalSessionId:30},history:{eventType:'appointment_linked',actorUserId:45}}));
+  expect(callback).toHaveBeenCalledWith(linked);expect(callback).toHaveBeenCalledTimes(1);
+ });
+ it('does not acknowledge or link a competing draft edit made after this save',async()=>{
+  const originalDb=m.db.getMockImplementation(),originalClinical=m.clinical.getMockImplementation();
+  const acknowledged={id:60,clinical_session_id:null,office_event_id:80,user_id:45,agency_id:2,client_id:12,input_text:'My acknowledged text.',output_json:JSON.stringify({meta:{quickNote:true}})};
+  m.db.mockImplementation((sql,args)=>sql.startsWith('SELECT * FROM clinical_note_drafts')?Promise.resolve([[{...acknowledged,input_text:'A different tab changed this.'}]]):originalDb(sql,args));
+  m.clinical.mockImplementation((sql,args)=>sql.startsWith('SELECT id FROM clinical_sessions')?Promise.resolve([[{id:30}]]):originalClinical(sql,args));
+  const callback=vi.fn(),update=vi.spyOn(ClinicalNoteDraft,'updateForUser');
+  expect(await onSavedDraftCopay({agencyId:2,draftId:60,providerUserId:45,attendanceIntent:'authored_session_draft',explicitOfficeEventId:80,acknowledgedDraft:acknowledged,onLinkedDraft:callback})).toMatchObject({eligible:false,needsReview:true});
+  expect(update).not.toHaveBeenCalled();expect(callback).not.toHaveBeenCalled();expect(m.pay).not.toHaveBeenCalled();
  });
  it('an early signature is not replayed as attendance after the scheduled end',async()=>{
   const original=m.clinical.getMockImplementation();

@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import dotenv from 'dotenv';
 import mysql from 'mysql2/promise';
 import { isAuricwellQaAgency, allowQaExchangeRecipient } from '../utils/auricwellQaPolicy.js';
+import { captureDraftMutation } from '../services/clinicalDraftHistory.service.js';
 
 const providerIds = [1433, 1438, 1439];
 const codes = ['90791', 'H0031', '90832', '90834', '90837', '90846', '90847', '90853', 'H0032'];
@@ -107,7 +108,8 @@ export async function configureQaClinicalScheduling(db, clinical) {
           AND clinical_session_id IN (?,?) AND is_deleted=0 FOR UPDATE`,[draft.clinical_session_id,appointment.clinical_session_id]);
         if (sessions.length!==1 || notes.some(note=>note.provider_signed_at)) throw Error('The retained note has changed or been signed; review manually.');
         if (Number(draft.clinical_session_id)!==Number(appointment.clinical_session_id)) {
-          await db.execute('UPDATE clinical_note_drafts SET clinical_session_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=285 AND agency_id=450 AND user_id=1433',[appointment.clinical_session_id]);
+          await captureDraftMutation(db,draft,()=>db.execute('UPDATE clinical_note_drafts SET clinical_session_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=285 AND agency_id=450 AND user_id=1433',[appointment.clinical_session_id]),
+            {eventType:'maintenance',actorKind:'system',automationPrincipal:'configure-auricwell-qa-clinical-scheduling'});
           repairedDraft=true;
         }
       }

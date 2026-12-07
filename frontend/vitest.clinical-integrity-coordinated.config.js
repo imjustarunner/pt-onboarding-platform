@@ -1,4 +1,4 @@
-import delivery from './vitest.clinical-integrity-package.config.js';
+import delivery from './vitest.clinical-integrity-package-03.config.js';
 import vue from '@vitejs/plugin-vue';
 
 export default {

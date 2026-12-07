@@ -75,7 +75,8 @@ export async function linkDraftAppointment(draft, targetId, confirmed, deps={}) 
   if(other.length)throw fail('This appointment already has a draft. Open it from the schedule; no existing text was replaced.');
   // Only links change. Authored source, generated sections, prices and attendance
   // stay intact. The old orphan remains available for audit rather than deleted.
-  const updated=await drafts.updateForUser({draftId:draft.id,userId:draft.user_id,patch:{clinicalSessionId:targetId,officeEventId:target.officeEventId||null},expectedSnapshot:draft});
+  const updated=await drafts.updateForUser({draftId:draft.id,userId:draft.user_id,patch:{clinicalSessionId:targetId,officeEventId:target.officeEventId||null},expectedSnapshot:draft,
+    history:{eventType:'appointment_linked',actorUserId:draft.user_id}});
   if(!updated)throw clinicalDraftConflict();
   return updated;
 }

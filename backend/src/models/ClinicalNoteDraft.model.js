@@ -1,6 +1,7 @@
 import pool from '../config/database.js';
 import { visibleClinicalWork, assertClinicalWorkActive } from '../services/clinicalWorkArchiveRead.service.js';
 import { CLINICAL_DRAFT_SNAPSHOT_COLUMNS, CLINICAL_DRAFT_BINARY_COLUMNS, clinicalDraftConflict } from '../utils/clinicalDraftRevision.js';
+import { clinicalDraftHistoryEnabled, captureClinicalDraftHistory, seedClinicalDraftHistory } from '../services/clinicalDraftHistory.service.js';
 
 // Public marker only; all clinical content and the client label remain encrypted.
 const quickCopyMarkerSql = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(d.output_json) THEN d.output_json ELSE '{}' END, '$._quickCopy')), 'false')";
@@ -15,6 +16,30 @@ function clampText(v, maxLen) {
   const trimmed = s.trim();
   if (!maxLen) return trimmed;
   return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+}
+
+// Lifecycle mutations preserve the final encrypted checkpoint before removing
+// the mutable row. Removed or archived drafts are not reachable through history APIs.
+async function retainedLifecycle(where, params, { remove = false, actorUserId = null, automationPrincipal = null } = {}) {
+  const db = await pool.getConnection();
+  const provenance = { eventType: remove ? 'deleted' : 'archived', actorKind: actorUserId ? 'user' : 'system', actorUserId,
+    automationPrincipal: actorUserId ? null : automationPrincipal };
+  try {
+    await db.beginTransaction();
+    const [rows] = await db.execute(`SELECT * FROM clinical_note_drafts WHERE ${where} FOR UPDATE`, params);
+    for (const row of rows) {
+      await seedClinicalDraftHistory(db, row, provenance);
+      if (remove) await captureClinicalDraftHistory(db, row, provenance);
+    }
+    const [result] = await db.execute(remove ? `DELETE FROM clinical_note_drafts WHERE ${where}` : `UPDATE clinical_note_drafts SET archived_at=NOW() WHERE ${where}`, params);
+    if (!remove) for (const row of rows) {
+      const [[after]] = await db.execute('SELECT * FROM clinical_note_drafts WHERE id=? FOR UPDATE', [row.id]);
+      await captureClinicalDraftHistory(db, after, provenance);
+    }
+    await db.commit();
+    return Number(result?.affectedRows || 0);
+  } catch (error) { await db.rollback(); throw error; }
+  finally { db.release(); }
 }
 
 class ClinicalNoteDraft {
@@ -45,7 +70,8 @@ class ClinicalNoteDraft {
     initials = null,
     inputText = null,
     outputJson = null,
-    allowReuse = true
+    allowReuse = true,
+    history = {}
   }) {
     const uid = safeInt(userId);
     if (!uid) throw new Error('Invalid userId');
@@ -80,13 +106,28 @@ class ClinicalNoteDraft {
       if (dos && !reusable.date_of_service) patch.dateOfService = dos;
       if (svc && !reusable.service_code) patch.serviceCode = svc;
       if (Object.keys(patch).length) {
-        const linked=await this.updateForUser({ draftId: reusable.id, userId: uid, patch, expectedSnapshot: reusable });
+        const linked=await this.updateForUser({ draftId: reusable.id, userId: uid, patch, expectedSnapshot: reusable, history: { ...history, eventType: 'appointment_linked' } });
         if (!linked) throw clinicalDraftConflict();
         return linked;
       }
       return reusable;
     }
 
+    if (clinicalDraftHistoryEnabled()) {
+      const db = await pool.getConnection();
+      try {
+        await db.beginTransaction();
+        const [result] = await db.execute(`INSERT INTO clinical_note_drafts
+          (user_id,agency_id,client_id,office_event_id,clinical_session_id,service_code,program_id,date_of_service,initials,input_text,output_json)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?)`, [uid,aid,cid,oeid,csid,svc,pid,dos,init,input,out]);
+        const [[created]] = await db.execute('SELECT * FROM clinical_note_drafts WHERE id=? AND user_id=? FOR UPDATE', [result.insertId, uid]);
+        await captureClinicalDraftHistory(db, created, { actorUserId: uid, eventType: 'created', ...history });
+        await db.commit();
+        Object.defineProperty(created, '_createdForThisRequest', { value: true });
+        return created;
+      } catch (error) { await db.rollback(); throw error; }
+      finally { db.release(); }
+    }
     const [result] = await pool.execute(
       `INSERT INTO clinical_note_drafts
        (user_id, agency_id, client_id, office_event_id, clinical_session_id, service_code, program_id, date_of_service, initials, input_text, output_json)
@@ -194,7 +235,8 @@ class ClinicalNoteDraft {
     draftId,
     userId,
     patch = {},
-    expectedSnapshot = null
+    expectedSnapshot = null,
+    history = {}
   }) {
     const id = safeInt(draftId);
     const uid = safeInt(userId);
@@ -280,7 +322,7 @@ class ClinicalNoteDraft {
        WHERE id = ? AND user_id = ?${snapshotWhere ? ` AND archived_at IS NULL AND ${snapshotWhere}` : ''}
        LIMIT 1`;
 
-    if (expectedSnapshot) {
+    if (expectedSnapshot || clinicalDraftHistoryEnabled()) {
       // Hold the successful UPDATE's row lock through the readback, so the
       // response and its revision describe this acknowledged save rather than
       // a different writer's later save. The UPDATE is the atomic compare/set;
@@ -289,12 +331,19 @@ class ClinicalNoteDraft {
       try {
         await db.beginTransaction();
         await assertClinicalWorkActive({ id, archiveResourceType: 'draft' }, { db, currentRead: true });
+        const provenance = { actorUserId: uid, eventType: patch.archivedAt === null ? 'reopened' : patch.archivedAt !== undefined ? 'archived' : 'saved', ...history };
+        if (clinicalDraftHistoryEnabled()) {
+          const [[before]] = await db.execute('SELECT * FROM clinical_note_drafts WHERE id=? AND user_id=? FOR UPDATE', [id, uid]);
+          if (!before) { await db.rollback(); return null; }
+          await seedClinicalDraftHistory(db, before, provenance);
+        }
         const [result] = await db.execute(sql, values);
         if ((result?.affectedRows || 0) < 1) {
           await db.rollback();
           return null;
         }
         const [rows] = await db.execute('SELECT * FROM clinical_note_drafts WHERE id = ? AND user_id = ? LIMIT 1', [id, uid]);
+        if (clinicalDraftHistoryEnabled()) await captureClinicalDraftHistory(db, rows?.[0], provenance);
         await db.commit();
         return rows?.[0] || null;
       } catch (error) {
@@ -493,6 +542,7 @@ class ClinicalNoteDraft {
   /** Soft-archive active drafts older than N days (does not delete). */
   static async autoArchiveOlderThanDays({ days = 7 }) {
     const d = Math.max(1, Math.min(365, Number(days) || 7));
+    if (clinicalDraftHistoryEnabled()) return retainedLifecycle('archived_at IS NULL AND created_at < (NOW() - INTERVAL ? DAY)', [d], { automationPrincipal: 'clinical-note-draft-cleanup' });
     const [result] = await pool.execute(
       `UPDATE clinical_note_drafts
        SET archived_at = NOW()
@@ -506,6 +556,9 @@ class ClinicalNoteDraft {
   /** Hard-delete drafts older than N days (default 7 years ≈ 2555 days). */
   static async hardDeleteOlderThanDays({ days = 2555 }) {
     const d = Math.max(1, Math.min(4000, Number(days) || 2555));
+    if (clinicalDraftHistoryEnabled()) return retainedLifecycle(`created_at < (NOW() - INTERVAL ? DAY)
+      AND NOT EXISTS (SELECT 1 FROM clinical_work_archive_resources r JOIN clinical_work_archives a ON a.id=r.archive_id
+        WHERE r.resource_type='draft' AND r.resource_id=clinical_note_drafts.id AND a.restored_at IS NULL)`, [d], { remove: true, automationPrincipal: 'clinical-note-draft-cleanup' });
     const [result] = await pool.execute(
       `DELETE FROM clinical_note_drafts
        WHERE created_at < (NOW() - INTERVAL ? DAY)
@@ -534,6 +587,14 @@ class ClinicalNoteDraft {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
+      if (clinicalDraftHistoryEnabled()) {
+        const [rows] = await connection.execute(`SELECT * FROM clinical_note_drafts WHERE ${where.join(' AND ')} FOR UPDATE`, params);
+        for (const row of rows) {
+          const provenance = { actorUserId: uid, eventType: 'deleted' };
+          await seedClinicalDraftHistory(connection, row, provenance);
+          await captureClinicalDraftHistory(connection, row, provenance);
+        }
+      }
       // Deleting an unsigned draft does not delete its appointment or ToDo.
       // Reset references in the same transaction so reloads cannot retain a
       // deleted draft as the session's current work item.
@@ -561,6 +622,7 @@ class ClinicalNoteDraft {
   static async deleteAllForUser({ userId }) {
     const uid = safeInt(userId);
     if (!uid) throw new Error('Invalid userId');
+    if (clinicalDraftHistoryEnabled()) return retainedLifecycle('user_id = ?', [uid], { remove: true, automationPrincipal: 'explicit-draft-administration' });
     const [result] = await pool.execute(
       'DELETE FROM clinical_note_drafts WHERE user_id = ?',
       [uid]
@@ -569,6 +631,7 @@ class ClinicalNoteDraft {
   }
 
   static async deleteAll() {
+    if (clinicalDraftHistoryEnabled()) return retainedLifecycle('1=1', [], { remove: true, automationPrincipal: 'explicit-draft-administration' });
     const [result] = await pool.execute('DELETE FROM clinical_note_drafts');
     return Number(result?.affectedRows || 0);
   }

@@ -3,6 +3,7 @@ import secureReferralRoutes,{secureReferralBodyParser} from './routes/secureRefe
 import {createClientTerminationWorkerTick} from './services/clientTerminationWorkerTick.js';
 import { clinicalImportedPlanFrequencyReadiness, clinicalTreatmentObjectiveDateReadiness } from './services/clinicalImportedPlanFrequencySchema.service.js';
 import {schedulingDraftStorageReadiness} from './services/schedulingDraftReadiness.service.js';
+import {clinicalDraftDurabilityReadiness} from './services/clinicalDraftDurabilityReadiness.service.js';
 import addressAutocompleteRoutes from './routes/addressAutocomplete.routes.js';
 import { publicErrorMessage } from './utils/publicErrorMessage.js';
 import meetingDialInWebhookRoutes from './routes/meetingDialInWebhook.routes.js';
@@ -883,7 +884,8 @@ app.get('/api/app-version', async (_req, res) => {
   res.json({ buildId: String(process.env.APP_BUILD_ID || 'dev').trim(), revision: process.env.K_REVISION || null, ready: true,
     clinicalPlanFrequencySchema: clinicalImportedPlanFrequencyReadiness(),
     clinicalTreatmentObjectiveDateSchema: clinicalTreatmentObjectiveDateReadiness(),
-    schedulingDraftStorage:await schedulingDraftStorageReadiness() });
+    schedulingDraftStorage:await schedulingDraftStorageReadiness(),
+    clinicalDraftDurability:clinicalDraftDurabilityReadiness() });
 });
 
 // Health check routes (must be before authentication middleware)
@@ -1345,7 +1347,11 @@ app.use((err, req, res, next) => {
       ...(err.code === 'DIAGNOSIS_REVIEW_REQUIRED' ? { code:err.code, issues:err.issues || [] } : {}),
       ...(err.code === 'PROVIDER_TIME_CONFLICT' ? { code: err.code, overridable: !!err.overridable } : {}),
       ...(err.code === 'PAYMENT_SETUP_REVIEW_REQUIRED' ? { code: err.code } : {}),
-      ...(['CLINICAL_DRAFT_CONFLICT','CLINICAL_DRAFT_REVISION_REQUIRED','CLINICAL_DRAFT_NOT_EDITABLE','CLINICAL_WORK_ARCHIVED'].includes(err.code) ? { code: err.code } : {}),
+      ...(['CLINICAL_DRAFT_CONFLICT','CLINICAL_DRAFT_REVISION_REQUIRED','CLINICAL_DRAFT_NOT_EDITABLE','CLINICAL_WORK_ARCHIVED',
+        'CLINICAL_DRAFT_HISTORY_UNAVAILABLE','CLINICAL_DRAFT_HISTORY_DISABLED','CLINICAL_DRAFT_HISTORY_SCOPE','CLINICAL_DRAFT_HISTORY_TEXT',
+        'CLINICAL_DRAFT_HISTORY_CHANGED','CLINICAL_DRAFT_HISTORY_LEGACY_SCOPE',
+        'CLINICAL_RECOVERY_UNAVAILABLE','CLINICAL_RECOVERY_KEY_UNAVAILABLE','CLINICAL_RECOVERY_INVALID','CLINICAL_RECOVERY_SCOPE_CHANGED',
+        'CLINICAL_RECOVERY_NOT_EDITABLE','CLINICAL_RECOVERY_TOO_LARGE'].includes(err.code) ? { code: err.code } : {}),
       ...(['SMS_DELIVERY_REVIEW_REQUIRED','SMS_ACCEPTANCE_RECORDING_PENDING','SMS_PROVIDER_REJECTED','SMS_NOT_SUBMITTED'].includes(err.code) ? {
         code: err.code, ...(err.requiresDeliveryReview ? { requiresDeliveryReview: true, details: { messageLogId: Number(err.details?.messageLogId), deliveryOutcome: err.details?.deliveryOutcome } } : {})
       } : {}),

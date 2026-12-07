@@ -30,7 +30,7 @@ it.each([{agency_id:999},{client_id:999},{provider_user_id:999}])('withholds a l
 });
 it('changes only link IDs after explicit confirmation; no source, pricing or attendance mutation',async()=>{
   await linkDraftAppointment(draft,166,true,deps);
-  expect(deps.drafts.updateForUser).toHaveBeenCalledWith({draftId:293,userId:1433,patch:{clinicalSessionId:166,officeEventId:null},expectedSnapshot:draft});
+  expect(deps.drafts.updateForUser).toHaveBeenCalledWith({draftId:293,userId:1433,patch:{clinicalSessionId:166,officeEventId:null},expectedSnapshot:draft,history:{eventType:'appointment_linked',actorUserId:1433}});
   expect(draft.input_text).toBe('Preserve source');
 });
 it('does not return a replacement revision when a concurrent edit invalidates the link snapshot',async()=>{

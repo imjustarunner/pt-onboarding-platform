@@ -60,7 +60,7 @@ it('does not let a concurrent create rebind an orphan after another request link
   vi.spyOn(ClinicalNoteDraft,'findReusableOpen').mockResolvedValue(original);
   const update=vi.spyOn(ClinicalNoteDraft,'updateForUser').mockResolvedValue(null);
   await expect(ClinicalNoteDraft.create({userId:7,agencyId:2,clientId:10,clinicalSessionId:82,dateOfService:'2026-11-16',serviceCode:'H0004',inputText:'Another request'})).rejects.toMatchObject({status:409,code:'CLINICAL_DRAFT_CONFLICT'});
-  expect(update).toHaveBeenCalledWith({draftId:285,userId:7,patch:{clinicalSessionId:82},expectedSnapshot:original});
+  expect(update).toHaveBeenCalledWith({draftId:285,userId:7,patch:{clinicalSessionId:82},expectedSnapshot:original,history:{eventType:'appointment_linked'}});
   expect(pool.execute.mock.calls.some(([sql])=>sql.startsWith('INSERT'))).toBe(false);
   expect(original.input_text).toBe('Existing source');
 });

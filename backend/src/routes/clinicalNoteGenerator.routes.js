@@ -1,5 +1,7 @@
 import { clinicalSessionAudioUpload } from '../controllers/clinicalSessionRecording.controller.js';
 import {getClinicalDraftReview} from '../controllers/clinicalDraftReview.controller.js';
+import { listClinicalDraftHistory, getClinicalDraftHistory } from '../controllers/clinicalDraftHistory.controller.js';
+import { getClinicalDraftRecoveryKey, unlockClinicalDraftRecovery } from '../controllers/clinicalDraftRecovery.controller.js';
 import { requireClinicalChart } from '../middleware/medicalBilling.middleware.js';
 import * as confidential from '../controllers/confidentialClinicalEntries.controller.js';
 import { getClinicalAppointmentAlerts, acknowledgeClinicalAppointmentAlert } from '../controllers/clinicalAppointmentAlerts.controller.js';
@@ -82,6 +84,8 @@ router.post('/quick-copy/transcribe', apiLimiter, transcribeUpload.single('audio
 
 // Operational contact notes stay available above this clinical-content boundary.
 router.use(excludeSupportClinicalContent);
+router.post('/recovery/key', clinicalWorkspaceLimiter, excludeFamilyClinicalWorkspace, requireClinicalChart, getClinicalDraftRecoveryKey);
+router.post('/recovery/unlock', clinicalWorkspaceLimiter, excludeFamilyClinicalWorkspace, requireClinicalChart, unlockClinicalDraftRecovery);
 router.post('/scrub-input', noteAidLimiter, excludeFamilyClinicalWorkspace, requireClinicalChart, scrubClinicalNoteInput);
 router.post('/dictation', noteAidLimiter, excludeFamilyClinicalWorkspace, clinicalSessionAudioUpload.single('audio'),
   requireClinicalChart, transcribeClinicianDictation);
@@ -96,6 +100,8 @@ router.post('/appointment-alerts/:appointmentId/acknowledge',clinicalWorkspaceLi
 router.get('/context', clinicalWorkspaceLimiter, [query('agencyId').isInt({ min: 1 })], getClinicalNotesContext);
 router.get('/drafts/:draftId/pdf', clinicalWorkspaceLimiter, downloadClinicalDraftPdf);
 router.get('/drafts/:draftId/review',clinicalWorkspaceLimiter,requireClinicalChart,getClinicalDraftReview);
+router.get('/drafts/:draftId/history', clinicalWorkspaceLimiter, excludeFamilyClinicalWorkspace, requireClinicalChart, listClinicalDraftHistory);
+router.get('/drafts/:draftId/history/:historyId', clinicalWorkspaceLimiter, excludeFamilyClinicalWorkspace, requireClinicalChart, getClinicalDraftHistory);
 router.get('/drafts/:draftId/appointment',clinicalWorkspaceLimiter,repairClinicalDraftAppointment);
 router.post('/drafts/:draftId/appointment',clinicalWorkspaceLimiter,repairClinicalDraftAppointment);
 router.get('/termination-treatment-history', clinicalWorkspaceLimiter, excludeFamilyClinicalWorkspace, getTerminationTreatmentHistory);

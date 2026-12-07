@@ -1,5 +1,8 @@
 import {missedNote,completeMissedSessionDocumentation} from '../nonbillableNoteCompletion.service.js';
 import pool from '../../config/database.js';
+import ClinicalNoteDraft from '../../models/ClinicalNoteDraft.model.js';
+import { clinicalDraftHistoryEnabled } from '../clinicalDraftHistory.service.js';
+import { clinicalDraftRevision } from '../../utils/clinicalDraftRevision.js';
 import { assertClinicalWorkActive } from '../clinicalWorkArchiveRead.service.js';
 import { maybeDecryptNotePayload } from '../clinicalNoteCrypto.service.js';
 import clinicalPool from '../../config/clinicalDatabase.js';
@@ -61,7 +64,7 @@ async function validateSavedDraft({ agencyId, session, providerUserId, draftId }
   if (!draft || !meaningfulSavedSessionDraft(draft)) throw billingError(409, 'Save your session draft before confirming attendance through documentation.');
   return draft;
 }
-export async function onSavedDraftCopay({ agencyId, draftId, providerUserId, attendanceIntent, explicitClinicalSessionId=null, explicitOfficeEventId=null }) {
+export async function onSavedDraftCopay({ agencyId, draftId, providerUserId, attendanceIntent, explicitClinicalSessionId=null, explicitOfficeEventId=null, acknowledgedDraft=null, onLinkedDraft=null }) {
   if (attendanceIntent !== 'authored_session_draft' || (!explicitClinicalSessionId && !explicitOfficeEventId)) return { eligible: false };
   if (!await attendanceCopaysEnabled(agencyId)) return { disabled: true };
   const [[draft]] = await pool.execute('SELECT * FROM clinical_note_drafts WHERE id=? AND user_id=? AND agency_id=? AND archived_at IS NULL', [positiveId(draftId), providerUserId, agencyId]);
@@ -71,7 +74,15 @@ export async function onSavedDraftCopay({ agencyId, draftId, providerUserId, att
   if (!draft.clinical_session_id && draft.office_event_id && draft.client_id) {
     const [sessions]=await clinicalPool.execute('SELECT id FROM clinical_sessions WHERE agency_id=? AND office_event_id=? AND client_id=? AND provider_user_id=?',[agencyId,draft.office_event_id,draft.client_id,providerUserId]);
     if(sessions.length!==1)return {eligible:false,needsReview:true,message:'The draft is saved. Confirm the linked scheduled session before collecting a copay.'};
-    await pool.execute('UPDATE clinical_note_drafts SET clinical_session_id=? WHERE id=? AND user_id=? AND agency_id=? AND client_id=? AND clinical_session_id IS NULL',[sessions[0].id,draft.id,providerUserId,agencyId,draft.client_id]);
+    if(acknowledgedDraft || clinicalDraftHistoryEnabled()) {
+      if(!acknowledgedDraft || clinicalDraftRevision(acknowledgedDraft)!==clinicalDraftRevision(draft))return {eligible:false,needsReview:true,message:'The draft changed after this save. Review its current appointment before confirming attendance.'};
+      const linked=await ClinicalNoteDraft.updateForUser({draftId:draft.id,userId:providerUserId,expectedSnapshot:draft,
+        patch:{clinicalSessionId:sessions[0].id},history:{eventType:'appointment_linked',actorUserId:providerUserId}});
+      if(!linked)return {eligible:false,needsReview:true,message:'The draft changed while linking its appointment. Reopen it before confirming attendance.'};
+      // Only this transaction's exact row may replace the acknowledged response.
+      // Never reload a newer row and accidentally acknowledge another tab's text.
+      if(typeof onLinkedDraft==='function')onLinkedDraft(linked);
+    } else await pool.execute('UPDATE clinical_note_drafts SET clinical_session_id=? WHERE id=? AND user_id=? AND agency_id=? AND client_id=? AND clinical_session_id IS NULL',[sessions[0].id,draft.id,providerUserId,agencyId,draft.client_id]);
     draft.clinical_session_id=sessions[0].id;
   }
   if(!draft.clinical_session_id)return {eligible:false};

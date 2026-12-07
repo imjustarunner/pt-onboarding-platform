@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import { clinicalDraftHistoryEnabled } from './clinicalDraftHistory.service.js';
 import { beginClientMergeTransaction } from './clientMergeTransaction.service.js';
 import { mergeClinicalInventory, clinicalMergeFingerprint, moveClinicalMergeRecords, preserveMergeProviders, mainMergeInventory, moveMainClientRecords, preserveMergeAgencyAssignments, preserveMergeServices } from './clientClinicalMerge.service.js';
 import { hasMatchingClientIdentity, requireMatchingClientIdentities } from '../utils/clientNameDuplicate.js';
@@ -537,9 +538,17 @@ export async function mergeClients(args) {
       await moveEnrollmentRecords(conn, keepId, other.id, {guardianAccessResolution,actorUserId});
       await preserveMergeAgencyAssignments(conn,keepId,other.id);
       await preserveMergeServices(conn,keepId,other.id,schoolPlan?{preferredClientId:schoolPlan.care.id,actorUserId}:{});
-      await moveMainClientRecords(conn,keepId,other.id,mainInventory);
+      await moveMainClientRecords(conn,keepId,other.id,mainInventory,{actorUserId});
 
-      if(schoolPlan)await execReviewed('UPDATE clinical_note_drafts SET client_id=? WHERE client_id=?',[keepId,other.id],clinicalConn);
+      if(schoolPlan) {
+        if(clinicalDraftHistoryEnabled()) {
+          let legacyDrafts=[];
+          try {[legacyDrafts]=await clinicalConn.execute('SELECT id FROM clinical_note_drafts WHERE client_id=? LIMIT 1',[other.id]);}
+          catch(error){if(error.code!=='ER_NO_SUCH_TABLE')throw error;}
+          if(legacyDrafts.length)throw Object.assign(new Error('This legacy clinical draft needs a reviewed history-preserving migration before its client can be merged. No merge was committed.'),{status:409,code:'CLINICAL_DRAFT_HISTORY_LEGACY_SCOPE'});
+        }
+        await execReviewed('UPDATE clinical_note_drafts SET client_id=? WHERE client_id=?',[keepId,other.id],clinicalConn);
+      }
 
       await conn.execute(
         `UPDATE clients

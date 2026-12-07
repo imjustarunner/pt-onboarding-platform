@@ -1,7 +1,7 @@
 name: AuricWell clinical integrity candidate
 on:
   push:
-    branches: [codex/auricwell-clinical-integrity-coordinated-rc-20261207]
+    branches: [codex/auricwell-clinical-integrity-coordinated-rc-20261207, codex/auricwell-clinical-integrity-03-04-20261207]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,6 +29,7 @@ jobs:
       CLINICAL_DB_PORT: '1'
       AURICWELL_SIGNING_TEST_MYSQL_URL: mysql://root:synthetic-root-only@127.0.0.1:33316
       CLINICAL_DRAFT_TEST_MYSQL_URL: mysql://root:synthetic-root-only@127.0.0.1:33316
+      PACKAGE03_HISTORY_MYSQL_URL: mysql://root:synthetic-root-only@127.0.0.1:33316
       NARRIVA_MYSQL_TEST: '1'
       NARRIVA_MYSQL_PORT: '33316'
       NARRIVA_MYSQL_PASSWORD: synthetic-root-only
@@ -45,6 +46,7 @@ jobs:
             backend/package-lock.json
             frontend/package-lock.json
       - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
           npm ci --prefix backend --ignore-scripts --no-audit --no-fund
           npm rebuild bcrypt --prefix backend
@@ -57,6 +59,8 @@ jobs:
           node --test --test-force-exit backend/src/services/__tests__/clinicalNoteVersion.mysql.test.js
       - name: Isolated Chrome workflow acceptance
         run: CHROME_PATH="$(command -v google-chrome)" node frontend/scripts/clinical-integrity/accept.mjs
+      - name: Encrypted draft checkpoints and renderer recovery in Chromium
+        run: AURICWELL_CHROMIUM="$(command -v google-chrome)" node scripts/check-clinical-draft-recovery-browser.mjs
   images:
     runs-on: ubuntu-latest
     timeout-minutes: 45

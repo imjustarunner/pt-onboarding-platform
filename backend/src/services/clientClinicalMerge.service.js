@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import { captureDraftMutation, clinicalDraftHistoryEnabled } from './clinicalDraftHistory.service.js';
 export const clinicalTables = Object.freeze({
   clinical_sessions:'Encounters', clinical_notes:'Clinical notes', clinical_treatment_plans:'Treatment plans',
   clinical_provider_treatment_plan_assignments:'Provider documentation plan history',
@@ -100,8 +101,14 @@ export async function mainMergeInventory(db,ids,{lock=false}={}) {
  }
  return records;
 }
-export async function moveMainClientRecords(db,keepId,sourceId,inventory) {
- for(const {table} of inventory)await db.execute(`UPDATE ${table} SET client_id=? WHERE client_id=?`,[keepId,sourceId]);
+export async function moveMainClientRecords(db,keepId,sourceId,inventory,{actorUserId=null}={}) {
+ for(const {table} of inventory) {
+  if(table==='clinical_note_drafts' && clinicalDraftHistoryEnabled()) {
+   const [drafts]=await db.execute('SELECT * FROM clinical_note_drafts WHERE client_id=? FOR UPDATE',[sourceId]);
+   for(const draft of drafts)await captureDraftMutation(db,draft,()=>db.execute('UPDATE clinical_note_drafts SET client_id=? WHERE id=?',[keepId,draft.id]),
+    {eventType:'client_reassigned',actorUserId});
+  } else await db.execute(`UPDATE ${table} SET client_id=? WHERE client_id=?`,[keepId,sourceId]);
+ }
 }
 export async function preserveMergeAgencyAssignments(db,keepId,sourceId) {
  await db.execute(`INSERT INTO client_agency_assignments(client_id,agency_id,is_primary,is_active)

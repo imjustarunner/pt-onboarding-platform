@@ -148,6 +148,8 @@ server.listen(PORT, HOST, () => {
       await requireSecurityReadiness();
       const { requireClinicalWorkArchiveSchema } = await import('./services/clinicalWorkArchiveRead.service.js');
       await requireClinicalWorkArchiveSchema();
+      const { requireClinicalDraftDurabilityReadiness } = await import('./services/clinicalDraftDurabilityReadiness.service.js');
+      console.log('[startup:clinical-draft-durability]', JSON.stringify(await requireClinicalDraftDurabilityReadiness()));
       const { requireNluAttendanceRepairSchema } = await import('./services/nluAttendanceRepairReadiness.service.js');
       await requireNluAttendanceRepairSchema();
       const {requireClientCreationDraftSchema}=await import('./services/clientCreationDraftReadiness.service.js');

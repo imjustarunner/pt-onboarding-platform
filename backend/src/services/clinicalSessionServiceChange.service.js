@@ -4,6 +4,7 @@ import {hasReviewedExtendedPsychotherapy, resolveExtendedEncounter90837} from '.
 import {requireTestingEligibility} from './testingEligibility.service.js';
 import {createHash, randomUUID} from 'node:crypto';
 import pool from '../config/database.js';
+import { captureDraftMutation } from './clinicalDraftHistory.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import Appointment from '../models/Appointment.model.js';
 import {requireNarrivaAgency,requireNarrivaClient,narrivaError,positiveId,parseNarrivaObject as parse} from './narrivaAccess.service.js';
@@ -219,7 +220,7 @@ function updatePayload(raw,target,d) {
   if(value.meta.sessionContext)value.meta.sessionContext={...value.meta.sessionContext,serviceCode:target};
   return d.encrypt(JSON.stringify(value));
 }
-async function synchronizeMain(main,sources,session,input,d) {
+async function synchronizeMain(main,sources,session,input,d,operation) {
   if(sources.appointment){
     const excludesComplexity = ['90839','90840'].includes(input.serviceCode) || (input.serviceCode === '90834' && input.extendedUnitsReviewed === true);
     const addons = array(sources.appointment.addon_service_codes_json).filter(addon => !excludesComplexity || code(addon) !== '90785');
@@ -231,7 +232,9 @@ async function synchronizeMain(main,sources,session,input,d) {
   }
   if(sources.office){const context=parse(sources.office.session_context_json);if(context.serviceCode)context.serviceCode=input.serviceCode;await main.execute('UPDATE office_events SET service_code=?,session_context_json=? WHERE id=?',[input.serviceCode,sources.office.session_context_json?JSON.stringify(context):null,sources.office.id]);}
   const [drafts]=await main.execute('SELECT * FROM clinical_note_drafts WHERE agency_id=? AND user_id=? AND clinical_session_id=? FOR UPDATE',[input.agencyId,session.provider_user_id,session.id]);
-  for(const draft of drafts){const output=updatePayload(draft.output_json,input.serviceCode,d);await main.execute('UPDATE clinical_note_drafts SET service_code=?,output_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[input.serviceCode,output??null,draft.id]);}
+  for(const draft of drafts){const output=updatePayload(draft.output_json,input.serviceCode,d);await captureDraftMutation(main,draft,
+    ()=>main.execute('UPDATE clinical_note_drafts SET service_code=?,output_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[input.serviceCode,output??null,draft.id]),
+    {eventType:'service_changed',actorUserId:operation.actorUserId,operationId:operation.operationId});}
   await main.execute('UPDATE note_aid_work_queue_items SET service_code=?,updated_at=CURRENT_TIMESTAMP WHERE agency_id=? AND user_id=? AND clinical_session_id=?',[input.serviceCode,input.agencyId,session.provider_user_id,session.id]);
 }
 /** Explicit code-only correction. A durable journal blocks generation/signing
@@ -281,7 +284,7 @@ export async function changeClinicalSessionService(user,rawInput,overrides={}) {
       await clinical.execute('UPDATE clinical_sessions SET metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[JSON.stringify(meta),session.id]);
     }
     pendingWritten=true;await clinical.commit();clinicalOpen=false;
-    await synchronizeMain(main,sources,session,input,d);
+    await synchronizeMain(main,sources,session,input,d,operation);
     const synchronizedDraft=await lockServiceChangeDraft(main,session,input);
     const synchronizedReceipt=draftReceipt(synchronizedDraft);
     mainCommitAttempted=true;await main.commit();mainOpen=false;mainCommitted=true;

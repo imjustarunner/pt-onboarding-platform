@@ -1,6 +1,7 @@
 import {nonDemoOrSyntheticQaMembershipSql} from '../../utils/auricwellQaPolicy.js';
 import {afterAll,beforeAll,beforeEach,describe,it,expect,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
+import {DRAFT_HISTORY_MIGRATION} from '../clinicalDraftDurabilityReadiness.service.js';
 import mysql from 'mysql2/promise';
 vi.mock('../../config/database.js',()=>({default:{execute:vi.fn(),getConnection:vi.fn()}}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:vi.fn(),getConnection:vi.fn()}}));
@@ -61,6 +62,34 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
   expect(await getClinicalSessionService(actor,{agencyId:1,sessionId:10},d)).toMatchObject({serviceCode:'H0004',durationMinutes:60,modality:'in_person',pendingServiceChange:false,session:{id:10}});
   await expect(getClinicalSessionService({id:8},{agencyId:1,sessionId:10},d)).rejects.toMatchObject({status:404});
  });
+ async function withDraftHistory(action) {
+  const previous=process.env.CLINICAL_DRAFT_HISTORY_ENABLED;
+  const sql=readFileSync(new URL(`../../../../database/migrations/${DRAFT_HISTORY_MIGRATION}.sql`,import.meta.url),'utf8');
+  for(const statement of sql.replace(/^--.*$/gm,'').split(';').map(part=>part.trim()).filter(Boolean))await db.query(statement);
+  await db.query('TRUNCATE TABLE clinical_note_draft_history;TRUNCATE TABLE clinical_note_draft_history_reads');
+  process.env.CLINICAL_DRAFT_HISTORY_ENABLED='true';
+  try{return await action();}finally{await db.query('DROP TRIGGER IF EXISTS service_history_test_fault');if(previous===undefined)delete process.env.CLINICAL_DRAFT_HISTORY_ENABLED;else process.env.CLINICAL_DRAFT_HISTORY_ENABLED=previous;}
+ }
+ it('persists native service-correction history in the actual main transaction and preserves operation attribution',async()=>withDraftHistory(async()=>{
+  const result=await changeClinicalSessionService(actor,input,d);
+  expect(result).toMatchObject({changed:true,pendingServiceChange:false});
+  const [history]=await db.execute('SELECT * FROM clinical_note_draft_history WHERE draft_id=60 ORDER BY id');
+  expect(history.map(row=>row.event_type)).toEqual(['observed_baseline','service_changed']);
+  const operation=(await state()).session.metadata_json.serviceCodeChanges[0];
+  expect(history[1]).toMatchObject({actor_user_id:7,owner_user_id:7,operation_id:operation.operationId});
+  const [[draft]]=await db.execute('SELECT * FROM clinical_note_drafts WHERE id=60');
+  expect(history[1].capture_revision).toBe(clinicalDraftRevision(draft));
+  expect(JSON.parse(maybeDecryptNotePayload(history[0].payload_encrypted)).draft.service_code).toBe('H0004');
+  expect(JSON.parse(maybeDecryptNotePayload(history[1].payload_encrypted)).draft.service_code).toBe('H2011');
+ }));
+ it('rolls back actual service sources and the history seed when service-checkpoint insertion fails',async()=>withDraftHistory(async()=>{
+  await db.query(`CREATE TRIGGER service_history_test_fault BEFORE INSERT ON clinical_note_draft_history FOR EACH ROW
+   BEGIN IF NEW.event_type='service_changed' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic service history fault'; END IF; END`);
+  await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:503,code:'CLINICAL_DRAFT_HISTORY_UNAVAILABLE'});
+  const current=await state();expect([current.session.service_code,current.appointment.service_code,current.office.service_code]).toEqual(['H0004','H0004','H0004']);
+  expect(current.session.metadata_json.serviceCodeChangePending).toBeUndefined();
+  expect((await db.execute('SELECT COUNT(*) AS count FROM clinical_note_draft_history WHERE draft_id=60'))[0][0].count).toBe(0);
+ }));
  it('changes a completed unsigned encounter and every owned source while preserving content, add-ons and encrypted reason',async()=>{
   expect(await changeClinicalSessionService(actor,input,d)).toMatchObject({serviceCode:'H2011',changed:true,pendingServiceChange:false});
   const {session,appointment,office}=await state();expect([session.service_code,appointment.service_code,office.service_code]).toEqual(['H2011','H2011','H2011']);expect(appointment.addon_service_codes_json).toEqual(['90785']);expect(office.session_context_json).toEqual({serviceCode:'H2011',unchanged:true});

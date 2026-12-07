@@ -10,7 +10,7 @@ import { clinicalProviderIssue } from '../services/providerServiceOfferings.serv
 import { clinicalBookingContextIssue } from '../services/clientServiceContext.service.js';
 import { progressContextSections } from '../../../frontend/src/utils/narrivaProgressContext.js';
 import { formatObjectiveRatings } from '../../../frontend/src/utils/narrivaObjectiveReview.js';
-import { requireNarrivaClient } from '../services/narrivaAccess.service.js';
+import { requireNarrivaClient, requireNarrivaAgency } from '../services/narrivaAccess.service.js';
 import {requireTestingEligibility} from '../services/testingEligibility.service.js';
 import {issueNarrivaGenerationReceipt} from '../services/narrivaGenerationReceipt.service.js';
 import clinicalAppointmentAlerts from '../services/clinicalAppointmentAlerts.service.js';
@@ -29,6 +29,7 @@ import User from '../models/User.model.js';
 import Agency from '../models/Agency.model.js';
 import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
 import { clinicalDraftRevision, assertClinicalDraftRevision, clinicalDraftConflict } from '../utils/clinicalDraftRevision.js';
+import { clinicalDraftHistoryReader, restoredDraftOutput, lockDraftTextRestore } from '../services/clinicalDraftHistory.service.js';
 import {draftAppointmentOptions,linkDraftAppointment} from '../services/clinicalDraftAppointmentRepair.service.js';
 import { eligibleServiceCodesForTier, assertServiceCodeAllowed } from '../utils/clinicalServiceCodeEligibility.js';
 import { getNoteAidToolById } from '../config/noteAidTools.js';
@@ -748,18 +749,25 @@ async function savedDraftAttendance(req, draft, previousDraft = null) {
   if(!explicitClinicalSessionId&&!explicitOfficeEventId)return null;
   try {
     const {onSavedDraftCopay}=await import('../services/familyLedger/copayAttendance.js');
-    return await onSavedDraftCopay({agencyId:draft.agency_id,draftId:draft.id,providerUserId:req.user.id,attendanceIntent:req.body.attendanceIntent,explicitClinicalSessionId,explicitOfficeEventId});
+    return await onSavedDraftCopay({agencyId:draft.agency_id,draftId:draft.id,providerUserId:req.user.id,attendanceIntent:req.body.attendanceIntent,explicitClinicalSessionId,explicitOfficeEventId,
+      acknowledgedDraft:draft,onLinkedDraft:linked=>Object.assign(draft,linked)});
   } catch {
     return {needsReview:true,message:'Your draft was saved. Attendance or payment needs billing review.'};
   }
 }
 
 export const createClinicalNoteDraft = async (req, res, next) => {
+  let restoreClinicalConnection = null;
   try {
     if (!requireNotSchoolStaff(req, res)) return;
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
       return res.status(400).json({ error: { message: 'Validation failed', errors: errors.array() } });
+    }
+    const deviceRestore = req.body?.restoreSource === 'device';
+    if ((req.body?.restoreSource != null && !deviceRestore) || (!deviceRestore && req.body?.restoredText != null) || req.body?.restoredFromHistoryId != null
+        || (deviceRestore && (!req.body.restoredText || typeof req.body.restoredText.inputText !== 'string' || req.body.restoredText.inputText.length > 1500000))) {
+      throw Object.assign(new Error('Recover a device copy using its authored text and the current encounter context.'), {status:422,code:'CLINICAL_DRAFT_HISTORY_TEXT'});
     }
 
     const preferredAgencyId = req.body?.agencyId ? safeInt(req.body.agencyId) : null;
@@ -784,6 +792,10 @@ export const createClinicalNoteDraft = async (req, res, next) => {
     if (!(await requireUserHasAgencyAccess(req, res, agencyId))) return;
     if (!(await requireClinicalNoteGeneratorEnabled(req, res, agencyId))) return;
     await requireStaffCareEligibility(req.user.id, agencyId);
+    if (deviceRestore) {
+      if (clientId) await requireNarrivaClient(req.user,agencyId,clientId);
+      else await requireNarrivaAgency(req.user,agencyId);
+    }
 
     const serviceCode = req.body?.serviceCode ? normalizeServiceCode(req.body.serviceCode) : null;
     const programId = req.body?.programId ? safeInt(req.body.programId) : null;
@@ -791,7 +803,7 @@ export const createClinicalNoteDraft = async (req, res, next) => {
     let clinicalSessionId = req.body?.clinicalSessionId ? safeInt(req.body.clinicalSessionId) : null;
     const dateOfService = req.body?.dateOfService ? normalizeDateOnly(req.body.dateOfService) : null;
     const initials = req.body?.initials ? String(req.body.initials).trim() : null;
-    const inputText = req.body?.inputText === undefined ? null : String(req.body.inputText || '');
+    const inputText = deviceRestore ? req.body.restoredText.inputText : req.body?.inputText === undefined ? null : String(req.body.inputText || '');
     const encryptedInputText = maybeEncryptText(inputText);
     const draftToolId = req.body?.toolId || req.body?.outputJson?.meta?.toolId;
     const isTerminationDraft = draftToolId === 'clinical_termination';
@@ -807,6 +819,12 @@ export const createClinicalNoteDraft = async (req, res, next) => {
       } else {
         outputJson = maybeEncryptText(String(req.body.outputJson || ''));
       }
+    }
+    if (deviceRestore) {
+      let currentOutput;
+      try {currentOutput=typeof req.body.outputJson==='string'?JSON.parse(req.body.outputJson):(req.body.outputJson||{});}
+      catch {throw Object.assign(new Error('The current draft context could not be verified for recovery.'),{status:422,code:'CLINICAL_DRAFT_HISTORY_TEXT'});}
+      outputJson=maybeEncryptText(JSON.stringify(restoredDraftOutput(currentOutput,req.body.restoredText,{allowGuided:true})));
     }
 
     if (!isTerminationDraft) await clinicalAppointmentAlerts.assertReviewed(req.user,{agencyId,clientId,clinicalSessionId,officeEventId,dateOfService});
@@ -894,8 +912,10 @@ export const createClinicalNoteDraft = async (req, res, next) => {
 
     if (!isTerminationDraft) await clinicalAppointmentAlerts.assertReviewed(req.user,{agencyId,clientId,clinicalSessionId,officeEventId,dateOfService});
 
+    if (deviceRestore) restoreClinicalConnection=await lockDraftTextRestore({agencyId,clientId,clinicalSessionId,officeEventId,userId:req.user.id});
     const draft = await ClinicalNoteDraft.create({
       allowReuse: !isTerminationDraft,
+      ...(deviceRestore?{history:{eventType:'device_text_restored',actorUserId:req.user.id}}:{}),
       userId: req.user.id,
       agencyId,
       clientId,
@@ -908,7 +928,9 @@ export const createClinicalNoteDraft = async (req, res, next) => {
       inputText: encryptedInputText,
       outputJson
     });
-    res.status(201).json({ draft: sanitizeDraftRow(draft), draftCreated: draft?._createdForThisRequest === true, attendance: await savedDraftAttendance(req,draft) });
+    if (restoreClinicalConnection) await restoreClinicalConnection.commit();
+    const attendance = await savedDraftAttendance(req,draft);
+    res.status(201).json({ draft: sanitizeDraftRow(draft), draftCreated: draft?._createdForThisRequest === true, attendance });
     await logNoteAidChartEvent(req, {
       clientId,
       agencyId,
@@ -916,11 +938,15 @@ export const createClinicalNoteDraft = async (req, res, next) => {
       metadata: { draftId: draft?.id, dateOfService, serviceCode, clinicalSessionId }
     });
   } catch (e) {
+    if (restoreClinicalConnection) await restoreClinicalConnection.rollback();
     next(e);
+  } finally {
+    restoreClinicalConnection?.release();
   }
 };
 
 export const patchClinicalNoteDraft = async (req, res, next) => {
+  let restoreClinicalConnection = null;
   try {
     if (!requireNotSchoolStaff(req, res)) return;
     const errors = validationResult(req);
@@ -986,6 +1012,28 @@ export const patchClinicalNoteDraft = async (req, res, next) => {
       savedOutput = (typeof decoded === 'string' ? JSON.parse(decoded) : decoded) || {};
     } catch { savedOutputReadable = false; }
     const savedDraftMeta = savedOutput.meta || {};
+    let restoredFromHistoryId = null;
+    let restoreSource = null;
+    if (req.body?.restoredFromHistoryId != null || req.body?.restoredText != null || req.body?.restoreSource != null) {
+      restoredFromHistoryId = safeInt(req.body?.restoredFromHistoryId);
+      restoreSource = restoredFromHistoryId ? 'history' : req.body?.restoreSource === 'device' ? 'device' : null;
+      const text = req.body?.restoredText;
+      const allowed = new Set(['agencyId','expectedRevision','restoredFromHistoryId','restoredText','restoreSource']);
+      if (!restoreSource || (req.body.restoreSource != null && req.body.restoreSource !== restoreSource) || (!restoredFromHistoryId && req.body.restoredFromHistoryId != null)
+          || !text || typeof text.inputText !== 'string' || text.inputText.length > 1500000
+          || Object.keys(req.body).some(key => !allowed.has(key)) || !savedOutputReadable
+          || Number(agencyId) !== Number(existing.agency_id)) {
+        throw Object.assign(new Error('Restore only narrative and section text into this draft’s current context.'), { status: 422, code: 'CLINICAL_DRAFT_HISTORY_TEXT' });
+      }
+      if (restoredFromHistoryId) {
+        const source = await clinicalDraftHistoryReader.detail({ draftId, historyId: restoredFromHistoryId, user: req.user });
+        if (source.currentRevision !== clinicalDraftRevision(existing)) throw clinicalDraftConflict();
+      } else {
+        const current = await clinicalDraftHistoryReader.authorize(draftId, req.user);
+        if (clinicalDraftRevision(current) !== clinicalDraftRevision(existing)) throw clinicalDraftConflict();
+      }
+      restoreClinicalConnection=await lockDraftTextRestore({agencyId:existing.agency_id,clientId:existing.client_id,clinicalSessionId:existing.clinical_session_id,officeEventId:existing.office_event_id,draftId:existing.id,userId:req.user.id});
+    }
     const savedToolId = savedDraftMeta.toolId || '';
     const standaloneTermination = savedToolId === 'clinical_termination' && !existing.clinical_session_id && !existing.office_event_id && !req.body?.clinicalSessionId && !req.body?.officeEventId;
     if (!standaloneTermination) await clinicalAppointmentAlerts.assertReviewed(req.user,{agencyId,clientId:nextClientId,clinicalSessionId:req.body?.clinicalSessionId || existing.clinical_session_id,officeEventId:req.body?.officeEventId || existing.office_event_id,dateOfService:req.body?.dateOfService || existing.date_of_service});
@@ -1036,6 +1084,11 @@ export const patchClinicalNoteDraft = async (req, res, next) => {
       }
     }
 
+    if (restoreSource) {
+      patch.inputText = maybeEncryptText(req.body.restoredText.inputText);
+      patch.outputJson = maybeEncryptText(JSON.stringify(restoredDraftOutput(savedOutput, req.body.restoredText, {allowGuided:restoreSource==='device'})));
+    }
+
     if(patch.clientId!==undefined && Number(patch.clientId||0)!==Number(existing.client_id||0) && (existing.clinical_session_id||existing.office_event_id)){
       throw Object.assign(new Error('Start a separate draft for a different client. This draft’s encounter and text remain linked to its original client.'),{status:409});
     }
@@ -1077,12 +1130,18 @@ export const patchClinicalNoteDraft = async (req, res, next) => {
       draftId,
       userId: req.user.id,
       expectedSnapshot: existing,
+      history: restoreSource ? { eventType: restoreSource === 'device' ? 'device_text_restored' : 'restored_text', actorUserId: req.user.id, restoredFromHistoryId } : {},
       patch
     });
     if (!updated) throw clinicalDraftConflict();
-    res.json({ draft: sanitizeDraftRow(updated), attendance: await savedDraftAttendance(req,updated,existing) });
+    if (restoreClinicalConnection) await restoreClinicalConnection.commit();
+    const attendance = await savedDraftAttendance(req,updated,existing);
+    res.json({ draft: sanitizeDraftRow(updated), attendance });
   } catch (e) {
+    if (restoreClinicalConnection) await restoreClinicalConnection.rollback();
     next(e);
+  } finally {
+    restoreClinicalConnection?.release();
   }
 };
 
@@ -1959,6 +2018,7 @@ export const generateClinicalNote = async (req, res, next) => {
         draftId,
         userId: req.user.id,
         expectedSnapshot: savedGenerationDraft,
+        history: { eventType: 'generated', actorUserId: req.user.id },
         patch: {
           agencyId,
           clientId: clientId || undefined,
@@ -1978,6 +2038,7 @@ export const generateClinicalNote = async (req, res, next) => {
     if (!draft) {
       draft = await ClinicalNoteDraft.create({
         allowReuse: !terminationRequested && !req.sessionTranscription,
+        history: { eventType: 'generated', actorUserId: req.user.id },
         userId: req.user.id,
         agencyId,
         clientId,
