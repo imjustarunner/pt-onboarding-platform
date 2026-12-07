@@ -465,6 +465,14 @@ jobs:
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.conversa-coordinated-0203.config.js --reporter=default --reporter=json --outputFile=/tmp/dec6-conversa0203-backend.json
           node --experimental-sqlite --experimental-vm-modules --test --test-concurrency=1 backend/tests/conversa-package-02/*.test.mjs backend/tests/conversa-package-03a/*.test.mjs backend/tests/conversa-package-03b/*.test.mjs backend/tests/conversa-release-gates/*.test.mjs
           node --input-type=module -e "import fs from 'node:fs';import assert from 'node:assert/strict';const r=JSON.parse(fs.readFileSync('/tmp/dec6-conversa0203-backend.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.ok(r.numPassedTests>=2409);"
+      - name: Integrated actionable note signing and diagnosis continuity
+        env:
+          TZ: UTC
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.actionable-signing-release.config.js --reporter=default --reporter=json --outputFile=/tmp/dec6-actionable-backend.json
+          SKIP_DB_CONNECT=1 SKIP_CLINICAL_DB_CONNECT=1 node --test --test-force-exit backend/src/services/__tests__/schoolIntakeReviewTask.service.test.js
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.actionable-signing-release.config.mjs --reporter=default --reporter=json --outputFile=/tmp/dec6-actionable-frontend.json
+          node --input-type=module -e "import fs from 'node:fs';import assert from 'node:assert/strict';for(const p of ['/tmp/dec6-actionable-backend.json','/tmp/dec6-actionable-frontend.json']){const r=JSON.parse(fs.readFileSync(p));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>100);}"
       - name: Verify complete core results and explicitly accounted baseline exclusions
         run: |
           node --input-type=module <<'NODE'

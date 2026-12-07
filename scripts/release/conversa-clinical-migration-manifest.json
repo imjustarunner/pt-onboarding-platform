@@ -1,0 +1,218 @@
+{
+  "1940_conversa_send_intents": {
+    "sourceSha256": "daaeeebab24d986ad857805213cb6fd0d460f21137834e4dd558d1ca9369f81a",
+    "shape": {
+      "tables": [
+        {
+          "name": "conversa_send_intents",
+          "engine": "InnoDB",
+          "collation": "database-default"
+        }
+      ],
+      "columns": [
+        {
+          "tableName": "conversa_send_intents",
+          "name": "id",
+          "kind": "bigint unsigned",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "auto_increment",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "actor_user_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "agency_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "request_key",
+          "kind": "varchar(64)",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "ascii",
+          "collation": "ascii_bin"
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "operation",
+          "kind": "varchar(40)",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "ascii",
+          "collation": "ascii_bin"
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "request_fingerprint",
+          "kind": "char(64)",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "ascii",
+          "collation": "ascii_bin"
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "state",
+          "kind": "enum('reserved','recorded','review','not_submitted')",
+          "nullable": "NO",
+          "defaultValue": "reserved",
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "database-default"
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "message_log_id",
+          "kind": "bigint",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "queue_id",
+          "kind": "bigint",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "conversation_id",
+          "kind": "bigint",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "message_id",
+          "kind": "bigint",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "created_at",
+          "kind": "datetime(6)",
+          "nullable": "NO",
+          "defaultValue": "CURRENT_TIMESTAMP(6)",
+          "extra": "DEFAULT_GENERATED",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "updated_at",
+          "kind": "datetime(6)",
+          "nullable": "NO",
+          "defaultValue": "CURRENT_TIMESTAMP(6)",
+          "extra": "DEFAULT_GENERATED on update CURRENT_TIMESTAMP(6)",
+          "charset": null,
+          "collation": null
+        }
+      ],
+      "indexes": [
+        {
+          "tableName": "conversa_send_intents",
+          "name": "idx_conversa_send_review",
+          "position": 1,
+          "columnName": "agency_id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "idx_conversa_send_review",
+          "position": 2,
+          "columnName": "state",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "idx_conversa_send_review",
+          "position": 3,
+          "columnName": "updated_at",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "idx_conversa_send_review",
+          "position": 4,
+          "columnName": "id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "uq_conversa_send_actor_key",
+          "position": 1,
+          "columnName": "actor_user_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "conversa_send_intents",
+          "name": "uq_conversa_send_actor_key",
+          "position": 2,
+          "columnName": "request_key",
+          "nonUnique": 0
+        }
+      ],
+      "foreignKeys": []
+    }
+  },
+  "049_diagnosis_recorded_at": {
+    "sourceSha256": "ae61b0c043b0d9f76f4fdd4f4c3c4649846ae7d437f659957103cd6de16e9821",
+    "shape": {
+      "tables": [],
+      "columns": [
+        {
+          "tableName": "clinical_client_context",
+          "name": "diagnoses_recorded_at",
+          "kind": "timestamp(6)",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        }
+      ],
+      "indexes": [],
+      "foreignKeys": []
+    }
+  }
+}

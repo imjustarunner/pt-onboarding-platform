@@ -238,6 +238,19 @@ jobs:
           DEC6_SCHEMA_OUTPUT: /tmp/dec6-schema-gate
         run: node scripts/execute-dec6-release-schema.mjs gate "$GITHUB_SHA"
 
+      - name: Required Conversa1940 and clinical049 schema;1941 remains separately gated
+        env:
+          DEC6_SCHEMA_OUTPUT: /tmp/conversa-clinical-schema-gate
+        run: node scripts/execute-conversa-clinical-release-schema.mjs gate "$GITHUB_SHA"
+
+      - name: Preserve required Conversa and clinical schema receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conversa-clinical-schema-gate
+          path: /tmp/conversa-clinical-schema-gate/
+          if-no-files-found: ignore
+
       - name: Preserve Dec 6 schema execution receipts
         if: always()
         uses: actions/upload-artifact@v4
