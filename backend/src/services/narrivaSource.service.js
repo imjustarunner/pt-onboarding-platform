@@ -1,6 +1,7 @@
+import { withBookedServiceLocation } from './bookedClinicalLocation.service.js';
 import {hasReviewedExtendedPsychotherapy} from '../utils/noteAidBillingAddons.js';
 import { initialAssessmentDocumentationApplies } from '../../../frontend/src/utils/clinicalNoteRecordSections.js';
-import {clinicalClientPresent,clinicalServiceRequirements} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
+import {clinicalClientPresent,clinicalServiceRequirements,documentedServiceLocation} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import {resolveClinicalAssessmentKind} from './clinicalAssessmentKind.service.js';
 import ClinicalTreatmentObjectiveRating from '../models/clinical/ClinicalTreatmentObjectiveRating.model.js';
 import { loadEncounterTreatmentPlanEligibility } from './treatmentPlanEncounterEligibility.service.js';
@@ -19,7 +20,7 @@ import { maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
 import { decryptChatText } from './chatEncryption.service.js';
 import { requireNarrivaAgency,requireNarrivaClient,parseNarrivaObject as parse,positiveId,narrivaError } from './narrivaAccess.service.js';
 import { loadReviewDocument } from './clinicalReviewDocument.service.js';
-import { resolveNoteDocumentationPolicy } from './supervisedBillingPolicy.service.js';
+import { isNonBillableDocument, resolveNoteDocumentationPolicy } from './supervisedBillingPolicy.service.js';
 import { assertServiceCodeAllowed } from '../utils/clinicalServiceCodeEligibility.js';
 import { deriveCredentialTierForProvider } from '../utils/credentialNormalization.js';
 import { resolveSessionBilling } from './serviceCodeUnits.service.js';
@@ -91,7 +92,9 @@ export function narrivaLocalContext({source,meta,session={},provider={},serviceR
  const h4BillingReview=(documentationCode || code)==='H0004'&&billing.requiresReview===true&&billing.reviewCode==='H0004_DURATION_OVER_LIMIT';
  const participantText=[context.participants || meta.participants || '',context.participantsDetail || ''].filter(Boolean).join(' ').trim();
  const participantLower=participantText.toLowerCase();
- const pos=String(context.placeOfService || meta.placeOfService || session.place_of_service || '').padStart(2,'0');
+ const location= documentedServiceLocation(meta, session, source.clinical_version_encounter_context || {});
+ const locationRequired=!!code && !isNonBillableDocument({...source,metadata_json:meta});
+ const pos=String(location.placeOfService || '').padStart(2,'0');
  const scheduledRemote = Number(session.is_telehealth) === 1;
  const storedMethod=String(narriva.modality || context.modality || meta.modality || session.modality
   || (sessionMetadata.scheduledAudioOnly ? 'phone' : scheduledRemote ? 'telehealth' : '')).trim().toLowerCase();
@@ -106,7 +109,7 @@ export function narrivaLocalContext({source,meta,session={},provider={},serviceR
  return {
   encounter:{durationMinutes:duration,dateValid:/^\d{4}-\d{2}-\d{2}$/.test((source.date_of_service instanceof Date?source.date_of_service.toISOString():String(source.date_of_service || meta.dateOfService || '')).slice(0,10)),
    timesValid:duration>0 && (hasInstants?Number.isFinite(actualMinutes) && actualMinutes>0 && Math.round(actualMinutes)===duration:(a!==null && b!==null && ((b-a+1440)%1440)===duration)),
-   location:String(context.locationLabel || meta.locationLabel || sessionMetadata.locationLabel || session.location_name || (pos !== '00' ? pos : '')),
+   location:location.locationLabel || '', locationRequired,
    modality,placeOfService:pos,clientLocationDescription:String(narriva.clientLocationDescription || ''),
    consentConfirmed:narriva.consentConfirmed===true,
    participants:participantText,clientPresent:clinicalClientPresent(meta),
@@ -152,6 +155,7 @@ export async function loadNarrivaSource(user,{agencyId,draftId,noteId,phase='out
   if(!Object.keys(session).length)session=row;
  }
  const meta={...parse(output.meta),...(noteId?parse(source.metadata_json):{})};
+ if (!source.provider_signed_at) session = await withBookedServiceLocation(session, meta);
  const provider=await User.findById(source.user_id || source.created_by_user_id);
  const care=await readStaffCareEligibility(provider.id,agencyId);
  provider.credential=care.credential;provider.agency_role=care.agencyRole;

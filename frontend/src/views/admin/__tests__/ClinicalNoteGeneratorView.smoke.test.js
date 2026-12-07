@@ -2002,6 +2002,26 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     wrapper.unmount();
   });
 
+  it('uses the booked site and directs a missing location to the encounter picker before signing', async () => {
+    const { wrapper, state } = await workspace('h0004_note');
+    try {
+      state.selectedServiceCode = 'H0004';
+      state.sessionLocationLabel = '';
+      expect(state.noteSigningIssues).toContainEqual(expect.objectContaining({code:'location', field:'location'}));
+      state.inheritScheduledLocation({locationLabel:'Booked synthetic school',placeOfService:'03'});
+      expect(state.sessionLocationLabel).toBe('Booked synthetic school');
+      expect(state.noteSigningIssues.some(issue => issue.code === 'location')).toBe(false);
+      state.sessionLocationChoices = [{value:'Renamed school',name:'Renamed school',serviceLocationId:8,placeOfService:'03'}];
+      state.inheritScheduledLocation({locationLabel:'Name recorded at booking',serviceLocationId:8,placeOfService:'03'});
+      expect(state.sessionLocationLabel).toBe('Name recorded at booking');
+      state.sessionLocationModel = {locationLabel:'',placeOfService:''};
+      state.inheritScheduledLocation({locationLabel:'Booked synthetic school',placeOfService:'03'});
+      expect(state.noteSigningIssues.some(issue => issue.code === 'location')).toBe(true);
+      expect(state.sessionLocationModel.locationCleared).toBe(true);
+      expect(vi.mocked(api.post).mock.calls.some(([url]) => url.endsWith('/sign'))).toBe(false);
+    } finally {wrapper.unmount();}
+  });
+
   it('hides progress frequency on termination and opens the returned termination to-do after signing', async () => {
     const { wrapper, state } = await workspace('h0004_note');
     vi.mocked(api.get).mockImplementation(async url => {
@@ -2013,7 +2033,8 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.selectedClientId = 22;
     state.selectedClient = { id: 22, agency_id: 7 };
     await flushPromises();
-    state.sessionClinicalSessionId = 9; state.sessionAppointmentId = 109;
+    state.sessionLocationLabel = 'Booked synthetic office';
+      state.sessionClinicalSessionId = 9; state.sessionAppointmentId = 109;
     state.dateOfService = '2026-11-03';
     state.chartTreatmentPlans = [{ id: 91, agency_id: 7, client_id: 22, status: 'active', effective_date: '2026-10-20', goals: [] }];
     state.latestTreatmentPlan = state.chartTreatmentPlans[0];
@@ -2062,6 +2083,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       });
       state.selectedClientId=22;state.selectedClient={id:22,agency_id:7};
       await flushPromises();
+      state.sessionLocationLabel = 'Booked synthetic office';
       state.sessionClinicalSessionId=9; state.sessionAppointmentId=109;state.draftId=42;
       state.dateOfService='2026-11-03';state.noteWriterMode='narriva';
       state.chartTreatmentPlans=[{id:91,agency_id:7,client_id:22,status:'active',effective_date:'2026-10-20',goals:[]}];
@@ -3011,6 +3033,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     try {
       state.selectedClientId = 22; state.selectedClient = { id: 22, agency_id: 7 };
       await flushPromises();
+      state.sessionLocationLabel = 'Booked synthetic office';
       state.sessionClinicalSessionId = 9; state.sessionAppointmentId = 109; state.draftId = 42;
       state.dateOfService = '2026-11-03'; state.noteWriterMode = 'narriva';
       state.chartTreatmentPlans = [plan]; state.latestTreatmentPlan = plan;

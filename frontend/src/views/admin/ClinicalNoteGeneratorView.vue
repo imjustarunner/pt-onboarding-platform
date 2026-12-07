@@ -1599,6 +1599,7 @@
                 <a v-if="issue.field==='coverage' && clientInsuranceHref" :href="clientInsuranceHref" target="_blank" rel="noopener noreferrer">Review insurance (opens in a new window)</a>
               </li></ul>
             </aside>
+            <p v-else-if="!approvingNote && displayPanels.length && !isReviewOnlyAid" class="hint">Pre-sign checks complete. Your signature requires your attestations.</p>
           </div>
 
           <p v-if="approvingNote" class="na-sign-progress" role="status">{{ isReviewOnlyAid ? 'Saving your clinical review…' : 'Signing and saving to the chart…' }}</p>
@@ -1816,7 +1817,7 @@ import NarrivaClinicalAssist from '../../components/clinical/NarrivaClinicalAssi
 import ExternalClinicalDiagnosis from '../../components/clinical/ExternalClinicalDiagnosis.vue';
 import ClinicalActionButton from '../../components/clinical/ClinicalActionButton.vue';
 import { clinicalReturnPath } from '../../utils/clinicalWorkspace';
-import {clinicalClientPresent,clinicalServiceRequirements} from '../../utils/clinicalEncounterRequirements.js';
+import {clinicalClientPresent,clinicalServiceRequirements,clinicalLocationIssues,isDocumentedLocation} from '../../utils/clinicalEncounterRequirements.js';
 import {encounterConsentStatement,progressContextSections} from '../../utils/narrivaProgressContext.js';
 import { THERAPY_NOTES_QUICK_COPY_TITLE, therapyNotesQuickGeneratorPath } from '../../config/therapyNotesQuickGenerator.js';
 import ClinicalNoteSupervisorReview from '../../components/clinical/ClinicalNoteSupervisorReview.vue';
@@ -3091,6 +3092,7 @@ function sessionLocationMetadata() {
   const saved=outputObj.value?.meta?.sessionContext;
   const choice = sessionLocationChoices.value.find(c => c.value === sessionLocationLabel.value) || (saved?.locationLabel===sessionLocationLabel.value?{...saved,address:saved.serviceAddress}:null);
   const delivery = audioOnlyNote.value ? { modality: 'phone', audioOnlyReason: audioOnlyReason.value.trim() } : {};
+  if (!sessionLocationLabel.value && sessionLocationEdited.value) return { ...delivery, locationCleared: true };
   return choice ? {
     serviceLocationId: choice.serviceLocationId || null,
     billingOfficeLocationId: choice.billingOfficeLocationId || null,
@@ -3837,7 +3839,9 @@ const noteSigningIssues = computed(() => {
     if(!String(row.justification || '').trim()) add('intake_justification',`${row.icd10_code || row.code || `Diagnosis ${index+1}`}: add the clinical justification.`,'Diagnoses','justification',{icd10Code:row.icd10_code || row.code,diagnosisIndex:index});
   });
   if (missingDiagnosisEventMonth.value) diagnosesMissingEventMonth(structuredChartDiagnoses.value,dateOfService.value).forEach(row=>add('event_month',`${row.icd10_code || row.code}: enter the precipitating event month and year.`,'Diagnoses','stressorEventMonth',{icd10Code:row.icd10_code || row.code}));
-  if (sessionClientPresent.value !== false && String(sessionLocationModel.value.placeOfService) === '02' && !narrivaClientLocationDescription.value.trim()) add('client_location','Enter the client’s location for this telehealth session away from home.','Encounter details','clientLocation');
+  if (!isClientChartAid.value && !isReviewOnlyAid.value && !isTreatmentSummaryAid.value && actualServiceCode.value) {
+    issues.push(...clinicalLocationIssues({ ...sessionLocationModel.value, clientPresent: sessionClientPresent.value }));
+  }
   if (applyingIntakeDiagnoses.value) add('diagnoses_saving','Wait for the diagnoses to finish saving.','Diagnoses');
   if (narrivaComplianceRequired.value && !isClientChartAid.value && !isReviewOnlyAid.value && !narrivaConsentConfirmed.value) add('consent','Confirm consent to participate and privacy for this session.','Consent to participate');
   if (sessionClientPresent.value!==false && (narrivaRiskIncluded.value || narrivaRiskRequired.value)) {
@@ -4183,21 +4187,20 @@ const sessionLocationModel=computed({get:()=>({locationLabel:sessionLocationLabe
  sessionLocationLabel.value=label;narrivaModality.value=value.modality;
 }});
 function inheritScheduledLocation(scheduled) {
-  if (!scheduled || sessionLocationEdited.value) return;
+  if (!scheduled || sessionLocationEdited.value || outputObj.value?.meta?.sessionContext?.locationCleared && !sessionLocationLabel.value) return;
   const saved = outputObj.value?.meta?.sessionContext;
   const remote = ['02', '10'].includes(String(scheduled.placeOfService));
   const incompleteTelehealth = remote && !saved?.placeOfService &&
     /^(?:telehealth|online|virtual|audio only)(?:$|[ (—-])/i.test(saved?.locationLabel || '');
-  if (saved?.locationLabel && !incompleteTelehealth) return;
+  if (isDocumentedLocation(saved?.locationLabel) && !incompleteTelehealth) return;
 
   const site = sessionLocationChoices.value.find(choice =>
     (!scheduled.placeOfService || String(choice.placeOfService) === String(scheduled.placeOfService)) &&
-    (scheduled.serviceLocationId
-      ? Number(choice.serviceLocationId) === Number(scheduled.serviceLocationId)
-      : scheduled.billingOfficeLocationId && Number(choice.billingOfficeLocationId) === Number(scheduled.billingOfficeLocationId))
+    (scheduled.serviceLocationId && Number(choice.serviceLocationId) === Number(scheduled.serviceLocationId))
   );
-  if (site) sessionLocationLabel.value = site.value;
-  else if ((!sessionLocationLabel.value || remote) && scheduled.locationLabel) {
+  const bookedLabel = isDocumentedLocation(scheduled.locationLabel) ? scheduled.locationLabel : '';
+  if (site && (!bookedLabel || [site.name, site.value, site.label].includes(bookedLabel))) sessionLocationLabel.value = site.value;
+  else if ((!isDocumentedLocation(sessionLocationLabel.value) || remote || site) && bookedLabel) {
     const label = scheduled.locationLabel;
     const choice = sessionLocationChoices.value.find(item => item.value === label);
     sessionLocationChoices.value = [
@@ -7470,7 +7473,7 @@ function onDraftAppointmentContext(context) {
   sessionOfficeEventId.value = Number(context.officeEventId) || sessionOfficeEventId.value || null;
   sessionScheduledStart.value = instant(context.startAt);
   sessionScheduledEnd.value = instant(context.endAt);
-  if (!sessionLocationLabel.value && context.locationLabel) sessionLocationLabel.value = context.locationLabel;
+  if (!sessionLocationLabel.value && !sessionLocationEdited.value && !outputObj.value?.meta?.sessionContext?.locationCleared && context.locationLabel) sessionLocationLabel.value = context.locationLabel;
   // Existing documented times and duration take precedence over calendar defaults.
   applySessionTimingDefaults();
   if (saveAfterAppointmentRepair && hasActualSessionContext.value) {
@@ -11405,7 +11408,10 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   // Restore session context (location / duration / times) persisted on the draft.
   const savedCtx = outputObj.value?.meta?.sessionContext;
   if (savedCtx && typeof savedCtx === 'object') {
-    if (savedCtx.locationLabel) {
+    if (savedCtx.locationCleared) {
+      sessionLocationLabel.value = '';
+      sessionLocationEdited.value = true;
+    } else if (savedCtx.locationLabel) {
       sessionLocationLabel.value = String(savedCtx.locationLabel);
     }
     if (savedCtx.durationMinutes != null && sessionDurationMinutes.value == null) {
@@ -11424,7 +11430,7 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
       sessionParticipantsDetail.value = String(savedCtx.participantsDetail || '');
     }
   }
-  if (options.preferredLocationLabel && !savedCtx?.locationLabel) {
+  if (options.preferredLocationLabel && !savedCtx?.locationLabel && !savedCtx?.locationCleared) {
     sessionLocationLabel.value = String(options.preferredLocationLabel);
   }
   await loadSessionLocationChoices(

@@ -1,5 +1,7 @@
+import {withBookedServiceLocation} from '../bookedClinicalLocation.service.js';
+import {documentedServiceLocation, clinicalLocationIssues} from '../../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import { mergeSessionDiagnosis } from '../../../../frontend/src/utils/narrivaClinicalContext.js';
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {deriveNarrivaScoring,NARRIVA_QUALITY_CRITERIA,deriveNarrivaCheck,emptyNarrivaChecks,bypassNarrivaFinding,narrivaSourceHash,narrivaOverall} from '../narrivaReviewPolicy.service.js';
 import {narrivaLocalContext} from '../narrivaSource.service.js';
 import {containsNarrivaIdentifiers,requireNarrivaIdentifierCorrection} from '../narrivaInputPrivacy.service.js';
@@ -230,4 +232,42 @@ it('rechecks confirmed structured diagnosis, justification and presenting proble
   expect(input.meta.structuredChart.diagnoses.map(d=>d.icd10_code)).toEqual(['F43.9','F41.1']);
 });
 
+});
+
+describe('booked encounter location evidence', () => {
+ const booking = {agency_id:2,service_location_id:8,place_of_service:'03',metadata_json:JSON.stringify({locationLabel:'Booked school'})};
+ it('inherits a booked label for an old draft with empty fields and preserves an authored change', () => {
+  expect(documentedServiceLocation({structuredChart:{locationLabel:null}},booking).locationLabel).toBe('Booked school');
+  expect(documentedServiceLocation({sessionContext:{locationLabel:'Corrected office'}},booking).locationLabel).toBe('Corrected office');
+  expect(documentedServiceLocation({sessionContext:{locationCleared:true}},booking).locationLabel).toBe('');
+  expect(documentedServiceLocation({},booking,{locationLabel:'Signed school'}).locationLabel).toBe('Signed school');
+  expect(documentedServiceLocation({},booking,{locationLabel:null}).locationLabel).toBeNull();
+  expect(documentedServiceLocation({sessionContext:{serviceLocationId:9}},booking).locationLabel).toBe('');
+  expect(documentedServiceLocation({sessionContext:{serviceLocationId:9,locationLabel:'Corrected office',placeOfService:'11'}},booking))
+    .toMatchObject({serviceLocationId:9,locationLabel:'Corrected office',placeOfService:'11'});
+ });
+ it('resolves just the booked service site in the agency, even if several sites share a billing office', async () => {
+  const execute=vi.fn(async () => [[{name:'Booked school',place_of_service:'03'}]]);
+  const session={...booking,metadata_json:{},billing_office_location_id:21};
+  const resolved=await withBookedServiceLocation(session,{}, {execute});
+  expect(execute).toHaveBeenCalledWith(expect.stringContaining('id=? AND agency_id=?'),[8,2]);
+  expect(documentedServiceLocation({},resolved).locationLabel).toBe('Booked school');
+  await withBookedServiceLocation(booking,{}, {execute});
+  await withBookedServiceLocation({...session,service_location_id:null},{},{execute});
+  expect(execute).toHaveBeenCalledTimes(1);
+ });
+ it.each(['', '  ', '11', 'POS 11', 'Service location needs review'])('rejects missing location evidence %j even if the billing code is valid', location => {
+  const check=deriveNarrivaCheck('encounter_consent',{...good(),encounter:{...good().encounter,location,placeOfService:'11'}});
+  expect(check.findings).toContainEqual(expect.objectContaining({id:'encounter_consent:location',canBypass:false}));
+ });
+ it('scopes location to actual services and remote participation', () => {
+  const base=good();
+  const review=deriveNarrivaCheck('encounter_consent',{...base,encounter:{...base.encounter,location:'',locationRequired:false}});
+  expect(review.findings.some(f=>f.id==='encounter_consent:location')).toBe(false);
+  const remote={locationLabel:'Telehealth',placeOfService:'02',clientPresent:true};
+  expect(clinicalLocationIssues(remote).map(i=>i.code)).toEqual(['client_location']);
+  expect(clinicalLocationIssues({...remote,clientPresent:false})).toEqual([]);
+  expect(clinicalLocationIssues({...remote,placeOfService:'10'})).toEqual([]);
+  expect(clinicalLocationIssues({...remote,clientLocationDescription:'Private school room'})).toEqual([]);
+ });
 });

@@ -1,3 +1,4 @@
+import { documentedServiceLocation } from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import { publishAmendedClinicalSections } from './clientClinicalContext.service.js';
 import { parseNoteSections } from './clinicalNoteSections.service.js';
 import crypto from 'node:crypto';
@@ -41,6 +42,7 @@ const localPart = (value, timeZone, kind) => {
 export function clinicalNoteSnapshot(note, session = {}) {
   const metadataJson = clinicalMetadata(note.metadata_json), chart = object(metadataJson.structuredChart);
   const sourceTimezone = session.source_timezone || 'America/Denver';
+  const location = documentedServiceLocation(metadataJson, session);
   return {
     title: String(note.title || ''), notePayload: note.note_payload ?? '', metadataJson,
     addenda: [],
@@ -56,9 +58,9 @@ export function clinicalNoteSnapshot(note, session = {}) {
       durationMinutes: chart.durationMinutes ?? session.duration_minutes ?? null,
       startTime: chart.startTime || localPart(session.scheduled_start_at, sourceTimezone, 'time'),
       endTime: chart.endTime || localPart(session.scheduled_end_at, sourceTimezone, 'time'),
-      locationLabel: chart.locationLabel || object(session.metadata_json).locationLabel || metadataJson.locationLabel || null,
-      placeOfService: chart.placeOfService || session.place_of_service || null,
-      serviceLocationId: id(session.service_location_id), billingOfficeLocationId: id(session.billing_office_location_id),
+      locationLabel: location.locationLabel || null,
+      placeOfService: location.placeOfService || null,
+      serviceLocationId: id(location.serviceLocationId), billingOfficeLocationId: id(session.billing_office_location_id),
       isTelehealth: Boolean(session.is_telehealth), renderingProviderUserId: id(session.rendering_provider_user_id || session.provider_user_id),
       ...((chart.locationSnapshot || object(session.metadata_json).locationSnapshot || metadataJson.locationSnapshot) ? { locationSnapshot: clone(chart.locationSnapshot || object(session.metadata_json).locationSnapshot || metadataJson.locationSnapshot) } : {}),
       ...(chart.participants !== undefined ? { participants: chart.participants } : {}),

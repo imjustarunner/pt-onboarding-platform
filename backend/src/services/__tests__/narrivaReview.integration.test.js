@@ -29,7 +29,7 @@ const drain=()=>new Promise(resolve=>setImmediate(resolve));
 async function completedReview(extra={}){const review=await createNarrivaReview(req(supervisor,extra));for(let i=0;i<3;i++)await drain();return readNarrivaReview(supervisor,review.id,2);}
 beforeEach(()=>{
  vi.clearAllMocks();m.intake.mockResolvedValue({contextText:'SYNTHETIC completed enrollment clinical answers',sources:[{submissionId:1,questionCount:8}],instruments:[]});m.bound.mockResolvedValue(null);rows=new Map();features={};riskRequired=false;referenceVersion=1;requiredReferenceComplete=true;supportCoverageComplete=true;
- source={agencyId:2,noteId:25,draftId:null,source:{id:25,agency_id:2,client_id:10,clinical_session_id:20,created_by_user_id:7,provider_signed_by_user_id:7,provider_signed_at:'2026-11-06T10:00:00Z',supervisor_cosigned_at:null,clinical_version_pending_id:null},
+ source={agencyId:2,noteId:25,draftId:null,source:{id:25,agency_id:2,client_id:10,clinical_session_id:20,clinical_version_id:301,clinical_version_number:1,created_by_user_id:7,provider_signed_by_user_id:7,provider_signed_at:'2026-11-06T10:00:00Z',supervisor_cosigned_at:null,clinical_version_pending_id:null},
   meta:{toolId:'clinical_psychotherapy_note'},narrative:'Client reported anxiety impairing school attendance. Provider modeled paced breathing and practiced two rounds with Client. The breathing intervention addressed panic during school transitions. Client reported less tension after the breathing practice. Client completed the second round without prompts after three prompts initially. This practiced the existing coping goal of using one skill during school transitions. Client will practice this breathing skill before the next school transition.',inputText:'Factual Session Narrative.',
   client:{id:10,full_name:'Private Client',first_name:'Private',last_name:'Client',initials:'PC',email:'private@example.com'},provider:{first_name:'Private',last_name:'Provider'},identifiers:['Private Client','private@example.com'],
   service:{code:'90837',allowed:true,durationAllowed:true,modalityAllowed:true},encounter:{durationMinutes:60,dateValid:true,timesValid:true,location:'Office',modality:'in_person',consentConfirmed:true,participants:'Client and Provider',clientPresent:true,additionalParticipantsDocumented:false},
@@ -46,6 +46,7 @@ beforeEach(()=>{
   if(sql.startsWith('SELECT result_encrypted FROM narriva_reviews'))return [[...rows.values()].filter(row=>row.agency_id===args[0] && row.actor_user_id===args[1] && row.clinical_session_id===args[2] && row.draft_id===args[3] && !row.clinical_note_id && row.id<args[4] && row.completed_at).reverse().slice(0,4)];
   if(sql.includes('ORDER BY id DESC LIMIT 50'))return [[...rows.values()].filter(row=>Number(row.agency_id)===Number(args[0]) && Number(row.actor_user_id)===Number(args[1]) && Number(row.draft_id)===Number(args[2]) && Number(row.clinical_session_id)===Number(args[3])).sort((a,b)=>b.id-a.id)];
   if(sql.startsWith('SELECT id,result_encrypted FROM narriva_reviews')){const row=rows.get(Number(args[0]));return [[row].filter(row=>row && row.status==='running' && Number(row.agency_id)===Number(args[1]) && Number(row.actor_user_id)===Number(args[2]))];}
+  if(sql.includes('actor_user_id IN (?,?)'))return [[...rows.values()].filter(row=>row.agency_id===args[0] && row.clinical_note_id===args[1] && args.slice(2).includes(row.actor_user_id)).reverse().slice(0,1)];
   if(sql.startsWith('SELECT id,actor_user_id,result_encrypted,updated_at FROM narriva_reviews') || sql.startsWith('SELECT id FROM narriva_reviews WHERE agency_id=')) {
     return [[...rows.values()].filter(row=>row.agency_id===args[0] && row.clinical_note_id===args[1]
      && (!args[2] || row.actor_user_id===args[2])).reverse()];
@@ -524,6 +525,8 @@ describe('author signing of a previously reviewed chart copy',()=>{
  async function reviewedDraft(toolId,code) {
   source.meta.toolId=toolId;
   source.service.code=code;
+  delete source.source.clinical_version_id;
+  delete source.source.clinical_version_number;
   source.source.provider_signed_at=null;
   const sections={Observations:source.narrative,Plan:'Continue the documented activity.'};
   let binding;
@@ -665,4 +668,23 @@ it('rejects a changed revision, a pending amendment, and a reviewer without assi
  source.source.clinical_version_pending_id=null;m.policy.mockResolvedValue({supervisorUserId:99});
  await expect(recheckNarrivaSubmission(request)).rejects.toMatchObject({status:403});
  expect(rows.size).toBe(0);
+});
+
+it('rejects a previously passed review after a newer review starts for the same saved note', async () => {
+ const previous = await completedReview();
+ expect(previous.quickSignEligible).toBe(true);
+ const newer = await createNarrivaReview(req(supervisor,{}));
+ expect(newer.id).toBeGreaterThan(previous.id);
+ const decision = await readNarrivaReview(supervisor, previous.id, 2);
+ expect(decision).toMatchObject({quickSignEligible:false, quickSignReason:expect.stringContaining('latest review')});
+ await expect(assertNarrivaQuickSign({user:supervisor, noteId:25, agencyId:2, reviewId:previous.id})).rejects.toMatchObject({status:409});
+ await drain(); await drain();
+});
+it('rejects a duplicate checkpoint in a stored pass', async () => {
+ const passed = await completedReview();
+ const row = rows.get(passed.id);
+ const stored = JSON.parse(row.result_encrypted.slice(7));
+ stored.checks[4] = stored.checks[0];
+ row.result_encrypted = 'sealed:' + JSON.stringify(stored);
+ expect((await readNarrivaReview(supervisor, passed.id, 2)).quickSignEligible).toBe(false);
 });

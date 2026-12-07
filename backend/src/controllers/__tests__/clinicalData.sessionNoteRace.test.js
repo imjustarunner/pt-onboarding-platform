@@ -134,6 +134,17 @@ describe('encounter-locked session note attachment', () => {
     expect(timeline).toEqual(['begin', 'session-lock']); expect(m.rollback).toHaveBeenCalledOnce();
   });
 
+  it('carries the locked booking location into the saved unsigned note without asking the provider to select it again', async () => {
+    currentSession.metadata_json = JSON.stringify({locationLabel:'Booked synthetic school'});
+    currentSession.place_of_service = '03';
+    const req = request();
+    req.body.metadata.structuredChart = {locationLabel:null};
+    const {next} = await invoke(req);
+    expect(next).not.toHaveBeenCalled();
+    expect(JSON.parse(storedNote.metadata_json).structuredChart).toMatchObject({locationLabel:'Booked synthetic school',placeOfService:'03'});
+    expect(storedNote.provider_signed_at).toBeFalsy();
+  });
+
   it('holds the session lock across real draft lookup and insertion, then commits before external references', async () => {
     const { next, res } = await invoke();
     expect(next).not.toHaveBeenCalled(); expect(res.status).toHaveBeenCalledWith(201);

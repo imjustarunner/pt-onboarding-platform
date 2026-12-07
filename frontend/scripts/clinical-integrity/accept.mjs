@@ -23,6 +23,7 @@ const screenings = [];
 const unexpectedWrites = [];
 const blocked = [];
 const errors = [];
+let quickReviewAvailable = false;
 let saveFails = true;
 let conflictWrites = 0;
 let saved;
@@ -78,6 +79,16 @@ function fixture(url, method, body) {
   }
   if (path.endsWith('/clients/note-aid/claim-unassigned') && method === 'POST') return { claimed: 0 };
   if (path.endsWith('/service-locations')) return { items: [{ id: 5, name: 'Synthetic office', is_active: 1, place_of_service: '11' }] };
+  if (path.endsWith('/narriva/notes/71/status') && method === 'GET') return {review:quickReviewAvailable ?
+    {id:902,phase:'output',status:'passed',quickSignEligible:true,scoring:{score:82,passed:true,threshold:70,criteria:[]},
+      checks:['risk_safety','service_code','encounter_consent','necessity_interventions','participation_plan'].map(id=>({id,status:'passed',findings:[]}))} : null};
+  if (path.endsWith('/clinical-notes/recovery/key') && method === 'POST' && body.agencyId === 7 &&
+      body.scope?.userId === 71 && body.scope?.clientId === 22) {
+    return {httpStatus:503, error:{message:'Recovery key service is outside this signing fixture.'}};
+  }
+  if (path.endsWith('/narriva/sessions/801/service')) return {session:{
+    id:801, serviceCode:'H0004', locationLabel:'Booked synthetic school', placeOfService:'03'
+  }};
   if (path.endsWith('/termination-workflow')) return { workflows: [] };
   if (path.endsWith('/agencies') || path.endsWith('/my-agencies')) return [{ id: 7, name: 'Synthetic practice' }];
   if (method !== 'GET') unexpectedWrites.push(method + ' ' + path);
@@ -144,6 +155,32 @@ try {
   assert.equal(posts[0].reviewedAndApproved, true);
   await supervisor.close();
   receipts.push('Supervisor approval requires attestation and sends the reviewed snapshot');
+  quickReviewAvailable = true;
+  const quick = await open('supervisor');
+  await quick.waitForSelector('[data-testid="quick-sign"]');
+  assert.equal(await quick.$eval('[data-testid="quick-sign"]', el => el.disabled), true);
+  await quick.click('[data-testid="supervisor-attestation"]');
+  await quick.click('[data-testid="quick-sign"]');
+  await quick.waitForFunction(() => document.body.innerText.includes('Supervisor approved'));
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].quickSign, true);
+  assert.equal(posts[1].narrivaReviewId, 902);
+  assert.equal(posts[1].reviewSnapshotToken, 'fixture-review');
+  await quick.close();
+  receipts.push('An eligible supervisor explicitly attests and sends the reviewed snapshot and review ID with Quick Sign.');
+  const booked = await open('booked-location');
+  const picker = '[data-note-field="location"] select[aria-label="Location"]';
+  await booked.waitForFunction(selector => document.querySelector(selector)?.selectedOptions[0]?.textContent.includes('Booked synthetic school'), {}, picker);
+  assert.ok(!(await booked.$eval('body', el => el.innerText)).includes('Select the service location in Encounter details before signing.'));
+  await booked.select(picker, '');
+  const locationIssue = '[data-testid="signing-issues"] li';
+  await booked.waitForFunction(selector => [...document.querySelectorAll(selector)].some(el => el.textContent.includes('Select the service location')), {}, locationIssue);
+  await booked.evaluate(selector => [...document.querySelectorAll(selector)].find(el => el.textContent.includes('Select the service location')).querySelector('button').click(), locationIssue);
+  await booked.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, picker);
+  await booked.select(picker, '__home__');
+  await booked.waitForFunction(selector => ![...document.querySelectorAll(selector)].some(el => el.textContent.includes('Select the service location')), {}, locationIssue);
+  await booked.close();
+  receipts.push('The workspace opens with the booked school selected. Clearing it links directly to the location picker and correcting it clears the blocker.');
   const draft = await open('draft');
   const input = 'textarea[aria-label="Session Narrative"]';
   await draft.waitForSelector(input, { visible: true });

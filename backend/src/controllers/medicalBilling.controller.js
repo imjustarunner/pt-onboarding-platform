@@ -1,3 +1,4 @@
+import { withBookedServiceLocation } from '../services/bookedClinicalLocation.service.js';
 import {loadCurrentClinicalDiagnoses} from '../services/currentClinicalDiagnoses.service.js';
 import { chartDocumentationContext } from '../services/chartDocumentationContext.service.js';
 import { chartPlanSummary } from '../services/clientChartPlanSummary.service.js';
@@ -35,7 +36,7 @@ import { logNoteAidChartEvent } from '../services/noteAidChartAudit.service.js';
 import { fullProgressNoteRequiresSession, assertActualProgressSessionSnapshot, progressNoteServiceDate } from '../services/clinicalProgressSessionGate.service.js';
 import { assertLiveClearinghouseAgency, isSyntheticClearinghouseAgency } from '../services/syntheticClearinghouseGuard.service.js';
 import { parseObject } from '../services/supervisedBillingPolicy.service.js';
-import { sessionLocationLabel, reviewSnapshotToken, reviewRequestsForDisplay, effectiveServiceDetails, pendingServiceDetails, assertNoUnresolvedChanges, appendReviewRequest, assertServiceDetailsComplete, markSupervisorQueue, synchronizeSupervisorQueue } from '../services/clinicalSupervisorReview.service.js';
+import { sessionLocationLabel, reviewSnapshotToken, reviewRequestsForDisplay, effectiveServiceDetails, pendingServiceDetails, assertNoUnresolvedChanges, appendReviewRequest, assertSigningLocation, assertServiceDetailsComplete, markSupervisorQueue, synchronizeSupervisorQueue } from '../services/clinicalSupervisorReview.service.js';
 import { validateScreeningSignature, validateCurrentScreeningSourceForSignature, completeH0002Screening, loadScreeningSource, H0002_SOURCE } from '../services/h0002ScreeningWorkflow.service.js';
 import { clientPrimaryCoverage } from '../services/clientPrimaryCoverage.service.js';
 import { providerBillingNpi } from '../services/providerBillingNpi.service.js';
@@ -1733,10 +1734,11 @@ export const getClinicalNoteById = async (req, res, next) => {
     if (requestedAgencyId !== Number(note.agency_id)) return res.status(404).json({ error: { message: 'Note not found in this agency.' } });
     await ClinicalEligibilityService.ensureAgencyAccess({ reqUser: req.user, agencyId: note.agency_id });
 
-    const [[originalSession]] = note.clinical_session_id ? await clinicalPool.execute(
+    let [[originalSession]] = note.clinical_session_id ? await clinicalPool.execute(
       'SELECT * FROM clinical_sessions WHERE id=? AND agency_id=? AND client_id=?',
       [note.clinical_session_id,note.agency_id,note.client_id]).catch(()=>{throw Object.assign(new Error('Unable to load the linked encounter details. Please try again.'),{status:503});}) : [[{}]];
     if (note.clinical_session_id && !originalSession) throw Object.assign(new Error('The linked encounter is unavailable.'),{status:409});
+    if (!note.provider_signed_at) originalSession = await withBookedServiceLocation(originalSession, parseObject(note.metadata_json));
     const approvedContext = await getApprovedClinicalContext({note,session:originalSession || {}});
     note = approvedContext.note;
     const versions = note.provider_signed_at ? await getRevisionSummary({noteId:note.id,agencyId:note.agency_id}) : null;
@@ -2258,7 +2260,7 @@ export const signClinicalNote = async (req, res, next) => {
     await signingDb.beginTransaction();
     const [[reference]]=await signingDb.execute('SELECT clinical_session_id,agency_id FROM clinical_notes WHERE id=?',[noteId]);
     if (!reference) throw Object.assign(new Error('Note not found.'),{status:404});
-    const [[lockedSession]]=reference.clinical_session_id ? await signingDb.execute('SELECT * FROM clinical_sessions WHERE id=? AND agency_id=? FOR UPDATE',[reference.clinical_session_id,reference.agency_id]) : [[{}]];
+    let [[lockedSession]]=reference.clinical_session_id ? await signingDb.execute('SELECT * FROM clinical_sessions WHERE id=? AND agency_id=? FOR UPDATE',[reference.clinical_session_id,reference.agency_id]) : [[{}]];
     const [rows]=await signingDb.execute('SELECT * FROM clinical_notes WHERE id=? AND agency_id=? FOR UPDATE',[noteId,reference.agency_id]);
     const note = rows?.[0];
     if (!note || note.is_deleted) throw Object.assign(new Error('Note not found.'),{status:404});
@@ -2291,6 +2293,7 @@ export const signClinicalNote = async (req, res, next) => {
       return res.json({ ok: true, noteId, signedAt: note.provider_signed_at, needsSupervisorCosign: retryMeta?.supervisorQueue?.status === 'awaiting_supervisor' && !note.supervisor_cosigned_at, terminationTodo, intakePlanTodo, achievementTasks });
     }
     const sourceMeta=parseObject(note.metadata_json);
+    lockedSession = await withBookedServiceLocation(lockedSession, sourceMeta);
     const sessionMeta = parseObject(lockedSession?.metadata_json);
     const delivery = sourceMeta.sessionContext?.modality || sourceMeta.narrivaContext?.modality
       || (sessionMeta.scheduledAudioOnly ? 'phone' : '');
@@ -2310,6 +2313,9 @@ export const signClinicalNote = async (req, res, next) => {
       req.body?.medicalNecessityAttested === true || req.body?.medicalNecessityAttested === 'true';
     const terminationNote = String(note.note_type).toUpperCase() === 'TERMINATION';
     const contentReviewOnly=isNonBillableDocument(note);
+    if (!contentReviewOnly && (sourceMeta.serviceCode || lockedSession?.service_code || isProgressClinicalNote(note, sourceMeta))) {
+      assertSigningLocation(note, lockedSession || {});
+    }
     const contentReviewed = req.body?.contentReviewConfirmed === true;
     if (!accurate || (contentReviewOnly ? !contentReviewed : !necessary)) {
       throw Object.assign(new Error(contentReviewOnly ? 'Accuracy and content review attestations are required to sign this non-billable document.' : 'Accuracy and medical necessity attestations are required to sign.'),{status:400});
@@ -2620,7 +2626,11 @@ export const cosignClinicalNote = async (req, res, next) => {
     }
     if (current.hash !== req.body.contentHash || req.body.reviewedAndApproved !== true) throw Object.assign(new Error('Read the current note and addenda and attest approval before cosigning.'),{status:409});
     await assertNarrivaRiskBeforeSignature(note);
-    if(req.body.quickSign===true)await (await import('../services/narrivaReview.service.js')).assertNarrivaQuickSign({user:req.user,noteId,agencyId:note.agency_id,reviewId:req.body.narrivaReviewId,clinicalDb:cosignDb});
+    const quickReview = req.body.quickSign === true
+      ? await (await import('../services/narrivaReview.service.js')).assertNarrivaQuickSign({
+          user: req.user, noteId, agencyId: note.agency_id, reviewId: req.body.narrivaReviewId, clinicalDb: cosignDb
+        })
+      : null;
     let meta = {};
     try {
       meta =
@@ -2683,6 +2693,7 @@ export const cosignClinicalNote = async (req, res, next) => {
 
     assertNoUnresolvedChanges(meta);
     if (!nonBillable) {
+      assertSigningLocation(note, reviewSession || {});
       assertServiceDetailsComplete(note, reviewSession || {});
       await assertClientDiagnosisPolicy({ progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.provider_signed_by_user_id || note.created_by_user_id || reviewSession?.provider_user_id, serviceCode: reviewSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(reviewSession?.metadata_json).serviceDate, note });
     }
@@ -2709,6 +2720,11 @@ export const cosignClinicalNote = async (req, res, next) => {
       ...(meta.supervisorCosign || {}),
       contentHash: current.hash,
       reviewedAndApproved: true,
+      signatureMethod: quickReview ? 'narriva_quick_sign' : 'standard',
+      narrivaReview: quickReview ? {
+        reviewId: quickReview.id, rulesVersion: quickReview.rulesVersion,
+        sourceHash: quickReview.sourceHash, revisionId: originalRevision.id, contentHash: current.hash
+      } : null,
       cosignedAt: cosignedAtIso,
       cosignedByUserId: req.user.id,
       signerLabel,

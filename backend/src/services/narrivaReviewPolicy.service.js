@@ -1,7 +1,7 @@
-import {clinicalServiceRequirements} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
+import {clinicalServiceRequirements,clinicalLocationIssues} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import crypto from 'node:crypto';
 
-export const NARRIVA_RULES_VERSION='2026-11-29.1';
+export const NARRIVA_RULES_VERSION='2026-12-07.1';
 export const NARRIVA_SCORE_THRESHOLD=70;
 export const NARRIVA_QUALITY_CRITERIA=[
  {id:'intervention_specificity',label:'Specific service actions and interventions',points:20,instruction:'Identifies the actual service action or intervention and how it was applied in this encounter; a generic service label alone is insufficient.'},
@@ -137,11 +137,14 @@ export function deriveNarrivaCheck(id,{facts,encounter,clinical,service,inputTex
   // encounter clocks. Saved-note reviews retain the default exact-time check.
   if(standaloneTest)required(Number.isFinite(encounter.durationMinutes) && encounter.durationMinutes>0,'duration','Enter the duration in minutes for this test.','encounter');
   else required(encounter.timesValid,'times','Confirm start/end times and a matching duration.','encounter');
-  required(nonempty(encounter.location),'location','Select the service location.','encounter');
+  if (encounter.locationRequired !== false) {
+   for (const issue of clinicalLocationIssues({...encounter, locationLabel: encounter.location})) {
+    add(issue.code, issue.message, 'encounter', false);
+   }
+  }
   required(nonempty(encounter.modality),'method','Select the service delivery method.','encounter');
   const testNeedsTelehealthLocation=standaloneTest && ['video','phone'].includes(encounter.modality) && !['02','10'].includes(encounter.placeOfService);
   required(!testNeedsTelehealthLocation && service.modalityAllowed!==false || !nonempty(encounter.modality),'method_location','Confirm the actual delivery method and location in the encounter details.','encounter',false);
-  if(profile.clientPresent!==false && String(encounter.placeOfService)==='02')required(nonempty(encounter.clientLocationDescription),'client_location','Describe where the client participated during the virtual session.','encounter',false);
   required(encounter.consentConfirmed===true,'consent','Confirm consent to participate in this session.','encounter',false);
   if(facts.locationMatches===false)add('location_mismatch','The narrative describes a different location than the session header. Update the location here.','encounter');
   if(facts.modalityMatches===false)add('method_mismatch','The narrative describes a different delivery method than the session header. Update in person, video, or phone here.','encounter');

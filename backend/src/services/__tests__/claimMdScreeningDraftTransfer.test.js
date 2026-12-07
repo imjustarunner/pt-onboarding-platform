@@ -1,7 +1,7 @@
 vi.mock('../../controllers/phiDocuments.controller.js',()=>({listClientPhiDocuments:vi.fn(),viewPhiDocument:vi.fn()}));
 import {beforeEach,describe,it,expect,vi} from 'vitest';
 const m=vi.hoisted(()=>({main:{execute:vi.fn()},clinical:{execute:vi.fn(),getConnection:vi.fn()},context:vi.fn(),supervisor:vi.fn(),sign:vi.fn(),write:vi.fn()}));
-vi.mock('../../config/database.js',()=>({default:m.main}));
+vi.mock('../../config/database.js',()=>({default:m.main, onTableWrite:vi.fn()}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:m.clinical}));
 vi.mock('../h0002ScreeningWorkflow.service.js',()=>({screeningReviewContext:m.context,screeningDate:()=> '2026-10-19',writeScreeningDetermination:m.write,proposedScreeningReview:vi.fn()}));
 vi.mock('../serviceBillingSupervisor.service.js',()=>({resolveServiceSupervisor:m.supervisor}));

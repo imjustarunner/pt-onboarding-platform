@@ -1,3 +1,5 @@
+import { withBookedServiceLocation } from './bookedClinicalLocation.service.js';
+import { parseObject } from './supervisedBillingPolicy.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { clinicalNoteSnapshotHash } from './clinicalNoteVersion.service.js';
 
@@ -9,5 +11,7 @@ export async function withClinicalSigningToken(note, source=clinicalPool) {
   if (!note || note.provider_signed_at) return note;
   const [[session]] = note.clinical_session_id ? await source.execute('SELECT * FROM clinical_sessions WHERE id=? AND agency_id=? AND client_id=?',[note.clinical_session_id,note.agency_id,note.client_id]) : [[{}]];
   if (note.clinical_session_id && !session) throw Object.assign(new Error('The linked encounter is unavailable. Reload before signing.'),{status:409});
-  return {...note,signingToken:clinicalNoteSnapshotHash(note,session || {})};
+  const metadata = parseObject(note.metadata_json);
+  const reviewedSession = await withBookedServiceLocation(session, metadata);
+  return {...note,signingToken:clinicalNoteSnapshotHash(note,reviewedSession || {})};
 }

@@ -1,3 +1,4 @@
+import { clinicalLocationIssues, documentedServiceLocation } from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import { supervisorFeedbackSentence, eligibleForDocumentationAddendum } from '../../../frontend/src/utils/clinicalSupervisorFeedback.js';
 import { hasBlockingSupervisorChanges } from './billingClinicalApproval.service.js';
 import crypto from 'node:crypto';
@@ -71,12 +72,19 @@ export function effectiveServiceDetails(note, session = {}) {
     if (!isValidTimeZone(session.source_timezone || 'America/Denver')) return null;
     return new Intl.DateTimeFormat('en-GB',{timeZone:session.source_timezone || 'America/Denver',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(instant);
   };
-  const fallback = {durationMinutes: chart.durationMinutes ?? session.duration_minutes ?? null, locationLabel: chart.locationLabel || sessionLocationLabel(session) || meta.locationLabel || null, startTime: chart.startTime || localTime(session.scheduled_start_at), endTime: chart.endTime || localTime(session.scheduled_end_at), placeOfService: chart.placeOfService || session.place_of_service || null,serviceLocationId:Number(session.service_location_id) || null, ...(chart.participants ? {participants:chart.participants} : {}), ...(typeof chart.patientPresent === 'boolean' ? {patientPresent:chart.patientPresent} : {})};
+  const fallback = {durationMinutes: chart.durationMinutes ?? session.duration_minutes ?? null, locationLabel: documentedServiceLocation(meta, session).locationLabel || null, startTime: chart.startTime || localTime(session.scheduled_start_at), endTime: chart.endTime || localTime(session.scheduled_end_at), placeOfService: chart.placeOfService || session.place_of_service || null,serviceLocationId:Number(session.service_location_id) || null, ...(chart.participants ? {participants:chart.participants} : {}), ...(typeof chart.patientPresent === 'boolean' ? {patientPresent:chart.patientPresent} : {})};
   const context = note.clinical_version_encounter_context || {};
   const fields = ['durationMinutes', 'startTime', 'endTime', 'locationLabel', 'placeOfService', 'serviceLocationId', 'participants', 'patientPresent'];
   return approved?.serviceDetails || { ...fallback, ...Object.fromEntries(fields.filter(field => context[field] != null && context[field] !== '').map(field => [field, context[field]])) };
 }
 export function pendingServiceDetails(meta) { return (meta.serviceDetailAmendments || []).filter(a => !a.approvedAt && !a.supersededByAmendmentId && !a.supersededByRevisionId).at(-1)?.serviceDetails || null; }
+export function assertSigningLocation(note, session = {}) {
+  const metadata = parseObject(note.metadata_json);
+  const location = documentedServiceLocation(metadata, session, note.clinical_version_encounter_context || {});
+  const [issue] = clinicalLocationIssues(location);
+  if (issue) throw Object.assign(policyError(409, issue.message), { code: issue.code, field: issue.field });
+}
+
 export function assertServiceDetailsComplete(note, session = {}) {
   const details = pendingServiceDetails(parseObject(note.metadata_json)) || effectiveServiceDetails(note,session);
   const missing = ['durationMinutes','locationLabel','startTime','endTime'].filter(k => !details[k]);
