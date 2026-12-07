@@ -1,9 +1,10 @@
+import { AgencyScopeDenial } from '../utils/agencyScopeDenial.js';
 import User from '../models/User.model.js';
 import Agency from '../models/Agency.model.js';
 import pool from '../config/database.js';
 import { isStaffAccount } from '../utils/staffEligibility.js';
 import { applyAgencyAccess, AGENCY_ACCESS_FIELDS } from '../utils/agencyAccessPolicy.js';
-import { accessProfileSchemaReady, readAgencyAccess } from '../services/agencyAccessProfiles.service.js';
+import { accessProfileSchemaReady, isAccessProfileCompany, readAgencyAccess } from '../services/agencyAccessProfiles.service.js';
 
 export const LEGACY_SCOPED_ACCESS_INPUTS = ['companyCardEnabled','companyCarSubmitAccess','companyCarManageAccess',
   'skillBuilderEligible','groupSupervisionEligible','hasPayrollAccess','hasBillingAccess','isMarketingContact',
@@ -26,6 +27,15 @@ export async function rejectGlobalAgencyAccessWrites(req, res, next) {
   } catch (error) { next(error); }
 }
 
+function soleDirectAlternative(memberships, preferredId) {
+  const alternatives = memberships.filter(row => Number(row.id) !== preferredId
+    && ![false, 0, '0'].includes(row.is_active) && ![true, 1, '1'].includes(row.is_archived)
+    && ![false, 0, '0'].includes(row.membership_is_active));
+  const [row] = alternatives;
+  return alternatives.length === 1 && [true, 1, '1'].includes(row.is_direct_membership)
+    && isAccessProfileCompany(row.organization_type) ? row : null;
+}
+
 export async function scopeAgencyRequest(req) {
   if (!req.user?.id || req.user.demoMode || req.assistantIdentity) return;
   const user = await User.findById(req.user.id, { raw: true });
@@ -40,15 +50,30 @@ export async function scopeAgencyRequest(req) {
       agencyId:null,scopedAgencyId:null,agencyScopeResolved:true,...permissions,agencyAccess:{role:'provider',permissions}};
     return;
   }
-  let agencyId = Number(req.params?.agencyId || req.body?.agencyId || req.query?.agencyId
-    || (/\/agencies$/.test(req.baseUrl || '') ? req.params?.id : null) || req.headers?.['x-agency-id'] || req.user.agencyId);
+  const inputs = [
+    ['route', req.params?.agencyId],
+    ['body', req.body?.agencyId],
+    ['query', req.query?.agencyId],
+    ['agency_route', /\/agencies$/.test(req.baseUrl || '') ? req.params?.id : null],
+    ['header', req.headers?.['x-agency-id']],
+    ['principal', req.user.agencyId]
+  ];
+  const [inputSource, inputId] = inputs.find(([, value]) => value) || ['membership_default', req.user.agencyId];
+  let scopeSource = inputSource;
+  let defaultMemberships;
+  let agencyId = Number(inputId);
   req.user.platformRole = user.role;
   req.user.agencyScopeResolved = true;
   // Global superadmin authority is deliberate and is never granted by an agency.
   if (user.role === 'super_admin') { req.user.role = 'super_admin'; req.user.effectiveRole = 'super_admin'; req.user.scopedAgencyId = agencyId; return; }
   if (!Number.isSafeInteger(agencyId) || agencyId < 1) {
     const memberships = await User.getAgencies(user.id);
-    agencyId = Number(memberships.find(m=>m.is_default)?.id || memberships[0]?.id);
+    scopeSource = 'membership_default';
+    // The membership catalog can include a disabled company with an active
+    // employee affiliation. Only an implicit default may choose another row.
+    const preferred = memberships.find(row => row.is_default) || memberships[0];
+    agencyId = Number(preferred?.id);
+    if (['GET', 'HEAD'].includes(req.method) && inputs.every(([, value]) => value == null)) defaultMemberships = memberships;
   }
   if (!Number.isSafeInteger(agencyId) || agencyId < 1) {
     req.user.role = req.user.effectiveRole = 'provider';
@@ -69,10 +94,28 @@ export async function scopeAgencyRequest(req) {
     const memberships = await User.getAgencies(user.id);
     const available = parents.map(p=>Number(p.agency_id)).filter(parent=>memberships.some(m=>Number(m.id)===parent));
     const selected = Number(req.headers?.['x-agency-id']);
+    scopeSource = 'school_parent';
     agencyId = available.includes(selected) ? selected : available[0];
     if (!agencyId) throw Object.assign(new Error('An active company affiliation is required for this school.'),{status:403,code:'AGENCY_ACCESS_REQUIRED'});
   }
-  const access = await readAgencyAccess(user.id, agencyId);
+  let denialReason;
+  const options = { onPolicyDenial(reason) { denialReason = reason; } };
+  let access = await readAgencyAccess(user.id, agencyId, pool, options);
+  // Trust the current policy query over the cached catalog. Retry only a read
+  // with no explicit target and one direct alternative after a disabled company.
+  if (!access && denialReason === 'company_inactive' && scopeSource === 'membership_default' && defaultMemberships) {
+    const alternative = soleDirectAlternative(defaultMemberships, agencyId);
+    if (alternative) {
+      const agency = await Agency.findById(alternative.id);
+      if (isAccessProfileCompany(agency?.organization_type)) {
+        denialReason = undefined;
+        access = await readAgencyAccess(user.id, alternative.id, pool, { ...options, requireDirectMembership: true });
+        agencyId = Number(alternative.id);
+        req.scopedAgencyFeatureFlags = agency?.feature_flags || {};
+      }
+    }
+  }
+  if (!access && denialReason) throw new AgencyScopeDenial(denialReason, scopeSource);
   if (!access) throw Object.assign(new Error('You do not have active access to this company.'), { status: 403, code: 'AGENCY_ACCESS_REQUIRED' });
   if (access.financialAccessOnly && !access.permissions.has_billing_access) throw Object.assign(new Error('Billing access is turned off for this company.'), {status:403,code:'AGENCY_ACCESS_REQUIRED'});
   if (access.legacyAccessOnly && !Object.values(access.permissions).some(Boolean)) throw Object.assign(new Error('Access is turned off for this company.'),{status:403,code:'AGENCY_ACCESS_REQUIRED'});

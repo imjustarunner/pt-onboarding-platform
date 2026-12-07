@@ -178,6 +178,7 @@ router.get('/clients/:clientId/notification-history', listClientNotificationHist
 router.get('/clients/:clientId/notification-setup', notificationSetup.getSetup);
 router.post('/clients/:clientId/notification-setup/sms-consent', notificationSetup.beginConsent);
 router.post('/clients/:clientId/notification-setup/sms-category', notificationSetup.stopCategory);
+router.put('/clients/:clientId/notification-setup/sms-failure-email', notificationSetup.failureEmail);
 router.get('/clients', listMyGuardianClients);
 router.get('/clients/:clientId/guardian-invitations',requireActiveStatus,learningGuardianInvitations.list);
 router.post('/clients/:clientId/guardian-invitations',requireActiveStatus,rateLimit({windowMs:60*60*1000,max:10}),learningGuardianInvitations.create);

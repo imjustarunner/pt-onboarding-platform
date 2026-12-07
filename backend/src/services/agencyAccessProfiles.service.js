@@ -6,6 +6,7 @@ import { managedBillingAgencies } from './managedBillingAccess.service.js';
 
 export const PLATFORM_DEFAULTS_AGENCY_ID = 1;
 const COMPANY_TYPES = ['agency', 'clinical', 'life_coach', 'consultant', 'learning', 'program'];
+export const isAccessProfileCompany = type => COMPANY_TYPES.includes(String(type || '').toLowerCase());
 const membershipFields = new Set(['has_payroll_access', 'has_billing_access', 'has_department_access', 'can_manage_credentialing', 'is_marketing_contact']);
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const id = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
@@ -41,25 +42,36 @@ async function baseline(userId, agencyId, db) {
     permissions_baseline: permissions, permissions_overrides: {}, revision: 0 };
 }
 
-export async function readAgencyAccess(userId, agencyId, db = pool, cached = {}) {
+export async function readAgencyAccess(userId, agencyId, db = pool, options = {}) {
+  // Existing catalog callers receive null. Request scoping can distinguish a
+  // confirmed policy denial from the compatible null used during schema rollout.
+  let complete = true;
+  const deny = reason => {
+    if (complete) options.onPolicyDenial?.(reason);
+    return null;
+  };
   if (!id(userId) || !id(agencyId)) return null;
   try {
     if (!await accessProfileSchemaReady(db)) return null;
     const [base, defaults] = await Promise.all([baseline(userId, agencyId, db),
-      Object.hasOwn(cached,'defaults') ? Promise.resolve(cached.defaults) : platformAccessDefaults(userId, db)]);
-    if (!base || !accessEnabled(base.agency_active) || accessEnabled(base.agency_archived)) return null;
-    const company = COMPANY_TYPES.includes(String(base.organization_type || '').toLowerCase());
+      Object.hasOwn(options,'defaults') ? Promise.resolve(options.defaults) : platformAccessDefaults(userId, db)]);
+    if (!base) return deny('account_or_company_missing');
+    if (!accessEnabled(base.agency_active) || accessEnabled(base.agency_archived)) return deny('company_inactive');
+    const company = isAccessProfileCompany(base.organization_type);
     const inherited = company && defaults?.enabled ? defaults : null;
     const activeMember = base.membership_user_id && base.membership_active !== 0;
-    const managed = company ? (cached.managed || await managedBillingAgencies(userId, db)).some(a => Number(a.id) === Number(agencyId)) : false;
+    if (options.requireDirectMembership && !activeMember) return deny('no_direct_alternative');
+    const managed = company ? (options.managed || await managedBillingAgencies(userId, db, () => { complete = false; })).some(a => Number(a.id) === Number(agencyId)) : false;
     let saved;
-    if (cached.profiles) saved=cached.profiles.get(Number(agencyId));
+    if (options.profiles) saved=options.profiles.get(Number(agencyId));
     else [[saved]] = await db.execute('SELECT * FROM user_agency_access_profiles WHERE user_id=? AND agency_id=? LIMIT 1', [userId, agencyId]);
     const legacy = saved?.access_origin === 'legacy_tenant_grant';
     // Platform access is separate from an employment/clinical affiliation.
-    if (!activeMember && !inherited && !managed && !legacy) return null;
+    if (!activeMember && !inherited && !managed && !legacy) {
+      return deny(base.membership_user_id ? 'membership_inactive' : 'no_current_grant');
+    }
     if (!accessEnabled(base.is_active) || accessEnabled(base.is_archived)
-      || ['ARCHIVED', 'INACTIVE_EMPLOYEE', 'TERMINATED', 'INACTIVE'].includes(String(base.status).toUpperCase())) return null;
+      || ['ARCHIVED', 'INACTIVE_EMPLOYEE', 'TERMINATED', 'INACTIVE'].includes(String(base.status).toUpperCase())) return deny('account_inactive');
     if (!saved) {
       const initial = {...base,role_override:base.agency_role || null};
       const effective = resolveAgencyAccess(initial,inherited);
