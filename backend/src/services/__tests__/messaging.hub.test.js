@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
+vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() }, onTableWrite: vi.fn() }));
+vi.mock('../communicationResourcePrincipal.service.js', () => ({ resolveCommunicationResourcePrincipal: vi.fn(async () => ({ principal: { id: 5, role: 'provider', agencyId: 2 } })) }));
 vi.mock('../communicationDirectory.service.js', () => ({}));
 vi.mock('../personalMailbox.service.js', () => ({}));
 vi.mock('../secureMessagingPolicy.service.js', () => ({}));
@@ -8,6 +9,7 @@ vi.mock('../../controllers/chat.controller.js', () => ({}));
 vi.mock('../chatEncryption.service.js', () => ({}));
 vi.mock('../hubMessageQueue.service.js', () => ({}));
 import pool from '../../config/database.js';
+import { resolveCommunicationResourcePrincipal } from '../communicationResourcePrincipal.service.js';
 import { resolveHubEmailReplyConversation, loadHubEmailHistoryForPerson, loadEmailTimeline } from '../messagesHub.service.js';
 beforeEach(() => { vi.clearAllMocks(); pool.execute.mockResolvedValue([[]]); });
 describe('hub conversation boundaries', () => {
@@ -17,7 +19,13 @@ describe('hub conversation boundaries', () => {
   });
   it('validates explicit replies against the actor, agency, and recipient', async () => {
     await expect(resolveHubEmailReplyConversation({ agencyId: 2, email: 'support@itsco.health', explicitConversationId: 77, actorUserId: 5 })).rejects.toMatchObject({ status: 404 });
+    expect(resolveCommunicationResourcePrincipal).toHaveBeenCalledWith({ id: 5, role: 'provider' }, 2, { restrictBroadMailboxRole: true });
     expect(pool.execute.mock.calls[0][1]).toEqual([77, 2, 'support@itsco.health', 5, 5]);
+  });
+  it('denies a revoked actor before reading conversation history', async () => {
+    resolveCommunicationResourcePrincipal.mockRejectedValueOnce(Object.assign(new Error('Conversation not found'), { status: 404 }));
+    await expect(resolveHubEmailReplyConversation({ agencyId: 2, email: 'support@itsco.health', explicitConversationId: 77, actorUserId: 5 })).rejects.toMatchObject({ status: 404 });
+    expect(pool.execute).not.toHaveBeenCalled();
   });
   it('does not quote old history for a new email with the same subject', async () => {
     expect(await loadHubEmailHistoryForPerson({ agencyId: 2, actorUserId: 5, email: 'support@itsco.health', subject: 'Help' })).toEqual([]);
