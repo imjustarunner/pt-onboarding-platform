@@ -150,6 +150,7 @@
                 {{ d.description || '' }}
                 <em v-if="d.is_primary">primary</em>
                 <span v-if="d.imported" class="muted"> · Imported, review in draft</span>
+                <p v-if="/^F43\.2/.test(d.icd10_code) && (detailPlan?.planDiagnoses?.length || detailPlan?.chartDraft?.value)" class="ctp-dx-just">Precipitating event month and year: {{ d.stressor_event_month || d.stressorEventMonth || 'Not recorded in this plan' }}</p>
                 <p v-if="d.justification" class="ctp-dx-just">{{ d.justification }}</p>
               </li>
             </ul>
@@ -508,7 +509,7 @@ const planDiagnosesDisplay = computed(() => {
   const working = plan?.chartDraft?.value;
   const normalizeDraftDiagnoses = rows => (rows || []).map(d => ({
     icd10_code: d.icd10Code || d.icd10_code || d.code,
-    description: d.description, is_primary: d.isPrimary ?? d.is_primary, justification: d.justification, imported: !working
+    description: d.description, stressorEventMonth:d.stressorEventMonth || d.stressor_event_month, is_primary: d.isPrimary ?? d.is_primary, justification: d.justification, imported: !working
   }));
   if (working) return normalizeDraftDiagnoses(working.diagnoses);
   if (plan?.planDiagnoses?.length) return plan.planDiagnoses;

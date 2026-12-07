@@ -12,7 +12,8 @@ export default {
       'src/components/clinical/__tests__/ClinicalNoteSupervisorReview.test.js',
       'src/components/clinical/__tests__/ClinicalNoteCosignReview.test.js',
       'src/components/clinical/__tests__/ClinicalNoteVersionHistory.test.js',
-      'src/components/clinical/__tests__/ClinicalDiagnosisReviewPanel.test.js'
+      'src/components/clinical/__tests__/ClinicalDiagnosisReviewPanel.test.js',
+      'src/components/clinical/__tests__/ClinicalNoteAmendmentFlow.test.js'
     ])]
   }
 };

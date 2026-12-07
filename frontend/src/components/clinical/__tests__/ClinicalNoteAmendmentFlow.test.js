@@ -91,3 +91,13 @@ it('shows encounter corrections instead of a misleading perfect score without re
  const w=mount(ClinicalNoteReadOnlyView,{props:{note}});expect(w.text()).toContain('Encounter corrections required');expect(w.text()).toContain('Place of service');expect(w.text()).not.toContain('100%');expect(note.submissionReview.score).toBe(100);
  await w.setProps({note:{...note,submissionReview:{score:84,findings:[]}}});expect(w.text()).toContain('84%');w.unmount();
 });
+
+it('reopens the two documented dates and the precipitating month from the signed note',()=>{
+ const note={...props.note,dateOfService:'2026-12-01',metadata:{treatmentPlanEligibility:{planId:12,planDate:'2026-12-07'},
+   structuredChart:{diagnoses:[{icd10_code:'F43.21',justification:'Synthetic contemporaneous rationale',stressorEventMonth:'2026-09'}]}}};
+ const view=mount(ClinicalNoteReadOnlyView,{props:{note}});
+ expect(view.text()).toContain('2026-12-01');
+ expect(view.text()).toContain('2026-12-07');
+ expect(view.text()).toContain('Precipitating event month and year: 2026-09');
+ expect(view.text()).toContain('Synthetic contemporaneous rationale');
+});
