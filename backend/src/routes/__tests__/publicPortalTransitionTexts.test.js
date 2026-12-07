@@ -5,12 +5,22 @@ const m=vi.hoisted(()=>({context:vi.fn(),confirm:vi.fn()}));
 vi.mock('../../services/portalTransitionTexts.service.js',()=>({transitionTextContext:m.context,confirmTransitionTexts:m.confirm}));
 vi.mock('../../middleware/rateLimiter.middleware.js',()=>({publicIntakeLimiter:(_req,_res,next)=>next()}));
 import router from '../publicPortalTransitionTexts.routes.js';
-let server,origin;
+let server,origin,signedOutBrowser,signedOutPage;
+const runSignedOutBrowser=process.env.NLU_EMAIL_BROWSER==='1';
 const context={link:{agency_name:'Synthetic practice'},phone:'+13035550100',version:'current',revision:'safe-revision',disclosure:'Both text services are optional.',
   programs:{reminders:{phone_number:'+13035550101',registration:{termsUrl:'https://auricwell.com/terms',privacyUrl:'https://auricwell.com/privacy'}},care:{phone_number:'+13035550102'}}};
 beforeAll(async()=>{const app=express();app.use('/api/public/portal-transition-texts',router);server=createServer(app);
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin=`http://127.0.0.1:${server.address().port}`;});
-afterAll(async()=>{server?.closeAllConnections();if(server)await new Promise(resolve=>server.close(resolve));});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin=`http://127.0.0.1:${server.address().port}`;
+  if(runSignedOutBrowser){
+   const started=Date.now(),{default:puppeteer}=await import('puppeteer');
+   signedOutBrowser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:'new',args:['--no-sandbox'],timeout:30000});
+   signedOutPage=await signedOutBrowser.newPage();await signedOutPage.bringToFront();
+   console.log(JSON.stringify({fixture:'portal-transition-browser-lifecycle',phase:'ready',elapsedMs:Date.now()-started}));
+  }
+},45000);
+afterAll(async()=>{const started=Date.now();try{await signedOutBrowser?.close();}finally{server?.closeAllConnections();if(server)await new Promise(resolve=>server.close(resolve));}
+  if(runSignedOutBrowser)console.log(JSON.stringify({fixture:'portal-transition-browser-lifecycle',phase:'closed',elapsedMs:Date.now()-started}));
+},30000);
 beforeEach(()=>{vi.clearAllMocks();m.context.mockResolvedValue(context);m.confirm.mockResolvedValue({activated:true});});
 it('GET is read-only, private, responsive and contains an explicit opt-in action',async()=>{
   const res=await fetch(`${origin}/api/public/portal-transition-texts/synthetic`);const html=await res.text();
@@ -37,12 +47,13 @@ it('hides internal errors and keeps error responses private',async()=>{
   m.context.mockRejectedValue(Error('private diagnostic detail'));const res=await fetch(`${origin}/api/public/portal-transition-texts/synthetic`);
   expect(res.status).toBe(503);expect(await res.text()).not.toContain('private diagnostic');expect(res.headers.get('cache-control')).toContain('no-store');
 });
-it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('accepts an actual signed-out browser agreement without exposing the private link in referrers',async()=>{
- const {default:puppeteer}=await import('puppeteer');
- const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:'new',args:['--no-sandbox']});
+it.skipIf(!runSignedOutBrowser)('accepts an actual signed-out browser agreement without exposing the private link in referrers',async()=>{
+ const started=Date.now();
  const publicOrigin='https://auricwell.com',path='/api/public/portal-transition-texts/synthetic';let postedOrigin,postedReferrer;
  try{
-  const page=await browser.newPage();await page.bringToFront();await page.setRequestInterception(true);
+  // Process lifecycle is bounded separately; application request and test
+  // deadlines, consent checks and private-referrer assertions stay unchanged.
+  const page=signedOutPage;await page.setRequestInterception(true);
   page.on('request',async request=>{
    if(!request.url().startsWith(publicOrigin+path))return request.abort();
    const headers={};if(request.headers().origin)headers.Origin=request.headers().origin;
@@ -55,5 +66,5 @@ it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('accepts an actual signed-out bro
   expect(postedOrigin).toBe(publicOrigin);expect(postedReferrer).toBe(publicOrigin+'/');
   expect(await page.$eval('body',node=>node.textContent)).toContain('Your text consent is saved');
   expect(m.confirm).toHaveBeenCalledExactlyOnceWith({token:'synthetic',input:{version:'current',revision:'safe-revision',confirm:'yes'}});
- }finally{await browser.close();}
+ }finally{console.log(JSON.stringify({fixture:'portal-transition-browser',elapsedMs:Date.now()-started,submitted:m.confirm.mock.calls.length}));}
 },20000);
