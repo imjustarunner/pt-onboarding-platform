@@ -1,3 +1,4 @@
+import { draftRow } from './draft.mjs';
 import { createApp, h, nextTick } from 'vue';
 import { createPinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -31,19 +32,16 @@ app.use(pinia).use(router).mount('#app');
 if (scenario === 'draft') {
   // Start the editor at a saved test draft. Actions below call the workspace's
   // ordinary queue-selection handler and render its actual save/conflict UI.
-  const row = id => ({ id, agency_id: 7, draftRevision: 'fixture-' + id, clinical_session_id: id + 100,
-    service_code: '90837', date_of_service: '2026-11-06', initials: 'SYN', input_text: 'Stored draft ' + id,
-    output_json: { sections: {}, meta: { writerMode: 'narriva', aidId: 'code_decider' } } });
   await nextTick();
   const state = view.$.setupState;
-  await state.loadDraftIntoWorkspace(row(511));
+  await state.loadDraftIntoWorkspace(draftRow(511));
   state.derivedTier = 'intern_plus';
   state.selectedAidId = 'code_decider';
   state.noteWriterMode = 'narriva';
   const button = document.createElement('button');
   button.id = 'fixture-open-next';
   button.textContent = 'Select synthetic queued draft B';
-  button.onclick = () => state.onLibrarySidebarSelect({ source: 'draft', raw: row(612) });
+  button.onclick = () => state.onLibrarySidebarSelect({ source: 'draft', raw: draftRow(612) });
   document.body.prepend(button);
 }
 document.body.dataset.ready = scenario;

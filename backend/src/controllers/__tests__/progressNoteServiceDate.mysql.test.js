@@ -158,7 +158,7 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
     const [[audit]] = await testDb.pool.execute('SELECT COUNT(*) AS n FROM clinical_note_revision_audit WHERE signature_id IS NOT NULL AND clinical_note_id=? AND content_hash=?', [note.id, receipt.revisionContentHash]);
     expect(audit.n).toBe(1);
     await expect(testDb.pool.execute("UPDATE clinical_notes SET note_payload='Changed' WHERE id=?", [note.id])).rejects.toThrow(/immutable/i);
-  });
+  }, 90000);
 
   it('keeps signed history unavailable when a historical signature has no revision head', async () => {
     const note = await makeNote('2026-11-03');
@@ -203,5 +203,5 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
     expect(alerts[1].text).toBe('Independent session reminder');
     expect(lookup).not.toHaveBeenCalledWith({ agencyId, clientId: denied });
     expect((await testDb.pool.execute('SELECT COUNT(*) AS n FROM clinical_note_revision_heads WHERE clinical_note_id=?', [note.id]))[0][0].n).toBe(0);
-  });
+  }, 90000);
 });

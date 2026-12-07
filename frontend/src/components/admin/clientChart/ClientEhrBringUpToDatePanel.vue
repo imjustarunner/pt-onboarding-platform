@@ -83,7 +83,7 @@
                 {{ guardian.name }} · Linked guardian portal account<template v-if="!guardian.contactOnFile"> · Contact card missing</template><template v-if="!guardian.accessEnabled"> · Access pending or off</template>
               </li>
             </ul>
-            <p v-if="contactsOnChart.hasIntakeProfile">Guardian intake profile on file</p>
+            <p v-if="contactsOnChart.hasIntakeProfile">Guardian enrollment profile on file</p>
           </div>
           <ChartContactImportReview v-if="contactComparison" ref="contactReviewRegion" :key="contactComparison.token" :comparison="contactComparison"
             :show-account-status="canPrepareAccounts" :disabled="busy" @confirm="confirmContactImport" />

@@ -7,6 +7,7 @@ export default {
   test: {
     ...delivery.test,
     include: [...new Set([...delivery.test.include,
+      'src/components/admin/clientChart/__tests__/ClientEhrBringUpToDatePanel.test.js',
       'src/components/clinical/__tests__/ClinicalNoteSupervisorReview.test.js',
       'src/components/clinical/__tests__/ClinicalNoteCosignReview.test.js',
       'src/components/clinical/__tests__/ClinicalNoteVersionHistory.test.js'

@@ -308,7 +308,7 @@ it('compares current and pasted guardian details before saving and leaves the po
   await flushPromises();
   expect(mocks.post.mock.calls.some(([url]) => url.endsWith('/sections/contacts'))).toBe(false);
   expect(w.text()).toContain('Guardian portal account already linked');
-  expect(w.text()).toContain('Guardian intake profile on file');
+  expect(w.text()).toContain('Guardian enrollment profile on file');
   expect(w.get('[aria-label="Email, From TherapyNotes"]').element.checked).toBe(true);
   await w.get('[aria-label="Email, On this chart"]').setValue(true);
   await w.findAll('button').find(button => button.text() === 'Save chosen contact details').trigger('click');

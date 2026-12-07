@@ -1,3 +1,5 @@
+import { draftRow } from './draft.mjs';
+import { enrollmentClinicalSource } from '../../../backend/src/utils/enrollmentClinicalSource.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,27 +19,45 @@ const server = await createServer({ configFile: false, root, cacheDir, plugins: 
 let browser;
 const receipts = [];
 const posts = [];
+const screenings = [];
 const unexpectedWrites = [];
 const blocked = [];
 const errors = [];
 let saveFails = true;
+let conflictWrites = 0;
 let saved;
 const marker = 'Synthetic narrative edited before switching.';
-function fixture(path, method, body) {
+function fixture(url, method, body) {
+  const path = url.pathname;
+  if (path.endsWith('/clinical-notes/recent')) {
+    const id = Number(url.searchParams.get('draftId'));
+    const rows = [draftRow(511), draftRow(612)].map(row => row.id === 511 && saved
+      ? { ...row, input_text: saved.inputText, draftRevision: 'fixture-511-updated' } : row);
+    return { drafts: id ? rows.filter(row => row.id === id) : rows };
+  }
   const review = /screening-sessions\/(11|12)\/review$/.exec(path);
   if (review && method === 'GET') {
     const own = review[1] === '12';
-    return { clientCode: own ? 'SYN-B' : 'SYN-A', clientId: own ? 102 : 101,
+    const target = own ? 102 : 101;
+    const source = enrollmentClinicalSource({ responses: { clients: [
+      { clientId: 102, clinicalResponses: { presenting_problem: 'Only child B reported a synthetic concern.' } },
+      { clinicalResponses: {} }
+    ] } }, { targetClientId: target, clientIdsForSubmission: [101, 102] });
+    return { clientCode: own ? 'SYN-B' : 'SYN-A', clientId: target,
       clientType: 'office', sourceHash: own ? 'hash-b' : 'hash-a',
-      sourceReviewRequired: !own, sourceNotice: own ? '' : 'Shared family answers were withheld.',
-      sourceText: own ? 'Only child B reported a synthetic concern.' : '',
+      sourceReviewRequired: source.sourceReviewRequired, sourceNotice: source.sourceNotice,
+      sourceText: source.mergedBag.presenting_problem || '',
       psc: { complete: own, answered: own ? 17 : 0, total: own ? 11 : null, subscales: {} },
       encounterProposal: { dateOfService: '2026-11-03', durationMinutes: 10, startTime: '10:00', endTime: '10:10', participants: 'Guardian', patientPresent: false },
       suggestedOutcome: 'further_evaluation', location: { code: '10' },
-      proposedReview: { presentingProblem: own ? 'Only child B reported a synthetic concern.' : '', assessment: 'Synthetic reviewed assessment', followUp: 'Review in office.' } };
+      proposedReview: { presentingProblem: source.mergedBag.presenting_problem || '', assessment: 'Synthetic reviewed assessment', followUp: 'Review in office.' } };
   }
   if (/screening-sessions\/(11|12)\/draft$/.test(path) && method === 'PUT') {
     return { review: { ...body, revision: (body.revision || 0) + 1 } };
+  }
+  if (path === '/api/medical-billing/screening-sessions/12/sign' && method === 'POST') {
+    screenings.push(body);
+    return { noteId: 99, signedAt: '2026-11-03T19:00:00Z' };
   }
   if (path.endsWith('/documents')) return [];
   if (path.endsWith('/versions')) return { originalRevisionId: 701, effectiveRevisionId: 701, revisions: [{ id: 701, revisionNumber: 1, status: 'approved' }] };
@@ -52,10 +72,11 @@ function fixture(path, method, body) {
     return { cosignedAt: '2026-11-03T19:00:00Z' };
   }
   if (path.endsWith('/drafts/511') && method === 'PATCH') {
-    if (saveFails) return { httpStatus: 409, error: { code: 'CLINICAL_DRAFT_CONFLICT', message: 'Synthetic revision conflict' } };
+    if (saveFails) { conflictWrites++; return { httpStatus: 409, error: { code: 'CLINICAL_DRAFT_CONFLICT', message: 'Synthetic revision conflict' } }; }
     saved = body;
     return { id: 511, draftRevision: 'fixture-511-updated', draft: { id: 511, draftRevision: 'fixture-511-updated' } };
   }
+  if (path.endsWith('/clients/note-aid/claim-unassigned') && method === 'POST') return { claimed: 0 };
   if (path.endsWith('/service-locations')) return { items: [{ id: 5, name: 'Synthetic office', is_active: 1, place_of_service: '11' }] };
   if (path.endsWith('/termination-workflow')) return { workflows: [] };
   if (path.endsWith('/agencies') || path.endsWith('/my-agencies')) return [{ id: 7, name: 'Synthetic practice' }];
@@ -77,7 +98,7 @@ try {
       if (url.protocol === 'data:' || url.protocol === 'blob:') return request.continue();
       if (url.origin !== origin) { blocked.push(url.origin); return request.abort(); }
       if (!url.pathname.startsWith('/api/')) return request.continue();
-      const data = fixture(url.pathname, request.method(), JSON.parse(request.postData() || '{}'));
+      const data = fixture(url, request.method(), JSON.parse(request.postData() || '{}'));
       return request.respond({ status: data.httpStatus || 200, contentType: 'application/json', body: JSON.stringify(data) });
     });
     await page.goto(origin + '/scripts/clinical-integrity/browser.html?scenario=' + scenario);
@@ -94,8 +115,22 @@ try {
   await b.waitForFunction(() => document.querySelector('h2')?.textContent.includes('SYN-B'));
   assert.equal(await b.$('[data-testid="screening-source-review"]'), null);
   assert.ok(await b.$$eval('textarea', els => els.some(el => el.value.includes('Only child B'))));
+  for (const prefix of ['I confirmed the actual service', 'I confirmed the client', 'I reviewed the screening', 'The note is accurate', 'This screening service']) {
+    const box = await b.evaluateHandle(prefix => Array.from(document.querySelectorAll('label'))
+      .find(label => label.textContent.trim().startsWith(prefix))?.querySelector('input'), prefix);
+    assert.ok(box.asElement(), prefix);
+    await box.asElement().click();
+    await box.dispose();
+  }
+  await b.waitForFunction(() => !document.querySelector('.btn-primary').disabled);
+  const submitted = b.waitForResponse(response => response.url().endsWith('/screening-sessions/12/sign') && response.status() === 200);
+  await b.click('.btn-primary');
+  await submitted;
+  assert.equal(screenings.length, 1);
+  assert.equal(screenings[0].sourceHash, 'hash-b');
+  assert.equal(screenings[0].presentingProblem, 'Only child B reported a synthetic concern.');
   await b.close();
-  receipts.push('Two child-specific screening views, ambiguous source blocks signature');
+  receipts.push('Two child-specific screening views, ambiguous source blocks signing, reviewed child submits its own source');
   const supervisor = await open('supervisor');
   await supervisor.waitForSelector('[data-testid="cosign"]');
   assert.equal(await supervisor.$eval('[data-testid="cosign"]', el => el.disabled), true);
@@ -118,6 +153,7 @@ try {
   await draft.waitForSelector('[data-testid="workspace-navigation-status"] [type="button"]');
   assert.match(await draft.$eval(input, el => el.value), /edited before switching/);
   assert.match(await draft.$eval('[data-testid="workspace-navigation-status"]', el => el.innerText), /Keep editing/);
+  assert.ok(conflictWrites > 0, 'Expected an actual rejected PATCH from the editor');
   const unload = new Promise(resolve => draft.once('dialog', async dialog => { await dialog.dismiss(); resolve(dialog.type()); }));
   await draft.evaluate(() => { setTimeout(() => location.reload(), 0); });
   assert.equal(await Promise.race([unload, new Promise((_, reject) => { const t = setTimeout(() => reject(Error('Browser did not warn before unloading dirty draft')), 5000); t.unref(); })]), 'beforeunload');
@@ -144,6 +180,13 @@ try {
   console.log(JSON.stringify({ browser: await browser.version(), scope: 'production components with isolated synthetic HTTP responses', passed: receipts }));
 } catch (error) {
   console.error('Completed browser scenarios', receipts, 'page errors', errors, 'unhandled fixture writes', unexpectedWrites, 'blocked origins', blocked);
+  for (const page of (await browser?.pages()) || []) {
+    const status = await page.evaluate(() => ({ status: document.querySelector('[data-testid="workspace-navigation-status"]')?.innerText,
+      narrative: document.querySelector('textarea[aria-label="Session Narrative"]')?.value,
+      alerts: Array.from(document.querySelectorAll('[role="alert"]'), n => n.innerText).filter(Boolean).slice(-4) })).catch(() => ({}));
+    if (Object.keys(status).length) console.error('Synthetic editor state', JSON.stringify(status));
+  }
+  console.error('Fixture writes', JSON.stringify({ conflictWrites, saved }));
   throw error;
 } finally {
   await browser?.close();
