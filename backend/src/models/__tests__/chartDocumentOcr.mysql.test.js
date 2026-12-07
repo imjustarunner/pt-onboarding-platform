@@ -6,6 +6,7 @@ vi.mock('../../config/database.js',()=>({default:{
   execute:(...args)=>state.pool.execute(...args),getConnection:()=>state.pool.getConnection()
 }}));
 import Ocr from '../ClientReferralOcr.model.js';
+import {scanChartUpload} from '../../services/chartUploadScan.service.js';
 const url=process.env.AURICWELL_PACKAGE05_MYSQL_URL;
 describe.skipIf(!url)('chart document queue on disposable MySQL',()=>{
   let admin,schema;
@@ -36,4 +37,24 @@ describe.skipIf(!url)('chart document queue on disposable MySQL',()=>{
     expect(await Ocr.updateById(a.request.id,{status:'completed'},{expectedStatus:'processing'})).toBeNull();
     expect((await Ocr.queueChartDocument(args)).request.id).not.toBe(a.request.id);
   });
+  it('scans only an ordinary chart upload and keeps a newer lease, a quarantine and a removed file intact',async()=>{
+    await state.pool.execute('ALTER TABLE client_phi_documents ADD scan_result TEXT, ADD scanned_at DATETIME, ADD quarantine_path VARCHAR(200), ADD storage_path VARCHAR(200), ADD is_encrypted BOOL DEFAULT 0, ADD expires_at DATETIME, ADD uploaded_by_user_id INT, ADD school_organization_id INT, ADD mime_type VARCHAR(80)');
+    await state.pool.execute("INSERT INTO client_phi_documents(id,client_id,agency_id,storage_path,uploaded_by_user_id,school_organization_id,mime_type) VALUES (10,4,2,'phi-documents/3/4/file.pdf',9,3,'application/pdf')");
+    const row=async()=> (await state.pool.execute('SELECT * FROM client_phi_documents WHERE id=10'))[0][0];
+    const deps={db:state.pool,clients:{findById:async()=>({agency_id:2})},documents:{findById:row},storage:{readObject:vi.fn(async()=>Buffer.from('synthetic'))},scan:vi.fn(async()=>({status:'clean'}))};
+    const scope={clientId:4,documentId:10};
+    expect(await scanChartUpload({...scope,clientId:5},deps)).toEqual({status:'skipped'});
+    expect(deps.storage.readObject).not.toHaveBeenCalled();
+    deps.scan.mockImplementationOnce(async()=>{await state.pool.execute("UPDATE client_phi_documents SET scan_result='new-lease' WHERE id=10");return {status:'clean'};});
+    expect(await scanChartUpload(scope,deps)).toEqual({status:'skipped'});
+    deps.scan.mockResolvedValueOnce({status:'infected'});
+    expect(await scanChartUpload({...scope,marker:'new-lease'},deps)).toEqual({status:'infected'});
+    expect((await row()).quarantine_path).toBe('phi-documents/3/4/file.pdf');
+    expect(await scanChartUpload(scope,deps)).toEqual({status:'skipped'});
+    await state.pool.execute("UPDATE client_phi_documents SET quarantine_path=NULL,scan_status=NULL WHERE id=10");
+    expect(await scanChartUpload(scope,deps)).toEqual({status:'clean'});
+    await state.pool.execute("UPDATE client_phi_documents SET scan_status='pending',removed_at=NOW() WHERE id=10");
+    expect(await scanChartUpload(scope,deps)).toEqual({status:'skipped'});
+  });
+
 });

@@ -5,6 +5,7 @@ import { excludeSupportClinicalContent, excludeFamilyClinicalWorkspace } from '.
 import { authenticate } from '../middleware/auth.middleware.js';
 import {
   listClientPhiDocuments,
+  checkChartUpload,
   listClientIntakeResponses,
   listClientChartArtifacts,
   viewClientChartArtifact,
@@ -43,6 +44,7 @@ router.get('/signed-school-packets/:packetId',  getClientSignedSchoolPacket);
 
 // Upload a PHI doc for a client (authenticated)
 router.post('/clients/:clientId/upload',  uploadClientPhiDocument);
+router.post('/clients/:clientId/uploads/:docId/check', checkChartUpload);
 
 router.get('/:docId/portal-shares',async(req,res,next)=>{try{res.set('Cache-Control','no-store').json(await fileShareRecipients(req.user,Number(req.params.docId)));}catch(e){next(e);}});
 router.put('/:docId/portal-shares',async(req,res,next)=>{try{res.json(await setFileShare(req.user,Number(req.params.docId),req.body));}catch(e){next(e);}});

@@ -1,3 +1,4 @@
+import {scanChartUpload} from '../services/chartUploadScan.service.js';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const exec = promisify(execFile);
@@ -56,14 +57,15 @@ try {
     if(result.status==='pending')process.exitCode=1;
   }else{
   if(!clientId||!documentId||!String(marker||'').startsWith('private_scan_queued:'))throw Error('Missing private scan request.');
-  if(!['paper_packet','session_material','chart_history'].includes(kind))throw Error('Invalid private scan request kind.');
+  if(!['paper_packet','session_material','chart_history','chart_upload'].includes(kind))throw Error('Invalid private scan request kind.');
   conn=await pool.getConnection();
   const [[lock]]=await conn.execute('SELECT GET_LOCK(?,0) AS acquired',[`private_packet_scan:${documentId}`]);
   locked=Number(lock.acquired)===1;
   if(locked){
-    if(kind==='chart_history') {
-      const result=await scanPrivateChartHistory({clientId,documentId,marker},{scan:async bytes=>{await startScanner();return scanSessionMaterial(bytes,{socketPath:'/tmp/pt-clamav/clamd.sock'});}});
-      console.log(JSON.stringify({event:'private_chart_history_scan_finished',status:result.status}));
+    if(kind==='chart_upload' || kind==='chart_history') {
+      const scanFile=kind==='chart_upload'?scanChartUpload:scanPrivateChartHistory;
+      const result=await scanFile({clientId,documentId,marker},{scan:async bytes=>{await startScanner();return scanSessionMaterial(bytes,{socketPath:'/tmp/pt-clamav/clamd.sock'});}});
+      console.log(JSON.stringify({event:kind==='chart_upload'?'private_chart_upload_scan_finished':'private_chart_history_scan_finished',status:result.status}));
       if(result.status==='pending')process.exitCode=1;
     } else if(kind==='session_material') {
       const result=await scanPrivateClinicalMaterial({clientId,documentId,clinicalSessionId,marker},{scan:async bytes=>{

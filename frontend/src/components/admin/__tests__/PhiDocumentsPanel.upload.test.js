@@ -69,3 +69,17 @@ it('reports an unavailable chart document list when a response is malformed',asy
   expect(wrapper.text()).toContain('Failed to load packets');
   expect(wrapper.findAll('[data-document-id]')).toHaveLength(0);
 });
+
+it('offers the private check on a manual upload and enables extraction only after a clean result',async()=>{
+  const doc={...chartFiles[0],scan_status:null,uploaded_by_user_id:9,storage_path:'phi-documents/2/30/a.pdf'};
+  api.get.mockImplementation(async url=>({data:url==='/phi-documents/clients/30'?[doc]:{requests:[]}}));
+  api.post.mockImplementation(async()=>{doc.scan_status='clean';return {data:{status:'clean'}};});
+  wrapper=mount(Panel,{props:{clientId:30,section:'files'}});
+  await flushPromises();
+  const row=wrapper.get('[data-document-id="1"]');
+  expect(row.text()).not.toContain('Extract Text');
+  await row.findAll('button').find(b=>b.text()==='Check file').trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/phi-documents/clients/30/uploads/1/check',{});
+  expect(extract(1).attributes('disabled')).toBeUndefined();
+});

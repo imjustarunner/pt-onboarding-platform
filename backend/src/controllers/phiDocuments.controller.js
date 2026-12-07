@@ -1,3 +1,4 @@
+import {isChartUpload,requestChartUploadScan} from '../services/chartUploadScan.service.js';
 import { supervisorCanAccessClient } from '../utils/supervisorSchoolAccess.js';
 import { canReadClientCareContext } from '../services/clientCareReadAccess.service.js';
 import { providerHasDirectClientAssignment as sharedProviderHasAssignedClientAccess, userHasClientScopeMembership } from '../services/clientRecordAccess.service.js';
@@ -421,14 +422,24 @@ async function assertPhiClientAccess(req, clientId) {
 }
 
 // OCR history must observe the same document visibility as the client's Files tab.
-export async function visibleChartOcrDocuments(req, clientId) {
+export async function visibleChartOcrDocuments(req, clientId, {includePending=false}={}) {
   const {client,isSchoolStaff,schoolStaffAccessState} = await assertPhiClientAccess(req,clientId);
   const rows = await ClientPhiDocument.findByClientId(clientId);
   const visible = isSchoolStaff ? filterPhiDocsForSchoolStaff(rows,{userId:req.user.id,state:schoolStaffAccessState}) : rows;
   return visible.filter(doc => Number(doc.client_id) === Number(clientId) && Number(doc.agency_id) === Number(client.agency_id)
-    && !doc.removed_at && !doc.quarantine_path && (!doc.scan_status || doc.scan_status === 'clean')
+    && !doc.removed_at && !doc.quarantine_path && (!doc.scan_status || doc.scan_status === 'clean' || (includePending && doc.scan_status === 'pending'))
     && (!doc.expires_at || new Date(doc.expires_at).getTime() > Date.now())
     && !['session_supporting_material','private_client_medical_history'].includes(doc.document_type));
+}
+
+export async function checkChartUpload(req,res,next) {
+  try {
+    const docs=await visibleChartOcrDocuments(req,Number(req.params.clientId),{includePending:true});
+    const doc=docs.find(row=>Number(row.id)===Number(req.params.docId));
+    if (!isChartUpload(doc)) return res.status(404).json({error:{message:'Chart upload unavailable.'}});
+    const result=doc.scan_status==='clean'?{status:'clean'}:await requestChartUploadScan(doc,req.user.id);
+    return res.status(result.status==='pending'?202:200).json(result);
+  } catch(error) { next(error); }
 }
 
 export const listClientChartArtifacts = async (req, res, next) => {
@@ -805,6 +816,7 @@ export const viewPhiDocument = async (req, res, next) => {
       if(!Number.isSafeInteger(expected)||expected<1)return res.status(400).json({error:{message:'A valid client is required for this document.'}});
       if(expected!==Number(doc.client_id))return res.status(404).json({error:{message:'This document does not belong to the selected client.'}});
     }
+    if (doc.scan_status === 'infected') return res.status(409).json({error:{message:'Document is unavailable pending a private file check.'}});
     if (doc.document_type === 'school_supporting_document' && doc.scan_status !== 'clean') {
       return res.status(409).json({error:{message:'This supporting document must pass its private file check before it can be opened.'}});
     }

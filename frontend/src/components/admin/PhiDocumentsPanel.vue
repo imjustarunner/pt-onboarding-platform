@@ -196,7 +196,8 @@
               >
                 Remove
               </button>
-              <button
+              <button v-if="canCheckUpload(d)" class="btn btn-secondary btn-sm" type="button" :disabled="activeExtractions.has(d.id)" @click="checkUpload(d)">Check file</button>
+              <button v-else
                 class="btn btn-secondary btn-sm"
                 type="button"
                 :disabled="activeExtractions.has(d.id) || !canRequestOcr(d)"
@@ -911,6 +912,28 @@ const ocrDisabledReason = (doc) => {
   if (!['application/pdf','image/png','image/jpeg','image/jpg'].includes(doc.mime_type)) return 'Extraction supports PDF, PNG and JPG';
   return '';
 };
+
+function canCheckUpload(doc) {
+  return !receiptOnly.value && !doc.removed_at && !doc.quarantine_path && !doc.referral_draft_id && !doc.intake_submission_id
+    && !Number(doc.is_encrypted) && doc.uploaded_by_user_id && !['full_paper_enrollment','private_client_medical_history','session_supporting_material'].includes(doc.document_type)
+    && (!doc.scan_status || doc.scan_status === 'pending') && doc.storage_path?.startsWith('phi-documents/');
+}
+
+async function checkUpload(doc) {
+  const generation=chartGeneration;
+  if (!canCheckUpload(doc) || activeExtractions.value.has(doc.id)) return;
+  activeExtractions.value.add(doc.id);
+  try {
+    const {data}=await api.post(`/phi-documents/clients/${props.clientId}/uploads/${doc.id}/check`,{});
+    if (generation !== chartGeneration) return;
+    extractionMessages.value[doc.id]=data.message || ({clean:'Private file check complete.',infected:'File blocked by security scan.'}[data.status]) || 'Refresh to check the private scan status.';
+    await reloadDocs();
+  } catch(e) {
+    if (generation===chartGeneration) extractionMessages.value[doc.id]=e.response?.data?.error?.message || 'Private file check unavailable.';
+  } finally {
+    if (generation===chartGeneration) activeExtractions.value.delete(doc.id);
+  }
+}
 
 const requestOcr = async (doc) => {
   if (!canRequestOcr(doc) || !docs.value.includes(doc) || activeExtractions.value.has(doc.id)) return;

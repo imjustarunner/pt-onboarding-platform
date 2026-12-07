@@ -12,7 +12,7 @@ export async function queuePrivatePacketScan({ doc, clientId, actorId, kind='pap
     const client=await new GoogleAuth({scopes:['https://www.googleapis.com/auth/cloud-platform']}).getClient();
     return client.request({url,method:'POST',data:body,timeout:20000});
   }, now=Date.now }=overrides;
-  if(!['paper_packet','session_material','chart_history'].includes(kind))throw new TypeError('Invalid private file check kind.');
+  if(!['paper_packet','session_material','chart_history','chart_upload'].includes(kind))throw new TypeError('Invalid private file check kind.');
   if(kind==='session_material' && (!Number.isSafeInteger(Number(clinicalSessionId)) || Number(clinicalSessionId)<1
     || doc?.document_type!=='session_supporting_material' || Number(doc.client_id)!==Number(clientId)
     || Number(doc.is_encrypted)!==1))throw new TypeError('Invalid encrypted clinical file check scope.');
