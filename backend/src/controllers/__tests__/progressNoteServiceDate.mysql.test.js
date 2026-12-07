@@ -182,6 +182,7 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
   it('writes a no-plan note, requires acknowledgement at signature, and freezes the subsequently chosen December 7 plan on a December 1 visit',async()=>{
     await testDb.pool.execute(`INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,appointment_id,service_code,source_timezone,scheduled_start_at)
       VALUES (31,2,3,7,91,'90834','America/Denver','2026-12-01 17:00:00'),(32,2,3,7,92,'90834','America/Denver','2026-12-01 19:00:00')`);
+    await testDb.pool.execute("UPDATE clinical_sessions SET metadata_json=JSON_OBJECT('locationLabel','Synthetic office'),place_of_service='11' WHERE id IN (31,32)");
     const without=await makeNote('2026-12-01',31);
     expect((await sign(without)).status).toBe(422);
     const ack=await sign(without,{acknowledgePlanException:true});
