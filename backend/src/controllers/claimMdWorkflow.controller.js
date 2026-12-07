@@ -204,7 +204,7 @@ export async function prepareClaimReview(agencyId, claimId) {
   let payload = null;
   let payloadIssue = null;
   try {
-    const basePayload = buildClaimMdJsonClaim(effective, effectiveLines, { insurance, practice });
+    const basePayload = buildClaimMdJsonClaim(effective, effectiveLines, { insurance, practice, medicaid:programForPolicy(insurance?.primary,billingPayerRules).program==='medicaid' });
     payload = secondary ? applySecondaryAdjudication(basePayload,cob) : basePayload;
   } catch (error) {
     if (error.status !== 409) throw error;

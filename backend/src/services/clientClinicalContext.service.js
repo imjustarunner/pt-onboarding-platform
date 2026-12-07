@@ -1,3 +1,5 @@
+import { saveDiagnosisReview } from './clinicalDiagnosisPolicy.service.js';
+import { appendDiagnosisSet, diagnosisSetHistory } from './clinicalDiagnosisSets.service.js';
 import { maybeDecryptNotePayload, maybeEncryptNotePayload } from './clinicalNoteCrypto.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { upsertClinicalDiagnosis } from './clinicalDiagnosisAttach.service.js';
@@ -7,7 +9,7 @@ export async function readClientClinicalContext({agencyId,clientId}, db=clinical
   const [[context]] = await db.execute('SELECT * FROM clinical_client_context WHERE agency_id=? AND client_id=?', [agencyId,clientId]);
   const [diagnoses] = await db.execute('SELECT * FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id DESC', [agencyId,clientId]);
   const medications = context?.medications_json ? JSON.parse(maybeDecryptNotePayload(context.medications_json)) : null;
-  return { revision:context?.revision || 0, presentingProblem:context?.presenting_problem ?? null, diagnoses, medications, diagnosesExplicitlySet: Number(context?.diagnoses_explicitly_set) === 1, diagnosesRecordedAt:context?.diagnoses_recorded_at || null };
+  return { revision:context?.revision || 0, presentingProblem:context?.presenting_problem ?? null, diagnoses, medications, diagnosesExplicitlySet: Number(context?.diagnoses_explicitly_set) === 1, diagnosesRecordedAt:context?.diagnoses_recorded_at || null, diagnosesSelectedAt:context?.diagnoses_selected_at || null };
 }
 
 export async function publishPresentingProblem({agencyId,clientId,presentingProblem,actorUserId}, db=clinicalPool) {
@@ -18,15 +20,17 @@ export async function publishPresentingProblem({agencyId,clientId,presentingProb
 }
 
 export async function saveClientClinicalContext({agencyId,clientId,actorUserId,input}, database=clinicalPool) {
+  const selection = Object.hasOwn(input, 'diagnosisSetKey');
+  if (selection && (typeof input.diagnosisSetKey !== 'string' || input.diagnosisSetKey.length > 128 || Object.hasOwn(input,'diagnoses'))) throw Object.assign(new Error('Choose one recorded diagnosis set.'), {status:400});
   const hasProblem = Object.hasOwn(input, 'presentingProblem');
   const hasDiagnoses = Object.hasOwn(input, 'diagnoses');
   const hasMedications = Object.hasOwn(input, 'medications');
-  if (!Number.isInteger(input.revision) || input.revision < 0 || !(hasProblem || hasDiagnoses || hasMedications)
+  if (!Number.isInteger(input.revision) || input.revision < 0 || !(selection || hasProblem || hasDiagnoses || hasMedications)
     || (hasProblem && (typeof input.presentingProblem !== 'string' || input.presentingProblem.length > 16000))
     || (hasDiagnoses && (!Array.isArray(input.diagnoses) || input.diagnoses.length > 20))) {
     throw Object.assign(new Error('Check the edited chart fields and try again.'), { status: 400 });
   }
-  const diagnoses = hasDiagnoses ? normalizeTreatmentPlanDiagnoses(input.diagnoses) : null;
+  let diagnoses = hasDiagnoses ? normalizeTreatmentPlanDiagnoses(input.diagnoses) : null;
   if (diagnoses && (diagnoses.length !== input.diagnoses.length || diagnoses.some(row => !row.justification))) {
     throw Object.assign(new Error('Each diagnosis needs its code and clinical justification.'), { status: 400 });
   }
@@ -37,10 +41,14 @@ export async function saveClientClinicalContext({agencyId,clientId,actorUserId,i
     await db.execute(`INSERT IGNORE INTO clinical_client_context (agency_id,client_id,presenting_problem,revision,updated_by_user_id) VALUES (?,?,NULL,0,?)`, [agencyId,clientId,actorUserId]);
     const [[current]] = await db.execute('SELECT revision FROM clinical_client_context WHERE agency_id=? AND client_id=? FOR UPDATE',[agencyId,clientId]);
     if (current.revision !== input.revision) throw Object.assign(new Error('The clinical context changed. Reload it before saving your edits.'),{status:409});
-    if (diagnoses) {
-      await publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses},db);
-      await db.execute('UPDATE clinical_client_context SET diagnoses_explicitly_set=1,diagnoses_recorded_at=NOW(6) WHERE agency_id=? AND client_id=?', [agencyId, clientId]);
+    if (selection) {
+      const history = await diagnosisSetHistory({agencyId,clientId}, db);
+      const chosen = history.find(set => set.key === input.diagnosisSetKey);
+      if (!chosen) throw Object.assign(new Error('That source changed or is unavailable. Reload the chart.'), {status:409});
+      if (!chosen.selectable) throw Object.assign(new Error('Review the codes and enter a justification for each diagnosis in the chart editor.'), {status:422});
+      diagnoses = chosen.diagnoses;
     }
+    if (diagnoses) await publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses,sourceRef:selection ? input.diagnosisSetKey : null},db);
     if (medications) {
       await db.execute('UPDATE clinical_client_context SET medications_json=? WHERE agency_id=? AND client_id=?',
         [maybeEncryptNotePayload(JSON.stringify(medications)), agencyId, clientId]);
@@ -87,12 +95,27 @@ async function preserveChangedDiagnosisHistory({ agencyId, clientId, diagnoses }
   [agencyId, clientId, ...changed.map(row => row.id)]);
 }
 
-export async function publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses},db) {
+export async function publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses,sourceRef=null},db) {
+    const [[prior]] = await db.execute('SELECT diagnoses_recorded_at FROM clinical_client_context WHERE agency_id=? AND client_id=? FOR UPDATE',[agencyId,clientId]);
+    if (prior?.diagnoses_recorded_at) {
+      const [[existing]] = await db.execute('SELECT id FROM clinical_diagnosis_sets WHERE agency_id=? AND client_id=? LIMIT 1',[agencyId,clientId]);
+      if (!existing) {
+        const [rows] = await db.execute('SELECT * FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id DESC',[agencyId,clientId]);
+        await appendDiagnosisSet({agencyId,clientId,actorUserId:null},rows,db,{sourceRef:'legacy_chart',recordedAt:prior.diagnoses_recorded_at});
+      }
+    }
     await db.execute(`INSERT INTO clinical_client_context(agency_id,client_id,diagnoses_explicitly_set,diagnoses_recorded_at,updated_by_user_id) VALUES(?,?,1,NOW(6),?) ON DUPLICATE KEY UPDATE diagnoses_explicitly_set=1,diagnoses_recorded_at=NOW(6),updated_by_user_id=VALUES(updated_by_user_id)`,[agencyId,clientId,actorUserId]);
+    await appendDiagnosisSet({agencyId,clientId,actorUserId},diagnoses,db,{sourceRef});
+    await db.execute('UPDATE clinical_client_context SET diagnoses_selected_at=diagnoses_recorded_at WHERE agency_id=? AND client_id=?',[agencyId,clientId]);
     await preserveChangedDiagnosisHistory({ agencyId, clientId, diagnoses }, db);
     const ids = [];
-    for (const diagnosis of diagnoses) ids.push(await upsertClinicalDiagnosis({agencyId,clientId,createdByUserId:actorUserId,
-      ...diagnosis,setPrimary:diagnosis.isPrimary,forceOverwrite:true}, {transaction:db,documentationDate:new Date().toISOString().slice(0,10)}));
+    for (const diagnosis of diagnoses) {
+      const id = await upsertClinicalDiagnosis({agencyId,clientId,createdByUserId:actorUserId,
+        ...diagnosis,setPrimary:diagnosis.isPrimary,forceOverwrite:true}, {transaction:db,documentationDate:new Date().toISOString().slice(0,10)});
+      ids.push(id);
+      if (diagnosis.stressorEventMonth) await saveDiagnosisReview({agencyId,clientId,diagnosisId:id,actorUserId,
+        input:{stressorEventMonth:diagnosis.stressorEventMonth,reason:'Precipitating month recorded with the reviewed chart diagnosis set.'}},db);
+    }
     await db.execute(`UPDATE clinical_diagnoses SET is_active=0,is_primary=0 WHERE agency_id=? AND client_id=? AND is_active=1
       ${ids.length ? `AND id NOT IN (${ids.map(()=>'?').join(',')})` : ''}`, [agencyId,clientId,...ids]);
 }

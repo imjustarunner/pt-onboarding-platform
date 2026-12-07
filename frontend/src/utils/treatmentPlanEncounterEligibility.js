@@ -11,8 +11,7 @@ export function compareTreatmentPlanVersions(a, b) {
 }
 function isRecordedPlanVersion(plan) {
   const status = String(plan?.status || '').toLowerCase();
-  return APPROVED.has(status) && !(status === 'superseded' &&
-    /^(?:client_records_import:|client_creation_record_import$|intake_packet_bootstrap$)/.test(String(plan.source_tool_id || '')));
+  return APPROVED.has(status) && (status !== 'superseded' || Number(plan.was_active) === 1);
 }
 export function isEncounterPlanReference(plan, dateOfService) {
   const date = treatmentPlanDate(dateOfService);
@@ -43,13 +42,13 @@ export function projectedGoalDeadline(goal, planDate) {
   if (!(amount > 0)) return null;
   return /^month/i.test(duration[2]) ? addMonths(planDate, Math.ceil(amount)) : addDays(planDate, Math.ceil(amount * (/^week/i.test(duration[2]) ? 7 : 1)));
 }
-export function evaluateTreatmentPlanForEncounter({ plans = [], dateOfService, policy = {} } = {}) {
+export function evaluateTreatmentPlanForEncounter({ plans = [], dateOfService, policy = {}, selectedPlanId = null } = {}) {
   const date = treatmentPlanDate(dateOfService);
   if (!date) return { eligible: false, code: 'treatment_plan_service_date_required', message: 'Choose the session date before checking its treatment plan.', dateOfService: null };
   const maxAge = Number(policy.renewAfterDays || policy.treatmentPlanMaxAgeDays || 90);
   const approved = plans.filter(isRecordedPlanVersion)
     .map(plan => ({ plan, date: treatmentPlanDate(plan.effective_date || plan.effectiveDate || plan.created_at) }))
-    .filter(item => item.date && String(item.plan.status).toLowerCase() !== 'superseded')
+    .filter(item => item.date && (String(item.plan.status).toLowerCase() !== 'superseded' || Number(item.plan.id) === Number(selectedPlanId) || item.plan.documentationDefault === true))
     .sort((a, b) => compareTreatmentPlanVersions(a.plan, b.plan));
   // The current active plan is the default even for an earlier session.
   // Keep both actual dates; choosing an alternative affects this note only.

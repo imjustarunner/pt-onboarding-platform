@@ -25,7 +25,7 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
   if(!socketPath.startsWith('/private/tmp/pt-note-followup-validation/'))throw new Error('Use the isolated synthetic test socket.');
   admin=await mysql.createConnection({socketPath,user:'root'});await admin.query('CREATE DATABASE '+name);
   fixture.db=mysql.createPool({socketPath,user:'root',database:name,connectionLimit:4,dateStrings:true});
-  for(const file of ['045_current_clinical_context.sql','046_intake_section_amendments.sql','047_client_chart_medications.sql']){
+  for(const file of ['045_current_clinical_context.sql','046_intake_section_amendments.sql','047_client_chart_medications.sql','050_clinical_diagnosis_sets.sql']){
    const sql=await readFile(new URL('../../../../database/clinical_migrations/'+file,import.meta.url),'utf8');
    for(const statement of sql.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
   }
@@ -43,7 +43,7 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
   fixture.supervisor=null;
   for(const table of ['clinical_intake_amendment_heads','clinical_intake_amendment_approvals','clinical_intake_amendments'])await fixture.db.query('TRUNCATE TABLE '+table);
   fixture.source={id:21,status:'final',confirmed_dx_json:JSON.stringify({diagnoses:[{code:'F41.9',isPrimary:true,justification:'Original rationale'}]}),note_body_enc:maybeEncryptNotePayload('Original intake'),note_sections_json_enc:maybeEncryptNotePayload(JSON.stringify([{key:'presenting_problem',label:'Presenting Problem',body:'Original concern'},{key:'history',label:'History',body:'Original history'}]))};
-  await fixture.db.query('DELETE FROM clinical_client_context');await fixture.db.query('DELETE FROM clinical_diagnoses');
+  await fixture.db.query('DELETE FROM clinical_diagnosis_sets');await fixture.db.query('DELETE FROM clinical_client_context');await fixture.db.query('DELETE FROM clinical_diagnoses');
  });
  const input=async (sections,target=scope)=>({sourceHash:(await getIntakeSectionAmendments(user,target)).sourceHash,reason:'Correct the recorded source',attested:true,sections});
  it('updates current context atomically and rejects a stale simultaneous editor',async()=>{

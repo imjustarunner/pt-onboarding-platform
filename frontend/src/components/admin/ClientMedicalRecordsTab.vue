@@ -10,6 +10,7 @@
     <template v-else>
     <SchoolAbsenceRecords :client-id="clientId" />
     <nav v-if="clientId" class="medical-document-tabs" aria-label="Medical documents"><button v-for="tab in documentTabs" :key="tab.key" :aria-pressed="documentTab===tab.key" @click="selectDocumentTab(tab.key)">{{ tab.label }}</button></nav>
+    <ClinicalDiagnosisSetHistory v-if="clientId && agencyId && documentTab === 'diagnoses'" :key="`diagnoses:${agencyId}:${clientId}`" :agency-id="agencyId" :client-id="clientId" />
     <ClientClinicalContextEditor v-if="clientId && agencyId && documentTab === 'medications'" :key="`medications:${agencyId}:${clientId}`"
       :agency-id="agencyId" :client-id="clientId" mode="medications" />
     <SafetyPlansPanel v-if="clientId&&documentTab==='clinical'" ref="clinicalDocumentsRef" :key="`safety:${clientId}`" :client-id="clientId" :agency-id="agencyId" />
@@ -234,6 +235,7 @@ import ClinicalDraftReview from '../clinical/ClinicalDraftReview.vue';
 
 import ClientIntakeNotePanel from './clientChart/ClientIntakeNotePanel.vue';
 import SchoolAbsenceRecords from '../schedule/SchoolAbsenceRecords.vue';
+import ClinicalDiagnosisSetHistory from '../clinical/ClinicalDiagnosisSetHistory.vue';
 import ClientClinicalContextEditor from '../clinical/ClientClinicalContextEditor.vue';
 import SafetyPlansPanel from '../safetyPlans/SafetyPlansPanel.vue';
 import ClinicalRecordDownloads from '../clinical/ClinicalRecordDownloads.vue';
@@ -279,7 +281,7 @@ function selectDocumentTab(tab){
   if(!prepareToLeave())return;
   documentTab.value=tab;
 }
-const documentTabs=[{key:'record',label:'Record history'},{key:'clinical',label:'Clinical forms'},{key:'medications',label:'Medications'},{key:'paper',label:'Full paper enrollment'}];
+const documentTabs=[{key:'record',label:'Record history'},{key:'diagnoses',label:'Diagnoses on file'},{key:'clinical',label:'Clinical forms'},{key:'medications',label:'Medications'},{key:'paper',label:'Full paper enrollment'}];
 const emit = defineEmits(['encounter-change','navigate','open-document']);
 
 const agencyRef = computed(() => props.agencyId);

@@ -10,6 +10,7 @@ export default {
   test: {
     ...delivery.test,
     hookTimeout: 60000,
-    include: [...new Set(suites.flatMap(suite => suite.test.include))]
+    include: [...new Set([...suites.flatMap(suite => suite.test.include),
+      'src/services/__tests__/clinicalFollowup.test.js','src/services/__tests__/clinicalDiagnosisSets.mysql.test.js','src/services/__tests__/currentClinicalDiagnoses.test.js','src/services/__tests__/clientClinicalContext.service.test.js','src/services/__tests__/clinicalDiagnosisPolicy.service.test.js'])]
   }
 };

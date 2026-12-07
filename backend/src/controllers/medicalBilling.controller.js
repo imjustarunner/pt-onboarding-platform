@@ -656,6 +656,10 @@ async function saveTreatmentPlanRequest(req,res,next) {
 
 
     const planDxList = normalizeTreatmentPlanDiagnoses(req.body.diagnoses);
+    const planMonth = String(req.body.effectiveDate || req.body.effective_date || '').slice(0,7);
+    if (planDxList.some(row => row.stressorEventMonth && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(row.stressorEventMonth) || (planMonth && row.stressorEventMonth > planMonth)))) {
+      return res.status(400).json({error:{message:'Choose a valid precipitating month and year on or before the plan date.'}});
+    }
     let primaryDiagnosisId = parseIntValue(req.body.primaryDiagnosisId);
     let diagnosticJustification = String(req.body.diagnosticJustification || '').trim() || null;
     if (planDxList.length === 1 && !planDxList[0].justification && diagnosticJustification) {
@@ -1159,7 +1163,7 @@ export const listClientChart = async (req, res, next) => {
       if (!/^F43\.2/i.test(row.icd10_code)) return row;
       const review = dateReviews.find(item => Number(item.diagnosis_id) === Number(row.id));
       const intake = intakeContext?.diagnoses.find(item => item.icd10_code?.toUpperCase() === row.icd10_code?.toUpperCase());
-      const month = review?.stressor_event_month || row.review?.stressor_event_month || intake?.review?.stressor_event_month;
+      const month = row.stressor_event_month || row.stressorEventMonth || review?.stressor_event_month || row.review?.stressor_event_month || intake?.review?.stressor_event_month;
       return month ? { ...row, review: {stressor_event_month:month} } : row;
     });
     const presentingProblem = currentContext.presentingProblem ?? presentingProblemFromPlan(latestPlan) ?? intakeContext?.presentingProblem;

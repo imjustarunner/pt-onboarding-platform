@@ -34,20 +34,24 @@ export function treatmentPlanIntakeFields(row, { signed=false }={}) {
 }
 // Call only after exact-client clinical record authorization. This reads approved
 // intake content; a newly pasted, unapproved intake never replaces approved data.
-export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=pool,clinical=clinicalPool,visible=visibleClinicalWork}={}) {
+export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=pool,clinical=clinicalPool,visible=visibleClinicalWork,history=false}={}) {
   const [drafts]=await db.execute(`SELECT id,status,provider_user_id,service_code,scrubbed_input_enc,note_body_enc,note_sections_json_enc,confirmed_dx_json,session_context_enc,finalized_at
     FROM client_intake_note_drafts WHERE agency_id=? AND client_id=? AND status='final'
-    ORDER BY finalized_at DESC,id DESC LIMIT 1`,[agencyId,clientId]);
-  let imported=treatmentPlanIntakeFields(drafts?.[0]);
+    ORDER BY finalized_at DESC,id DESC LIMIT ${history ? 10 : 1}`,[agencyId,clientId]);
+  const importedSources=[];
+  for (const draft of drafts || []) {
+  let imported=treatmentPlanIntakeFields(draft);
   if(imported){
-    const amended=await readIntakeAmendments({agencyId,clientId,intakeDraftId:drafts[0].id,source:drafts[0]},clinical);
+    const amended=await readIntakeAmendments({agencyId,clientId,intakeDraftId:draft.id,source:draft},clinical);
     if(amended.amendments.some(row=>row.approved_at)){
       const sections=Object.fromEntries(amended.sections.map(section=>[section.label || section.key,section.body]));
       const diagnoses=amended.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1);
-      imported=treatmentPlanIntakeFields({...drafts[0],note_body_enc:JSON.stringify({sections}),
+      imported=treatmentPlanIntakeFields({...draft,note_body_enc:JSON.stringify({sections}),
         ...(diagnoses?{confirmed_dx_json:JSON.stringify({diagnoses:JSON.parse(diagnoses.after).map(d=>({...d,code:d.icd10Code}))})}:{})});
       if(diagnoses){const approved=amended.amendments.filter(a=>a.approved_at && a.changes.some(c=>c.key==='__diagnoses')).at(-1);imported.diagnosisDocumentedAt=approved.approved_at;imported.diagnosisApprovedAt=approved.approved_at;imported.diagnosesExplicitlyCleared=JSON.parse(diagnoses.after).length===0;}
     }
+  }
+    if (imported) importedSources.push(imported);
   }
   const [notes]=await clinical.execute(`SELECT n.* FROM clinical_notes n LEFT JOIN clinical_sessions s ON s.id=n.clinical_session_id AND s.agency_id=n.agency_id
     WHERE n.agency_id=? AND n.client_id=? AND n.is_deleted=0 AND n.provider_signed_at IS NOT NULL
@@ -59,9 +63,9 @@ export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=po
   const {getEffectiveNote}=await import('./clinicalNoteVersion.service.js');
   const effective=await Promise.all(allowed.map(note=>getEffectiveNote({note},clinical)));
   const candidates=[
-    ...(imported?[{fields:imported,approvedAt:imported.diagnosisApprovedAt}]:[]),
+    ...importedSources.map(fields=>({fields,approvedAt:fields.diagnosisApprovedAt})),
     ...effective.map(row=>({fields:treatmentPlanIntakeFields(row,{signed:true}),approvedAt:row.provider_signed_at}))
   ].filter(row=>row.fields && (row.fields.presentingProblem||row.fields.diagnoses.length||row.fields.diagnosesExplicitlyCleared));
   candidates.sort((a,b)=>clinicalDay(b.fields.diagnosisDocumentedAt).localeCompare(clinicalDay(a.fields.diagnosisDocumentedAt)) || (Date.parse(b.fields.diagnosisApprovedAt)||0)-(Date.parse(a.fields.diagnosisApprovedAt)||0));
-  return candidates[0]?.fields||null;
+  return history ? candidates.map(candidate=>candidate.fields) : candidates[0]?.fields||null;
 }

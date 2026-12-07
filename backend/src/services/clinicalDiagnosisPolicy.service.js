@@ -24,7 +24,7 @@ export async function loadClientDiagnosesWithReviews({agencyId,clientId},db=clin
   return (rows || []).map(d=>{
     const history=reviews.filter(r=>Number(r.diagnosis_id)===Number(d.id)).map(review=>({...review,evaluation_note:review.evaluation_note ? maybeDecryptNotePayload(review.evaluation_note) : null,review_reason:review.review_reason ? maybeDecryptNotePayload(review.review_reason) : ''}));
     const review=history[0];
-    return {...d,establishedByQualifiedClinician:clinicians.some(actor=>Number(actor.id)===Number(d.created_by_user_id) && (isFullyLicensedCredentialText(actor.credential) || credentialTierFor(actor)==='intern_plus')),reviewHistory:history,review:review ? {...review,evidenceDocumentIds:array(review.evidence_document_ids_json),evidenceVerified:array(review.evidence_document_ids_json).length>0 || (!!review.qualified_evaluator_user_id && !!String(review.evaluation_note || '').trim()),last_reviewed_at:review.reviewed_at} : {evidenceVerified:false}};
+    return {...d,establishedByQualifiedClinician:clinicians.some(actor=>Number(actor.id)===Number(d.created_by_user_id) && (isFullyLicensedCredentialText(actor.credential) || credentialTierFor(actor)==='intern_plus')),reviewHistory:history,review:review ? {...review,evidenceDocumentIds:array(review.evidence_document_ids_json),evidenceVerified:array(review.evidence_document_ids_json).length>0 || (!!review.qualified_evaluator_user_id && !!String(review.evaluation_note || '').trim()),last_reviewed_at:review.reviewed_at} : {...d.review,stressor_event_month:d.stressor_event_month || d.stressorEventMonth || d.review?.stressor_event_month || null,evidenceVerified:false}};
   });
 }
 export async function listClientDiagnosisAlerts({agencyId,clientId,asOfDate,diagnoses:saved}={}) {
@@ -57,10 +57,13 @@ export async function evaluateClientDiagnosisPolicy({agencyId,clientId,providerU
   const service=String(serviceCode || context.serviceCode || metadata.serviceCode || '').toUpperCase();
   const date=String(dateOfService || context.dateOfService || metadata.dateOfService || new Date().toISOString().slice(0,10)).slice(0,10);
   const codeOf = row => normalizeDiagnosisCode(typeof row === 'string' ? row : row?.icd10_code || row?.icd10Code || row?.code);
-  const frozen = [diagnoses,metadata.structuredChart?.diagnoses,metadata.structuredChart?.intakeDiagnoses,metadata.diagnoses]
+  const unsigned = !note?.provider_signed_at && !note?.clinical_version_id;
+  // An edited unsigned diagnosis list replaces legacy mirrors, including a deliberate clear.
+  const edited = unsigned ? [diagnoses,metadata.structuredChart?.diagnoses,metadata.structuredChart?.intakeDiagnoses].find(Array.isArray) : null;
+  const frozen = (edited ? [edited] : [diagnoses,metadata.structuredChart?.diagnoses,metadata.structuredChart?.intakeDiagnoses,metadata.diagnoses])
     .filter(Array.isArray).flat().map(row => typeof row === 'string' ? {code:row} : row).filter(row=>codeOf(row));
-  if(metadata.structuredChart?.primaryDiagnosis && codeOf(metadata.structuredChart.primaryDiagnosis))frozen.unshift(metadata.structuredChart.primaryDiagnosis);
-  const metadataCodes = [metadata.diagnosisCodes,metadata.diagnosis_codes,metadata.structuredChart?.diagnosisCodes].filter(Array.isArray).flat().map(codeOf).filter(Boolean);
+  if(!edited && metadata.structuredChart?.primaryDiagnosis && codeOf(metadata.structuredChart.primaryDiagnosis))frozen.unshift(metadata.structuredChart.primaryDiagnosis);
+  const metadataCodes = edited ? [] : [metadata.diagnosisCodes,metadata.diagnosis_codes,metadata.structuredChart?.diagnosisCodes].filter(Array.isArray).flat().map(codeOf).filter(Boolean);
   const explicitCodes = [...new Set([...(Array.isArray(diagnosisCodes)?diagnosisCodes:[]),...metadataCodes,...frozen.map(codeOf)].map(codeOf).filter(Boolean))];
   // A pure digital screening needs no invented disorder. Explicitly recorded
   // diagnoses still undergo credential/justification checks, even when billing uses R69.
@@ -72,7 +75,7 @@ export async function evaluateClientDiagnosisPolicy({agencyId,clientId,providerU
   // Legacy primary rationale is retained in the note snapshot; secondaries need
   // their own frozen rationale. Current evidence reviews remain separately auditable.
   const source = frozen.length ? frozen : note ? chart.map(row=>({...row,justification:''})) : chart;
-  const selectedCodes = explicitCodes.length ? explicitCodes : source.map(codeOf);
+  const selectedCodes = explicitCodes.length || edited ? explicitCodes : source.map(codeOf);
   const selected = selectedCodes.map((code,index)=>{
     const record=source.find(row=>codeOf(row)===code)||{};
     const current=chart.find(row=>codeOf(row)===code);

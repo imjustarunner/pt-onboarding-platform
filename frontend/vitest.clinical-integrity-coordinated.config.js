@@ -11,7 +11,8 @@ export default {
       'src/components/admin/clientChart/__tests__/ClientEhrBringUpToDatePanel.test.js',
       'src/components/clinical/__tests__/ClinicalNoteSupervisorReview.test.js',
       'src/components/clinical/__tests__/ClinicalNoteCosignReview.test.js',
-      'src/components/clinical/__tests__/ClinicalNoteVersionHistory.test.js'
+      'src/components/clinical/__tests__/ClinicalNoteVersionHistory.test.js',
+      'src/components/clinical/__tests__/ClinicalDiagnosisReviewPanel.test.js'
     ])]
   }
 };

@@ -9,6 +9,7 @@ export async function agencyPlanToday(agencyId,db=pool){
  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));
  return `${parts.year}-${parts.month}-${parts.day}`;
 }
+const published=plan=>['active','final','finalized','signed','approved'].includes(String(plan.status).toLowerCase()) || (plan.status==='superseded' && Number(plan.was_active)===1);
 export async function providerDocumentationPlans({agencyId,clientId,providerUserId,dateOfService,plans},db=clinicalPool){
  if(!Number(providerUserId))return plans;
  const date=treatmentPlanDate(dateOfService)||await agencyPlanToday(agencyId);
@@ -16,7 +17,8 @@ export async function providerDocumentationPlans({agencyId,clientId,providerUser
   WHERE agency_id=? AND client_id=? AND provider_user_id=? AND effective_from<=?
    AND (effective_to IS NULL OR effective_to>?) ORDER BY effective_from DESC,id DESC LIMIT 1`,[agencyId,clientId,providerUserId,date,date]);
  const selected=Number(rows[0]?.treatment_plan_id);
- if(selected && plans.some(plan=>Number(plan.id)===selected && ['active','final','finalized','signed','approved'].includes(String(plan.status).toLowerCase())))return plans.filter(plan=>Number(plan.id)===selected);
+ const assigned=selected && plans.find(plan=>Number(plan.id)===selected && published(plan));
+ if(assigned)return [assigned.status==='superseded'?{...assigned,documentationDefault:true}:assigned];
  // An active chart plan is shared care context. Draft authorship still controls editing.
  return plans.filter(plan=>['active','final','finalized','signed','approved'].includes(String(plan.status).toLowerCase()) || Number(plan.created_by_user_id)===Number(providerUserId));
 }
@@ -35,8 +37,8 @@ export async function assignProviderTreatmentPlan({agencyId,clientId,providerUse
  const date=await today(agencyId),db=await database.getConnection();
  try{
   await db.beginTransaction();
-  const [plans]=await db.execute('SELECT id,status FROM clinical_treatment_plans WHERE agency_id=? AND client_id=? ORDER BY id FOR UPDATE',[agencyId,clientId]);
-  if(planId!==null&&!plans.some(row=>Number(row.id)===Number(planId)&&['active','final','finalized'].includes(row.status)))throw fail('Choose an active approved plan from this client’s chart.');
+  const [plans]=await db.execute('SELECT id,status,was_active FROM clinical_treatment_plans WHERE agency_id=? AND client_id=? ORDER BY id FOR UPDATE',[agencyId,clientId]);
+  if(planId!==null&&!plans.some(row=>Number(row.id)===Number(planId)&&published(row)))throw fail('Choose a previously published or active approved plan from this client’s chart.');
   await db.execute('UPDATE clinical_provider_treatment_plan_assignments SET effective_to=? WHERE agency_id=? AND client_id=? AND provider_user_id=? AND effective_to IS NULL',[date,agencyId,clientId,providerUserId]);
   await db.execute(`INSERT INTO clinical_provider_treatment_plan_assignments(agency_id,client_id,provider_user_id,treatment_plan_id,effective_from,assigned_by_user_id)
    VALUES(?,?,?,?,?,?)`,[agencyId,clientId,providerUserId,planId,date,actorUserId]);

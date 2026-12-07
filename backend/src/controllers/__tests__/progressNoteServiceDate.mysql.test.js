@@ -17,7 +17,17 @@ vi.mock('../../services/clinicalEligibility.service.js', () => ({ default: { ens
 vi.mock('../../services/clientRecordAccess.service.js', () => ({ resolveClientRecordAccess: async () => ({ ok: true }) }));
 vi.mock('../../utils/noteAidClientAgency.js', () => ({ listClientAgencyMembershipIds: async () => [2] }));
 vi.mock('../../services/clientPayerServiceEligibility.service.js', () => ({ clientPayerServiceEligibility: async () => ({ serviceCodes: ['90834'] }) }));
-vi.mock('../../services/treatmentPlanEncounterEligibility.service.js', () => ({ assertEncounterTreatmentPlanEligibility: async () => ({ eligible: true, planId: 91 }) }));
+vi.mock('../../services/treatmentPlanEncounterEligibility.service.js', async original => {
+  const actual = await original();
+  return { ...actual, assertEncounterTreatmentPlanEligibility: async input => {
+    if (input.dateOfService !== '2026-12-01') return {eligible:true,planId:91};
+    const model = {
+      listByClient: async scope => (await testDb.pool.execute('SELECT * FROM clinical_treatment_plans WHERE agency_id=? AND client_id=?',[scope.agencyId,scope.clientId]))[0],
+      findById: async id => (await testDb.pool.execute('SELECT * FROM clinical_treatment_plans WHERE id=?',[id]))[0][0]
+    };
+    return actual.assertEncounterTreatmentPlanEligibility({...input,planModel:model,scopePlans:async ({plans})=>plans,policyLoader:async()=>({requireApprovedPlanForNotes:false})});
+  }};
+});
 vi.mock('../../services/clinicalDiagnosisPolicy.service.js', async original => ({ ...await original(), assertClientDiagnosisPolicy: vi.fn() }));
 vi.mock('../../services/supervisedBillingPolicy.service.js', async original => ({ ...await original(), resolveNoteDocumentationPolicy: async () => ({ supervisorUserId: null, noteTypes: [] }) }));
 vi.mock('../../services/assistantClinicalSourceChange.service.js', () => ({ queueCommittedClinicalSourceChange: vi.fn() }));
@@ -93,16 +103,16 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
   });
 
   const noteRow = async id => (await testDb.pool.execute('SELECT * FROM clinical_notes WHERE id=?', [id]))[0][0];
-  async function makeNote(dateOfService) {
+  async function makeNote(dateOfService, sessionId=20, metadata={}) {
     const [result] = await testDb.pool.execute(`INSERT INTO clinical_notes
       (agency_id,client_id,clinical_session_id,title,note_payload,note_type,metadata_json,created_by_user_id)
-      VALUES (2,3,20,'Synthetic progress note','Synthetic reviewed content','PROGRESS_NOTE',?,7)`,
-    [JSON.stringify({ serviceCode: '90834', dateOfService })]);
+      VALUES (2,3,?,'Synthetic progress note','Synthetic reviewed content','PROGRESS_NOTE',?,7)`,
+    [sessionId,JSON.stringify({ serviceCode: '90834', dateOfService, ...metadata })]);
     return withClinicalSigningToken(await noteRow(result.insertId), testDb.pool);
   }
-  const sign = note => fetch(origin + '/api/medical-billing/notes/' + note.id + '/sign', {
+  const sign = (note,extra={}) => fetch(origin + '/api/medical-billing/notes/' + note.id + '/sign', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      agencyId: 2, accurateAndComplete: true, medicalNecessityAttested: true, signingToken: note.signingToken
+      agencyId: 2, accurateAndComplete: true, medicalNecessityAttested: true, signingToken: note.signingToken, ...extra
     })
   });
 
@@ -159,6 +169,28 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
     expect(audit.n).toBe(1);
     await expect(testDb.pool.execute("UPDATE clinical_notes SET note_payload='Changed' WHERE id=?", [note.id])).rejects.toThrow(/immutable/i);
   }, 90000);
+
+  it('writes a no-plan note, requires acknowledgement at signature, and freezes the subsequently chosen December 7 plan on a December 1 visit',async()=>{
+    await testDb.pool.execute(`INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,appointment_id,service_code,source_timezone,scheduled_start_at)
+      VALUES (31,2,3,7,91,'90834','America/Denver','2026-12-01 17:00:00'),(32,2,3,7,92,'90834','America/Denver','2026-12-01 19:00:00')`);
+    const without=await makeNote('2026-12-01',31);
+    expect((await sign(without)).status).toBe(422);
+    const ack=await sign(without,{acknowledgePlanException:true});
+    expect(ack.status,JSON.stringify(await ack.json())).toBe(200);
+    const acknowledged=await getEffectiveNote({note:await noteRow(without.id)},testDb.pool);
+    expect(acknowledged.metadata_json.treatmentPlanException).toMatchObject({dateOfService:'2026-12-01',acknowledgedByUserId:7});
+    await testDb.pool.execute(`INSERT INTO clinical_treatment_plans(id,agency_id,client_id,title,status,effective_date,created_by_user_id,was_active)
+      VALUES (92,2,3,'Synthetic December plan','active','2026-12-07',7,1)`);
+    const chosen=await makeNote('2026-12-01',32,{selectedTreatmentPlanId:92,structuredChart:{diagnoses:[{icd10_code:'F41.1',justification:'Original synthetic evidence'}]}});
+    const result=await sign(chosen);
+    expect(result.status,JSON.stringify(await result.json())).toBe(200);
+    await testDb.pool.execute(`INSERT INTO clinical_diagnoses(agency_id,client_id,icd10_code,description,is_primary,is_active,created_by_user_id)
+      VALUES (2,3,'F32.A','Different current synthetic diagnosis',1,1,7)`);
+    const reopened=await getEffectiveNote({note:await noteRow(chosen.id)},testDb.pool);
+    expect(reopened.clinical_version_encounter_context.dateOfService).toBe('2026-12-01');
+    expect(reopened.metadata_json.treatmentPlanEligibility).toMatchObject({planId:92,planDate:'2026-12-07',dateOfService:'2026-12-01',lateByDays:6});
+    expect(reopened.metadata_json.structuredChart.diagnoses[0].justification).toBe('Original synthetic evidence');
+  },90000);
 
   it('keeps signed history unavailable when a historical signature has no revision head', async () => {
     const note = await makeNote('2026-11-03');
