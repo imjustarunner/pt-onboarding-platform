@@ -12,6 +12,7 @@ import IntakeLink from '../models/IntakeLink.model.js';
 import Client from '../models/Client.model.js';
 import NoteAidWorkQueueItem from '../models/NoteAidWorkQueueItem.model.js';
 import ClinicalEligibilityService from './clinicalEligibility.service.js';
+import { clientPrimaryCoverage } from './clientPrimaryCoverage.service.js';
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
 import { isClinicalSafetyPositive, mergeShowIfValues } from '../utils/intakeShowIf.js';
 import { providerBillingNpi } from './providerBillingNpi.service.js';
@@ -124,7 +125,9 @@ export async function prepareH0002ScreeningTask(taskId, { actorUserId = 501 } = 
     const agencyId = Number(source.task.assigned_to_agency_id), providerId = Number(source.task.assigned_to_user_id);
     const [[agency]] = await pool.execute('SELECT feature_flags FROM agencies WHERE id=?', [agencyId]);
     const config = json(agency?.feature_flags).h0002ScreeningWorkflow;
-    if (!config?.enabled || providerId !== Number(config.providerUserId) || source.taskMeta.insuranceCategory !== 'medicaid') return { prepared: false, reason: 'outside_workflow' };
+    if (!config?.enabled) return { prepared:false,reason:'workflow_disabled' };
+    if (providerId !== Number(config.providerUserId)) return { prepared:false,reason:'provider_not_configured' };
+    if (source.taskMeta.insuranceCategory !== 'medicaid' || !(await clientPrimaryCoverage({clientId:source.client.id,agencyId,dateOfService:screeningDate()})).medicaid) return { prepared:false,reason:'coverage_not_medicaid' };
     if (screeningDate(new Date(source.submittedAt)) < config.submittedFrom || !['pending', 'in_progress'].includes(source.task.status)) return { prepared: false, reason: 'outside_cutoff_or_completed' };
     const [[member]] = await pool.execute('SELECT user_id FROM user_agencies WHERE agency_id=? AND user_id=? AND is_active=1', [agencyId, providerId]);
     if (!member) throw fail(409, 'The screening provider is not active in this agency');
@@ -153,10 +156,13 @@ export async function prepareH0002ScreeningTask(taskId, { actorUserId = 501 } = 
       await db.commit();
     } catch (error) { await db.rollback(); throw error; } finally { db.release(); }
     const clientKey = `h0002_task_${taskId}`;
-    if (!(await NoteAidWorkQueueItem.findByClientKeyForUser({ clientKey, userId: providerId }))) {
+    const queued=await NoteAidWorkQueueItem.findByClientKeyForUser({ clientKey, userId: providerId });
+    if (!queued) {
       await NoteAidWorkQueueItem.appendForUser(providerId, [{ clientKey, agencyId, clientId: source.client.id, clientName: source.client.full_name || source.client.initials,
         clinicalSessionId: sessionId, clinicalNoteId: noteId, taskId: Number(taskId), serviceCode: 'H0002', noteKind: 'h0002_screening', status: 'not_started',
         action: 'Review digital screening, confirm admission determination and sign. R69 deferred; billing supervisor cosign required.' }]);
+    } else if(!queued.clinicalSessionId || !queued.clinicalNoteId) {
+      await pool.execute("UPDATE note_aid_work_queue_items SET clinical_session_id=?,clinical_note_id=?,service_code='H0002',note_kind='h0002_screening' WHERE user_id=? AND client_key=? AND status IN ('not_started','started')",[sessionId,noteId,providerId,clientKey]);
     }
     await pool.execute(`UPDATE tasks SET metadata=JSON_SET(COALESCE(metadata,JSON_OBJECT()),'$.clinicalSessionId',?,'$.clinicalNoteId',?,'$.screeningWorkflow',true) WHERE id=?`, [sessionId,noteId,taskId]);
     return { prepared: true, taskId: Number(taskId), clientId: source.client.id, clientCode: source.taskMeta.h0002Code, sessionId, noteId, answered: source.psc.answered, suggestedOutcome: source.suggestedOutcome };
@@ -177,13 +183,15 @@ export async function screeningReviewContext({ sessionId, user }) {
   if (!note || Number(note.created_by_user_id) !== Number(user.id)) throw fail(409, 'The screening note author does not match the reviewer');
   const source = await loadScreeningSource(metadata.screeningTaskId);
   if (Number(source.client.id) !== Number(session.client_id) || Number(source.task.assigned_to_agency_id) !== Number(session.agency_id) || Number(source.task.assigned_to_user_id) !== Number(user.id)) throw fail(409, 'Screening assignment has changed');
-  return { session, note, source };
+  const coverage=await clientPrimaryCoverage({clientId:session.client_id,agencyId:session.agency_id,dateOfService:screeningDate()});
+  return { session, note, source, coverage };
 }
 
 export async function writeScreeningDetermination({ sessionId, user, input }) {
   const context = await screeningReviewContext({ sessionId, user });
-  const { session, note, source } = context;
+  const { session, note, source, coverage } = context;
   if (note.provider_signed_at) return note;
+  if(!coverage.medicaid) throw fail(409,coverage.reason+' H0002 screening is not performed for non-Medicaid or unconfirmed coverage. Close this task without signing.');
   if (input.sourceHash !== source.sourceHash) throw fail(409, 'The intake responses changed. Reopen and review the current screening.');
   validateScreeningDraft(input, source);
   if (input.paperTranscription) {

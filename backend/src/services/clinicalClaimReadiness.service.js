@@ -1,5 +1,6 @@
 import { clinicalBillingStageFromSummary, CLINICAL_APPROVAL_REQUIRED } from './billingClinicalApproval.service.js';
 import { evaluateClientDiagnosisPolicy } from './clinicalDiagnosisPolicy.service.js';
+import {clinicalNoteDiagnosisCodes} from './clinicalNoteDiagnosisSnapshot.js';
 import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { getPrimaryClinicalDiagnosis } from './clinicalDiagnosisAttach.service.js';
@@ -37,17 +38,17 @@ export async function resolveClaimDiagnosisCodes({
   approvedNote = null
 }) {
   const versionedNote = approvedNote || await approvedNoteById(clinicalNoteId, agencyId, clientId);
+  const frozenCodes = clinicalNoteDiagnosisCodes(versionedNote);
+  if (frozenCodes.length) return frozenCodes;
   if (versionedNote?.clinical_version_id) {
     const metadata = typeof versionedNote.metadata_json === 'string' ? JSON.parse(versionedNote.metadata_json) : versionedNote.metadata_json || {};
     if (metadata.source === 'h0002_digital_screening' || (metadata.serviceCode || versionedNote.clinical_version_encounter_context?.serviceCode) === 'H0002') return ['R69'];
-    const recordedCodes = metadata.diagnosisCodes || metadata.diagnosis_codes;
-    if (Array.isArray(recordedCodes) && recordedCodes.length) return recordedCodes.map(code => String(code).trim().toUpperCase()).filter(Boolean);
     if (versionedNote.primary_diagnosis_id) {
       const [[diagnosis]] = await clinicalPool.execute('SELECT icd10_code FROM clinical_diagnoses WHERE id = ? AND agency_id = ? AND client_id = ? LIMIT 1', [versionedNote.primary_diagnosis_id, agencyId, clientId]);
       if (diagnosis?.icd10_code) return [String(diagnosis.icd10_code).trim().toUpperCase()];
     }
     // A caller override cannot replace diagnosis evidence signed in a version.
-    diagnosisCodes = null;
+    return [];
   }
   if (safeInt(clinicalNoteId)) {
     const [[screening]] = await clinicalPool.execute(`SELECT n.metadata_json FROM clinical_notes n JOIN clinical_sessions s ON s.id=n.clinical_session_id
@@ -287,6 +288,7 @@ export async function evaluateClaimReadiness({
     approvedNote: note
   });
   checks.hasDiagnosisCode = diagnosisCodes.length > 0;
+  checks.hasPrimaryDiagnosis = checks.hasPrimaryDiagnosis || checks.hasDiagnosisCode;
   if (!checks.hasDiagnosisCode) {
     blockers.push('Primary diagnosis code missing — finalize intake or add diagnosis on chart');
   }

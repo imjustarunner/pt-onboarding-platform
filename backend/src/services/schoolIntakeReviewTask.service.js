@@ -1,10 +1,11 @@
 import { screeningSourceKind } from './h0002SourceEvidence.js';
 /**
- * Creates shared-list tasks when a real ITSCO school digital packet intake
+ * Creates internal My Work source rows when a real ITSCO school digital packet intake
  * is submitted with PSC-17 questionnaire data (clinical summary for billing).
- * Limited to Medicaid or unknown insurance. Description is encrypted at rest.
+ * Limited to Medicaid. Unknown coverage does not create screening work.
  */
 import pool from '../config/database.js';
+import {clientPrimaryCoverage} from './clientPrimaryCoverage.service.js';
 import Task from '../models/Task.model.js';
 import TaskList from '../models/TaskList.model.js';
 import TaskListMember from '../models/TaskListMember.model.js';
@@ -13,7 +14,6 @@ import {
   isHogwartsDemoSchoolOrg,
   resolveOrganizationSlug
 } from '../constants/schoolPrintablePacket.js';
-import { notifyTaskAddedToList } from './taskNotifications.service.js';
 
 const ITSCO_AGENCY_ID = Number(process.env.SCHOOL_INTAKE_REVIEW_AGENCY_ID || 2);
 const TASK_LIST_NAME = 'School Intake Review';
@@ -130,6 +130,7 @@ function normalizeIntakeSubmissionBag(intakeData) {
  */
 export function resolveSchoolIntakeInsuranceCategory({ client = null, intakeData = null } = {}) {
   const insuranceKey = String(client?.insurance_type_key || '').trim().toLowerCase();
+  if (['commercial','medicare','tricare','private_pay','self_pay'].includes(insuranceKey)) return 'other';
   if (insuranceKey === 'medicaid') return 'medicaid';
   if (insuranceKey === 'unknown') return 'unknown';
 
@@ -145,6 +146,8 @@ export function resolveSchoolIntakeInsuranceCategory({ client = null, intakeData
 
   if (insInfo?.primaryIsMedicaid) return 'medicaid';
 
+  const explicitProgram=String(insInfo?.primary?.programType || '').toLowerCase();
+  if(explicitProgram) return explicitProgram==='medicaid' ? 'medicaid' : 'other';
   const nestedPrimary = String(insInfo?.primary?.insurerName || '').trim();
   if (isMedicaidInsurerName(nestedPrimary)) return 'medicaid';
 
@@ -163,7 +166,7 @@ export function resolveSchoolIntakeInsuranceCategory({ client = null, intakeData
 }
 
 export function isEligibleSchoolIntakeInsuranceCategory(category) {
-  return category === 'medicaid' || category === 'unknown';
+  return category === 'medicaid';
 }
 
 async function findTaskBySource(submissionId, clientId) {
@@ -286,6 +289,8 @@ export async function maybeCreateSchoolIntakeReviewTask({
     return { created: false, taskId: null, reason: 'no_clinical_signal' };
   }
 
+  if(!(await clientPrimaryCoverage({clientId:cid,agencyId:Number(client.agency_id),dateOfService:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Denver'}).format(new Date())})).medicaid) return {created:false,taskId:null,reason:'insurance_medicaid_not_confirmed'};
+
   const existingTaskId = await findTaskBySource(sid, cid);
   if (existingTaskId) return { created: false, taskId: existingTaskId, reason: 'already_exists' };
 
@@ -304,7 +309,6 @@ export async function maybeCreateSchoolIntakeReviewTask({
     : new Date().toISOString();
   const insuranceLabel = formatInsuranceLabel(insuranceCategory, { client, intakeData });
 
-  const list = await ensureSchoolIntakeReviewTaskList({ actorUserId: actorUserId || 501 });
   const assigneeId = defaultAssigneeUserId();
   const title = `New H0002 submission for ${code}`;
   const description = [
@@ -330,7 +334,7 @@ export async function maybeCreateSchoolIntakeReviewTask({
     assignedToUserId: assigneeId,
     assignedToAgencyId: ITSCO_AGENCY_ID,
     assignedByUserId: actorUserId || assigneeId,
-    taskListId: list.id,
+    taskListId: null,
     urgency: 'high',
     categories: ['billing'],
     sourceRefType: SOURCE_REF_TYPE,
@@ -356,15 +360,6 @@ export async function maybeCreateSchoolIntakeReviewTask({
     console.warn('[schoolIntakeReviewTask] screening preparation pending', { taskId: task.id, message: error.message });
   }
 
-  notifyTaskAddedToList({
-    task,
-    listId: list.id,
-    listName: list.name || TASK_LIST_NAME,
-    agencyId: ITSCO_AGENCY_ID,
-    actorUserId: actorUserId || assigneeId
-  }).catch((err) => {
-    console.warn('[schoolIntakeReviewTask] notifyTaskAddedToList failed:', err?.message || err);
-  });
 
   return { created: true, taskId: task.id };
 }

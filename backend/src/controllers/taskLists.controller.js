@@ -1,3 +1,4 @@
+import {generalTaskSql} from '../utils/taskPresentation.js';
 /**
  * Shared task lists - agency-scoped, explicit membership.
  * Users must be members to see/edit lists.
@@ -96,7 +97,7 @@ export const listTeamTaskLists = async (req, res, next) => {
     const [rows] = await pool.execute(
       `SELECT tl.*,
         (SELECT COUNT(*) FROM tasks t
-          WHERE t.task_list_id = tl.id AND t.status NOT IN ('completed','overridden')
+          WHERE ${generalTaskSql('t')} AND t.task_list_id = tl.id AND t.status NOT IN ('completed','overridden')
             AND (COALESCE(t.is_private, 0) = 0 OR t.assigned_to_user_id = ? OR t.assigned_by_user_id = ?)) AS task_count,
         (SELECT COUNT(*) FROM task_list_members tlm WHERE tlm.task_list_id = tl.id) AS member_count
        FROM task_lists tl
@@ -144,12 +145,12 @@ export const listTaskLists = async (req, res, next) => {
       lists.map(async (l) => {
         const [[countRow], [activityRow], members] = await Promise.all([
           pool.execute(
-            'SELECT COUNT(*) as c FROM tasks WHERE task_list_id = ? AND status NOT IN (?, ?)',
+            `SELECT COUNT(*) as c FROM tasks WHERE ${generalTaskSql('')} AND task_list_id = ? AND status NOT IN (?, ?)`,
             [l.id, 'completed', 'overridden']
           ).catch(() => [[{ c: 0 }]]),
           pool.execute(
             `SELECT MAX(COALESCE(t.completed_at, t.updated_at)) as last_activity
-             FROM tasks t WHERE t.task_list_id = ?`,
+             FROM tasks t WHERE ${generalTaskSql('t')} AND t.task_list_id = ?`,
             [l.id]
           ).catch(() => [[{ last_activity: null }]]),
           TaskListMember.listByTaskList(l.id).catch(() => [])
@@ -361,7 +362,7 @@ export const listTasks = async (req, res, next) => {
     const completedOnly = statusFilter === 'completed';
 
     const userId = req.user?.id;
-    let whereClause = `t.task_list_id = ?
+    let whereClause = `${generalTaskSql('t')} AND t.task_list_id = ?
       AND (COALESCE(t.is_private, 0) = 0 OR t.assigned_to_user_id = ? OR t.assigned_by_user_id = ?)`;
     const params = [listId, userId, userId];
     if (completedOnly) {

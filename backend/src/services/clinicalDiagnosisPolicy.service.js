@@ -1,6 +1,8 @@
+import {loadCurrentClinicalDiagnoses} from './currentClinicalDiagnoses.service.js';
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
 import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
+import { clientPrimaryCoverage } from './clientPrimaryCoverage.service.js';
 import { deriveCredentialTierForProvider, isClinicalIntern, isFullyLicensedCredentialText, isBachelorsCredentialText } from '../utils/credentialNormalization.js';
 import { ageOnDate, diagnosisAlerts, evaluateDiagnosisRules, normalizeDiagnosisCode, validDiagnosisCode } from './clinicalDiagnosisPolicy.rules.js';
 
@@ -10,8 +12,10 @@ const fail=(status,message,code='DIAGNOSIS_REVIEW_REQUIRED')=>Object.assign(new 
 const credentialTierFor = actor => !isClinicalIntern(actor) && isBachelorsCredentialText(actor?.credential) && !isFullyLicensedCredentialText(actor?.credential) ? 'bachelors' : deriveCredentialTierForProvider(actor);
 const missingSchema=error=>['ER_NO_SUCH_TABLE','ER_BAD_FIELD_ERROR'].includes(error?.code);
 
-export async function loadClientDiagnosesWithReviews({agencyId,clientId},db=clinicalPool) {
-  const [rows]=await db.execute('SELECT * FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id',[agencyId,clientId]);
+export async function loadClientDiagnosesWithReviews({agencyId,clientId},db=clinicalPool,options={}) {
+  let current=options.current;
+  if(!current){const [stored]=await db.execute('SELECT * FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id',[agencyId,clientId]);current=await loadCurrentClinicalDiagnoses({agencyId,clientId},{chartDiagnoses:stored,clinical:db});}
+  const rows=current.diagnoses;
   let reviews=[];
   try { [reviews]=await db.execute('SELECT * FROM clinical_diagnosis_reviews WHERE agency_id=? AND client_id=? ORDER BY id DESC',[agencyId,clientId]); }
   catch(error){ if(!missingSchema(error))throw error; }
@@ -23,8 +27,8 @@ export async function loadClientDiagnosesWithReviews({agencyId,clientId},db=clin
     return {...d,establishedByQualifiedClinician:clinicians.some(actor=>Number(actor.id)===Number(d.created_by_user_id) && (isFullyLicensedCredentialText(actor.credential) || credentialTierFor(actor)==='intern_plus')),reviewHistory:history,review:review ? {...review,evidenceDocumentIds:array(review.evidence_document_ids_json),evidenceVerified:array(review.evidence_document_ids_json).length>0 || (!!review.qualified_evaluator_user_id && !!String(review.evaluation_note || '').trim()),last_reviewed_at:review.reviewed_at} : {evidenceVerified:false}};
   });
 }
-export async function listClientDiagnosisAlerts({agencyId,clientId,asOfDate}={}) {
-  const diagnoses=await loadClientDiagnosesWithReviews({agencyId,clientId});
+export async function listClientDiagnosisAlerts({agencyId,clientId,asOfDate,diagnoses:saved}={}) {
+  const diagnoses=saved || await loadClientDiagnosesWithReviews({agencyId,clientId});
   const missing=diagnoses.filter(d=>d.concern_kind!=='learning_concern' && !String(d.justification || '').trim()).map(d=>({
     code:'diagnosis_justification_required',message:`${d.icd10_code}: add the clinical justification to this diagnosis.`,
     diagnosisId:d.id,icd10Code:d.icd10_code,requiresReview:true,blocking:true,source:'diagnosis'
@@ -37,9 +41,10 @@ async function providerContext({agencyId,providerUserId,clientId}) {
   const [[provider]]=providerUserId?await pool.execute('SELECT u.id,u.role,u.credential,u.title,u.employment_type,ua.agency_role,ua.claim_billing_mode,ua.claim_billing_supervisor_user_id FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=? WHERE u.id=? LIMIT 1',[agencyId,providerUserId]):[[]];
   const [supervisors]=providerUserId?await pool.execute("SELECT supervisor_id FROM supervisor_assignments WHERE agency_id=? AND supervisee_id=? AND supervisor_type IN ('clinical','billing') ORDER BY is_primary DESC,id",[agencyId,providerUserId]):[[]];
   const supervisorId=Number(provider?.claim_billing_supervisor_user_id || supervisors?.[0]?.supervisor_id)||null;
-  let nonFAllowed=false;
+  // Restriction is opt-in. No recorded decision does not restrict every supervisee.
+  let nonFAllowed=true;
   if(supervisorId) {
-    try { const [[permission]]=await clinicalPool.execute('SELECT allow_non_f_primary FROM clinical_supervisor_diagnosis_permissions WHERE agency_id=? AND provider_user_id=? AND supervisor_user_id=? ORDER BY id DESC LIMIT 1',[agencyId,providerUserId,supervisorId]);nonFAllowed=Number(permission?.allow_non_f_primary)===1; }
+    try { const [[permission]]=await clinicalPool.execute('SELECT allow_non_f_primary FROM clinical_supervisor_diagnosis_permissions WHERE agency_id=? AND provider_user_id=? AND supervisor_user_id=? ORDER BY id DESC LIMIT 1',[agencyId,providerUserId,supervisorId]);nonFAllowed=!permission || Number(permission.allow_non_f_primary)===1; }
     catch(error){if(!missingSchema(error))throw error;}
   }
   const [[agency]]=await pool.execute('SELECT feature_flags FROM agencies WHERE id=? LIMIT 1',[agencyId]);
@@ -79,15 +84,19 @@ export async function evaluateClientDiagnosisPolicy({agencyId,clientId,providerU
     const review = {...currentReview,stressor_event_month:month};
     return {...record,justification,icd10_code:code,is_primary:index===0?1:0,establishedByQualifiedClinician:current?.establishedByQualifiedClinician===true,review,created_at:record.created_at || current?.created_at};
   });
-  if(!selected.length)return {ready:false,blockers:['A primary diagnosis with its own clinical justification is required.'],warnings:[],alerts:[]};
+  if(!selected.length)return {ready:false,blockers:['A primary diagnosis with its own clinical justification is required.'],issues:[{code:'diagnosis_primary_required',message:'Add a primary diagnosis and its clinical justification in Diagnoses.',section:'Diagnoses',field:'code'}],warnings:[],alerts:[]};
   const ctx=await providerContext({agencyId,clientId,providerUserId:providerUserId || note?.provider_signed_by_user_id || note?.created_by_user_id});
   // Diagnosis-establishing services keep their full independent evidence review.
   const routineProgress=progressSignature && !['90791','90792','H0031','H0002'].includes(service);
-  return evaluateDiagnosisRules({progressSignature:routineProgress,diagnoses:selected,credentialTier:ctx.credentialTier,supervised:ctx.supervised,nonFAllowed:ctx.nonFAllowed,age:ageOnDate(ctx.client.date_of_birth,date),serviceCode:service,sdohServiceEligible:Array.isArray(ctx.policy.verifiedSdohServiceCodes) ? ctx.policy.verifiedSdohServiceCodes.includes(service) : undefined,asOfDate:date});
+  let payerProgram=null;
+  if(!codeOf(selected[0]).startsWith('F')) {
+    payerProgram=(await clientPrimaryCoverage({clientId,agencyId,dateOfService:date})).program;
+  }
+  return evaluateDiagnosisRules({progressSignature:routineProgress,diagnoses:selected,credentialTier:ctx.credentialTier,supervised:ctx.supervised,nonFAllowed:ctx.nonFAllowed,payerProgram,age:ageOnDate(ctx.client.date_of_birth,date),serviceCode:service,sdohServiceEligible:Array.isArray(ctx.policy.verifiedSdohServiceCodes) ? ctx.policy.verifiedSdohServiceCodes.includes(service) : undefined,asOfDate:date});
 }
 export async function assertClientDiagnosisPolicy(args) {
   const result=await evaluateClientDiagnosisPolicy(args);
-  if(!result.ready)throw Object.assign(fail(409,result.blockers.join(' ')),{blockers:result.blockers,diagnosisAlerts:result.alerts});
+  if(!result.ready)throw Object.assign(fail(409,result.blockers.join(' ')),{blockers:result.blockers,diagnosisAlerts:result.alerts,issues:result.issues});
   return result;
 }
 export async function validateDiagnosisWrite({agencyId,clientId,createdByUserId,icd10Code,justification,concernKind,externalDiagnosis}) {

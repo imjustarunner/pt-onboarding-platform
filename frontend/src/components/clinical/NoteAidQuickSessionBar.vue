@@ -30,7 +30,7 @@
       </div>
       <div class="na-quick-session__cell na-quick-session__cell--code">
         <div class="lbl na-quick-session__code-label">Service <slot name="service-information" /></div>
-        <details v-if="editable && displayCodeChoices.length" ref="servicePicker" class="na-service-picker" @toggle="onServicePickerToggle">
+        <details data-note-field="service" v-if="editable && displayCodeChoices.length" ref="servicePicker" class="na-service-picker" @toggle="onServicePickerToggle">
           <summary aria-label="Choose service code"><strong>{{ selectedCodeLabel.code || 'Choose a code' }}</strong>
             <span v-if="selectedCodeLabel.description">{{ selectedCodeLabel.description }}</span>
           </summary>
@@ -53,7 +53,7 @@
         <slot name="service-assist" />
       </div>
       <slot name="assessment-type" />
-      <div class="na-quick-session__cell na-quick-session__cell--participants">
+      <div data-note-field="participants" class="na-quick-session__cell na-quick-session__cell--participants">
         <span class="lbl">Participants</span>
         <select
           v-if="editable"
@@ -67,7 +67,7 @@
         </select>
         <strong v-else>{{ participants || 'Client Only' }}</strong>
       </div>
-      <div v-if="editable && needsAttendeeDetail" class="na-quick-session__cell"><span class="lbl">Other participants</span>
+      <div data-note-field="attendees" v-if="editable && needsAttendeeDetail" class="na-quick-session__cell"><span class="lbl">Other participants</span>
         <input
           type="text"
           class="na-quick-session__input na-quick-session__input--detail"
@@ -90,12 +90,12 @@
           min="1"
           max="240"
           class="na-quick-session__input na-quick-session__input--num"
-          :value="durationMinutes"
+          data-note-field="duration" :value="durationMinutes"
           @change="$emit('update:durationMinutes', Number($event.target.value) || null)"
         />
         <strong v-else>{{ durationLabel }}</strong>
       </div>
-      <div class="na-quick-session__cell na-quick-session__cell--location">
+      <div data-note-field="location" class="na-quick-session__cell na-quick-session__cell--location">
         <ClinicalLocationPicker :client-present="!/client.*(?:not present|absent)|without client/i.test(participants)" v-if="editable" :model-value="locationModel || {locationLabel}" :choices="locationChoices" @update:model-value="$emit('update:locationModel',$event)" />
         <template v-else><span class="lbl">Location</span><strong>{{ locationLabel || '—' }}</strong></template>
       </div>

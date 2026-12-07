@@ -1,4 +1,5 @@
 import { clinicalSessionAudioUpload } from '../controllers/clinicalSessionRecording.controller.js';
+import {getClinicalDraftReview} from '../controllers/clinicalDraftReview.controller.js';
 import { requireClinicalChart } from '../middleware/medicalBilling.middleware.js';
 import * as confidential from '../controllers/confidentialClinicalEntries.controller.js';
 import { getClinicalAppointmentAlerts, acknowledgeClinicalAppointmentAlert } from '../controllers/clinicalAppointmentAlerts.controller.js';
@@ -94,6 +95,7 @@ router.get('/appointment-alerts',clinicalWorkspaceLimiter,getClinicalAppointment
 router.post('/appointment-alerts/:appointmentId/acknowledge',clinicalWorkspaceLimiter,acknowledgeClinicalAppointmentAlert);
 router.get('/context', clinicalWorkspaceLimiter, [query('agencyId').isInt({ min: 1 })], getClinicalNotesContext);
 router.get('/drafts/:draftId/pdf', clinicalWorkspaceLimiter, downloadClinicalDraftPdf);
+router.get('/drafts/:draftId/review',clinicalWorkspaceLimiter,requireClinicalChart,getClinicalDraftReview);
 router.get('/drafts/:draftId/appointment',clinicalWorkspaceLimiter,repairClinicalDraftAppointment);
 router.post('/drafts/:draftId/appointment',clinicalWorkspaceLimiter,repairClinicalDraftAppointment);
 router.get('/termination-treatment-history', clinicalWorkspaceLimiter, excludeFamilyClinicalWorkspace, getTerminationTreatmentHistory);

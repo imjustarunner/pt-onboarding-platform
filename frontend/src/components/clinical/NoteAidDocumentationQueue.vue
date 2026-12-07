@@ -54,8 +54,10 @@
             <span v-if="!canDocumentRow(row)">{{ row.providerUserId ? `Assigned to ${row.providerName || 'another provider'}` : 'Provider assignment required' }}</span>
           </span>
         </button>
+        <button v-if="row.noteStatus==='draft' && row.draftId && !canDocumentRow(row) && ['admin','super_admin','supervisor'].includes(authStore.user?.role)" type="button" class="na-link-btn" @click="reviewDraftId=row.draftId">Review saved draft</button>
       </li>
     </ul>
+    <ClinicalDraftReview v-if="reviewDraftId" :draft-id="reviewDraftId" @close="reviewDraftId=null" />
 
     <div v-if="!sessionOnly" class="na-doc-queue-footer">
       <button type="button" class="na-btn-outline" @click="emit('continue-unlinked')">
@@ -73,8 +75,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import api from '../../services/api';
+import ClinicalDraftReview from './ClinicalDraftReview.vue';
 import { useAgencyStore } from '../../store/agency';
 import { useAuthStore } from '../../store/auth';
 import { noteAidTenantOptions } from '../../utils/noteAidTreatmentHelpers.js';
@@ -91,6 +94,7 @@ const emit = defineEmits(['select', 'continue-unlinked', 'client-first']);
 const agencyStore = useAgencyStore();
 const authStore = useAuthStore();
 const items = ref([]);
+const reviewDraftId=ref(null);
 const loading = ref(false);
 const error = ref('');
 const clinicalUnavailable = ref(false);
@@ -125,7 +129,7 @@ function canDocumentRow(row) {
 }
 
 async function load() {
-  if (!props.active) return;
+  if (!props.active || loading.value) return;
   loading.value = true;
   error.value = '';
   clinicalUnavailable.value = false;
@@ -172,7 +176,10 @@ watch(
   { immediate: true }
 );
 
+function refreshVisible(){if(document.visibilityState!=='hidden')load();}
+onBeforeUnmount(()=>{clearTimeout(debounceTimer);window.removeEventListener('focus',refreshVisible);});
 onMounted(async () => {
+  window.addEventListener('focus',refreshVisible);
   if (props.agencyId) tenantFilter.value = String(props.agencyId);
   await ensureTenantOptionsLoaded();
 });

@@ -1,6 +1,6 @@
 <template>
   <div class="diagnosis-fields">
-    <section v-for="(diagnosis,index) in modelValue" :key="diagnosis.id || diagnosis.icd10_code || diagnosis.code || index">
+    <section v-for="(diagnosis,index) in modelValue" :key="diagnosis.id || diagnosis.icd10_code || diagnosis.code || index" :data-diagnosis-code="diagnosisCode(diagnosis)">
       <header class="diagnosis-heading"><strong>{{ index === 0 ? 'Primary' : `Diagnosis ${index + 1}` }}: {{ diagnosis.icd10_code || diagnosis.icd10Code || diagnosis.code }} {{ diagnosis.description }}</strong>
       <NarrivaDiagnosticCriteria v-if="criteriaContext" :diagnosis="diagnosis" :agency-id="criteriaContext.agencyId" :draft-id="criteriaContext.draftId" :transport="criteriaContext.transport" :ensure-saved="criteriaContext.ensureSaved" />
       </header>

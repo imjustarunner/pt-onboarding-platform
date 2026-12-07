@@ -1,0 +1,13 @@
+import {it,expect,vi} from 'vitest';
+const m=vi.hoisted(()=>({execute:vi.fn(),primary:vi.fn()}));
+vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:m.execute}}));
+vi.mock('../clinicalDiagnosisPolicy.service.js',()=>({evaluateClientDiagnosisPolicy:vi.fn()}));
+vi.mock('../clinicalDiagnosisAttach.service.js',()=>({getPrimaryClinicalDiagnosis:m.primary}));
+vi.mock('../clinicalNoteVersionBilling.service.js',()=>({getApprovedClinicalContext:vi.fn(),clinicalVersionBillingState:vi.fn()}));
+import {resolveClaimDiagnosisCodes,resolveClaimDateOfService} from '../clinicalClaimReadiness.service.js';
+const note={id:5,clinical_version_id:3,metadata_json:{dateOfService:'2026-12-02',structuredChart:{diagnoses:[{code:'F91.8',isPrimary:true,justification:'Frozen primary rationale'},{code:'Z55.3',justification:'Frozen secondary rationale'}]},diagnosisCodes:['F91.8','Z55.3']}};
+it('uses every approved note diagnosis in order, regardless of caller overrides or today’s chart',async()=>{m.primary.mockResolvedValue({icd10_code:'F41.1'});expect(await resolveClaimDiagnosisCodes({agencyId:2,clientId:7,diagnosisCodes:['F41.1'],approvedNote:note})).toEqual(['F91.8','Z55.3']);expect(m.primary).not.toHaveBeenCalled();});
+it('retains the signed service date independently of its diagnosis list',async()=>{expect(await resolveClaimDateOfService({clinicalSessionId:8,dateOfService:'2026-12-06',approvedNote:note})).toBe('2026-12-02');});
+it('blocks an inconsistent frozen diagnosis snapshot',async()=>{await expect(resolveClaimDiagnosisCodes({approvedNote:{...note,metadata_json:{...note.metadata_json,diagnosisCodes:['F41.1']}}})).rejects.toMatchObject({status:409,code:'CLINICAL_DIAGNOSIS_SNAPSHOT_MISMATCH'});});
+it('never substitutes a current chart diagnosis for a version missing signed diagnostic evidence',async()=>{m.primary.mockClear();expect(await resolveClaimDiagnosisCodes({agencyId:2,clientId:7,diagnosisCodes:['F41.1'],approvedNote:{id:5,clinical_version_id:3,metadata_json:{}}})).toEqual([]);expect(m.primary).not.toHaveBeenCalled();});
+it('retains R69 for a versioned digital H0002 screening without disorder diagnoses',async()=>{expect(await resolveClaimDiagnosisCodes({agencyId:2,clientId:7,approvedNote:{id:6,clinical_version_id:4,metadata_json:{source:'h0002_digital_screening'}}})).toEqual(['R69']);});

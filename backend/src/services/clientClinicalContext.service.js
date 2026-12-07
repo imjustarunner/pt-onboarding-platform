@@ -7,7 +7,7 @@ export async function readClientClinicalContext({agencyId,clientId}, db=clinical
   const [[context]] = await db.execute('SELECT * FROM clinical_client_context WHERE agency_id=? AND client_id=?', [agencyId,clientId]);
   const [diagnoses] = await db.execute('SELECT * FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id DESC', [agencyId,clientId]);
   const medications = context?.medications_json ? JSON.parse(maybeDecryptNotePayload(context.medications_json)) : null;
-  return { revision:context?.revision || 0, presentingProblem:context?.presenting_problem ?? null, diagnoses, medications, diagnosesExplicitlySet: Number(context?.diagnoses_explicitly_set) === 1 };
+  return { revision:context?.revision || 0, presentingProblem:context?.presenting_problem ?? null, diagnoses, medications, diagnosesExplicitlySet: Number(context?.diagnoses_explicitly_set) === 1, diagnosesRecordedAt:context?.diagnoses_recorded_at || null };
 }
 
 export async function publishPresentingProblem({agencyId,clientId,presentingProblem,actorUserId}, db=clinicalPool) {
@@ -39,7 +39,7 @@ export async function saveClientClinicalContext({agencyId,clientId,actorUserId,i
     if (current.revision !== input.revision) throw Object.assign(new Error('The clinical context changed. Reload it before saving your edits.'),{status:409});
     if (diagnoses) {
       await publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses},db);
-      await db.execute('UPDATE clinical_client_context SET diagnoses_explicitly_set=1 WHERE agency_id=? AND client_id=?', [agencyId, clientId]);
+      await db.execute('UPDATE clinical_client_context SET diagnoses_explicitly_set=1,diagnoses_recorded_at=NOW(6) WHERE agency_id=? AND client_id=?', [agencyId, clientId]);
     }
     if (medications) {
       await db.execute('UPDATE clinical_client_context SET medications_json=? WHERE agency_id=? AND client_id=?',
@@ -88,6 +88,7 @@ async function preserveChangedDiagnosisHistory({ agencyId, clientId, diagnoses }
 }
 
 export async function publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses},db) {
+    await db.execute(`INSERT INTO clinical_client_context(agency_id,client_id,diagnoses_explicitly_set,diagnoses_recorded_at,updated_by_user_id) VALUES(?,?,1,NOW(6),?) ON DUPLICATE KEY UPDATE diagnoses_explicitly_set=1,diagnoses_recorded_at=NOW(6),updated_by_user_id=VALUES(updated_by_user_id)`,[agencyId,clientId,actorUserId]);
     await preserveChangedDiagnosisHistory({ agencyId, clientId, diagnoses }, db);
     const ids = [];
     for (const diagnosis of diagnoses) ids.push(await upsertClinicalDiagnosis({agencyId,clientId,createdByUserId:actorUserId,
@@ -104,9 +105,12 @@ export async function publishAmendedClinicalSections({agencyId,clientId,actorUse
   const rationale=entries.find(([key,value])=>/^diagnostic[ _](?:justification|rationale)$/i.test(key) && value!==before[key]);
   if(rationale && Array.isArray(diagnoses) && diagnoses.length===1){
     const code=diagnoses[0].icd10_code || diagnoses[0].icd10Code || diagnoses[0].code;
-    await db.execute('UPDATE clinical_diagnoses SET justification=? WHERE agency_id=? AND client_id=? AND is_active=1 AND is_primary=1 AND icd10_code=?',
-      [rationale[1],agencyId,clientId,code]);
-    await touchClinicalContext({agencyId,clientId,actorUserId},db);
+    const [current]=await db.execute('SELECT * FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id',[agencyId,clientId]);
+    if(current.some(row=>Number(row.is_primary)===1 && row.icd10_code===code)) {
+      const revised=current.map(row=>({icd10Code:row.icd10_code,description:row.description,justification:row.icd10_code===code?rationale[1]:row.justification,isPrimary:Number(row.is_primary)===1}));
+      await publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses:revised},db);
+      await touchClinicalContext({agencyId,clientId,actorUserId},db);
+    }
   }
 }
 

@@ -2,6 +2,7 @@ import {hasAuthoredDraftPayload,hasAuthoredStructuredChart} from '../noteDraftCo
 import {defaultMentalStatusExam,defaultRiskAssessment} from '../noteAidSessionQueue.js';
 import { describe, expect, it } from 'vitest';
 import {
+  isSessionNoteTask,taskToWorkQueueItem,
   participantsLikelyIncludeOthers,
   participantsExplicitlyIncludeOthers,
   defaultDurationMinutesForServiceCode,
@@ -64,4 +65,10 @@ describe('structured-only draft authorship',()=>{
  it('ignores empty rich text and blank medication rows',()=>{const chart=blank();chart.medications.commentsHtml='<p><br>&nbsp;</p>';chart.medications.items=[{id:'new-row',name:'',dosage:'',frequency:''}];expect(hasAuthoredStructuredChart(chart)).toBe(false);});
  it.each(['none','mse','risk'])('retains an explicit %s assessment decision',kind=>{const chart=blank();if(kind==='none')chart.medications.noneCurrently=true;else if(kind==='mse')chart.mentalStatusExam.allNotAssessed=true;else chart.riskAssessment.patientDeniesAll=true;expect(hasAuthoredStructuredChart(chart)).toBe(true);});
  it('excludes stale other-child assessment content',()=>{const chart=blank();chart.medications.commentsHtml='Other child';expect(hasAuthoredDraftPayload({clientId:303,outputJson:{meta:{structuredChart:chart}}})).toBe(false);});
+});
+
+it('opens a prepared school screening as H0002 rather than as a therapy appointment',()=>{
+ const task={id:100,task_type:'custom',source_ref_type:'school_intake_review',assigned_to_agency_id:2,reference_id:55,metadata:JSON.stringify({clientId:3,clinicalSessionId:400,clinicalNoteId:500,screeningWorkflow:1})};
+ expect(isSessionNoteTask(task)).toBe(true);
+ expect(taskToWorkQueueItem(task)).toMatchObject({id:'h0002_task_100',taskId:100,noteKind:'h0002_screening',serviceCode:'H0002',clinicalSessionId:400,clinicalNoteId:500,officeEventId:null});
 });

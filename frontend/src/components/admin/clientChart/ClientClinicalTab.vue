@@ -76,7 +76,7 @@
         <aside class="cc-clinical-col cc-clinical-col--left">
           <section class="cc-card cc-clinical-card">
             <h4 class="cc-clinical-card__title">
-              {{ isLearningClient ? 'Areas of concern' : 'Clinical snapshot' }}
+              {{ isLearningClient ? 'Areas of concern' : 'Current diagnoses and justifications' }}
             </h4>
             <div v-if="billingDiagnosesLoading && !isLearningClient" class="muted small">Loading…</div>
             <div v-else-if="billingDiagnosesError && !isLearningClient" class="error small">{{ billingDiagnosesError }}</div>
@@ -104,6 +104,7 @@
               </details>
             </div>
             <div v-else-if="!isLearningClient && billingDiagnoses.length" class="cc-clinical-dx-list">
+              <p>Historical billing codes · no current clinical diagnosis is confirmed.</p>
               <div v-for="dx in billingDiagnoses" :key="dx.code" class="cc-clinical-dx">
                 <strong class="mono">{{ dx.code }}</strong>
                 <span class="muted small">
@@ -430,8 +431,9 @@ const isLearningClient = computed(
 );
 
 const localChartDiagnoses = ref([]);
+const chartDiagnosesLoaded = ref(false);
 const chartDiagnoses = computed(() =>
-  (props.chartDiagnoses?.length ? props.chartDiagnoses : localChartDiagnoses.value) || []
+  (chartDiagnosesLoaded.value ? localChartDiagnoses.value : props.chartDiagnoses) || []
 );
 
 const displayConcerns = computed(() => {
@@ -479,6 +481,7 @@ async function loadChartDiagnoses() {
       skipGlobalLoading: true
     });
     localChartDiagnoses.value = Array.isArray(res?.data?.diagnoses) ? res.data.diagnoses : [];
+    chartDiagnosesLoaded.value = true;
   } catch {
     localChartDiagnoses.value = [];
   }

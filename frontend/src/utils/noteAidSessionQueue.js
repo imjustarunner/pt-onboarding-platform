@@ -18,7 +18,7 @@ export function isSessionNoteTask(task) {
   const type = String(task?.task_type || task?.taskType || '').toLowerCase();
   if (type === 'session_note') return true;
   const meta = parseTaskMetadata(task);
-  return !!(meta?.officeEventId || meta?.noteKind === 'progress');
+  return !!(meta?.officeEventId || meta?.noteKind === 'progress' || (meta?.clinicalSessionId && (meta.screeningWorkflow || task?.source_ref_type==='school_intake_review')));
 }
 
 export function parseTaskMetadata(task) {
@@ -35,12 +35,13 @@ export function parseTaskMetadata(task) {
 
 export function taskToWorkQueueItem(task) {
   const meta = parseTaskMetadata(task);
+  const screening=!!(meta.screeningWorkflow || task?.source_ref_type==='school_intake_review');
   const clientName =
     meta.clientName
     || String(task?.title || '').replace(/^Notes:\s*/i, '').replace(/\s*\([^)]*\)\s*$/, '').trim()
     || 'Client';
   return {
-    id: `task_${task.id}`,
+    id: screening ? `h0002_task_${task.id}` : `task_${task.id}`,
     taskId: Number(task.id),
     date: meta.scheduledStart
       ? String(meta.scheduledStart).slice(0, 10)
@@ -49,12 +50,13 @@ export function taskToWorkQueueItem(task) {
     clientId: meta.clientId || null,
     agencyId: meta.agencyId || task.assigned_to_agency_id || null,
     organizationId: null,
-    noteKind: meta.noteKind || 'progress',
-    serviceCode: meta.serviceCode || null,
+    noteKind: screening ? 'h0002_screening' : meta.noteKind || 'progress',
+    serviceCode: screening ? 'H0002' : meta.serviceCode || null,
+    clinicalNoteId:meta.clinicalNoteId || null,
     timeLabel: null,
     status: 'not_started',
     docStatus: 'not_started',
-    officeEventId: meta.officeEventId || task.linked_schedule_event_id || task.reference_id || null,
+    officeEventId: screening ? null : meta.officeEventId || task.linked_schedule_event_id || task.reference_id || null,
     clinicalSessionId: meta.clinicalSessionId || null,
     durationMinutes: meta.durationMinutes || null,
     scheduledStart: meta.scheduledStart || null,

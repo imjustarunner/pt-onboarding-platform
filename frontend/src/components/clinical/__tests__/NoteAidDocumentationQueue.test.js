@@ -38,3 +38,8 @@ describe('actual session documentation queue', () => {
     wrapper.unmount();
   });
 });
+
+it('shows Draft and a review action for another author while preserving the provider’s Continue Note action',async()=>{
+ api.get.mockResolvedValue({data:{items:rows.slice(0,2).map((row,index)=>({...row,noteStatus:'draft',draftId:71+index,draftOwnerUserId:row.providerUserId}))}});
+ const wrapper=mount(NoteAidDocumentationQueue,{props:{agencyId:7,clientId:2104,sessionOnly:true},global:{stubs:{ClinicalDraftReview:{props:['draftId'],template:'<div data-review>{{draftId}}</div>'}}}});await flushPromises();expect(wrapper.findAll('.na-doc-queue-row').map(row=>row.text()).join(' ')).not.toContain('No note');expect(wrapper.findAll('.na-doc-queue-row')[0].text()).toContain('Continue Note');const review=wrapper.findAll('button').find(button=>button.text()==='Review saved draft');expect(review).toBeTruthy();await review.trigger('click');expect(wrapper.find('[data-review]').text()).toBe('72');wrapper.unmount();
+});

@@ -73,3 +73,7 @@ it('retains the explicitly approved primary diagnosis when it appears after anot
  const fields=treatmentPlanIntakeFields({...imported,confirmed_dx_json:JSON.stringify({diagnoses:[{code:'F41.1'},{code:'F43.10',isPrimary:true}]})});
  expect(fields.diagnoses.map(row=>row.is_primary)).toEqual([0,1]);
 });
+
+it('uses the approved diagnosis amendment time independently of the original intake service date',()=>{
+ const fields=treatmentPlanIntakeFields({id:7,provider_signed_at:'2026-11-01',clinical_version_number:2,clinical_version_signatures:[{signedAt:'2026-12-06T16:00:00Z'}],metadata_json:{dateOfService:'2026-11-01',structuredChart:{diagnoses:[{code:'F41.1',justification:'Amended rationale'}]}},note_payload:'{}'},{signed:true});expect(fields.diagnosisDocumentedAt).toBe('2026-12-06T16:00:00Z');expect(fields.diagnosisApprovedAt).toBe('2026-12-06T16:00:00Z');
+});

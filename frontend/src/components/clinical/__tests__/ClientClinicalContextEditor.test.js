@@ -81,3 +81,15 @@ it('shows an empty medication list automatically and saves dosage and prescriber
     { agencyId: 2, revision: 5, medications: { items: [], commentsHtml: '' } }, expect.any(Object));
   wrapper.unmount();
 });
+
+
+it('edits a diagnosis in the note and saves its justification to the client chart',async()=>{
+ const wrapper=await open({mode:'diagnoses'},mount);
+ const revised=[{icd10_code:'F41.9',description:'Synthetic anxiety',justification:'Updated clinician-reviewed symptoms and impairment.'}];
+ api.patch.mockResolvedValue({data:{...context,revision:5,diagnoses:revised}});
+ await wrapper.get('[data-diagnosis-code="F41.9"] textarea').setValue(revised[0].justification);
+ await wrapper.get('form').trigger('submit.prevent');await flushPromises();
+ expect(api.patch).toHaveBeenCalledWith('/medical-billing/clients/7/clinical-context',expect.objectContaining({revision:4,diagnoses:[expect.objectContaining({icd10Code:'F41.9',justification:revised[0].justification,isPrimary:true})]}),expect.anything());
+ expect(wrapper.emitted('saved')[0][0].diagnoses).toEqual(revised);
+ expect(wrapper.text()).toContain('Saved to the client file.');wrapper.unmount();
+});

@@ -1,3 +1,4 @@
+import {loadCurrentClinicalDiagnoses} from '../services/currentClinicalDiagnoses.service.js';
 import { chartDocumentationContext } from '../services/chartDocumentationContext.service.js';
 import { chartPlanSummary } from '../services/clientChartPlanSummary.service.js';
 import { readClientClinicalContext, publishPresentingProblem, touchClinicalContext } from '../services/clientClinicalContext.service.js';
@@ -36,6 +37,7 @@ import { assertLiveClearinghouseAgency, isSyntheticClearinghouseAgency } from '.
 import { parseObject } from '../services/supervisedBillingPolicy.service.js';
 import { sessionLocationLabel, reviewSnapshotToken, reviewRequestsForDisplay, effectiveServiceDetails, pendingServiceDetails, assertNoUnresolvedChanges, appendReviewRequest, assertServiceDetailsComplete, markSupervisorQueue, synchronizeSupervisorQueue } from '../services/clinicalSupervisorReview.service.js';
 import { validateScreeningSignature, completeH0002Screening, loadScreeningSource, H0002_SOURCE } from '../services/h0002ScreeningWorkflow.service.js';
+import { clientPrimaryCoverage } from '../services/clientPrimaryCoverage.service.js';
 import { providerBillingNpi } from '../services/providerBillingNpi.service.js';
 import { assignedNoteLocations } from '../services/assignedNoteLocations.service.js';
 import { requireStaffPlanActor } from '../utils/planStaffAccess.js';
@@ -1144,25 +1146,10 @@ export const listClientChart = async (req, res, next) => {
       }
     }
 
-    // Use current signed diagnosis context and keep the matching rationale on legacy charts.
-    const resolvedPrimary = resolvePrimaryDiagnosisForChart({ diagnoses, plan: latestPlan });
-    if (resolvedPrimary?.id) {
-      const primaryId = Number(resolvedPrimary.id);
-      diagnoses = (diagnoses || []).map((d) => ({
-        ...d,
-        is_primary: Number(d.id) === primaryId ? 1 : 0,
-        // Each diagnosis retains its own justification.
-        justification:
-          Number(d.id) === primaryId
-            ? (resolvedPrimary.justification || d.justification)
-            : d.justification
-      }));
-    }
-
     const intakeContext = await loadTreatmentPlanIntakeContext({agencyId,clientId});
-    if (!diagnoses.some(d=>Number(d.is_active)===1) && intakeContext?.diagnoses.length) diagnoses=intakeContext.diagnoses;
     const currentContext = await readClientClinicalContext({agencyId,clientId});
-    if (currentContext.diagnosesExplicitlySet) diagnoses = currentContext.diagnoses;
+    const diagnosticContext=await loadCurrentClinicalDiagnoses({agencyId,clientId},{chartDiagnoses:diagnoses,chartContext:currentContext,plans,intake:intakeContext});
+    diagnoses=diagnosticContext.diagnoses;
     const adjustmentIds = diagnoses.filter(row => row.id && /^F43\.2/i.test(row.icd10_code)).map(row => row.id);
     const [dateReviews] = adjustmentIds.length ? await clinicalPool.execute(
       `SELECT diagnosis_id,stressor_event_month FROM clinical_diagnosis_reviews WHERE agency_id=? AND client_id=?
@@ -1293,6 +1280,7 @@ export const listClientChart = async (req, res, next) => {
       documentationProviderUserId:documentationContext.providerUserId,
       documentationDate:documentationContext.dateOfService || null,
       diagnoses: diagnoses || [],
+      diagnosisSource:diagnosticContext.source,diagnosisImportWarnings:diagnosticContext.excluded,
       diagnosisAlerts: await listClientDiagnosisAlerts({agencyId,clientId}),
       presentingProblem: presentingProblem ?? null,
       currentClinicalContext: { presentingProblem: currentContext.presentingProblem, medications: currentContext.medications, revision: currentContext.revision },
@@ -2330,6 +2318,10 @@ export const signClinicalNote = async (req, res, next) => {
       if (screenMeta?.source === H0002_SOURCE && noteMeta?.source !== H0002_SOURCE) throw Object.assign(new Error('Use the digital screening review to sign this encounter.'),{status:409});
     }
     validateScreeningSignature(note);
+    if(parseObject(note.metadata_json).source===H0002_SOURCE) {
+      const coverage=await clientPrimaryCoverage({clientId:note.client_id,agencyId:note.agency_id,dateOfService:parseObject(note.metadata_json).dateOfService});
+      if(!coverage.medicaid) throw Object.assign(new Error(coverage.reason+' Close the H0002 task without signing; this workflow is Medicaid only.'),{status:409});
+    }
     await assertNarrivaRiskBeforeSignature(note);
     const plain = maybeDecryptNotePayload(note.note_payload);
     const hash = contentHash(plain);

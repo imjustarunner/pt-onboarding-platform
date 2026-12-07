@@ -8,14 +8,13 @@
    <label v-for="section in fields" :key="section.key">{{section.label}}<textarea v-model="section.body" rows="5" maxlength="100000" :disabled="busy" /></label>
    <details><summary>Correct diagnosis codes and justification</summary>
     <p>Select the codes and clinical justification you confirm in this amendment.</p>
-    <label class="attest"><input v-model="changeDiagnoses" type="checkbox" /> Amend the confirmed diagnoses</label>
-    <template v-if="changeDiagnoses">
-     <ClinicalDiagnosisSearch v-model="query" :agency-id="agencyId" show-common @select="addDiagnosis" />
-     <article v-for="(diagnosis,index) in diagnoses" :key="index">
-      <strong>{{diagnosis.icd10Code}} · {{diagnosis.description}}</strong><button type="button" @click="diagnoses.splice(index,1)">Remove</button>
-      <label>Clinical justification<textarea v-model="diagnosis.justification" required rows="3" /></label>
+    <p v-if="!diagnoses.length">No structured diagnoses are recorded in this intake. Add a diagnosis below if it belongs in this amendment.</p>
+     <ClinicalDiagnosisSearch v-model="query" :agency-id="agencyId" :disabled="busy" show-common @select="addDiagnosis" />
+     <article v-for="(diagnosis,index) in diagnoses" :key="index" :data-diagnosis-code="diagnosis.icd10Code">
+      <strong>{{index === 0 ? 'Primary' : `Diagnosis ${index+1}`}}: {{diagnosis.icd10Code}} · {{diagnosis.description}}</strong><button v-if="index" type="button" :disabled="busy" @click="diagnoses.unshift(...diagnoses.splice(index,1))">Make primary</button><button type="button" :disabled="busy" @click="diagnoses.splice(index,1)">Remove</button>
+      <p v-if="!validCodeFormat(diagnosis.icd10Code)" role="alert">Review this imported entry. Choose a diagnosis from the search, or remove this entry if it is not a diagnosis.</p>
+      <label>Clinical justification<textarea v-model="diagnosis.justification" :disabled="busy" required rows="3" /></label>
      </article>
-    </template>
    </details>
    <label>Reason for amendment<textarea v-model="reason" required maxlength="2000" rows="2" :disabled="busy" /></label>
    <label class="attest"><input v-model="attested" type="checkbox" :disabled="busy" /> I reviewed these changes and sign this section amendment as accurate.</label>
@@ -33,22 +32,25 @@
  </section>
 </template>
 <script setup>
-import {ref,watch,onBeforeUnmount} from 'vue';
+import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import api from '../../services/api';
 import ClinicalDiagnosisSearch from './ClinicalDiagnosisSearch.vue';
 import {useAuthStore} from '../../store/auth';
 const props=defineProps({clientId:[Number,String],intakeDraftId:[Number,String],agencyId:[Number,String],confirmedDiagnoses:{type:Array,default:()=>[]}});
 const emit=defineEmits(['updated']);
 const auth=useAuthStore(),editing=ref(false),busy=ref(false),error=ref(''),notice=ref(''),history=ref([]),fields=ref([]),reason=ref(''),attested=ref(false),sourceHash=ref('');
-const changeDiagnoses=ref(false),diagnoses=ref([]),query=ref('');
+const diagnoses=ref([]),loadedDiagnoses=ref(null),diagnosisBaseline=ref('[]'),query=ref('');
+const normalizedDiagnoses=rows=>(rows || []).map(d=>({...d,icd10Code:String(d.icd10Code || d.icd10_code || d.code || '').trim().toUpperCase(),description:d.description || '',justification:d.justification || ''}));
+const diagnosesChanged=computed(()=>JSON.stringify(diagnoses.value)!==diagnosisBaseline.value);
+const validCodeFormat=code=>/^[A-Z][0-9]{2}(?:\.[A-Z0-9]{1,4})?$/.test(code);
 function addDiagnosis(row){if(!diagnoses.value.some(d=>d.icd10Code===row.code))diagnoses.value.push({icd10Code:row.code,description:row.description,justification:''});query.value='';}
 let generation=0;
 const endpoint=()=>`/clients/${props.clientId}/intake-note/${props.intakeDraftId}/amendments`;
-async function load(){const own=++generation;error.value='';try{const {data}=await api.get(endpoint(),{skipGlobalLoading:true});if(own!==generation)return;history.value=data.amendments || [];fields.value=(data.sections || []).map(section=>({...section}));sourceHash.value=data.sourceHash;}catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not load amendment history.';}}
-async function open(){const source=endpoint();await load();if(error.value || source!==endpoint())return;editing.value=true;reason.value='';attested.value=false;changeDiagnoses.value=false;diagnoses.value=props.confirmedDiagnoses.map(d=>({icd10Code:d.icd10Code || d.code,description:d.description || '',justification:d.justification || ''}));}
+async function load(){const own=++generation;error.value='';try{const {data}=await api.get(endpoint(),{skipGlobalLoading:true});if(own!==generation)return;history.value=data.amendments || [];loadedDiagnoses.value=Array.isArray(data.diagnoses)?normalizedDiagnoses(data.diagnoses):null;fields.value=(data.sections || []).map(section=>({...section}));sourceHash.value=data.sourceHash;}catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not load amendment history.';}}
+async function open(){const source=endpoint();await load();if(error.value || source!==endpoint())return;editing.value=true;reason.value='';attested.value=false;diagnoses.value=normalizedDiagnoses(loadedDiagnoses.value ?? props.confirmedDiagnoses);diagnosisBaseline.value=JSON.stringify(diagnoses.value);query.value='';}
 async function sign(){
  const own=generation;busy.value=true;error.value='';
- try{const {data}=await api.post(endpoint(),{sections:fields.value,sourceHash:sourceHash.value,reason:reason.value,attested:attested.value,...(changeDiagnoses.value?{diagnoses:diagnoses.value.map((d,index)=>({...d,isPrimary:index===0}))}:{})},{skipGlobalLoading:true});if(own!==generation)return;editing.value=false;notice.value=data.awaitingSupervisor?'Amendment signed and awaiting supervisor review.':'Section amendment signed and saved.';await load();emit('updated');}
+ try{const {data}=await api.post(endpoint(),{sections:fields.value,sourceHash:sourceHash.value,reason:reason.value,attested:attested.value,...(diagnosesChanged.value?{diagnoses:diagnoses.value.map((d,index)=>({...d,isPrimary:index===0}))}:{})},{skipGlobalLoading:true});if(own!==generation)return;editing.value=false;notice.value=data.awaitingSupervisor?'Amendment signed and awaiting supervisor review.':'Section amendment signed and saved.';await load();emit('updated');}
  catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not sign the amendment. Your edits are preserved.';}
  finally{if(own===generation || own+1===generation)busy.value=false;}
 }

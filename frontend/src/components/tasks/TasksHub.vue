@@ -418,6 +418,7 @@
       />
 
       <TaskDetailSidePanel
+        ref="taskDetailPanel"
         v-if="detailTask"
         :item="detailTask"
         :agency-id="effectiveTenantId"
@@ -864,6 +865,7 @@ const crossViewTaskResult=computed(()=>searchResults.value.find(result=>result.e
 const departments = ref([]);
 const typeDefs = ref([]);
 const detailTask = ref(null);
+const taskDetailPanel=ref(null);
 const linkedTaskError = ref('');
 let linkedTaskRequest = 0;
 watch(() => route.query.taskId, async value => {
@@ -2198,13 +2200,16 @@ async function loadDepartments() {
   }
 }
 
-function openTask(task) {
+async function openTask(task) {
   if (canUseNotesWorkspace.value && isSessionNoteTask(task)) {
     void openNotesTasksInNoteAid([task]);
     return;
   }
   detailTask.value = task;
   loadAgencyUsers(task?.assigned_to_agency_id || task?.agency_id);
+  await nextTick();
+  taskDetailPanel.value?.$el?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+  taskDetailPanel.value?.$el?.querySelector('button')?.focus?.({preventScroll:true});
 }
 
 function openActionItem(task) {

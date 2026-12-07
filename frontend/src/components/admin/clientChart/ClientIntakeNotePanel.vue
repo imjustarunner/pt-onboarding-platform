@@ -49,7 +49,7 @@
       </div>
     </header>
 
-    <IntakeSectionAmendments v-if="draft?.status === 'final'" ref="sectionAmendments" :client-id="clientId" :intake-draft-id="draft.id" :agency-id="client?.agency_id || agencyStore.currentAgency?.id" :confirmed-diagnoses="draft.confirmedDiagnosis?.diagnoses || (draft.confirmedDiagnosis ? [draft.confirmedDiagnosis] : [])" @updated="load({draftId:draft.id})" />
+    <IntakeSectionAmendments v-if="draft?.status === 'final'" ref="sectionAmendments" :client-id="clientId" :intake-draft-id="draft.id" :agency-id="client?.agency_id || agencyStore.currentAgency?.id" :confirmed-diagnoses="activeDiagnosis?.diagnoses?.length ? activeDiagnosis.diagnoses : activeDiagnosis ? [activeDiagnosis] : []" @updated="load({draftId:draft.id})" />
     <ClientClinicalContextEditor v-if="draft?.status === 'final' && client?.agency_id" :agency-id="client.agency_id" :client-id="clientId" :presenting-problem="draft.sections?.find(section=>/presenting[ _]problem/i.test(section.key))?.body" />
     <div v-if="phiBanner" class="phi-warning cin-phi">
       <strong>PHI access</strong>
@@ -114,7 +114,7 @@
         <!-- Main column -->
         <main class="cin-main">
           <!-- Diagnosis -->
-          <section v-if="activeDiagnosis || draft.recordsImport" ref="diagnosisAnchor" class="cin-panel cin-dx">
+          <section v-if="activeDiagnosis || draft.recordsImport || diagnosisDisplay.excluded.length" ref="diagnosisAnchor" class="cin-panel cin-dx">
             <div class="cin-panel__head">
               <h4>Diagnosis</h4>
               <span v-if="diagnosisConfirmed" class="cin-chip cin-chip--ok" role="status">Diagnosis confirmed</span>
@@ -125,6 +125,7 @@
               <button type="button" class="cdp-btn-primary" :disabled="busy" @click="acceptGuidedDiagnosis">Accept {{ activeDiagnosis.code }}</button>
               <button type="button" class="cdp-btn-soft" @click="reviewStep = ''">Review or edit</button>
             </aside>
+            <p v-if="diagnosisDisplay.excluded.length" role="status">Administrative payer or invalid entries were excluded from this diagnosis display. The original source is retained. Use the diagnosis amendment to correct the record.</p>
             <p v-if="!activeDiagnosis?.code">No diagnosis is documented in this intake.</p>
             <ul v-else class="cin-diagnoses">
               <li v-for="dx in activeDiagnosis.diagnoses?.length ? activeDiagnosis.diagnoses : [activeDiagnosis]" :key="dx.code">
@@ -325,6 +326,7 @@
 </template>
 
 <script setup>
+import {reviewedDiagnosisRows} from '../../../utils/diagnosisContent.js';
 import IntakeSectionAmendments from '../../clinical/IntakeSectionAmendments.vue';
 import ClientClinicalContextEditor from '../../clinical/ClientClinicalContextEditor.vue';
 import { getActivePinia } from 'pinia';
@@ -398,10 +400,12 @@ const statusChipClass = computed(() => {
   return 'cin-status-chip--draft';
 });
 
-const activeDiagnosis = computed(() => {
+const originalDiagnosis = computed(() => {
   const saved = draft.value?.confirmedDiagnosis;
   return saved?.code ? saved : draft.value?.suggestedDiagnosis;
 });
+const diagnosisDisplay = computed(()=>reviewedDiagnosisRows(originalDiagnosis.value?.diagnoses?.length ? originalDiagnosis.value.diagnoses : originalDiagnosis.value ? [originalDiagnosis.value] : []));
+const activeDiagnosis = computed(()=>{const rows=diagnosisDisplay.value.diagnoses.map(row=>({...row,code:row.icd10_code,isPrimary:row.is_primary===1}));return rows.length?{...rows[0],diagnoses:rows}:null;});
 const diagnosisConfirmed = computed(() => draft.value?.diagnosisReviewStatus === 'confirmed'
   || (draft.value?.confirmedDiagnosis?.code && ['confirmed','updated'].includes(draft.value?.diagnosisAction)));
 const eventMonths = ref({});

@@ -853,7 +853,7 @@ export const getClientIntakeNote = async (req, res, next) => {
       const amendments = await readIntakeAmendments({agencyId,clientId,intakeDraftId:row.id,source:row});
       draft.sections = amendments.sections;
       const diagnosisChange=amendments.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1);
-      if(diagnosisChange){const diagnoses=JSON.parse(diagnosisChange.after);draft.confirmedDiagnosis=diagnoses.length?{...diagnoses[0],code:diagnoses[0].icd10Code,diagnoses:diagnoses.map(d=>({...d,code:d.icd10Code}))}:null;}
+      if(diagnosisChange){const diagnoses=JSON.parse(diagnosisChange.after);draft.confirmedDiagnosis=diagnoses.length?{...diagnoses[0],code:diagnoses[0].icd10Code,diagnoses:diagnoses.map(d=>({...d,code:d.icd10Code}))}:null;draft.suggestedDiagnosis=null;}
       draft.amendments = amendments.amendments;
       draft.amendmentSourceHash = amendments.sourceHash;
     }

@@ -21,7 +21,7 @@
       <div v-if="planSummary" class="tp-ack-status-row">
         <div class="tp-ack-status-card">
           <div class="tp-ack-k">Plan</div>
-          <div class="tp-ack-v">{{ planSummary.title || `Plan #${planId}` }}</div>
+          <div class="tp-ack-v">{{ planSummary.title?.replace(/\s*[—–-]\s*provider finalization required$/i, '') || `Plan #${planId}` }}</div>
         </div>
         <div class="tp-ack-status-card">
           <div class="tp-ack-k">Acknowledgement status</div>

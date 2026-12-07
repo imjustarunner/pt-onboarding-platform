@@ -2,14 +2,15 @@ import { clientClinicalContext } from '../controllers/clientClinicalContext.cont
 import {providerPlanOptions,assignProviderPlan} from '../controllers/providerTreatmentPlan.controller.js';
 import {transitionClientImportAccess} from '../middleware/transitionClientImport.middleware.js';
 import { getCobWorkspace, getCobPayers, createCob, reconcileCob } from '../controllers/stediCob.controller.js';
-import { getDiagnosisReview, postDiagnosisReview, getSupervisorDiagnosisPolicy, putSupervisorDiagnosisPolicy } from '../controllers/clinicalDiagnosisPolicy.controller.js';
+import { checkNoteDiagnoses, getDiagnosisReview, postDiagnosisReview, getSupervisorDiagnosisPolicy, putSupervisorDiagnosisPolicy } from '../controllers/clinicalDiagnosisPolicy.controller.js';
 import { downloadClinicalNotePdf, downloadClinicalRecordPdf, downloadClinicalPlanPdf } from '../controllers/clinicalRecordExport.controller.js';
 import { getFeeSchedule, postFeeSchedule, postFeeScheduleDefaults, postFeeSchedulePayerSync } from '../controllers/feeSchedule.controller.js';
 import { postSupervisorReview, acknowledgeNoteReview, addNoteReviewToSupervisionAgenda, listMyNoteReviewWork, correctNoteServiceDetails } from '../controllers/clinicalSupervisorReview.controller.js';
 import { listClinicalNoteVersions, getClinicalNoteVersion, createClinicalNoteVersion, updateClinicalNoteVersion, signClinicalNoteVersion, cosignClinicalNoteVersion, acknowledgeClinicalNoteVersion } from '../controllers/clinicalNoteVersions.controller.js';
 import { setTreatmentGoalProgress, getTreatmentGoalProgressHistory } from '../controllers/treatmentGoalProgress.controller.js';
 import { excludeSupportClinicalContent } from '../middleware/supportContentAccess.middleware.js';
-import { getH0002SourceDocuments, closeH0002RoiTask, getH0002ScreeningReview, signH0002ScreeningReview, saveH0002ScreeningDraft, forwardH0002Screening, translateH0002Screening } from '../controllers/h0002Screening.controller.js';
+import {openH0002Task,closeH0002Task} from '../controllers/h0002Task.controller.js';
+import { closeH0002WithoutScreening,getH0002SourceDocuments, closeH0002RoiTask, getH0002ScreeningReview, signH0002ScreeningReview, saveH0002ScreeningDraft, forwardH0002Screening, translateH0002Screening } from '../controllers/h0002Screening.controller.js';
 import { getServiceBillingSupervisors, putServiceBillingSupervisor } from '../controllers/serviceBillingSupervisor.controller.js';
 import { getBillingRules, putBillingCredentialRule, putProviderServiceGrant,putBillingPayerRule } from '../controllers/billingRules.controller.js';
 import {getClientServiceCodeEligibility} from '../controllers/clientServiceCodeEligibility.controller.js';
@@ -147,6 +148,9 @@ router.get('/workspace/transactions', getBillingWorkspaceTransactions);
 router.get('/workspace/insurance-verification', getInsuranceVerificationWorkspace);
 router.get('/provider-rollout', ...claimMdGate, getProviderBillingRollout);
 router.put('/provider-rollout', ...claimMdGate, putProviderBillingRollout);
+router.post('/screening-tasks/:taskId/open',requireClinicalNoteSigning,openH0002Task);
+router.post('/screening-tasks/:taskId/close',requireClinicalNoteSigning,closeH0002Task);
+router.post('/screening-sessions/:sessionId/close-without-screening',requireClinicalNoteSigning,closeH0002WithoutScreening);
 router.get('/screening-sessions/:sessionId/documents', requireClinicalChart, getH0002SourceDocuments);
 router.get('/screening-sessions/:sessionId/documents/:documentId/view', requireClinicalChart, getH0002SourceDocuments);
 router.get('/screening-sessions/:sessionId/review', requireClinicalChart, getH0002ScreeningReview);
@@ -586,6 +590,7 @@ router.get(
 );
 
 router.get('/diagnoses/review', requireClinicalChart, getDiagnosisReview);
+router.post('/diagnoses/check-note', requireClinicalChart, checkNoteDiagnoses);
 router.post('/diagnoses/:diagnosisId/review', requireClinicalChart, postDiagnosisReview);
 router.get('/providers/:providerUserId/diagnosis-policy', requireClinicalChart, getSupervisorDiagnosisPolicy);
 router.put('/providers/:providerUserId/diagnosis-policy', requireClinicalChart, putSupervisorDiagnosisPolicy);

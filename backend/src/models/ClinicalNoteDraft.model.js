@@ -17,17 +17,18 @@ function clampText(v, maxLen) {
 }
 
 class ClinicalNoteDraft {
-  static async listEncounterReferencesForUser(userId, encounters, db = pool) {
+  static async listEncounterReferencesForUser(userId, encounters, db = pool, {includeOtherProviders=false}={}) {
     const ids = key => [...new Set(encounters.map(row => safeInt(row[key])).filter(Boolean))];
     const sessions = ids('clinical_session_id'), events = ids('office_event_id');
     const agencies = ids('agency_id'), clients = ids('client_id');
     const inList = (column, values) => `d.${column} IN (${values.map(() => '?').join(',')})`;
     const links = [sessions.length && inList('clinical_session_id', sessions), events.length && inList('office_event_id', events)].filter(Boolean);
-    if (!safeInt(userId) || !links.length || !agencies.length || !clients.length) return [];
-    const [rows] = await db.execute(`SELECT d.id,d.agency_id,d.client_id,d.clinical_session_id,d.office_event_id
-      FROM clinical_note_drafts d WHERE d.user_id=? AND d.archived_at IS NULL AND ${quickCopyMarkerSql}<>'true'
+    const owners=includeOtherProviders?[...new Set([...ids('provider_user_id'),...ids('rendering_provider_user_id')])]:[safeInt(userId)].filter(Boolean);
+    if (!owners.length || !links.length || !agencies.length || !clients.length) return [];
+    const [rows] = await db.execute(`SELECT d.id,d.user_id,d.agency_id,d.client_id,d.clinical_session_id,d.office_event_id
+      FROM clinical_note_drafts d WHERE ${inList('user_id',owners)} AND d.archived_at IS NULL AND ${quickCopyMarkerSql}<>'true'
         AND ${inList('agency_id', agencies)} AND ${inList('client_id', clients)} AND (${links.join(' OR ')})
-      ORDER BY d.updated_at DESC, d.id DESC`, [userId, ...agencies, ...clients, ...sessions, ...events]);
+      ORDER BY d.updated_at DESC, d.id DESC`, [...owners, ...agencies, ...clients, ...sessions, ...events]);
     return visibleClinicalWork(rows || [], { db, kind: 'draft' });
   }
 

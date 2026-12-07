@@ -17,9 +17,9 @@ export function isIntakeAvailableForCare(row, context = intakeDraftContext(row))
 export function intakeDiagnoses(value) {
   let data = value;
   try { if (typeof data === 'string') data = JSON.parse(data); } catch { return []; }
-  const rows = Array.isArray(data?.diagnoses) && data.diagnoses.length ? data.diagnoses : [data?.primary || data];
-  return rows.filter(row => String(row?.code || row?.icd10Code || '').trim()).map(row => ({
-    ...row, code: String(row.code || row.icd10Code).trim()
+  const rows = Array.isArray(data) ? data : Array.isArray(data?.diagnoses) && data.diagnoses.length ? data.diagnoses : [data?.primary || data];
+  return rows.filter(row => String(row?.code || row?.icd10Code || row?.icd10_code || '').trim()).map(row => ({
+    ...row, code: String(row.code || row.icd10Code || row.icd10_code).trim()
   }));
 }
 

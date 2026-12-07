@@ -30,6 +30,8 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
    for(const statement of sql.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
   }
   await fixture.db.query(`CREATE TABLE clinical_diagnoses(id BIGINT AUTO_INCREMENT PRIMARY KEY,agency_id INT,client_id INT,clinical_session_id BIGINT,clinical_note_id BIGINT,icd10_code VARCHAR(20),description VARCHAR(500),concern_kind VARCHAR(50),justification TEXT,is_primary INT,is_active INT,created_by_user_id INT,documentation_date DATE,onset_date DATE,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+  const chronology=await readFile(new URL('../../../../database/clinical_migrations/049_diagnosis_recorded_at.sql',import.meta.url),'utf8');
+  for(const statement of chronology.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
   await fixture.db.query('CREATE TABLE clinical_treatment_plans(id BIGINT PRIMARY KEY,agency_id INT,client_id INT,created_by_user_id INT,status VARCHAR(32))');
   await fixture.db.query('CREATE TABLE clinical_treatment_plan_goals(id BIGINT PRIMARY KEY,treatment_plan_id BIGINT,goal_text TEXT,goal_index INT)');
   await fixture.db.query('CREATE TABLE clinical_treatment_plan_objectives(id BIGINT PRIMARY KEY,goal_id BIGINT,objective_text TEXT,objective_index INT,scale_start INT,scale_target INT,scale_current INT,measurement_method TEXT,scale_direction VARCHAR(12),superseded_at TIMESTAMP NULL)');
@@ -71,6 +73,29 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
   await expect(approveIntakeSectionAmendment({id:99},scoped,{amendmentId:saved.amendmentId,contentHash:'stale',attested:true})).rejects.toMatchObject({status:409});
   await approveIntakeSectionAmendment({id:99},scoped,{amendmentId:saved.amendmentId,contentHash:saved.contentHash,attested:true});
   expect((await getIntakeSectionAmendments(user,scoped)).sections[1].body).toBe('Reviewed history');
+ });
+ it('publishes an approved diagnosis amendment with its own clock and retains the original diagnosis and rationale',async()=>{
+  await saveClientClinicalContext({...scope,actorUserId:12,input:{revision:0,diagnoses:[{icd10Code:'F41.9',description:'Original anxiety',justification:'Original rationale',isPrimary:true}]}},fixture.db);
+  const original=structuredClone(fixture.source);
+  const saved=await signIntakeSectionAmendment(user,scope,{...await input([]),diagnoses:[{icd10Code:'F41.1',description:'Reviewed anxiety',justification:'Corrected rationale',isPrimary:true}]});
+  expect(saved.awaitingSupervisor).toBe(false);
+  const current=await readClientClinicalContext(scope);expect(current.diagnoses).toMatchObject([{icd10_code:'F41.1',justification:'Corrected rationale'}]);expect(current.diagnosesRecordedAt).toBeTruthy();
+  const [history]=await fixture.db.query('SELECT icd10_code,justification,is_active FROM clinical_diagnoses ORDER BY id');expect(history).toMatchObject([{icd10_code:'F41.9',justification:'Original rationale',is_active:0},{icd10_code:'F41.1',justification:'Corrected rationale',is_active:1}]);
+  expect((await getIntakeSectionAmendments(user,scope)).diagnoses).toMatchObject([{icd10Code:'F41.1',justification:'Corrected rationale'}]);expect(fixture.source).toEqual(original);
+ });
+ it('keeps pending diagnosis corrections out of the current chart until supervisor approval',async()=>{
+  fixture.supervisor=99;
+  const saved=await signIntakeSectionAmendment(user,scope,{...await input([]),diagnoses:[{icd10Code:'F41.1',description:'Reviewed anxiety',justification:'Corrected rationale',isPrimary:true}]});
+  expect((await getIntakeSectionAmendments(user,scope)).diagnoses[0].code).toBe('F41.9');expect((await readClientClinicalContext(scope)).diagnoses).toEqual([]);
+  await approveIntakeSectionAmendment({id:99},scope,{amendmentId:saved.amendmentId,contentHash:saved.contentHash,attested:true});expect((await readClientClinicalContext(scope)).diagnoses[0].icd10_code).toBe('F41.1');
+ });
+ it('retains a prior same-code justification and does not advance diagnostic chronology for a medication edit',async()=>{
+  const diagnoses=[{icd10Code:'F41.1',description:'Anxiety',justification:'Earlier rationale',isPrimary:true}];
+  await saveClientClinicalContext({...scope,actorUserId:12,input:{revision:0,diagnoses}},fixture.db);
+  await saveClientClinicalContext({...scope,actorUserId:12,input:{revision:1,diagnoses:[{...diagnoses[0],justification:'Reviewed replacement rationale'}]}},fixture.db);
+  const before=await readClientClinicalContext(scope);const [history]=await fixture.db.query('SELECT justification,is_active FROM clinical_diagnoses ORDER BY is_active,id');expect(history).toEqual([{justification:'Earlier rationale',is_active:0},{justification:'Reviewed replacement rationale',is_active:1}]);
+  await saveClientClinicalContext({...scope,actorUserId:12,input:{revision:before.revision,medications:{noneOnFile:true,items:[]}}},fixture.db);
+  expect((await readClientClinicalContext(scope)).diagnosesRecordedAt).toBe(before.diagnosesRecordedAt);
  });
  it('rejects unknown sections and stale source hashes with no partial publication',async()=>{
   const scoped={...scope,intakeDraftId:23};const version=await getIntakeSectionAmendments(user,scoped);

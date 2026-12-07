@@ -331,7 +331,7 @@
 
         <ClinicalNoteNavigator v-if="!isTerminationAid" />
 
-        <section v-if="requiresProgressPlan && !chartNoteReadOnly && !signedNoteViewerId" class="na-session-card" :class="{ 'na-plan-warning': !loadingClientPlan && !progressPlanIsCurrent }" aria-label="Treatment plan for this session">
+        <section data-note-field="planStatus" v-if="requiresProgressPlan && !chartNoteReadOnly && !signedNoteViewerId" class="na-session-card" :class="{ 'na-plan-warning': !loadingClientPlan && !progressPlanIsCurrent }" aria-label="Treatment plan for this session">
           <h2>Treatment plan for this session</h2>
           <p v-if="loadingClientPlan" role="status">Checking the plan for this session…</p>
           <template v-else>
@@ -426,19 +426,19 @@
           <template #service-information><ServiceInformation v-if="actualServiceCode" presentation="button" :service-code="actualServiceCode" :agency-id="noteAidAgencyId || currentAgencyId" /></template>
           <template #service-assist><NarrivaClinicalAssist v-if="effectiveClientId && !signedNoteViewerId && !finalizedNarriva" kind="service" :agency-id="noteAidAgencyId || currentAgencyId" :source-text="inputText" @apply="applyClinicalAssist" /></template>
           <template #assessment-type><div v-if="actualServiceCode === 'H0031'" class="na-quick-session__cell">
-            <label class="na-assessment-type">Assessment type<select v-model="assessmentKind" @change="assessmentKindConfirmed=false"><option value="initial">Initial assessment</option><option value="additional">Additional / collateral assessment</option></select></label>
+            <label class="na-assessment-type" data-note-field="assessmentKind">Assessment type<select v-model="assessmentKind" @change="assessmentKindConfirmed=false"><option value="initial">Initial assessment</option><option value="additional">Additional / collateral assessment</option></select></label>
             <label v-if="assessmentKind !== (assessmentContext?.automaticKind || 'initial')" class="na-sign-check"><input v-model="assessmentKindConfirmed" type="checkbox" /> I confirm this assessment type matches the service performed.</label>
           </div></template>
         </NoteAidQuickSessionBar>
         <section v-if="audioOnlyNote && !chartNoteReadOnly && !signedNoteViewerId" class="narriva-encounter-confirmation">
           <label for="note-audio-only-reason"><strong>Audio only</strong> · Why was this format used?</label>
-          <textarea id="note-audio-only-reason" ref="audioOnlyReasonField" v-model="audioOnlyReason" class="na-textarea"
+          <textarea data-note-field="audioOnlyReason" id="note-audio-only-reason" ref="audioOnlyReasonField" v-model="audioOnlyReason" class="na-textarea"
             rows="2" maxlength="2000" required :aria-invalid="audioOnlyReasonMissing && !audioOnlyReason.trim()"
             :aria-describedby="audioOnlyReasonMissing && !audioOnlyReason.trim() ? 'note-audio-only-error' : undefined" />
           <p v-if="audioOnlyReasonMissing && !audioOnlyReason.trim()" id="note-audio-only-error" role="alert">Enter the reason before signing.</p>
         </section>
         <PriorIntakeNotice v-if="!signedNoteViewerId && ['90791', '90792', 'H0031'].includes(actualServiceCode)" :sessions="signedNoteSessions" :client-id="effectiveClientId" :clinical-session-id="sessionClinicalSessionId" />
-        <DraftAppointmentRepair v-if="draftId && !signedNoteViewerId && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid" :draft-id="draftId" :before-link="prepareDraftAppointmentRepair" @linked="onDraftAppointmentRepaired" @context="onDraftAppointmentContext" />
+        <DraftAppointmentRepair data-note-field="appointment" v-if="draftId && !signedNoteViewerId && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid" :draft-id="draftId" :before-link="prepareDraftAppointmentRepair" @linked="onDraftAppointmentRepaired" @context="onDraftAppointmentContext" />
         <p v-if="draftId && needsActualProgressSession && !narrivaServiceLoading" class="na-context-strip na-context-strip--warn" role="alert">This saved draft has no verified session. Its text is preserved. Link its matching appointment above before saving, generating, or signing.</p>
 
         <section
@@ -986,7 +986,7 @@
           </aside>
 
           <div class="na-write-main" :inert="appointmentAlertBlocked">
-        <ClientClinicalContextEditor v-if="effectiveClientId && !signedNoteViewerId && !chartNoteReadOnly"
+        <ClientClinicalContextEditor data-note-section="Presenting problem" v-if="effectiveClientId && !signedNoteViewerId && !chartNoteReadOnly"
           :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId" :presenting-problem="chartPresentingProblem"
           :disabled="generating || preparingNarrivaCheck" :peer-save="clinicalContextPeerSave"
           @edit-problem="sessionPresentingProblemOverride = $event" @dirty="presentingProblemDirty = $event"
@@ -1015,7 +1015,7 @@
         <div v-if="isTerminationAid && !chartNoteReadOnly" class="na-plan-fields">
           <label for="na-termination-date">Termination date</label><input id="na-termination-date" v-model="dateOfService" type="date" class="na-input" />
           <label for="na-termination-reason">Reason for termination</label>
-          <select id="na-termination-reason" v-model="terminationReason" class="na-input" @change="onTerminationReasonChange">
+          <select data-note-field="terminationReason" id="na-termination-reason" v-model="terminationReason" class="na-input" @change="onTerminationReasonChange">
             <option value="">Select a reason</option>
             <option value="goals_achieved">Treatment goals achieved</option>
             <option value="client_choice">Client elected to end treatment</option>
@@ -1026,7 +1026,7 @@
             <option value="other">Other</option>
           </select>
           <label for="na-termination-details">Reason details</label>
-          <textarea id="na-termination-details" v-model="terminationDetails" class="na-textarea" rows="2" />
+          <textarea data-note-field="terminationDetails" id="na-termination-details" v-model="terminationDetails" class="na-textarea" rows="2" />
           <label v-if="!outputObj" for="na-termination-initial-recommendation">Provider recommendation</label>
           <textarea v-if="!outputObj" id="na-termination-initial-recommendation" v-model="terminationRecommendation" class="na-textarea" rows="3" />
           <div class="na-termination-quick" aria-label="Termination narrative shortcuts">
@@ -1107,15 +1107,15 @@
           />
           </section>
           <ClientClinicalContextEditor v-if="effectiveClientId && showStructuredChartPanel && !chartNoteReadOnly && !signedNoteViewerId"
-            mode="medications" :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId"
+            mode="medications" data-note-section="Medications" :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId"
             :disabled="generating || preparingNarrivaCheck" :peer-save="clinicalContextPeerSave" :medication-fallback="chartMedications" @dirty="medicationChartDirty = $event"
             @loaded="loadChartMedications" @saved="onClinicalContextSaved($event, 'medications')" />
-          <section v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid" class="na-session-card" aria-label="Consent to participate">
+          <section v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid" class="na-session-card" aria-label="Consent to participate" data-note-section="Consent to participate">
             <h2>Consent to participate</h2>
             <NarrivaSessionConfirmations consent-only :client-present="sessionClientPresent" :location="sessionLocationModel" v-model:consent="narrivaConsentConfirmed" />
           </section>
           <label v-if="showStructuredChartPanel && (narrivaRiskIncluded || narrivaRiskRequired) && !chartNoteReadOnly && !signedNoteViewerId && (!narrivaPreGenerationRequired || displayPanels.length)" class="na-sign-check">
-            <input v-model="narrivaRiskCompleted" type="checkbox" :disabled="!isRiskAssessmentComplete(chartRiskAssessment)" /> I completed and reviewed the risk assessment.
+            <input data-note-field="riskConfirmation" v-model="narrivaRiskCompleted" type="checkbox" :disabled="!isRiskAssessmentComplete(chartRiskAssessment)" /> I completed and reviewed the risk assessment.
           </label>
 
         <label v-if="initialIntakeDocumentation && !signedNoteViewerId && !chartNoteReadOnly" class="na-sign-check">
@@ -1267,7 +1267,7 @@
               :readonly="chartNoteReadOnly" placeholder="Document the symptoms, functional impact, and clinical reason for this service." />
           </div>
           <div class="na-soap-list">
-            <div v-for="panel in displayPanels" :key="panel.id" :data-note-section="noteSectionNavigationLabel(panel.title)" class="na-soap-card" :class="{ 'na-soap-card--achieved': treatmentPanelAchieved(panel) }">
+            <div v-for="panel in displayPanels" :key="panel.id" :data-note-section="noteSectionNavigationLabel(panel.title) || panel.title" class="na-soap-card" :class="{ 'na-soap-card--achieved': treatmentPanelAchieved(panel) }">
               <div class="na-soap-header">
                 <button type="button" class="na-soap-title-btn" @click="togglePanelCollapsed(panel.id)">
                   <span class="na-soap-title">
@@ -1326,7 +1326,7 @@
             :supervisor-signed-at="treatmentSummarySupervisorSignedAt"
           />
 
-          <div v-if="interactiveComplexityPromptOpen && !chartNoteReadOnly" class="na-plan-fields" role="region" aria-label="Interactive complexity justification">
+          <div data-note-field="interactiveComplexity" v-if="interactiveComplexityPromptOpen && !chartNoteReadOnly" class="na-plan-fields" role="region" aria-label="Interactive complexity justification">
             <label for="na-ic-reason">Why are you using interactive complexity?</label>
             <textarea id="na-ic-reason" v-model="interactiveComplexityReason" class="na-textarea" rows="3" placeholder="Describe the communication complication and how it affected the session." />
             <button type="button" class="na-btn-outline" :disabled="addingInteractiveComplexity || !interactiveComplexityReason.trim()" @click="addInteractiveComplexitySentence">{{ addingInteractiveComplexity ? 'Writing justification…' : 'Write and add to Objective' }}</button>
@@ -1381,7 +1381,7 @@
             </div>
             <div v-if="noteTreatmentRecommendation === 'terminate'" class="field">
               <label for="na-termination-next">Would you like to write the termination note?</label>
-              <select id="na-termination-next" v-model="terminationNextStep" class="na-input" @change="onTerminationNextStepChange">
+              <select data-note-field="terminationNextStep" id="na-termination-next" v-model="terminationNextStep" class="na-input" @change="onTerminationNextStepChange">
                 <option value="">Choose next step</option>
                 <option value="now">Yes — sign this progress note and open the termination note</option>
                 <option value="after_progress">Yes — continue with the progress note first, then open termination after signing</option>
@@ -1400,7 +1400,7 @@
 
           <div v-if="isTerminationAid && !chartNoteReadOnly" class="na-plan-fields">
             <label for="na-termination-recommendation">Provider recommendation</label>
-            <textarea id="na-termination-recommendation" v-model="terminationRecommendation" class="na-textarea" rows="3" placeholder="Recommendations tied to the reason for termination" />
+            <textarea data-note-field="terminationRecommendation" id="na-termination-recommendation" v-model="terminationRecommendation" class="na-textarea" rows="3" placeholder="Recommendations tied to the reason for termination" />
             <small class="hint">Review or edit this recommendation before completing review. It is included in the completed termination note.</small>
           </div>
           <section v-if="showStructuredChartPanel && chartDiagnosisMode !== 'none' && !chartNoteReadOnly && !signedNoteViewerId && (!narrivaPreGenerationRequired || displayPanels.length)" class="na-session-card" data-note-section="Diagnoses">
@@ -1419,12 +1419,12 @@
               <p>Ask the assigned clinician or supervisor to document the primary diagnosis and its justification in the chart.</p>
               <button type="button" class="na-btn-outline" @click="reloadProgressDiagnoses">Reload chart diagnoses</button>
             </div>
-            <label v-if="assessmentContext?.requiresDiagnosisConfirmation" class="na-sign-check"><input v-model="diagnosesConfirmed" type="checkbox" /> I reviewed and confirm the diagnoses and clinical justifications carried from the client’s file, including any updates.</label>
+            <label v-if="assessmentContext?.requiresDiagnosisConfirmation" class="na-sign-check"><input data-note-field="diagnosesConfirmation" v-model="diagnosesConfirmed" type="checkbox" /> I reviewed and confirm the diagnoses and clinical justifications carried from the client’s file, including any updates.</label>
             <p v-if="chartDiagnosticJustification && !structuredChartDiagnoses.some(d => d.justification)">{{ chartDiagnosticJustification }}</p>
             <button v-if="intakeDiagnosesPending && intakeDiagnosisRecommendations.some(diagnosis => /^F(?:84|90)\./.test(diagnosis.icd10_code) && !diagnosis.id)" type="button" class="na-btn-outline" :disabled="applyingIntakeDiagnoses" @click="reviewAndApplyIntakeDiagnoses">
               {{ applyingIntakeDiagnoses ? 'Saving diagnoses…' : 'Save diagnoses for evidence review' }}
             </button>
-            <ClinicalDiagnosisReviewPanel v-if="effectiveClientId && (chartAgencyIdForSave || noteAidAgencyId)" embedded :client-id="effectiveClientId" :agency-id="chartAgencyIdForSave || noteAidAgencyId" @changed="loadClientTreatmentPlan(effectiveClientId)" />
+            <ClinicalDiagnosisReviewPanel v-if="effectiveClientId && (chartAgencyIdForSave || noteAidAgencyId)" embedded :provider-user-id="authStore.user?.id" :client-id="effectiveClientId" :agency-id="chartAgencyIdForSave || noteAidAgencyId" @changed="reloadProgressDiagnoses" />
           </section>
           <div v-if="canApproveToClinicalRecord && !chartNoteReadOnly" class="na-sign-attest" data-note-section="Signature">
             <p class="na-sign-attest-lead">
@@ -1495,9 +1495,14 @@
               Confirm client only — family or others discussed but not present in this session.
             </label>
             <p v-if="sessionParticipantsFlag && participantsPresenceDismissed" class="error" role="alert">The narrative explicitly says another person attended. Correct the narrative or Participants before signing; the client-only confirmation does not change the note text.</p>
-            <p v-if="!approvingNote && !canConfirmAndSign && !sessionParticipantsFlag" class="error">
-              {{ !narrivaConsentConfirmed && narrivaComplianceRequired ? 'Confirm consent in Session details.' : (narrivaRiskIncluded || narrivaRiskRequired) && (!narrivaRiskCompleted || !isRiskAssessmentComplete(chartRiskAssessment)) ? 'Complete and confirm the risk assessment above.' : !mseRiskComplete ? 'Complete the mental status exam above.' : 'Complete the required note fields before signing.' }}
-            </p>
+            <aside v-if="!approvingNote && noteSigningIssues.length" class="na-signing-issues" role="alert" aria-label="Items to resolve before signing" data-testid="signing-issues">
+              <strong>{{ noteSigningIssues.length }} {{ noteSigningIssues.length === 1 ? 'item' : 'items' }} to resolve before signing</strong>
+              <ul><li v-for="(issue,index) in noteSigningIssues" :key="`${issue.code}:${index}`">
+                <span>{{ issue.message }}</span>
+                <button type="button" class="na-link-btn" @click="goToSigningIssue(issue)">{{ issue.field === 'retryDiagnosisCheck' ? 'Retry diagnosis check' : `Go to ${issue.section}` }}</button>
+                <a v-if="issue.field==='coverage' && clientInsuranceHref" :href="clientInsuranceHref" target="_blank" rel="noopener noreferrer">Review insurance (opens in a new window)</a>
+              </li></ul>
+            </aside>
           </div>
 
           <p v-if="approvingNote" class="na-sign-progress" role="status">{{ isReviewOnlyAid ? 'Saving your clinical review…' : 'Signing and saving to the chart…' }}</p>
@@ -1663,7 +1668,19 @@
       </button>
     </div>
 
-    <H0002ScreeningReview v-if="activeScreeningReview" :key="activeScreeningReview.clinicalSessionId" :has-next-in-queue="!!nextAfterScreening" :session-id="Number(activeScreeningReview.clinicalSessionId)" :agency-id="Number(activeScreeningReview.agencyId)" @close="activeScreeningReview = null" @saved="refreshWorkspace" @forwarded="refreshWorkspace" @signed="onScreeningReviewSigned" />
+    <p v-if="screeningLaunchBusy" role="status">Opening or updating the H0002 review…</p>
+    <section v-if="unpreparedScreeningTask" class="na-session-card" aria-label="H0002 review needs attention" data-testid="unprepared-screening">
+      <h2>H0002 review needs attention</h2>
+      <p class="error" role="alert">{{ screeningLaunchError }}</p>
+      <button type="button" class="na-btn-outline" :disabled="screeningLaunchBusy" @click="activateWorkQueueItem(unpreparedScreeningTask)">Retry opening review</button>
+      <details><summary>Cannot perform this screening?</summary>
+        <p>Close this item without a screening signature or billing. The source and saved work stay on file. The server checks that the reason matches the source.</p>
+        <label>Reason<select v-model="screeningCloseReason"><option value="">Choose a reason</option><option value="medicaid_not_confirmed">Medicaid coverage is not confirmed</option><option value="roi_only">The source is only a Release of Information</option><option value="incomplete_source">The source screening answers are incomplete</option></select></label>
+        <button type="button" class="na-btn-outline" :disabled="!screeningCloseReason || screeningLaunchBusy" @click="closeUnpreparedScreening">Close item without screening</button>
+      </details>
+    </section>
+    <p v-else-if="screeningLaunchError" class="error" role="alert">{{ screeningLaunchError }}</p>
+    <H0002ScreeningReview v-if="activeScreeningReview" :key="activeScreeningReview.clinicalSessionId" :has-next-in-queue="!!nextAfterScreening" :session-id="Number(activeScreeningReview.clinicalSessionId)" :agency-id="Number(activeScreeningReview.agencyId)" @close="activeScreeningReview = null" @saved="onScreeningReviewSaved" @forwarded="refreshWorkspace" @signed="onScreeningReviewSigned" />
 
     <NoteAidCreateClientModal
       :open="showCreateClientModal"
@@ -1696,6 +1713,7 @@
 </template>
 
 <script setup>
+import {orderedDiagnosisCodes} from '../../utils/diagnosisContent.js';
 import { mentalStatusOmissionReason } from '../../utils/clinicalEncounterRequirements.js';
 import { documentedTreatmentWindow } from '../../utils/narrivaActualTreatmentTime.js';
 import NarrivaClinicalAssist from '../../components/clinical/NarrivaClinicalAssist.vue';
@@ -1825,6 +1843,8 @@ import {
   buildAllNormalMse,
   buildAllNotAssessedMse,
   isMentalStatusExamComplete,
+  isDomainCellComplete,
+  RISK_DOMAIN_KEYS,
   isRiskAssessmentComplete
 } from '../../utils/noteAidMseCatalog.js';
 import {
@@ -2189,6 +2209,14 @@ const clientProfileHref = computed(() => {
   if (isAuricWell.value) return `${router.options.history.base}/${route.params.organizationSlug}/clients?clientId=${cid}`;
   const slug = agencyStore.currentAgency?.slug || agencyStore.currentAgency?.organization_slug || route.params?.organizationSlug;
   return slug ? `/${slug}/admin/clients/${cid}` : `/admin/clients/${cid}`;
+});
+
+const clientInsuranceHref=computed(()=>{
+  if(!clientProfileHref.value) return '';
+  const url=new URL(clientProfileHref.value,window.location.origin);
+  url.searchParams.set('tab','billing-settings');
+  url.searchParams.set('agencyId',chartAgencyIdForSave.value || currentAgencyId.value);
+  return url.pathname+url.search;
 });
 
 function returnToTreatmentPlanChart() {
@@ -2646,10 +2674,33 @@ async function refreshWorkspace() {
 const workQueueSortBy = ref('');
 const workQueueSortDir = ref('');
 const activeScreeningReview = ref(null);
+const screeningLaunchError = ref('');
+const unpreparedScreeningTask=ref(null),screeningCloseReason=ref(''),screeningLaunchBusy=ref(false);
 const nextAfterScreening = computed(() => sortedWorkQueueItems.value.find(item =>
   Number(item.clinicalSessionId || 0) !== Number(activeScreeningReview.value?.clinicalSessionId || 0)
   || !item.clinicalSessionId
 ));
+async function closeUnpreparedScreening() {
+  const item=unpreparedScreeningTask.value;
+  if(!item?.taskId || !screeningCloseReason.value || screeningLaunchBusy.value) return;
+  screeningLaunchBusy.value=true;
+  try {
+    const {data}=await api.post(`/medical-billing/screening-tasks/${item.taskId}/close`,{reason:screeningCloseReason.value},{skipGlobalLoading:true});
+    unpreparedScreeningTask.value=null;screeningLaunchError.value='';screeningCloseReason.value='';
+    await onScreeningReviewSaved(data);
+  } catch(error) {screeningLaunchError.value=error.response?.data?.error?.message || 'The item could not be closed. Refresh its source and retry.';}
+  finally {screeningLaunchBusy.value=false;}
+}
+async function onScreeningReviewSaved(result) {
+  if(result?.disposition) {
+    activeScreeningReview.value=null;activeWorkQueueItemId.value=null;
+    const query={...route.query};
+    for(const key of ['workQueueId','clinicalSessionId','launchIntent']) delete query[key];
+    await router.replace({query}).catch(()=>{});
+    approvalMessage.value='Task closed without a screening signature or billing. The source and saved work remain on file.';
+  }
+  await refreshWorkspace();
+}
 async function onScreeningReviewSigned(_result, { openNext = false } = {}) {
   const signedSessionId = Number(activeScreeningReview.value?.clinicalSessionId || 0);
   activeScreeningReview.value = null;
@@ -2994,13 +3045,14 @@ const missingProgressPrimaryDiagnosis = computed(() =>
   isProgressAid.value && !!effectiveClientId.value && !chartDiagnoses.value.some(row =>
     Number(row.is_primary) === 1 && (row.is_active == null || Number(row.is_active) === 1) && String(row.justification || '').trim())
 );
-const canRecordProgressPrimaryDiagnosis = computed(() => sessionDiagnosisEntryMode('full', derivedTier.value) === 'full');
-const canSelectProgressDiagnosis = row => canRecordProgressPrimaryDiagnosis.value && canSelectSessionDiagnosis('full', row);
+const canRecordProgressPrimaryDiagnosis = computed(() => ['full','zr_only'].includes(sessionDiagnosisEntryMode('full', derivedTier.value)));
+const canSelectProgressDiagnosis = row => canRecordProgressPrimaryDiagnosis.value && canSelectSessionDiagnosis(sessionDiagnosisEntryMode('full', derivedTier.value), row);
 function scrollToDiagnosisSection() {
   document.querySelector('[data-note-section="Diagnoses"]')?.scrollIntoView?.({ block: 'start' });
 }
 async function reloadProgressDiagnoses() {
   if (effectiveClientId.value) await loadClientTreatmentPlan(effectiveClientId.value);
+  await nextTick(); await checkSigningDiagnoses();
 }
 const intakeDiagnosisRecommendations = ref([]);
 const diagnosisQuery = ref('');
@@ -3554,33 +3606,116 @@ const showProgressPlanFields = computed(() => {
   return kind === 'progress' || (!selectedAid.value && !!outputObj.value);
 });
 
-const canConfirmAndSign = computed(() => {
-  if (progressPlanBlocksWriting.value || hasUnsavedChartEdits.value) return false;
-  if(assessmentContext.value?.requiresDiagnosisConfirmation && !diagnosesConfirmed.value)return false;
-  if(actualServiceCode.value==='H0031' && assessmentKind.value!==(assessmentContext.value?.automaticKind || 'initial') && !assessmentKindConfirmed.value)return false;
-  if (needsActualProgressSession.value) return false;
-  if (skipAiAid.value && (outputObj.value?.meta?.manualSections || Object.keys(manualSectionDefaults.value).length) && !mergedSectionEntries.value.some(([,text]) => String(text || '').trim() && text !== 'Write this section…')) return false;
-  if (isIntakeOutput.value && intakeDiagnosisRecommendations.value.some(d => !String(d.justification || '').trim())) return false;
-  if (sessionClientPresent.value !== false && String(sessionLocationModel.value.placeOfService) === '02' && !narrivaClientLocationDescription.value.trim()) return false;
-  if (applyingIntakeDiagnoses.value) return false;
-  if (narrivaComplianceRequired.value && !isClientChartAid.value && !isReviewOnlyAid.value && !narrivaConsentConfirmed.value) return false;
-  if (sessionClientPresent.value!==false && (narrivaRiskIncluded.value || narrivaRiskRequired.value) && (!narrivaRiskCompleted.value || !isRiskAssessmentComplete(chartRiskAssessment.value))) return false;
-  if (interactiveComplexityPromptOpen.value || addingInteractiveComplexity.value) return false;
-  if (isTerminationAid.value) return !!terminationReason.value && !!terminationRecommendation.value.trim()
-    && (terminationReason.value !== 'other' || !!terminationDetails.value.trim())
-    && ['Treatment Modality and Interventions', 'Treatment Goals and Outcome'].every((title) => {
-      const text = String((title in sectionOverrides) ? sectionOverrides[title] : outputObj.value?.sections?.[title] || '').trim();
-      return text && !/^Write this section/i.test(text);
-    });
-  if (isClientChartAid.value) return true;
-  if (noteTreatmentRecommendation.value === 'terminate' && !terminationNextStep.value) return false;
-  if (sessionParticipantsFlag.value) return false;
-  if (familyAttendeesRequired.value && !String(sessionParticipantsDetail.value || '').trim()) return false;
-  if (!skipMentalStatusExam.value && showStructuredChartPanel.value) {
-    if (!mseRiskComplete.value) return false;
+const diagnosisSigningIssues = ref([]);
+const diagnosisCheckBusy = ref(false);
+const diagnosisCheckError = ref('');
+let diagnosisCheckSequence = 0, diagnosisCheckTimer = null;
+const diagnosisCheckKey = computed(() => JSON.stringify([
+  effectiveClientId.value, chartAgencyIdForSave.value, actualServiceCode.value, dateOfService.value,
+  structuredChartDiagnoses.value, chartDiagnosticJustification.value
+]));
+async function checkSigningDiagnoses() {
+  const sequence = ++diagnosisCheckSequence, key = diagnosisCheckKey.value;
+  diagnosisCheckError.value = '';
+  if (!effectiveClientId.value || !actualServiceCode.value || !displayPanels.value.length || isClientChartAid.value || isReviewOnlyAid.value || isTreatmentSummaryAid.value || chartDiagnosisMode.value === 'none') {
+    diagnosisSigningIssues.value = []; diagnosisCheckBusy.value = false; return;
   }
-  return true;
+  diagnosisCheckBusy.value = true;
+  try {
+    const {data} = await api.post('/medical-billing/diagnoses/check-note', {
+      agencyId: Number(chartAgencyIdForSave.value || noteAidAgencyId.value || currentAgencyId.value), clientId: Number(effectiveClientId.value),
+      serviceCode: actualServiceCode.value, dateOfService: dateOfService.value,
+      diagnoses: structuredChartDiagnoses.value.map((row,index) => ({...row, justification:row.justification || (index===0 ? recordDiagnosticJustification() : '')}))
+    }, {skipGlobalLoading:true});
+    if (sequence !== diagnosisCheckSequence || key !== diagnosisCheckKey.value) return;
+    if (typeof data?.ready !== 'boolean') throw new Error('Diagnosis checks could not be completed.');
+    diagnosisSigningIssues.value = data.issues || (data.blockers || []).map(message => ({message,section:'Diagnoses'}));
+  } catch(error) {
+    if (sequence === diagnosisCheckSequence) diagnosisCheckError.value = 'Diagnosis checks could not be completed. Retry the check before signing; your draft is preserved.';
+  } finally { if (sequence === diagnosisCheckSequence) diagnosisCheckBusy.value = false; }
+}
+
+
+const noteSigningIssues = computed(() => {
+  const issues=[];
+  const add=(code,message,section,field,extra={})=>issues.push({code,message,section,field,...extra});
+  if (progressPlanBlocksWriting.value) add('plan',canAcknowledgePlanException.value ? 'Acknowledge the treatment plan status, or review the eligible plan, before signing.' : encounterPlanBlockMessage.value,'Encounter details','planStatus');
+  if (presentingProblemDirty.value) add('problem_unsaved','Save or cancel the presenting problem changes.','Presenting problem');
+  if (diagnosisChartDirty.value) add('diagnoses_unsaved','Save or cancel the diagnosis changes to the client file.','Diagnoses');
+  if (medicationChartDirty.value) add('medications_unsaved','Save or cancel the medication changes.','Medications');
+  if (assessmentContext.value?.requiresDiagnosisConfirmation && !diagnosesConfirmed.value) add('diagnoses_confirmation','Confirm that you reviewed the diagnoses and clinical justifications carried from the client file.','Diagnoses','diagnosesConfirmation');
+  if(actualServiceCode.value==='H0031' && assessmentKind.value!==(assessmentContext.value?.automaticKind || 'initial') && !assessmentKindConfirmed.value) add('assessment_kind','Confirm the selected assessment type matches the service performed.','Encounter details','assessmentKind');
+  if (needsActualProgressSession.value) add('actual_session','Link the actual appointment to this draft before signing.','Encounter details','appointment');
+  if (narrivaServicePending.value) add('service_pending','Save the selected service in Encounter details before signing.','Encounter details','service');
+  if (durationCodeMismatch.value) add('duration','Review the duration and service code; they do not match.','Encounter details','duration');
+  if (audioOnlyNote.value && !audioOnlyReason.value.trim()) add('audio_reason','Enter why the session used audio only.','Encounter details','audioOnlyReason');
+  if (skipAiAid.value && (outputObj.value?.meta?.manualSections || Object.keys(manualSectionDefaults.value).length) && !mergedSectionEntries.value.some(([,text]) => String(text || '').trim() && !/^Write this section/i.test(text))) add('manual_content','Write the note content in the manual sections before signing.',noteSectionNavigationLabel(displayPanels.value[0]?.title) || displayPanels.value[0]?.title || 'Encounter details');
+  if (isIntakeOutput.value) intakeDiagnosisRecommendations.value.forEach((row,index)=>{
+    if(!String(row.justification || '').trim()) add('intake_justification',`${row.icd10_code || row.code || `Diagnosis ${index+1}`}: add the clinical justification.`,'Diagnoses','justification',{icd10Code:row.icd10_code || row.code,diagnosisIndex:index});
+  });
+  if (missingDiagnosisEventMonth.value) diagnosesMissingEventMonth(structuredChartDiagnoses.value,dateOfService.value).forEach(row=>add('event_month',`${row.icd10_code || row.code}: enter the precipitating event month and year.`,'Diagnoses','stressorEventMonth',{icd10Code:row.icd10_code || row.code}));
+  if (sessionClientPresent.value !== false && String(sessionLocationModel.value.placeOfService) === '02' && !narrivaClientLocationDescription.value.trim()) add('client_location','Enter the client’s location for this telehealth session away from home.','Encounter details','clientLocation');
+  if (applyingIntakeDiagnoses.value) add('diagnoses_saving','Wait for the diagnoses to finish saving.','Diagnoses');
+  if (narrivaComplianceRequired.value && !isClientChartAid.value && !isReviewOnlyAid.value && !narrivaConsentConfirmed.value) add('consent','Confirm consent to participate and privacy for this session.','Consent to participate');
+  if (sessionClientPresent.value!==false && (narrivaRiskIncluded.value || narrivaRiskRequired.value)) {
+    if (!isRiskAssessmentComplete(chartRiskAssessment.value)) {
+      const missing=RISK_DOMAIN_KEYS.filter(key=>!isDomainCellComplete(chartRiskAssessment.value?.items?.[key]));
+      add('risk_fields',`Complete the risk assessment${missing.length ? ': '+missing.join(', ') : '.'}`,'Risk assessment',null,{riskDomain:missing[0]});
+    }
+    if (!narrivaRiskCompleted.value) add('risk_confirmation','Check “I completed and reviewed the risk assessment” after completing the assessment.','Risk assessment','riskConfirmation');
+  }
+  if (interactiveComplexityPromptOpen.value || addingInteractiveComplexity.value) add('complexity','Complete the interactive complexity justification or cancel the add-on.','Interventions','interactiveComplexity');
+  if (isTerminationAid.value) {
+    if (!terminationReason.value) add('termination_reason','Select the reason for termination.','Reason for Termination','terminationReason');
+    if (terminationReason.value==='other' && !terminationDetails.value.trim()) add('termination_details','Explain the selected “Other” reason for termination.','Reason for Termination','terminationDetails');
+    if (!terminationRecommendation.value.trim()) add('termination_recommendation','Enter the recommendation for continuing care.','Plan','terminationRecommendation');
+    for (const title of ['Treatment Modality and Interventions','Treatment Goals and Outcome']) {
+      const text=String((title in sectionOverrides) ? sectionOverrides[title] : outputObj.value?.sections?.[title] || '').trim();
+      if(!text || /^Write this section/i.test(text)) add('termination_section_'+title,`Complete ${title}.`,noteSectionNavigationLabel(title) || title);
+    }
+  } else if (!isClientChartAid.value) {
+    if (noteTreatmentRecommendation.value==='terminate' && !terminationNextStep.value) add('termination_next','Choose when to complete the termination note.','Plan','terminationNextStep');
+    if (sessionParticipantsFlag.value) add('participants','The note says another person attended. Correct Participants or the narrative before signing.','Encounter details','participants');
+    if (familyAttendeesRequired.value && !String(sessionParticipantsDetail.value || '').trim()) add('attendees','Enter the names or roles of the other participants.','Encounter details','attendees');
+    if (!skipMentalStatusExam.value && showStructuredChartPanel.value && !isMentalStatusExamComplete(chartMentalStatus.value,MSE_DOMAINS)) {
+      const missing=MSE_DOMAINS.filter(key=>!isDomainCellComplete(chartMentalStatus.value?.domains?.[key]));
+      add('mse','Complete the mental status exam: '+missing.join(', ')+'.','Mental status',null,{mseDomain:missing[0]});
+    }
+  }
+  issues.push(...diagnosisSigningIssues.value);
+  if(diagnosisCheckError.value) add('diagnosis_check',diagnosisCheckError.value,'Diagnoses','retryDiagnosisCheck');
+  if(diagnosisCheckBusy.value) add('diagnosis_check_busy','Checking diagnosis codes, coverage and provider restrictions…','Diagnoses');
+  return issues;
 });
+const canConfirmAndSign = computed(() => noteSigningIssues.value.length===0);
+
+async function goToSigningIssue(issue) {
+  if(issue.field==='retryDiagnosisCheck') { await checkSigningDiagnoses(); return; }
+  showAidPicker.value=false;
+  await nextTick();
+  const root=naMainEl.value;
+  if(!root) return;
+  let target;
+  if(issue.field) target=[...root.querySelectorAll('[data-note-field]')].find(el=>el.dataset.noteField===issue.field);
+  if(issue.icd10Code) {
+    const rows=[...root.querySelectorAll('[data-diagnosis-code]')].filter(el=>el.dataset.diagnosisCode===issue.icd10Code);
+    const row=rows.find(el=>el.closest('.clinical-context')) || rows[0];
+    if(row && !['supervisorPermission','evidence','retryDiagnosisCheck'].includes(issue.field)) target=issue.field==='stressorEventMonth' ? rows.map(el=>el.querySelector('.diagnosis-timing input[aria-invalid="true"]')).find(Boolean) : issue.field==='justification' ? row.querySelector('textarea') : row;
+  }
+  if(issue.mseDomain) target=[...root.querySelectorAll('[data-mse-domain]')].find(el=>el.dataset.mseDomain===issue.mseDomain);
+  if(issue.riskDomain) target=[...root.querySelectorAll('[data-risk-domain]')].find(el=>el.dataset.riskDomain===issue.riskDomain);
+  target ||= [...root.querySelectorAll('[data-note-section]')].find(el=>el.dataset.noteSection===issue.section);
+  if(!target) return;
+  for(let el=target;el && el!==root;el=el.parentElement) if(el.tagName==='DETAILS') el.open=true;
+  if(issue.field==='evidence' || issue.field==='supervisorPermission') target.querySelectorAll('details').forEach(el=>{el.open=true;});
+  root.querySelectorAll('[data-signing-attention]').forEach(el=>el.removeAttribute('data-signing-attention'));
+  target.setAttribute('data-signing-attention','true');
+  target.scrollIntoView?.({block:'center'});
+  const control=target.matches('input,textarea,select,button,summary') ? target : target.querySelector('input:not(:disabled),textarea:not(:disabled),select:not(:disabled),button:not(:disabled),summary');
+  const focus=control || target;
+  if(!control) focus.setAttribute('tabindex','-1');
+  focus.focus?.({preventScroll:true});
+}
 
 const clinicalCosignSupervisorLabel = computed(() => {
   const s = clinicalCosignSupervisor.value;
@@ -7748,11 +7883,8 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
     return;
   }
   if (!canConfirmAndSign.value) {
-    approvalError.value = sessionParticipantsFlag.value
-      ? 'Update Participants — session content suggests others were present.'
-      : (!mseRiskComplete.value && !skipMentalStatusExam.value
-        ? 'Complete mental status and risk assessment above before signing.'
-        : 'Complete required chart sections before signing.');
+    approvalError.value=noteSigningIssues.value.map(issue=>issue.message).join(' ');
+    await goToSigningIssue(noteSigningIssues.value[0]);
     return;
   }
   try {
@@ -7822,6 +7954,7 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
         : (approvedDiagnosticJustification || primaryChartDiagnosis.value?.justification || null),
       metadata: {
         generatedBy: 'clinical_note_generator',
+        diagnosisCodes: orderedDiagnosisCodes(structuredChartDiagnoses.value),
         aiGenerated: !manualSections,
         manualSections,
         writerMode:noteWriterMode.value,
@@ -8044,6 +8177,11 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
     }
   } catch (e) {
     approvalError.value = e.response?.data?.error?.message || e.message || 'Failed to persist approved note';
+    const diagnosisError=e.response?.data?.error;
+    if(diagnosisError?.code==='DIAGNOSIS_REVIEW_REQUIRED' || /ICD-10-CM|primary diagnosis|diagnos[ei]s.*(?:justification|supervisor|coverage)|precipitating event/i.test(approvalError.value)) {
+      diagnosisSigningIssues.value=diagnosisError.issues?.length ? diagnosisError.issues : [{message:approvalError.value,section:'Diagnoses'}];
+      await goToSigningIssue(diagnosisSigningIssues.value[0]);
+    }
   } finally {
     approvingNote.value = false;
   }
@@ -9329,6 +9467,8 @@ async function onLibrarySidebarSelect(row) {
 async function activateWorkQueueItem(item) {
   closeSupervisorReview();
   if (!item) return;
+  const activationRequest=++workQueueActivateSeq;
+  screeningLaunchBusy.value=false;unpreparedScreeningTask.value=null;screeningLaunchError.value='';
   showTreatmentPlanWriterModal.value = false;
   showPlanImportReview.value = false;
   if (item.draftOnly && item.rawDraft) { await loadDraftIntoWorkspace(item.rawDraft); return; }
@@ -9348,13 +9488,29 @@ async function activateWorkQueueItem(item) {
     approvalMessage.value = 'Choose the actual session from the client’s to-do list before starting this progress note.';
     return;
   }
-  if (item.noteKind === 'h0002_screening' && item.clinicalSessionId) { activeWorkQueueItemId.value = item.id || null; activeScreeningReview.value = item; return; }
+  if (item.noteKind === 'h0002_screening') {
+    screeningLaunchError.value='';unpreparedScreeningTask.value=null;screeningLaunchBusy.value=true;
+    try {
+      let screening=item;
+      if(!item.clinicalSessionId) {
+        const {data}=await api.post(`/medical-billing/screening-tasks/${Number(item.taskId)}/open`,{},{skipGlobalLoading:true});
+        if(activationRequest!==workQueueActivateSeq) return;
+        if(!Number(data?.sessionId)) throw new Error('The server did not confirm a screening review. Retry this task.');
+        screening={...item,clinicalSessionId:Number(data.sessionId),clinicalNoteId:Number(data.noteId),agencyId:Number(data.agencyId || item.agencyId)};
+        await fetchWorkQueueFromApi(authStore.user?.id);
+      }
+      if(activationRequest!==workQueueActivateSeq) return;
+      activeWorkQueueItemId.value=item.id || null;activeScreeningReview.value=screening;
+    } catch(error) {if(activationRequest===workQueueActivateSeq){unpreparedScreeningTask.value=item;screeningLaunchError.value=error.response?.data?.error?.message || error.message || 'The screening could not be opened. Retry this item.';}}
+    finally {if(activationRequest===workQueueActivateSeq)screeningLaunchBusy.value=false;}
+    return;
+  }
   collapseSidebarsForNote();
   showAidPicker.value = false;
   beginWorkspaceHydration();
   try {
   cancelPendingAutosave();
-  const seq = ++workQueueActivateSeq;
+  const seq = activationRequest;
   await syncWorkQueueRouteQuery(item);
   if (seq !== workQueueActivateSeq) return;
   draftLoadSeq += 1;
@@ -11266,7 +11422,14 @@ watch(
   }
 );
 
+watch([diagnosisCheckKey, () => !!displayPanels.value.length], () => {
+  diagnosisCheckSequence++; diagnosisSigningIssues.value=[]; diagnosisCheckError.value=''; diagnosisCheckBusy.value=false;
+  clearTimeout(diagnosisCheckTimer);
+  diagnosisCheckTimer=setTimeout(checkSigningDiagnoses,400);
+});
+
 onBeforeUnmount(() => {
+  clearTimeout(diagnosisCheckTimer); diagnosisCheckSequence++;
   window.removeEventListener('appointment-schedule-saved', refreshVisibleWorkQueue);
   window.removeEventListener('focus', refreshVisibleWorkQueue);
   window.clearInterval(workQueueTimer);
@@ -13721,4 +13884,8 @@ a.na-chip--link {
   margin: 12px 0;
   font-weight: 650;
 }
+</style>
+
+<style scoped>
+.na-signing-issues{margin:14px 0;padding:14px;border:1px solid #b42318;border-radius:8px;background:#fff7f6;color:#8a2118}.na-signing-issues ul{display:grid;gap:10px;margin-bottom:0;padding-left:22px}.na-signing-issues li button{display:block;text-decoration:underline;text-align:left}.clinical-note-workspace :deep([data-signing-attention]){outline:3px solid #b9771b;outline-offset:4px;scroll-margin-top:120px}
 </style>

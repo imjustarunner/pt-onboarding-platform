@@ -1,10 +1,11 @@
 import {expect,it,vi} from 'vitest';
 const m=vi.hoisted(()=>({main:vi.fn(),clinical:vi.fn()}));
-vi.mock('../../config/database.js',()=>({default:{execute:m.main}}));
+vi.mock('../../config/database.js',()=>({default:{execute:m.main},onTableWrite:vi.fn()}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:m.clinical}}));
 vi.mock('../billingReportIngest.service.js',()=>({listBillingEncountersForClient:vi.fn(async()=>[])}));
 vi.mock('../../utils/noteAidClientAgency.js',()=>({collectChartScope:vi.fn(async()=>({agencyIds:[2],clientIds:[5]}))}));
 vi.mock('../clinicalNoteCrypto.service.js',()=>({maybeDecryptNotePayload:value=>value}));
+vi.mock('../intakeSectionAmendment.service.js',()=>({readIntakeAmendments:vi.fn(async({source})=>({diagnoses:source.reviewedDiagnoses || []}))}));
 import {listClientMedicalRecordRows} from '../medicalRecordList.service.js';
 it('lists the actual imported intake as a nonbillable document with source date and no fabricated visit or claim',async()=>{
  m.main.mockImplementation(async sql=>sql.includes('client_intake_note_drafts')?[[{id:12,client_id:5,agency_id:2,status:'draft',service_code:'H0031',session_context_enc:JSON.stringify({source:'client_records_import',nonBillable:true}),scrubbed_input_enc:'Intake Date: 7/29/2026',created_at:'2026-11-17'}]]:sql.includes('SELECT timezone')?[[{timezone:'America/Denver'}]]:[[]]);m.clinical.mockResolvedValue([[]]);
@@ -33,4 +34,14 @@ it('cuts off upcoming and ongoing sessions before querying the newest medical re
     expect(m.main.mock.calls.find(([sql]) => sql.includes('FROM appointments a'))[0]).toMatch(/UTC_TIMESTAMP\(\)[\s\S]+LIMIT 1/);
     expect(m.clinical.mock.calls.find(([sql]) => sql.includes('FROM clinical_sessions cs'))[0]).toMatch(/UTC_TIMESTAMP\(\)[\s\S]+LIMIT 1/);
   } finally { vi.useRealTimers(); }
+});
+
+it('labels another provider’s exact saved workspace draft in the medical record without reading draft text',async()=>{
+ m.main.mockImplementation(async(sql,args)=>{
+  if(sql.includes('SELECT timezone'))return [[{timezone:'America/Denver'}]];
+  if(sql.includes('FROM clinical_note_drafts')){expect(args).toContain(8);expect(sql.split('FROM clinical_note_drafts')[0]).not.toContain('output_json');return [[{id:77,user_id:8,agency_id:2,client_id:5,clinical_session_id:91}]];}
+  return [[]];
+ });
+ m.clinical.mockImplementation(async sql=>sql.includes('FROM clinical_sessions cs')?[[{id:91,agency_id:2,client_id:5,provider_user_id:8,scheduled_start_at:'2026-11-01 15:00:00',scheduled_end_at:'2026-11-01 16:00:00',service_code:'H0004',appointment_id:12}]]:[[]]);
+ const rows=await listClientMedicalRecordRows({agencyId:2,clientId:5});expect(rows).toContainEqual(expect.objectContaining({clinical_session_id:91,note_status:'draft',draft_id:77,draft_owner_user_id:8}));
 });

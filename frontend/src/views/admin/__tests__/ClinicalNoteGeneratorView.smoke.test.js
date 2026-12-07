@@ -2242,4 +2242,148 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       expect(state.recentDrafts.map(row=>row.id)).toEqual([92]);expect(state.recentLoading).toBe(false);
     } finally { wrapper.unmount(); }
   });
+
+  async function signingWorkspace(aid='h0004_note') {
+    const result=await workspace(aid);
+    const {state}=result;
+    state.selectedClientId=22;state.selectedClient={id:22,agency_id:7,client_type:'clinical'};
+    await flushPromises();
+    state.sessionClinicalSessionId=9;state.sessionAppointmentId=109;
+    state.initials='SYN';state.noteWriterMode='manual';
+    state.outputObj={sections:{Subjective:'Synthetic session content.',Objective:'Synthetic findings.',Interventions:'Reviewed coping strategies.',Plan:'Continue care.'},meta:{manualSections:true}};
+    state.chartMentalStatus={allNormal:true};state.narrivaConsentConfirmed=true;
+    await nextTick();
+    return result;
+  }
+  it.each(['h0004_note','psychotherapy','90791_intake_plan','h0031_intake'])('lists unsaved chart changes with a destination in the %s writer',async aid=>{
+    const {wrapper,state}=await signingWorkspace(aid);
+    try {
+      state.presentingProblemDirty=true;state.diagnosisChartDirty=true;state.medicationChartDirty=true;
+      await nextTick();
+      const issues=state.noteSigningIssues;
+      expect(issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({code:'problem_unsaved',section:'Presenting problem'}),
+        expect.objectContaining({code:'diagnoses_unsaved',section:'Diagnoses'}),
+        expect.objectContaining({code:'medications_unsaved',section:'Medications'})
+      ]));
+      expect(wrapper.get('[data-testid="signing-issues"]').text()).toContain('Save or cancel the diagnosis changes');
+      expect(wrapper.text()).not.toContain('Complete the required note fields before signing.');
+      state.presentingProblemDirty=false;state.diagnosisChartDirty=false;state.medicationChartDirty=false;
+      expect(state.noteSigningIssues.some(i=>i.code.endsWith('_unsaved'))).toBe(false);
+    } finally {wrapper.unmount();}
+  });
+  it('identifies an unchecked diagnosis confirmation for an unlicensed master’s H0004 note',async()=>{
+    const {wrapper,state}=await signingWorkspace();
+    try {
+      state.derivedTier='intern_plus';state.assessmentContext={requiresDiagnosisConfirmation:true};state.diagnosesConfirmed=false;
+      await nextTick();
+      const issue=state.noteSigningIssues.find(i=>i.code==='diagnoses_confirmation');
+      expect(issue.message).toContain('Confirm that you reviewed');
+      await state.goToSigningIssue(issue);
+      expect(wrapper.get('[data-note-field="diagnosesConfirmation"]').attributes('data-signing-attention')).toBe('true');
+      await wrapper.get('[data-note-field="diagnosesConfirmation"]').setValue(true);
+      expect(state.noteSigningIssues.some(i=>i.code==='diagnoses_confirmation')).toBe(false);
+      expect(wrapper.findComponent({name:'ClientClinicalContextEditor'}).exists()).toBe(true);
+      expect(state.canSelectProgressDiagnosis({code:'F41.1'})).toBe(true);
+    } finally {wrapper.unmount();}
+  });
+  it('names the exact missing MSE domains while keeping H0004 exempt',async()=>{
+    const {wrapper,state}=await signingWorkspace('psychotherapy');
+    try {
+      state.chartMentalStatus={domains:{Appearance:{option:'Appropriate'}}};
+      const issue=state.noteSigningIssues.find(i=>i.code==='mse');
+      expect(issue.message).toContain('Behavior');expect(issue.message).not.toContain('Appearance');
+      expect(issue.mseDomain).toBe('Behavior');
+      state.selectedAidId='h0004_note';state.selectedServiceCode='H0004';
+      await nextTick();
+      expect(state.noteSigningIssues.some(i=>i.code==='mse')).toBe(false);
+    } finally {wrapper.unmount();}
+  });
+  it('checks codes before signing and points a P49 error to the exact diagnosis entry',async()=>{
+    const {wrapper,state}=await signingWorkspace();
+    try {
+      state.chartDiagnoses=[{icd10_code:'R45.82',justification:'Synthetic impairment.',is_primary:1},{icd10_code:'P49',justification:'Synthetic imported entry.'}];
+      await nextTick();
+      const issue={code:'diagnosis_code_invalid',message:'P49 is not a billable ICD-10-CM code. Replace or remove this entry.',section:'Diagnoses',field:'code',icd10Code:'P49',diagnosisIndex:1};
+      vi.mocked(api.post).mockResolvedValueOnce({data:{ready:false,issues:[issue]}});
+      await state.checkSigningDiagnoses();await nextTick();
+      expect(state.canConfirmAndSign).toBe(false);expect(wrapper.get('[data-testid="signing-issues"]').text()).toContain('P49');
+      expect(api.post).toHaveBeenCalledWith('/medical-billing/diagnoses/check-note',expect.objectContaining({clientId:22,serviceCode:'H0004',diagnoses:expect.arrayContaining([expect.objectContaining({icd10_code:'P49'})])}),expect.anything());
+      const row=document.createElement('article');row.dataset.diagnosisCode='P49';row.innerHTML='<button>Remove</button>';
+      wrapper.get('[data-note-section="Diagnoses"]').element.appendChild(row);
+      await state.goToSigningIssue(issue);
+      expect(row.getAttribute('data-signing-attention')).toBe('true');
+      state.chartDiagnoses=[state.chartDiagnoses[0]];await nextTick();
+      vi.mocked(api.post).mockResolvedValueOnce({data:{ready:true,issues:[]}});
+      await state.checkSigningDiagnoses();
+      expect(state.diagnosisSigningIssues).toEqual([]);
+    } finally {wrapper.unmount();}
+  });
+  it('ignores an old client’s diagnosis check after the chart changes',async()=>{
+    const {wrapper,state}=await signingWorkspace();
+    try {
+      let finish;
+      vi.mocked(api.post).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+      const pending=state.checkSigningDiagnoses();
+      state.chartDiagnoses=[{icd10_code:'F41.1',justification:'New reviewed context.'}];await nextTick();
+      finish({data:{ready:false,issues:[{message:'Old diagnosis error',section:'Diagnoses'}]}});await pending;
+      expect(state.diagnosisSigningIssues).toEqual([]);
+    } finally {wrapper.unmount();}
+  });
+  it('offers a retry when diagnosis validation is unavailable',async()=>{
+    const {wrapper,state}=await signingWorkspace();
+    try {
+      vi.mocked(api.post).mockRejectedValueOnce(Error('Temporary connection failure'));
+      await state.checkSigningDiagnoses();await nextTick();
+      const issue=state.noteSigningIssues.find(i=>i.code==='diagnosis_check');
+      expect(issue.message).toContain('your draft is preserved');
+      expect(wrapper.get('[data-testid="signing-issues"]').text()).toContain('Retry diagnosis check');
+      vi.mocked(api.post).mockResolvedValueOnce({data:{ready:true,issues:[]}});
+      await state.goToSigningIssue(issue);
+      expect(state.diagnosisCheckError).toBe('');
+    } finally {wrapper.unmount();}
+  });
+
+  it('prepares a stranded Medicaid screening from My Work without opening a therapy appointment',async()=>{
+    const {wrapper,state}=await workspace('');
+    try {
+      vi.mocked(api.post).mockResolvedValueOnce({data:{sessionId:400,noteId:500,agencyId:7}});
+      const item={id:'h0002_task_100',taskId:100,clientId:22,agencyId:7,noteKind:'h0002_screening',serviceCode:'H0002',status:'not_started'};
+      await state.activateWorkQueueItem(item);
+      expect(state.activeScreeningReview).toMatchObject({clinicalSessionId:400,clinicalNoteId:500,agencyId:7});
+      expect(state.showActualSessionPicker).toBe(false);
+      expect(api.post).toHaveBeenCalledWith('/medical-billing/screening-tasks/100/open',{},expect.anything());
+    } finally {wrapper.unmount();}
+  });
+  it('explains a failed H0002 launch and leaves the item available for retry',async()=>{
+    const {wrapper,state}=await workspace('');
+    try {
+      vi.mocked(api.post).mockRejectedValueOnce({response:{data:{error:{message:'Confirm Medicaid coverage in Insurance.'}}}});
+      await state.activateWorkQueueItem({id:'h0002_task_100',taskId:100,agencyId:7,noteKind:'h0002_screening'});
+      expect(state.activeScreeningReview).toBeNull();expect(state.screeningLaunchError).toContain('Medicaid coverage');
+      expect(state.showActualSessionPicker).toBe(false);
+    } finally {wrapper.unmount();}
+  });
+  it('removes a closed screening’s deep link without claiming it was signed',async()=>{
+    const {wrapper,state,router}=await workspace('',{query:{workQueueId:'h0002_task_100',clinicalSessionId:'400',launchIntent:'h0002_review'}});
+    try {
+      await state.onScreeningReviewSaved({disposition:'incomplete_source'});
+      expect(router.currentRoute.value.query.clinicalSessionId).toBeUndefined();
+      expect(router.currentRoute.value.query.workQueueId).toBeUndefined();
+      expect(state.approvalMessage).toContain('without a screening signature');
+      expect(state.activeScreeningReview).toBeNull();
+    } finally {wrapper.unmount();}
+  });
+
+  it('closes an unprepared screening from My Work after a source-matching disposition',async()=>{
+    const {wrapper,state}=await workspace('');
+    try {
+      state.unpreparedScreeningTask={id:'h0002_task_100',taskId:100};state.screeningCloseReason='incomplete_source';
+      vi.mocked(api.post).mockResolvedValueOnce({data:{ok:true,disposition:'incomplete_source'}});
+      await state.closeUnpreparedScreening();
+      expect(api.post).toHaveBeenCalledWith('/medical-billing/screening-tasks/100/close',{reason:'incomplete_source'},expect.anything());
+      expect(state.unpreparedScreeningTask).toBeNull();expect(state.approvalMessage).toContain('without a screening signature');
+    } finally {wrapper.unmount();}
+  });
+
 });

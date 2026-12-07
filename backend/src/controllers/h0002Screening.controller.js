@@ -2,7 +2,7 @@ import { withClinicalSigningToken } from '../services/clinicalNoteSigningToken.s
 import { screeningEncounterProposal } from '../services/h0002EncounterDetails.js';
 import { grantScreeningDocumentRead } from '../services/h0002DocumentAccess.service.js';
 import { listClientPhiDocuments, viewPhiDocument } from './phiDocuments.controller.js';
-import { closeRoiScreening } from '../services/h0002ScreeningDisposition.service.js';
+import { closeRoiScreening,closeUnperformedScreening } from '../services/h0002ScreeningDisposition.service.js';
 import { readScreeningDraft, saveScreeningDraft } from '../services/h0002ReviewDraft.service.js';
 import { screeningEnglish, redactedScreeningText } from '../services/h0002Translation.service.js';
 import { screeningLocation } from '../services/h0002ReviewDetails.js';
@@ -11,13 +11,16 @@ import clinicalPool from '../config/clinicalDatabase.js';
 import { screeningReviewContext, writeScreeningDetermination, screeningDate, proposedScreeningReview } from '../services/h0002ScreeningWorkflow.service.js';
 import { maybeDecryptNotePayload } from '../services/clinicalNoteCrypto.service.js';
 import { signClinicalNote } from './medicalBilling.controller.js';
+export async function closeH0002WithoutScreening(req,res,next) {
+  try {res.json(await closeUnperformedScreening({sessionId:Number(req.params.sessionId),user:req.user,sourceHash:req.body?.sourceHash,reason:req.body?.reason}));}catch(error){next(error);}
+}
 
 export async function getH0002ScreeningReview(req, res, next) {
   try {
-    const { session, note, source } = await screeningReviewContext({ sessionId: Number(req.params.sessionId), user: req.user });
+    const { session, note, source, coverage } = await screeningReviewContext({ sessionId: Number(req.params.sessionId), user: req.user });
     const handoff = source.sourceLanguage === 'es' && !note.provider_signed_at ? await screeningTransferOptions({session,note,source}) : {providers:[],supervisor:null};
     res.set('Cache-Control','no-store');
-    res.json({ clientId: source.client.id, submissionId: source.submissionId, clientType: source.clientType, schoolName: source.schoolName,
+    res.json({ coverage, clientId: source.client.id, submissionId: source.submissionId, clientType: source.clientType, schoolName: source.schoolName,
       roiOnly: source.roiOnly, sourceLanguage: source.sourceLanguage, packetMethod: source.packetMethod,
       translationPreview: source.sourceLanguage === 'es' ? redactedScreeningText(source) : '',
       sourceEnglish: source.sourceLanguage === 'es' ? '' : source.summary,

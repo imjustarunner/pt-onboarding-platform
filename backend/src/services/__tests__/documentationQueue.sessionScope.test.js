@@ -52,19 +52,19 @@ describe('actual client-session documentation queue',()=>{
     expect(sql).not.toContain('cs.provider_user_id = ?');
     expect(sql.indexOf('cs.appointment_id IS NOT NULL')).toBeLessThan(sql.indexOf('LIMIT'));
   });
-  it('continues the author’s exact saved workspace draft from the actual session', async () => {
+  it('finds the session author’s saved draft for an authorized supervisor', async () => {
     const otherRows = pool.execute.getMockImplementation();
     pool.execute.mockImplementation(async (sql, args) => {
       if (!sql.includes('FROM clinical_note_drafts')) return otherRows(sql, args);
-      expect(args).toEqual([501, 6, 2277, 140]);
-      expect(sql).toContain('d.user_id=?');
+      expect(args).toEqual([999, 6, 2277, 140]);
+      expect(sql).toContain('d.user_id IN (?)');
       return [[
         { id: 974, agency_id: 6, client_id: 2277, clinical_session_id: 141 },
         { id: 975, agency_id: 6, client_id: 2278, clinical_session_id: 140 },
-        { id: 976, agency_id: 6, client_id: 2277, clinical_session_id: 140 }
+        { id: 976, user_id:999, agency_id: 6, client_id: 2277, clinical_session_id: 140 }
       ]];
     });
-    expect((await listDocumentationQueue(request)).items[0]).toMatchObject({ noteStatus: 'draft', draftId: 976, clinicalSessionId: 140 });
+    expect((await listDocumentationQueue(request)).items[0]).toMatchObject({ noteStatus: 'draft', draftId: 976, draftOwnerUserId:999, clinicalSessionId: 140 });
   });
   it('excludes old synthetic note-only sessions from the actual-session chooser',async()=>{
     clinicalPool.execute.mockImplementation(async sql=>sql.includes('FROM clinical_sessions')?[[{...session,appointment_id:null}]]:[[]]);

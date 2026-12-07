@@ -175,3 +175,10 @@ describe('encounter-locked session note attachment', () => {
     expect(storedNote).toBeNull();
   });
 });
+
+it.each([{code:'F91.8',attach:true},{code:'F41.1',attach:false}])('attaches only a scoped primary matching the frozen diagnosis: %j',async({code,attach})=>{
+ const original=m.execute.getMockImplementation();m.execute.mockImplementation(async(sql,args)=>sql.includes('FROM clinical_diagnoses WHERE id=')?[[{id:34,icd10_code:code,justification:'Mutable chart rationale'}]]:original(sql,args));
+ const req=request();req.body.primaryDiagnosisId=34;req.body.metadata.structuredChart={diagnoses:[{id:34,code:'F91.8',isPrimary:true,justification:'Frozen reviewed rationale'}]};req.body.metadata.diagnosisCodes=['F91.8'];
+ const {next}=await invoke(req);expect(next).not.toHaveBeenCalled();expect(m.execute.mock.calls.find(([sql])=>sql.includes('FROM clinical_diagnoses WHERE id='))).toEqual([expect.stringContaining('AND agency_id=? AND client_id=?'),[34,2,10]]);
+ if(attach)expect(m.attachDiagnosis).toHaveBeenCalledWith({noteId:100,primaryDiagnosisId:34,diagnosticJustification:'Frozen reviewed rationale'});else expect(m.attachDiagnosis).not.toHaveBeenCalled();
+});
