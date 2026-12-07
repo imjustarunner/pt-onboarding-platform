@@ -1,0 +1,182 @@
+{
+  "validationBase": "6e252a1aa20201116b47fe9f572d636c21d7a0e9",
+  "heldRuntime": "878a017307b57aee1d997812d9347d4b3d413ee4",
+  "servingAtHold": "03299116e69b380a3008a4276c04ae3a2a3f0540",
+  "implementation": "7253885f9104beb411dcb78779f2bf44df062794",
+  "referenceBranch": "codex/conversa-release-c-retest-20261207",
+  "featureBranch": "codex/release-c-organization-navigation-20261207",
+  "node": "22.12.0",
+  "vitest": "4.1.12",
+  "heldTests": {
+    "unchangedCoordinatorFixture": {
+      "versions": [
+        "serving B",
+        "held C"
+      ],
+      "failures": 2,
+      "skips": 0
+    },
+    "sameAssertionOnCorrectedSource": {
+      "versions": [
+        "corrected C"
+      ],
+      "passes": 1,
+      "skips": 0
+    }
+  },
+  "vitestResults": {
+    "passed": 216,
+    "failed": 0,
+    "skipped": 0,
+    "todo": 0,
+    "files": {
+      "src/router/__tests__/organizationNavigation.race.test.js": 2,
+      "src/router/__tests__/organizationSelection.release.test.js": 5,
+      "src/mobile/__tests__/MobileMessages.receipts.test.js": 3,
+      "src/mobile/__tests__/MobileMessages.test.js": 61,
+      "src/services/__tests__/schoolAgencyWorkspace.test.js": 4,
+      "src/services/__tests__/workspaceNavigation.test.js": 7,
+      "src/components/__tests__/AgencySelector.workspace.test.js": 1,
+      "src/components/__tests__/WorkspaceNavigation.test.js": 5,
+      "src/store/__tests__/brandingDedicatedHost.test.js": 6,
+      "src/store/__tests__/communicationsCounts.test.js": 17,
+      "src/store/__tests__/organizationResponses.test.js": 5,
+      "src/navigation/__tests__/settingsDestinations.test.js": 5,
+      "src/utils/__tests__/conversaReadContext.test.js": 2,
+      "src/utils/__tests__/organizationTypes.test.js": 4,
+      "src/utils/__tests__/plotlineApplicationRouting.test.js": 5,
+      "src/utils/__tests__/schoolCareBridgeTenant.test.js": 6,
+      "src/utils/__tests__/workingOrganization.test.js": 6,
+      "src/utils/__tests__/workspaceDestination.test.js": 26,
+      "src/components/messages/__tests__/MessageThread.draftIsolation.test.js": 6,
+      "src/components/messages/__tests__/MessagesHubShell.draftIsolation.test.js": 11,
+      "src/components/messages/__tests__/MessagesWorkspace.draftIsolation.test.js": 10,
+      "src/views/school/__tests__/SchoolCareBridgeAgencyWorkspace.test.js": 12,
+      "src/views/admin/__tests__/PlotlineNamedCompany.test.js": 7
+    }
+  },
+  "frontendBuild": {
+    "command": "npm run build",
+    "exitCode": 0,
+    "vite": "5.4.21",
+    "version": {
+      "schemaVersion": 1,
+      "buildId": "7253885f9104beb411dcb78779f2bf44df062794",
+      "requiredBackendBuildId": "878a017307b57aee1d997812d9347d4b3d413ee4"
+    },
+    "apiBase": "default same-origin",
+    "buildType": "local production-mode validation",
+    "warnings": [
+      "Vite static/dynamic import and chunk-size advisories",
+      "Plotline Inter font reference resolved at runtime"
+    ],
+    "sourceGuideRestored": true
+  },
+  "browserResults": {
+    "passed": true,
+    "browser": "158.0.8127.108",
+    "build": {
+      "schemaVersion": 1,
+      "buildId": "7253885f9104beb411dcb78779f2bf44df062794",
+      "requiredBackendBuildId": "878a017307b57aee1d997812d9347d4b3d413ee4"
+    },
+    "transport": "intercepted synthetic responses, no external requests forwarded",
+    "cases": [
+      {
+        "stage": "organization",
+        "start": "/auricwell-qa-demo/messages?view=workspace&tab=dms&agencyId=450",
+        "role": "support",
+        "final": {
+          "path": "/auricwell-qa-demo/dashboard",
+          "selected": "450",
+          "agency": 450,
+          "chosen": 450,
+          "palette": "#195731",
+          "settings": "/auricwell-qa-demo/admin/settings?agencyId=450&category=platform&item=tenant-ws-home"
+        },
+        "settingsAfterNavigation": {
+          "path": "/auricwell-qa-demo/admin",
+          "selected": "450",
+          "agency": 450,
+          "chosen": 450,
+          "palette": "#195731"
+        },
+        "pageErrors": []
+      },
+      {
+        "stage": "theme",
+        "start": "/auricwell-qa-demo/dashboard",
+        "role": "support",
+        "final": {
+          "path": "/auricwell-qa-demo/dashboard",
+          "selected": "450",
+          "agency": 450,
+          "chosen": 450,
+          "palette": "#195731",
+          "settings": "/auricwell-qa-demo/admin/settings?agencyId=450&category=platform&item=tenant-ws-home"
+        },
+        "settingsAfterNavigation": {
+          "path": "/auricwell-qa-demo/admin",
+          "selected": "450",
+          "agency": 450,
+          "chosen": 450,
+          "palette": "#195731"
+        },
+        "pageErrors": []
+      },
+      {
+        "stage": "organization",
+        "start": "/auricwell-qa-demo/dashboard",
+        "role": "admin",
+        "final": {
+          "path": "/auricwell-qa-demo/dashboard",
+          "selected": "450",
+          "agency": 450,
+          "chosen": 450,
+          "palette": "#195731",
+          "settings": "/auricwell-qa-demo/admin/settings?agencyId=450&category=platform&item=tenant-ws-home"
+        },
+        "settingsAfterNavigation": {
+          "path": "/auricwell-qa-demo/admin/settings",
+          "selected": "450",
+          "agency": 450,
+          "chosen": 450,
+          "palette": "#195731"
+        },
+        "pageErrors": []
+      }
+    ]
+  },
+  "artifactReuse": {
+    "commit": "7253885f9104beb411dcb78779f2bf44df062794",
+    "method": "SHA-256 of Git blob contents, coordinator runtime manifest and transitive scanner import walk",
+    "backendRuntimeInputFiles": 9410,
+    "backendTree": "03c89ab9af069cafc6b9546eaf1a4ffe6ce46590",
+    "recipeAndManifestFiles": [
+      "backend/Dockerfile",
+      "backend/package.json",
+      "backend/package-lock.json",
+      "frontend/Dockerfile",
+      "frontend/package.json",
+      "frontend/package-lock.json"
+    ],
+    "backendImage": "us-west3-docker.pkg.dev/ptonboard-dev/onboarding-backend/onboarding-backend@sha256:e6c74c67fed13e4d82153d20524b51e941885b0a208a2063d268d67533781531",
+    "scannerInputFiles": 2198,
+    "scannerFingerprint": "b710885697c0acb94eff71c6c75c520604c1304bd025db92ba5c6ed2d4ab23b4",
+    "scannerRecipe": "68238906ee972c15471cc4be96f249b6f328f2cb91a64a56f35d7ac00603918c",
+    "scannerImage": "us-west3-docker.pkg.dev/ptonboard-dev/private-packet-scanner/worker@sha256:08913ed3336febacf429382709d732434e289ce70103c7f8d7e7d7cafa79afed",
+    "rebuiltBackendOrScanner": false
+  },
+  "earlierValidationAttempts": [
+    "The first three mounted-selector runs lacked a complete synthetic membership endpoint. The test stopped before the race. Both membership URLs were supplied before the recorded run.",
+    "The first two browser runs used an incomplete fixture and link locator. A third expected a support-only fixture to enter role-restricted Settings. The final cases checked the accessible link and verified the correct existing destination for both support and tenant administrator."
+  ],
+  "operationalActions": {
+    "deployments": 0,
+    "productionRequests": 0,
+    "migrationCommands": 0,
+    "backendBuilds": 0,
+    "scannerBuilds": 0
+  },
+  "pending": "Zero-traffic, normal authenticated retest by the designated release coordinator"
+}
