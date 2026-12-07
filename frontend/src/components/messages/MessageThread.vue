@@ -32,6 +32,21 @@ const fileInput = ref(null);
 const reactionPickerForId = ref(null);
 const lightboxUrl = ref(null);
 const scrollEl = ref(null);
+let composerGeneration = 0;
+function captureComposer() {
+  const generation = composerGeneration, threadId = props.threadId, actorId = props.meId;
+  return { threadId, current: () => !disposed && generation === composerGeneration
+    && String(threadId) === String(props.threadId) && String(actorId) === String(props.meId) };
+}
+function clearComposer() {
+  ++composerGeneration;
+  for (const attachment of stagedAttachments.value) {
+    if (String(attachment._localPreview || '').startsWith('blob:')) URL.revokeObjectURL(attachment._localPreview);
+  }
+  composerText.value = '';
+  stagedAttachments.value = [];
+  sending.value = false;
+}
 
 async function downloadMessageAttachment(attachment) {
   try { await downloadAttachment(attachment.downloadPath, attachment.original_filename); }
@@ -153,16 +168,18 @@ function onPickFile() {
 async function onFileChange(e) {
   const files = Array.from(e.target.files || []);
   e.target.value = '';
+  const composer = captureComposer();
   for (const f of files.slice(0, 5)) {
+    if (!composer.current()) return;
     const fd = new FormData();
     fd.append('file', f);
     try {
-      const { data } = await api.post(`/chat/threads/${props.threadId}/attachments`, fd, {
+      const { data } = await api.post(`/chat/threads/${composer.threadId}/attachments`, fd, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
-      stagedAttachments.value.push({ ...data, _localPreview: URL.createObjectURL(f) });
+      if (composer.current()) stagedAttachments.value.push({ ...data, _localPreview: URL.createObjectURL(f) });
     } catch (err) {
-      error.value = err?.response?.data?.error?.message || 'Upload failed';
+      if (composer.current()) error.value = err?.response?.data?.error?.message || 'Upload failed';
     }
   }
 }
@@ -172,17 +189,21 @@ function removeStaged(idx) {
 }
 
 async function send() {
+  const composer = captureComposer();
   const body = composerText.value.trim();
+  const attachments = [...stagedAttachments.value];
   if (!body && stagedAttachments.value.length === 0) return;
-  if (sending.value || !await sharedAudience.value?.prepareSend()) return;
+  if (sending.value || !await sharedAudience.value?.prepareSend() || !composer.current()
+    || composerText.value.trim() !== body || attachments.some((file, index) => file !== stagedAttachments.value[index])
+    || attachments.length !== stagedAttachments.value.length) return;
   const thread = props.threadId;
   sending.value = true;
   error.value = '';
   try {
     const payload = { body };
     if (sharedAudience.value?.shared) payload.expectedRecipientUserIds = [...sharedAudience.value.recipientUserIds];
-    if (stagedAttachments.value.length) {
-      payload.attachments = stagedAttachments.value.map((a) => ({
+    if (attachments.length) {
+      payload.attachments = attachments.map((a) => ({
         filePath: a.filePath,
         mimeType: a.mimeType,
         kind: a.kind,
@@ -191,7 +212,7 @@ async function send() {
       }));
     }
     const { data } = await api.post(`/chat/threads/${thread}/messages`, payload);
-    if (String(thread) !== String(props.threadId)) return;
+    if (!composer.current()) return;
     if (data && data.id) {
       messages.value.push(data);
       emit('message-sent', data);
@@ -201,10 +222,11 @@ async function send() {
       scrollToBottom();
     }
   } catch (e) {
+    if (!composer.current()) return;
     if (['FAMILY_SHARED_AUDIENCE_REVIEW_REQUIRED','FAMILY_SHARED_AUDIENCE_CHANGED'].includes(e.response?.data?.error?.code)) await sharedAudience.value?.refreshAfterAudienceChange();
     error.value = e?.response?.data?.error?.message || 'Failed to send';
   } finally {
-    sending.value = false;
+    if (composer.current()) sending.value = false;
   }
 }
 
@@ -274,12 +296,13 @@ onMounted(() => {
   loadMessages();
   startPolling();
 });
-onBeforeUnmount(() => { disposed = true; ++messageRequest; stopPolling(); });
+onBeforeUnmount(() => { disposed = true; ++messageRequest; clearComposer(); stopPolling(); });
 
 watch(() => [props.threadId, props.meId], () => {
+  clearComposer();
   messages.value = [];
   loadMessages();
-});
+}, { flush: 'sync' });
 
 defineExpose({ refresh: loadMessages });
 </script>

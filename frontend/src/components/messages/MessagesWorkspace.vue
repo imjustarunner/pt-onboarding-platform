@@ -1066,6 +1066,7 @@
                     rows="2"
                     :placeholder="composerPlaceholder"
                     :aria-label="composerPlaceholder"
+                    :disabled="!activeThreadId"
                     @input="onDraftInput"
                     @keydown="onDraftKeydown"
                   />
@@ -1147,7 +1148,7 @@
               <button
                 class="btn btn-primary"
                 @click="send"
-                :disabled="sending || uploadingAttach || (!draft.trim() && !stagedAttachments.length)"
+                :disabled="!activeThreadId || sending || uploadingAttach || (!draft.trim() && !stagedAttachments.length)"
               >Send</button>
             </div>
           </div>
@@ -1562,17 +1563,21 @@ async function onAttachFiles(ev) {
   const files = Array.from(ev?.target?.files || []);
   if (ev?.target) ev.target.value = '';
   if (!files.length || !activeThreadId.value) return;
+  const composer = captureWorkspaceComposer();
+  const threadId = activeThreadId.value;
   attachError.value = '';
   uploadingAttach.value = true;
   try {
     for (const file of files.slice(0, 10)) {
+      if (!composer.current()) break;
       const fd = new FormData();
       fd.append('file', file);
-      const resp = await api.post(`/chat/threads/${activeThreadId.value}/attachments`, fd, {
+      const resp = await api.post(`/chat/threads/${threadId}/attachments`, fd, {
         skipGlobalLoading: true,
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       const data = resp.data || {};
+      if (!composer.current()) return;
       if (data.filePath) {
         stagedAttachments.value = [
           ...stagedAttachments.value,
@@ -1587,9 +1592,9 @@ async function onAttachFiles(ev) {
       }
     }
   } catch (e) {
-    attachError.value = e.response?.data?.error?.message || 'Failed to upload attachment';
+    if (composer.current()) attachError.value = e.response?.data?.error?.message || 'Failed to upload attachment';
   } finally {
-    uploadingAttach.value = false;
+    if (composer.current()) uploadingAttach.value = false;
   }
 }
 
@@ -1772,6 +1777,31 @@ const messageReadScope = () => JSON.stringify([
   activeThreadAgencyId.value, activeThreadId.value, isAuthenticated.value
 ]);
 const messageReads = createConversaReadContext(messageReadScope);
+let workspaceComposerGeneration = 0;
+const workspaceComposerScope = () => JSON.stringify([messageReadScope(), activeMessageChannel.value, replyRoot.value?.id || null]);
+function captureWorkspaceComposer() {
+  const scope = workspaceComposerScope(), generation = workspaceComposerGeneration;
+  return { current: () => generation === workspaceComposerGeneration && scope === workspaceComposerScope() };
+}
+watch(workspaceComposerScope, () => {
+  ++workspaceComposerGeneration;
+  draft.value = '';
+  stagedAttachments.value = [];
+  attachError.value = '';
+  uploadingAttach.value = false;
+  sending.value = false;
+}, { flush: 'sync' });
+let nativeThreadSelection = 0;
+const nativeSelectionIdentity = () => JSON.stringify([meId.value, authStore.user?.role,
+  authStore.user?.scopedAgencyId, isAuthenticated.value, agencyId.value]);
+function beginNativeThreadSelection() {
+  const selection = ++nativeThreadSelection, identity = nativeSelectionIdentity();
+  // A new recipient header must never retain the previous recipient's send target.
+  activeThreadId.value = null;
+  activeThreadAgencyId.value = null;
+  draft.value = ''; stagedAttachments.value = []; uploadingAttach.value = false;
+  return () => selection === nativeThreadSelection && identity === nativeSelectionIdentity();
+}
 watch(messageReadScope, () => {
   messageReads.cancel();
   chatLoading.value = false;
@@ -2737,8 +2767,9 @@ async function openConversationByThreadId({
   isCurrent = () => true
 }) {
   if (!threadId) return;
+  const selectedNow = beginNativeThreadSelection();
   const actorId = meId.value;
-  const current = () => isCurrent() && meId.value === actorId && Number(activeThreadId.value) === Number(threadId);
+  const current = () => selectedNow() && isCurrent() && meId.value === actorId && Number(activeThreadId.value) === Number(threadId);
   chatError.value = '';
   chatMessages.value = [];
   draft.value = '';
@@ -2898,6 +2929,7 @@ function channelPreview(ch) {
 
 const openChannelThread = async (ch) => {
   if (!ch?.thread_id) return;
+  const current = beginNativeThreadSelection();
   chatError.value = '';
   channelError.value = '';
   chatMessages.value = [];
@@ -2906,15 +2938,16 @@ const openChannelThread = async (ch) => {
   try {
     chatLoading.value = true;
     const resp = await api.post(`/chat/channels/${ch.thread_id}/open`, {}, { skipGlobalLoading: true });
+    if (!current()) return;
     activeThreadId.value = resp.data?.threadId || ch.thread_id;
     activeThreadAgencyId.value = resp.data?.agencyId || ch.agency_id || agencyId.value;
     activeChannel.value = resp.data?.channel || ch;
     await loadMessages({ markRead: true, scrollToBottom: true });
     await loadChannels();
   } catch (e) {
-    chatError.value = e.response?.data?.error?.message || 'Failed to open channel';
+    if (current()) chatError.value = e.response?.data?.error?.message || 'Failed to open channel';
   } finally {
-    chatLoading.value = false;
+    if (current()) chatLoading.value = false;
   }
 };
 
@@ -3066,6 +3099,7 @@ const createNewChannel = async () => {
 
 const openDirectThread = async (t) => {
   if (!t?.thread_id || !t?.other_participant) return;
+  const current = beginNativeThreadSelection();
   chatError.value = '';
   chatMessages.value = [];
   draft.value = '';
@@ -3078,13 +3112,14 @@ const openDirectThread = async (t) => {
     chatLoading.value = true;
     await loadMessages({ markRead: true, scrollToBottom: true });
   } catch (e) {
-    chatError.value = e.response?.data?.error?.message || 'Failed to open chat';
+    if (current()) chatError.value = e.response?.data?.error?.message || 'Failed to open chat';
   } finally {
-    chatLoading.value = false;
+    if (current()) chatLoading.value = false;
   }
 };
 
 const openChat = async (u, agencyIdOverride = null, organizationIdOverride = null) => {
+  const current = beginNativeThreadSelection();
   chatError.value = '';
   chatMessages.value = [];
   draft.value = '';
@@ -3125,24 +3160,28 @@ const openChat = async (u, agencyIdOverride = null, organizationIdOverride = nul
     const body = { agencyId: ctx.agencyId, otherUserId: u.id };
     if (ctx.organizationId) body.organizationId = ctx.organizationId;
     const resp = await api.post('/chat/threads/direct', body, { skipGlobalLoading: true });
+    if (!current()) return;
     activeThreadId.value = resp.data.threadId;
     if (resp.data?.agencyId) activeThreadAgencyId.value = Number(resp.data.agencyId);
     await loadMessages({ markRead: true, scrollToBottom: true });
   } catch (e) {
-    chatError.value = e.response?.data?.error?.message || 'Failed to open chat';
+    if (current()) chatError.value = e.response?.data?.error?.message || 'Failed to open chat';
   } finally {
-    chatLoading.value = false;
+    if (current()) chatLoading.value = false;
   }
 };
 
 async function composeFromAssistant({ userId, agencyId, draft: messageDraft }) {
+  const identity = nativeSelectionIdentity();
   const person = (people.value || []).find(p => Number(p.id) === Number(userId));
   if (!person || !personCanBeMessaged(person)) {
     chatError.value = 'This recipient is not available in your messaging roster.';
     return;
   }
   await openChat(person, agencyId);
-  if (activeThreadId.value && Number(activeChatUser.value?.id) === Number(userId)) draft.value = String(messageDraft || '');
+  if (identity === nativeSelectionIdentity() && activeThreadId.value
+    && Number(activeThreadAgencyId.value) === Number(agencyId)
+    && Number(activeChatUser.value?.id) === Number(userId)) draft.value = String(messageDraft || '');
 }
 
 const openThread = async (t) => {
@@ -3203,6 +3242,7 @@ const openChatByUserId = async (otherUserId, agencyIdOverride, displayName = '',
 
   const ctx = resolveChatContextForPersonLocal(peer, agencyOverrideNum, orgOverrideNum);
   if (!ctx.agencyId) return;
+  const current = beginNativeThreadSelection();
   chatError.value = '';
   chatMessages.value = [];
   draft.value = '';
@@ -3214,6 +3254,7 @@ const openChatByUserId = async (otherUserId, agencyIdOverride, displayName = '',
     };
     if (ctx.organizationId) body.organizationId = ctx.organizationId;
     const resp = await api.post('/chat/threads/direct', body, { skipGlobalLoading: true });
+    if (!current()) return;
     activeThreadId.value = resp.data?.threadId ?? null;
     activeThreadAgencyId.value = Number(resp.data?.agencyId || ctx.agencyId);
     const name = (displayName || '').trim() || 'User';
@@ -3227,9 +3268,9 @@ const openChatByUserId = async (otherUserId, agencyIdOverride, displayName = '',
       await loadMessages({ markRead: true, scrollToBottom: true });
     }
   } catch (e) {
-    chatError.value = e.response?.data?.error?.message || 'Failed to open chat';
+    if (current()) chatError.value = e.response?.data?.error?.message || 'Failed to open chat';
   } finally {
-    chatLoading.value = false;
+    if (current()) chatLoading.value = false;
   }
 };
 
@@ -3305,8 +3346,10 @@ const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scr
 
 const send = async () => {
   if (!activeThreadId.value || sending.value) return;
+  const composer = captureWorkspaceComposer();
   const thread = activeThreadId.value;
-  if (activeMessageChannel.value === 'secure' && (!await sharedAudience.value?.prepareSend() || thread !== activeThreadId.value)) return;
+  if (activeMessageChannel.value === 'secure' && (!await sharedAudience.value?.prepareSend() || !composer.current())) return;
+  if (!composer.current()) return;
   const body = draft.value.trim();
   const attachments = [...(stagedAttachments.value || [])];
   if (!body && !attachments.length) return;
@@ -3320,7 +3363,7 @@ const send = async () => {
     if (attachments.length) payload.attachments = attachments;
     if (replyRoot.value?.id) payload.parentMessageId = replyRoot.value.id;
     await api.post(`/chat/threads/${thread}/messages`, payload, { skipGlobalLoading: true });
-    if (thread !== activeThreadId.value) return;
+    if (!composer.current()) return;
     draft.value = ''; stagedAttachments.value = [];
     await loadMessages({ markRead: true, scrollToBottom: !replyRoot.value });
     if (replyRoot.value) {
@@ -3332,11 +3375,11 @@ const send = async () => {
     if (mainTab.value === 'threads') loadThreadsInbox().catch(() => {});
     if (mainTab.value === 'mentions') loadMentionsInbox().catch(() => {});
   } catch (e) {
-    if (thread !== activeThreadId.value) return;
+    if (!composer.current()) return;
     if (['FAMILY_SHARED_AUDIENCE_REVIEW_REQUIRED','FAMILY_SHARED_AUDIENCE_CHANGED'].includes(e.response?.data?.error?.code)) await sharedAudience.value?.refreshAfterAudienceChange();
     chatError.value = e.response?.data?.error?.message || 'Failed to send message';
   } finally {
-    sending.value = false;
+    if (composer.current()) sending.value = false;
   }
 };
 
@@ -3410,6 +3453,7 @@ const deleteThread = async () => {
 };
 
 function closeChat() {
+  ++nativeThreadSelection;
   messageReads.cancel();
   chatLoading.value = false;
   activeChatUser.value = null;

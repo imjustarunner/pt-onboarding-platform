@@ -3213,14 +3213,49 @@ const activeDelaySeconds = computed(() => {
 });
 
 const privateDrafts = new Map();
-const privateDraftKey = (method) => `${selected.value?.personKey || ''}:${clientMessaging.value?.clientId || selectedClientId.value || ''}:${method}`;
+let privateDraftOwner = null;
+function privateDraftScope(method = sendMethod.value) {
+  if (!authStore.user?.id || !selected.value?.personKey || method === 'email') return null;
+  const actorId = Number(authStore.user.id);
+  const scope = { actorId, role: authStore.user.role, scopedAgencyId: authStore.user.scopedAgencyId || null,
+    agencyId: Number(selected.value.agencyId || agencyId.value),
+    personKey: selected.value.personKey, method,
+    clientId: clientMessaging.value?.clientId || selectedClientId.value || '',
+    topic: method === 'secure' ? activeEmailThreadKey.value || 'new' : '' };
+  return { ...scope, key: JSON.stringify(scope) };
+}
+const privateDraftKey = method => privateDraftScope(method)?.key || '';
+function rememberPrivateDraft() {
+  // The owner was captured before navigation; never derive the outgoing key
+  // from a recipient, organization or account that has already changed.
+  if (privateDraftOwner?.actorId !== Number(authStore.user?.id)) return;
+  privateDrafts.set(privateDraftOwner.key, { body: composeBody.value, subject: composeSubject.value,
+    attachments: [...chatStagedAttachments.value] });
+}
+function activatePrivateDraft(method = sendMethod.value) {
+  const scope = privateDraftScope(method);
+  if (scope?.key && scope.key === privateDraftOwner?.key) return;
+  rememberPrivateDraft();
+  privateDraftOwner = scope;
+  uploadingChatAttach.value = false;
+  const draft = scope ? privateDrafts.get(scope.key) : null;
+  composeBody.value = draft?.body || '';
+  composeSubject.value = draft?.subject || '';
+  chatStagedAttachments.value = [...(draft?.attachments || [])];
+}
+watch(() => privateDraftScope()?.key, () => {
+  if (!suppressDraftAutosave) activatePrivateDraft();
+}, { flush: 'sync' });
+function capturePrivateComposer() {
+  const scope = privateDraftScope();
+  const selection = personSelectionRequest;
+  return { scope, current: () => !!scope && selection === personSelectionRequest
+    && privateDraftScope()?.key === scope.key && Number(authStore.user?.id) === scope.actorId };
+}
 watch(sendMethod, (m, previous) => {
   if (previous && m !== previous) {
-    if (previous !== 'email') privateDrafts.set(privateDraftKey(previous), { body: composeBody.value, subject: composeSubject.value, attachments: [...chatStagedAttachments.value] });
-    const draft = m === 'email' ? null : privateDrafts.get(privateDraftKey(m));
     clearTimeout(draftSaveTimer);
-    composeBody.value = draft?.body || ''; composeSubject.value = draft?.subject || '';
-    chatStagedAttachments.value = draft?.attachments || [];
+    if (!suppressDraftAutosave) activatePrivateDraft(m);
     composeAttachments.value = []; composeCc.value = ''; composeBcc.value = '';
     activeEmailThreadKey.value = null; chatThreadId.value = null;
     if (m !== 'secure') timeline.value = timeline.value.map((item) => item.channel === 'secure' ? { ...item, bodyPreview: 'Secure message — open to read', attachments: [], meta: { ...item.meta, subject: 'Secure message', secureContentHidden: true } } : item);
@@ -3289,7 +3324,7 @@ function buildStoredDraft() {
 function scheduleDraftAutosave() {
   clearTimeout(draftSaveTimer);
   if (suppressDraftAutosave || sendMethod.value === 'email' || !selected.value?.personKey) return;
-  privateDrafts.set(privateDraftKey(sendMethod.value), { body: composeBody.value, subject: composeSubject.value, attachments: [...chatStagedAttachments.value] });
+  if (privateDraftOwner?.key === privateDraftScope()?.key) rememberPrivateDraft();
 }
 
 async function hydrateComposeFromConversation(conv) {
@@ -4149,11 +4184,13 @@ async function ensureChatThread() {
   if (chatThreadId.value) return chatThreadId.value;
   if (!selected.value?.personKey) return null;
   const sendAgencyId = selected.value.agencyId || agencyId.value;
+  const composer = capturePrivateComposer();
   const { data } = await api.post(
     '/messages/hub/ensure-thread',
     { agencyId: sendAgencyId, personKey: selected.value.personKey, method: sendMethod.value, clientId: clientMessaging.value?.clientId || selectedClientId.value || selected.value.clientId },
     { skipGlobalLoading: true }
   );
+  if (!composer.current()) return null;
   chatThreadId.value = data?.threadId || null;
   return chatThreadId.value;
 }
@@ -4162,15 +4199,19 @@ async function onChatAttachFiles(ev) {
   const files = Array.from(ev.target?.files || []);
   ev.target.value = '';
   if (!files.length) return;
+  const composer = capturePrivateComposer();
+  if (!composer.scope) return;
   uploadingChatAttach.value = true;
   sendError.value = '';
   try {
     const threadId = await ensureChatThread();
+    if (!composer.current()) return;
     if (!threadId) {
       sendError.value = 'Could not open chat thread for attachments';
       return;
     }
     for (const file of files.slice(0, 10)) {
+      if (!composer.current()) break;
       if (file.size > 20 * 1024 * 1024) {
         sendError.value = `${file.name} is too large (max 20MB)`;
         continue;
@@ -4183,19 +4224,26 @@ async function onChatAttachFiles(ev) {
       });
       const data = resp.data || {};
       if (data.filePath) {
-        chatStagedAttachments.value.push({
+        const attachment = {
           filePath: data.filePath,
           mimeType: data.mimeType || null,
           kind: data.kind || 'file',
           originalFilename: data.originalFilename || file.name || null,
           byteSize: data.byteSize || file.size || null
-        });
+        };
+        if (composer.current()) {
+          chatStagedAttachments.value.push(attachment);
+          rememberPrivateDraft();
+        } else if (composer.scope.actorId === Number(authStore.user?.id)) {
+          const draft = privateDrafts.get(composer.scope.key) || { body: '', subject: '', attachments: [] };
+          privateDrafts.set(composer.scope.key, { ...draft, attachments: [...draft.attachments, attachment] });
+        }
       }
     }
   } catch (e) {
-    sendError.value = e?.response?.data?.error?.message || 'Could not attach file';
+    if (composer.current()) sendError.value = e?.response?.data?.error?.message || 'Could not attach file';
   } finally {
-    uploadingChatAttach.value = false;
+    if (composer.current()) uploadingChatAttach.value = false;
   }
 }
 
@@ -5293,12 +5341,18 @@ watch(detailsCollapsed, collapsed => {
 });
 
 function closePerson({ keepFullscreen = false } = {}) {
+  rememberEmailDraft();
+  rememberPrivateDraft();
+  privateDraftOwner = null;
+  suppressDraftAutosave = true;
+  composeBody.value = ''; composeSubject.value = '';
+  chatStagedAttachments.value = []; composeAttachments.value = [];
+  composeCc.value = ''; composeBcc.value = ''; uploadingChatAttach.value = false;
   personSelectionRequest++;
   cancelPersonReads();
   if (!keepFullscreen) readerFullscreen.value = false;
   activeReaderKey.value = null;
   readingSequence.value = [];
-  rememberEmailDraft();
   ++emailReadRequest;
   emailReadController?.abort();
   loadingEmail.value = false;
@@ -5309,6 +5363,7 @@ function closePerson({ keepFullscreen = false } = {}) {
   timeline.value = [];
   listColCollapsed.value = false;
   activeEmailThreadKey.value = null;
+  suppressDraftAutosave = false;
 }
 
 function backToList() {
@@ -5455,7 +5510,7 @@ async function startConversationWithPerson(person) {
   }
   await pickPerson(person, { method });
   if (selected.value?.personKey !== person.personKey) return;
-  startNewSubjectCompose();
+  if (method !== 'internal') startNewSubjectCompose();
   mobileShowThread.value = true;
 }
 
@@ -5544,6 +5599,10 @@ async function refreshUnreadAfterOpen() {
 }
 
 async function pickPerson(person, opts = {}) {
+  rememberPrivateDraft();
+  privateDraftOwner = null;
+  suppressDraftAutosave = true;
+  uploadingChatAttach.value = false;
   const selection = ++personSelectionRequest;
   cancelPersonReads();
   const actorId = authStore.user?.id;
@@ -5595,6 +5654,7 @@ async function pickPerson(person, opts = {}) {
   composeFromAliasId.value = null;
   signaturePreview.value = null;
   sendError.value = '';
+  activatePrivateDraft();
   if (!people.value.some((p) => p.personKey === person.personKey)) {
     people.value = [person, ...people.value];
   }
@@ -5625,6 +5685,7 @@ async function pickPerson(person, opts = {}) {
   } else {
     await nextTick();
     suppressDraftAutosave = false;
+    activatePrivateDraft();
   }
 
   // Inbox / conversation click: open the matching email thread (not blank "New email").
@@ -6007,8 +6068,11 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
   if (sending.value) return;
   const sendingPersonKey = selected.value?.personKey;
   const viewer = authStore.user?.id;
+  const selection = personSelectionRequest;
+  const composerScope = privateDraftScope()?.key;
   const draft = buildStoredDraft();
-  const currentDraft = () => selected.value?.personKey === sendingPersonKey && authStore.user?.id === viewer && buildStoredDraft() === draft;
+  const currentDraft = () => selection === personSelectionRequest && privateDraftScope()?.key === composerScope
+    && selected.value?.personKey === sendingPersonKey && authStore.user?.id === viewer && buildStoredDraft() === draft;
   let performedSend = false;
   const sendAgencyId =
     (sendMethod.value === 'email' && composeAgencyId.value
@@ -6481,6 +6545,7 @@ watch([() => authStore.user?.id, agencyId, () => messageAgencyIds.value.join(','
   const switchedContext = viewer !== oldViewer || aid !== oldAgency;
   if (switchedContext) {
     closePerson();
+    if (viewer !== oldViewer) { privateDrafts.clear(); emailDrafts.clear(); }
     selectedConversation.value = null;
     conversationPreview.value = null;
     selectedGroupInboxId.value = null;
