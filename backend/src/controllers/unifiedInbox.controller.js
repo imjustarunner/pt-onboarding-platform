@@ -401,8 +401,10 @@ export async function postUnifiedReply(req, res, next) {
       { summarize: out => ({ conversationId: out.forwardedConversationId || id, messageId: out.messageId, messageLogId: out.messageLogId }) }) : await reply(null);
     let detail;
     const detailId = result.forwardedConversationId || id;
+    // Canonical ticket replies use clientRequestId. Their accepted email has
+    // the same post-send authorization boundary as a guarded native reply.
     const hasReceipt = (result.channel === 'sms' && result.deliveryOutcome === 'accepted') ||
-      (intent && (result.sent === true || result.scheduled === true));
+      ((intent || resource?.channel === 'email') && (result.sent === true || result.scheduled === true));
     try {
       // Carrier I/O may outlive a membership or assignment. Recheck before hydrating the reply.
       if (hasReceipt) {
