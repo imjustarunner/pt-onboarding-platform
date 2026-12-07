@@ -5,7 +5,7 @@ import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import clinicalAppointmentAlerts from '../services/clinicalAppointmentAlerts.service.js';
 import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
 import { isQuickCopyDraft } from '../utils/therapyNotesQuickGenerator.js';
-import { fullProgressNoteRequiresSession, assertActualProgressSessionSnapshot, requireActualProgressSession } from '../services/clinicalProgressSessionGate.service.js';
+import { fullProgressNoteRequiresSession, assertActualProgressSessionSnapshot, progressNoteServiceDate, requireActualProgressSession } from '../services/clinicalProgressSessionGate.service.js';
 import { withClinicalSigningToken } from '../services/clinicalNoteSigningToken.service.js';
 import { hasSchedulingBillingAccess, schedulingResponseForUser } from '../services/schedulingBillingAccess.service.js';
 import { validationResult } from 'express-validator';
@@ -368,15 +368,14 @@ export const createSessionNote = async (req, res, next) => {
       throw Object.assign(new Error('The session service changed. Reload the appointment and regenerate or review the note for its current service before attaching.'), { status: 409, code: 'CLINICAL_SERVICE_CHANGED' });
     }
     Object.assign(session, currentSession);
-    const assertProgressSource = () => {
-      if(fullProgressNoteRequiresSession({toolId:metadata.toolId,serviceCode:selectedService,noteKind:noteTypeRaw})) {
-        assertActualProgressSessionSnapshot(currentSession,{providerUserId:req.user.id});
-      }
-    };
     const protectPreflight=async()=>{
       if(sourceDraft && (Number(sourceDraft.agency_id)!==Number(session.agency_id) || Number(sourceDraft.client_id)!==Number(session.client_id)
         || sourceDraft.clinical_session_id && Number(sourceDraft.clinical_session_id)!==Number(session.id))) {
         throw Object.assign(new Error('The saved draft belongs to a different client or session. Open its original appointment.'),{status:409});
+      }
+      if (fullProgressNoteRequiresSession({ toolId: metadata.toolId, serviceCode: selectedService, noteKind: noteTypeRaw })) {
+        assertActualProgressSessionSnapshot(currentSession, { providerUserId: req.user.id });
+        metadata.dateOfService = progressNoteServiceDate(currentSession, metadata, sourceDraft?.date_of_service);
       }
       metadata=await protectNarrivaPreflightMetadata({metadata,draft:sourceDraft,session,authorUserId:req.user.id,notePayload:notePayloadRaw});
       clinicalNoteDiagnosisCodes({metadata_json:metadata});
@@ -401,7 +400,6 @@ export const createSessionNote = async (req, res, next) => {
           attachDb = null;
           return res.json({ ok: true, note });
         }
-        assertProgressSource();
         await protectPreflight();
         note = await ClinicalNote.updatePayload({
           noteId: note.id,
@@ -412,7 +410,6 @@ export const createSessionNote = async (req, res, next) => {
       }
     }
     if (!note) {
-      assertProgressSource();
       await protectPreflight();
       note = await ClinicalNote.create({
         clinicalSessionId: session.id,

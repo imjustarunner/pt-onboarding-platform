@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fullProgressNoteRequiresSession, requireActualProgressSession } from '../clinicalProgressSessionGate.service.js';
+import { fullProgressNoteRequiresSession, progressNoteServiceDate, requireActualProgressSession } from '../clinicalProgressSessionGate.service.js';
 import { clinicalServiceChangeSummary } from '../clinicalSessionServiceChange.service.js';
 
 describe('full-workspace progress-note session entry', () => {
@@ -50,4 +50,36 @@ describe('full-workspace progress-note session entry', () => {
     expect(clinicalServiceChangeSummary({ id: 10, is_telehealth: null }).modality).toBe('');
   });
 
+});
+
+describe('service date for a locked progress note encounter', () => {
+  it.each([
+    ['America/Denver', '2026-03-08 06:30:00', '2026-03-07'],
+    ['America/Denver', '2026-11-04T03:30:00.000', '2026-11-03'],
+    ['America/Denver', '2026-03-08 09:30:00', '2026-03-08'],
+    ['America/Denver', '2026-11-01T01:30:00-06:00', '2026-11-01'],
+    ['America/Denver', '2026-11-01T01:30:00-07:00', '2026-11-01'],
+    ['Asia/Tokyo', '2026-11-03 17:00:00', '2026-11-04']
+  ])('uses the local calendar for %s at %s', (zone, start, day) => {
+    expect(progressNoteServiceDate({ source_timezone: zone, scheduled_start_at: start }, { dateOfService: day })).toBe(day);
+  });
+
+  const session = { source_timezone: 'America/Denver', scheduled_start_at: new Date('2026-11-04T03:30:00Z') };
+  it.each(['2026-11-03', '2026-11-03T00:00:00.000Z', new Date('2026-11-03T00:00:00Z')])('compares stored date labels without timezone conversion: %s', value => {
+    expect(progressNoteServiceDate(session, { date_of_service: value }, value)).toBe('2026-11-03');
+  });
+  it('requires a verifiable encounter date even when the note and saved metadata agree', () => {
+    const session = { appointment_id: 84, metadata_json: { serviceDate: '2026-11-03' } };
+    expect(() => progressNoteServiceDate(session, { dateOfService: '2026-11-03' })).toThrow(/no verifiable service date/);
+  });
+  it('does not ignore a conflicting legacy date when both note fields exist', () => {
+    expect(() => progressNoteServiceDate(session, { dateOfService: '2026-11-03', date_of_service: '2026-11-04' })).toThrow(/differs/);
+  });
+  it.each(['2026-02-30', '2026-11-03garbage', { invalid: true }])('rejects malformed stored dates (%j)', value => {
+    expect(() => progressNoteServiceDate(session, { dateOfService: value })).toThrow();
+  });
+  it('requires a usable timezone for a scheduled encounter and never guesses a malformed start', () => {
+    expect(() => progressNoteServiceDate({ ...session, source_timezone: 'bad-zone' }, {})).toThrow(/no verifiable/);
+    expect(() => progressNoteServiceDate({ ...session, scheduled_start_at: 'bad-start', metadata_json: { serviceDate: '2026-11-03' } }, {})).toThrow(/no verifiable/);
+  });
 });

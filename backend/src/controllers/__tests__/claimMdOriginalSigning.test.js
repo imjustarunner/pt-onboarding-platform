@@ -69,7 +69,8 @@ it('rejects nonclinical actors before opening a signing transaction',async()=>{
 });
 
 it('signs a progress note with the acknowledged plan and appends the event date to the chart in the signing transaction',async()=>{
- const session={id:10,appointment_id:84,agency_id:450,client_id:2297,provider_user_id:7,service_code:'90837'};
+ const session={id:10,appointment_id:84,agency_id:450,client_id:2297,provider_user_id:7,service_code:'90837',
+   source_timezone:'America/Denver',scheduled_start_at:new Date('2026-11-04T03:30:00Z')};
  const metadata={serviceCode:'90837',dateOfService:'2026-11-03',selectedTreatmentPlanId:91,draftId:321,
    structuredChart:{diagnoses:[{icd10_code:'F43.22',justification:'Documented impairment',stressorEventMonth:'2026-10'}]}};
  Object.assign(note,{clinical_session_id:10,note_type:'PROGRESS_NOTE',is_billable:1,metadata_json:metadata});
@@ -92,4 +93,48 @@ it('signs a progress note with the acknowledged plan and appends the event date 
  expect(note.metadata_json).toMatchObject({treatmentPlanId:91,treatmentPlanException:{planId:91,acknowledgedByUserId:7}});
  expect(m.execute).toHaveBeenCalledWith(expect.stringContaining('SET clinical_note_id'),expect.arrayContaining([444,450,2297,7,321]));
  expect(db.commit).toHaveBeenCalledOnce();
+});
+
+function datedProgressNote(documentedDate, sessionFields = {}) {
+  const session = {
+    id: 10, appointment_id: 84, agency_id: 450, client_id: 2297, provider_user_id: 7,
+    service_code: '90837', source_timezone: 'America/Denver',
+    scheduled_start_at: new Date('2026-11-04T03:30:00Z'), ...sessionFields
+  };
+  Object.assign(note, {
+    clinical_session_id: session.id, note_type: 'PROGRESS_NOTE', is_billable: 1,
+    metadata_json: { serviceCode: session.service_code, dateOfService: documentedDate }
+  });
+  const execute = db.execute.getMockImplementation();
+  db.execute.mockImplementation(async (sql, args) => {
+    if (sql.startsWith('SELECT clinical_session_id')) return [[{ clinical_session_id: session.id, agency_id: session.agency_id }]];
+    if (sql.startsWith('SELECT * FROM clinical_sessions')) return [[session]];
+    return execute(sql, args);
+  });
+  m.plan.mockResolvedValue({ eligible: true, planId: 91 });
+  const req = request();
+  Object.assign(req.body, { signingToken: clinicalNoteSnapshotHash(note, session), medicalNecessityAttested: true });
+  return req;
+}
+
+it('rolls back a new signature for a conflicting note date even with a current snapshot token', async () => {
+  const req = datedProgressNote('2026-11-04');
+  const next = vi.fn();
+  await signClinicalNote(req, response(), next);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 409, message: expect.stringMatching(/date/i) }));
+  expect(db.rollback).toHaveBeenCalledOnce();
+  expect(db.commit).not.toHaveBeenCalled();
+  expect(m.plan).not.toHaveBeenCalled();
+  expect(m.original).not.toHaveBeenCalled();
+  expect(events).not.toContain('provider_signature');
+});
+
+it('freezes the encounter-local service day in the new signed version when an older note omits it', async () => {
+  const req = datedProgressNote(undefined, { metadata_json: { serviceDate: '2026-11-04' } });
+  const next = vi.fn();
+  await signClinicalNote(req, response(), next);
+  expect(next).not.toHaveBeenCalled();
+  expect(m.plan).toHaveBeenCalledWith(expect.objectContaining({ dateOfService: '2026-11-03' }));
+  expect(m.original.mock.calls[0][0].note.metadata_json.dateOfService).toBe('2026-11-03');
+  expect(db.commit).toHaveBeenCalledOnce();
 });
