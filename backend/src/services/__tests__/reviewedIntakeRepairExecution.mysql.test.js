@@ -57,6 +57,7 @@ describe.skipIf(!urlText)('reviewed historical correction on disposable MySQL',(
     expect(audit.user_id).toBeNull();
     expect(audit.metadata).toMatchObject({actor,ownerRequest:reviewedIntakeRequest,sourceHash:preview.sourceHash});
     expect(JSON.stringify(audit.metadata)).not.toContain('Synthetic original reason');
+    expect(JSON.parse(audit.metadata.beforeAfterEncrypted)).toMatchObject({_enc:true,iv:expect.any(String),tag:expect.any(String),ciphertext:expect.any(String)});
     const protectedValues=JSON.parse(maybeDecryptNotePayload(audit.metadata.beforeAfterEncrypted));
     expect(protectedValues.before).toBe(before.confirmed_dx_json);
     expect(protectedValues.after).toBe(saved.confirmed_dx_json);
@@ -79,6 +80,19 @@ describe.skipIf(!urlText)('reviewed historical correction on disposable MySQL',(
     expect(await row()).toMatchObject({diagnosis_action:null,status:'diagnosis_pending'});
     expect(JSON.parse((await row()).confirmed_dx_json)).toEqual({diagnoses:[],importedDiagnosisReviewRequired:true});
     expect(await verifyReviewedIntake({...scope,sourceHash})).toMatchObject({disposition:'persisted',requiresClinicalReview:true});
+  });
+  it('rolls back without a correction or receipt when the required encryption key is absent',async()=>{
+    await fixture.db.execute('UPDATE client_intake_note_drafts SET session_context_enc=? WHERE id=7',[JSON.stringify(context)]);
+    const {sourceHash}=await executeReviewedIntake(scope);
+    const prior=await row();
+    const [[count]]=await fixture.db.query('SELECT COUNT(*) AS n FROM security_evidence');
+    vi.stubEnv('CLIENT_CHAT_ENCRYPTION_KEY_BASE64','');
+    try {
+      await expect(executeReviewedIntake({...scope,apply:true,sourceHash})).rejects.toThrow('encryption key not configured');
+      expect((await row()).confirmed_dx_json).toBe(prior.confirmed_dx_json);
+      expect((await fixture.db.query('SELECT COUNT(*) AS n FROM security_evidence'))[0][0].n).toBe(count.n);
+      expect((await fixture.db.query('SELECT COUNT(*) AS n FROM user_activity_log'))[0][0].n).toBe(0);
+    } finally { vi.stubEnv('CLIENT_CHAT_ENCRYPTION_KEY_BASE64',Buffer.alloc(32,51).toString('base64')); }
   });
   it('rejects stale and finalized changes and returns no receipt outside the matching chart',async()=>{
     const {sourceHash}=await executeReviewedIntake(scope);

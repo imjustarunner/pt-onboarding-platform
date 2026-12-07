@@ -34,8 +34,8 @@ export function executeReviewedIntake({agencyId,clientId,draftId,source,apply,so
       const context=intakeDraftContext(row);
       const imported=isImportedIntake(context) && !context.removedImport;
       const date=intakeDraftChartSummary(row).date_of_service;
-      const program=date && imported ? (await clientPrimaryCoverage({clientId,agencyId,dateOfService:date})).program : null;
-      let plan=proposeImportedIntakeRepair({row,source,date,program,imported});
+      const coverage=date && imported ? await clientPrimaryCoverage({clientId,agencyId,dateOfService:date,forImportCorrection:true}) : {};
+      let plan=proposeImportedIntakeRepair({row,source,date,program:coverage.program,payerLabel:coverage.payerLabel,imported});
       if (plan.disposition === 'signed_amendment_required') {
         const ledger=await readIntakeAmendments({agencyId,clientId,intakeDraftId:draftId,source:row});
         if (ledger.amendments.some(a=>!a.approved_at || a.changes?.some(c=>c.key==='__diagnoses'))) {

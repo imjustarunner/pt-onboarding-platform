@@ -1,10 +1,10 @@
 import { describe,it,expect } from 'vitest';
 import { proposeImportedIntakeRepair } from '../importedIntakeDiagnosisRepair.service.js';
 const code=(code,more={})=>({code,description:'Synthetic clinical entry',justification:'Documented synthetic rationale for '+code,...more});
-const members=[code('H0031'),code('Z63.5'),code('F43.21',{stressorEventMonth:'2026-11'})];
+const members=[{code:'H0031'},code('Z63.5'),code('F43.21',{stressorEventMonth:'2026-11'})];
 function check(list=members, opts={}) {
   const row={id:1,client_id:2,agency_id:3,status:'ready',service_code:'H0031',confirmed_dx_json:{...list[0],diagnoses:list}};
-  return proposeImportedIntakeRepair({source:'confirmed',date:'2026-12-01',program:'medicaid',imported:true,...opts,row:{...row,...opts.row}});
+  return proposeImportedIntakeRepair({source:'confirmed',date:'2026-12-01',program:'medicaid',payerLabel:'synthetic',imported:true,...opts,row:{...row,...opts.row}});
 }
 describe('reviewed intake diagnosis repair',()=>{
   it('preserves all surviving members, their order, diagnostic evidence and primary mirror',()=>{
@@ -34,7 +34,7 @@ describe('reviewed intake diagnosis repair',()=>{
     expect(check(args).disposition).toBe('review');
   });
   it('removes corroborated H00 or a payer label in the code field only',()=>{
-    const plan=check([code('H00',{description:'Intake code: H0031'}),code('Payer: synthetic'),members[2]]);
+    const plan=check([{code:'H00',description:'Intake code: H0031'},{code:'Payer: synthetic'},members[2]]);
     expect(plan.removedPositions).toEqual([1,2]);
     expect(plan.diagnoses[0]).toMatchObject(members[2]);
   });
@@ -72,7 +72,7 @@ it('keeps H00 for clinical review when a payer description and intake procedure 
 
 it('retains an unclassified free-text code for review when only its description is administrative',()=>{
   expect(check([code('Synthetic clinical term',{description:'Payer: synthetic carrier'}),members[2]]).disposition).toBe('review');
-  expect(check([code('Synthetic carrier',{description:'Payer: synthetic carrier'}),members[2]]).disposition).toBe('draft_correction');
+  expect(check([{code:'Synthetic carrier',description:'Payer: synthetic carrier'},members[2]],{payerLabel:'Synthetic carrier'}).disposition).toBe('draft_correction');
 });
 
 it('retains source aliases, arbitrary clinical fields and rank type for surviving members',()=>{
@@ -81,6 +81,27 @@ it('retains source aliases, arbitrary clinical fields and rank type for survivin
 });
 it('holds service or payer rows with an embedded clinical code and leaves source intact',()=>{
   for(const row of [{code:'H0031',description:'intake; F41.9'},{code:'Payer: synthetic F41.9'}]){
-    expect(check([row,members[2]]).reason).toBe('mixed_clinical_and_administrative_entry');
+    expect(check([row,members[2]]).disposition).toBe('review');
   }
+});
+
+it.each([
+ {description:'Generalized anxiety disorder',justification:'Persistent anxiety and difficulty controlling worry documented by the clinician.',assessment:{clinicianRationale:'Retain this documented history.'}},
+ {description:'Generalized anxiety disorder'},
+ {justification:'Independent documented functional impairment.'},
+ {assessment:{clinicianRationale:'Keep signed original history'}},
+ {label:'Payer: synthetic; generalized anxiety disorder'},
+ {evaluationScore:5}
+])('preserves an entire source list when a service entry carries free-form or nested clinical evidence %j', ancillary=>{
+  const original=[{code:'H0031',...ancillary},{code:'F43.21',justification:'Synthetic source justification.'}];
+  const snapshot=structuredClone(original),result=check(original);
+  expect(result).toEqual({disposition:'review',reason:'mixed_clinical_and_administrative_entry'});
+  expect(original).toEqual(snapshot);
+});
+it('holds distinct clinical details attached only to the primary mirror',()=>{
+  const original={diagnoses:members,primary:{code:'H0031',assessment:{note:'Preserve original evidence'}}};
+  expect(check(members,{row:{confirmed_dx_json:original}}).disposition).toBe('review');
+});
+it('requires an independent matching coverage name for payer text',()=>{
+  expect(check([{code:'Payer: synthetic'},{code:'90791'}],{payerLabel:'different insurer'}).disposition).toBe('review');
 });

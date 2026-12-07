@@ -10,8 +10,30 @@ function codeOf(row) {
   return String(row.code || row.icd10_code || row.icd10Code || '').trim().toUpperCase();
 }
 
+// Removal accepts only positively identified administrative content. Ordinary
+// clinical prose has no safe automated interpretation, even without an ICD code.
+function administrativeValue(value,payerLabel) {
+  if (typeof value !== 'string') return false;
+  const text=value.trim().toUpperCase();
+  if (/^(?:(?:CPT|HCPCS|BILLING CODE|SERVICE CODE|INTAKE CODE|INTAKE SERVICE)\s*[:#]\s*)?(?:90791|H0031|H0002)$/.test(text)) return true;
+  if (text==='INTAKE SERVICE') return true;
+  const payer=text.replace(/^(?:(?:PRIMARY|SECONDARY)\s+)?(?:PAYER|INSURANCE(?: (?:CARRIER|PLAN))?)\s*[:#]\s*/, '');
+  return Boolean(payerLabel) && payer===String(payerLabel).trim().toUpperCase();
+}
+
+function administrativeOnly(entry,code,payerLabel) {
+  return Object.entries(entry).every(([key,value])=>{
+    if (value==null || value==='') return true;
+    if (['code','icd10Code','icd10_code'].includes(key)) return typeof value==='string' && value.trim().toUpperCase()===code;
+    if (['isPrimary','is_primary'].includes(key)) return [true,false,1,0,'1','0'].includes(value);
+    if (key==='origin') return ['import','client_records_import','client_creation_record_import'].includes(value);
+    if (['description','justification','diagnosticJustification','label'].includes(key)) return administrativeValue(value,payerLabel);
+    return false;
+  });
+}
+
 // Operate on one recorded source list. Never combine suggestions with confirmations.
-export function proposeImportedIntakeRepair({ row, source, date, program, imported }) {
+export function proposeImportedIntakeRepair({ row, source, date, program, payerLabel, imported }) {
   if (!['confirmed','suggested'].includes(source) || !imported || ![row.id,row.client_id,row.agency_id].every(positive)) return hold('import_provenance');
   if (!date || !diagnosisCatalogForDate(date)) return hold('service_date_or_catalog');
   const raw = source === 'confirmed' ? row.confirmed_dx_json : row.suggested_dx_json;
@@ -31,14 +53,17 @@ export function proposeImportedIntakeRepair({ row, source, date, program, import
     const administrativeDescription = isAdministrativeDiagnosisLine(entry.description || '');
     const administrative = administrativeCode || administrativeDescription;
     const labelledValue = String(entry.description || '').replace(/^[^:#]*[:#]/, '').trim().toUpperCase();
-    const documentedAdministrativeValue = administrativeCode || (administrativeDescription && (!code || labelledValue === code));
+    const documentedAdministrativeValue = administrativeCode && administrativeValue(code,payerLabel) ||
+      administrativeDescription && administrativeValue(entry.description,payerLabel) && (!code || labelledValue === code);
     const service = ['H0031','90791','H0002'].includes(code) ||
       (code === 'H00' && String(row.service_code || '').toUpperCase() === 'H0031' && /^\s*(?:cpt|hcpcs|service code|intake (?:code|service)|billing code)\s*[:#]\s*H0031\b/i.test(entry.description || ''));
+    if (administrativeCode && !documentedAdministrativeValue) return hold('unverified_administrative_value');
     if (service || (documentedAdministrativeValue && !isBillableDiagnosisCode(code,date) && !/^[A-Z][0-9]/.test(code))) {
       const fields=[code,entry.description,entry.justification].filter(Boolean).map(String);
       const possibleCodes=fields.flatMap(value=>value.toUpperCase().match(/\b[A-Z][0-9][A-Z0-9](?:\.[A-Z0-9]{1,4})?\b/g) || []);
       if (possibleCodes.some(candidate=>isBillableDiagnosisCode(candidate,date)) ||
           fields.some(value=>/\b(?:diagnos(?:is|es)|ICD-?10|DX)\s*[:#]/i.test(value))) return hold('mixed_clinical_and_administrative_entry');
+      if (!administrativeOnly(entry,code,payerLabel)) return hold('mixed_clinical_and_administrative_entry');
       removed.push(index);
       continue;
     }
@@ -67,6 +92,10 @@ export function proposeImportedIntakeRepair({ row, source, date, program, import
       if (codeOf(mirror) && codeOf(mirror) !== codeOf(rows[0])) return hold('conflicting_primary_mirror');
       if (mirror.diagnosticJustification && mirror.diagnosticJustification !== rows[0].justification) return hold('conflicting_primary_justification');
       if (mirror.justification && mirror.justification !== rows[0].justification) return hold('conflicting_primary_justification');
+      if (removed.includes(0) && (mirror===data.primary || codeOf(mirror))) {
+        const {diagnoses,primary,...ancillary}=mirror;
+        if ((mirror!==data && (diagnoses!=null || primary!=null)) || !administrativeOnly(ancillary,codeOf(rows[0]),payerLabel)) return hold('mixed_clinical_and_administrative_entry');
+      }
     }
   }
   let replacement = survivors;

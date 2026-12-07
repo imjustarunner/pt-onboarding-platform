@@ -103,8 +103,8 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
    if (!isReviewedIntake({...scope,draftId:scope.intakeDraftId,source:'confirmed',proof:input.reviewProof})) throw fail('This intake is outside the reviewed correction worklist.',403);
    if (!/^[a-f0-9]{64}$/.test(input.importRepairHash) || input.sections.length || current.amendments.some(a=>a.changes.some(c=>c.key==='__diagnoses'))) throw fail('Refresh the historical diagnosis proposal.');
    const context=intakeDraftContext(source),date=intakeDraftChartSummary(source).date_of_service;
-   const coverage=date ? await clientPrimaryCoverage({...scope,dateOfService:date}) : {};
-   const plan=proposeImportedIntakeRepair({row:source,source:'confirmed',date,program:coverage.program,imported:isImportedIntake(context) && !context.removedImport});
+   const coverage=date ? await clientPrimaryCoverage({...scope,dateOfService:date,forImportCorrection:true}) : {};
+   const plan=proposeImportedIntakeRepair({row:source,source:'confirmed',date,program:coverage.program,payerLabel:coverage.payerLabel,imported:isImportedIntake(context) && !context.removedImport});
    if (plan.disposition!=='signed_amendment_required' || plan.sourceHash!==input.importRepairHash) throw fail('The historical diagnosis evidence changed. Refresh the proposal.');
    historicalDiagnoses=Array.isArray(plan.replacement) ? plan.replacement : plan.replacement.diagnoses;
   }
