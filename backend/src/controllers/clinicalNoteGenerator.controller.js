@@ -1008,8 +1008,12 @@ export const patchClinicalNoteDraft = async (req, res, next) => {
 
     let savedOutput = {}, savedOutputReadable = true;
     try {
-      const decoded = maybeDecryptText(existing.output_json);
-      savedOutput = (typeof decoded === 'string' ? JSON.parse(decoded) : decoded) || {};
+      if (existing.output_json != null && existing.output_json !== '') {
+        const decoded = maybeDecryptText(existing.output_json);
+        savedOutput = typeof decoded === 'string' ? JSON.parse(decoded) : decoded;
+        savedOutputReadable = savedOutput !== null && typeof savedOutput === 'object' && !Array.isArray(savedOutput);
+        if (!savedOutputReadable) savedOutput = {};
+      }
     } catch { savedOutputReadable = false; }
     const savedDraftMeta = savedOutput.meta || {};
     let restoredFromHistoryId = null;

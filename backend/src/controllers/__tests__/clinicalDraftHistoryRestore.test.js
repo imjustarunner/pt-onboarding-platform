@@ -71,6 +71,21 @@ it('never uses a historical revision as the current write token',async()=>{
   expect(next).toHaveBeenCalledWith(expect.objectContaining({status:409,code:'CLINICAL_DRAFT_CONFLICT'}));
   expect(source).not.toHaveBeenCalled();expect(ClinicalNoteDraft.updateForUser).not.toHaveBeenCalled();
 });
+it.each([null, ''])('restores a narrative-only draft with no generated output (%s)',async output=>{
+  row.output_json=output;
+  const res=response(),next=vi.fn();
+  await patchClinicalNoteDraft(request(),res,next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json).toHaveBeenCalled();
+  expect(ClinicalNoteDraft.updateForUser).toHaveBeenCalledOnce();
+});
+it.each(['{broken','null','[]','1'])('retains unreadable or invalid output during restore (%s)',async output=>{
+  row.output_json=output;
+  const next=vi.fn();
+  await patchClinicalNoteDraft(request(),response(),next);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({status:422,code:'CLINICAL_DRAFT_HISTORY_TEXT'}));
+  expect(ClinicalNoteDraft.updateForUser).not.toHaveBeenCalled();
+});
 it('preserves both current draft and source when access to a history entry is denied',async()=>{
   source.mockRejectedValueOnce(Object.assign(Error('Outside current scope'),{status:404}));
   const next=vi.fn();await patchClinicalNoteDraft(request(),response(),next);
