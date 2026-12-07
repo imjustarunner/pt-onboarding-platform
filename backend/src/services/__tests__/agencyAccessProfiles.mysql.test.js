@@ -18,9 +18,9 @@ test('agency access migration and platform/company boundaries on isolated MySQL'
     await setup.query(`CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(40),last_name VARCHAR(40),email VARCHAR(100),role VARCHAR(64),status VARCHAR(40) DEFAULT 'ACTIVE_EMPLOYEE',is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,is_assistant_account BOOLEAN DEFAULT 0,has_platform_support BOOLEAN DEFAULT 0,has_platform_gear_access BOOLEAN DEFAULT 0,${global})`);
     await setup.query("CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(100),slug VARCHAR(100),portal_url VARCHAR(100),organization_type VARCHAR(30) DEFAULT 'agency',account_owner_user_id INT NULL,is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,color_palette JSON,feature_flags JSON,icon_id INT,logo_url VARCHAR(255),logo_path VARCHAR(255))");
     await setup.query('CREATE TABLE organization_affiliations(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,organization_id INT,is_active BOOLEAN DEFAULT 1)');
-    await setup.query('CREATE TABLE icons(id INT PRIMARY KEY,file_path VARCHAR(255))');
+    await setup.query('CREATE TABLE icons(id INT PRIMARY KEY,file_path VARCHAR(255),name VARCHAR(80))');
     await setup.query('CREATE TABLE agency_billing_management(agency_id INT,manager_agency_id INT,is_active BOOLEAN DEFAULT 1,PRIMARY KEY(agency_id,manager_agency_id))');
-    await setup.query(`CREATE TABLE user_agencies(user_id INT,agency_id INT,agency_role VARCHAR(64),is_active BOOLEAN DEFAULT 1,${[...scoped].map(f=>`${f} BOOLEAN DEFAULT 0`).join(',')},PRIMARY KEY(user_id,agency_id))`);
+    await setup.query(`CREATE TABLE user_agencies(user_id INT,agency_id INT,agency_role VARCHAR(64),is_active BOOLEAN DEFAULT 1,is_default BOOLEAN DEFAULT 0,${[...scoped].map(f=>`${f} BOOLEAN DEFAULT 0`).join(',')},PRIMARY KEY(user_id,agency_id))`);
     await setup.query("INSERT INTO users(id,first_name,last_name,email,role,has_hiring_access) VALUES (1,'Global','Admin','root@test','super_admin',1),(2,'Platform','Employee','employee@test','provider',1),(3,'Support','Employee','support@test','support',1),(4,'Company','Admin','admin@test','provider',0),(476,'Dayana','Example','dayana@test','provider',1)");
     await setup.query("INSERT INTO agencies(id,name,slug) VALUES(1,'PlotTwistCo','plottwistco'),(2,'ITSCO','itsco'),(6,'Next Level Up','nlu')");
     await setup.query("INSERT INTO user_agencies(user_id,agency_id,agency_role,has_payroll_access) VALUES(2,1,NULL,0),(2,2,NULL,1),(3,2,NULL,0),(4,2,'admin',0),(476,2,NULL,0)");
@@ -126,6 +126,24 @@ test('agency access migration and platform/company boundaries on isolated MySQL'
       assert.equal(current.permissions.has_billing_access,false);
       assert.deepEqual(await service.filterBillingAgencyOverrides(3,[2,8],pool),[2]);
     });
+    await t.test('reports only an evaluated denial and never grants access through a disabled company or removed membership',async()=>{
+      const conn = await pool.getConnection();
+      const reasons = [];
+      const options = { onPolicyDenial: reason => reasons.push(reason) };
+      try {
+        await conn.beginTransaction();
+        assert.ok(await service.readAgencyAccess(4,2,conn,options));
+        await conn.execute('UPDATE agencies SET is_active=0 WHERE id=2');
+        assert.equal(await service.readAgencyAccess(4,2,conn,options),null);
+        await conn.execute('UPDATE agencies SET is_active=1 WHERE id=2');
+        await conn.execute('UPDATE user_agencies SET is_active=0 WHERE user_id=4 AND agency_id=2');
+        assert.equal(await service.readAgencyAccess(4,2,conn,options),null);
+        assert.equal(await service.readAgencyAccess(4,6,conn,options),null);
+        await conn.execute('UPDATE user_agency_access_rollout SET enabled=0 WHERE id=1');
+        assert.equal(await service.readAgencyAccess(4,2,conn,options),null);
+        assert.deepEqual(reasons,['company_inactive','membership_inactive','no_current_grant']);
+      } finally { await conn.rollback(); conn.release(); }
+    });
     await t.test('independent practice ownership grants local admin without changing employment roles',async()=>{
       await setup.query("INSERT INTO agencies(id,name,slug,organization_type,account_owner_user_id) VALUES(432,'Synthetic practice','synthetic-coach','life_coach',4)");
       await setup.query('INSERT INTO user_agencies(user_id,agency_id,is_active) VALUES(4,432,1)');
@@ -135,6 +153,20 @@ test('agency access migration and platform/company boundaries on isolated MySQL'
       await setup.query('UPDATE agencies SET account_owner_user_id=3 WHERE id=432');
       assert.equal((await service.readAgencyAccess(4,432,pool)).role,'provider');
       assert.equal(await service.readAgencyAccess(3,432,pool),null);
+    });
+    await t.test('the actual membership catalog can prefer a disabled company alongside one active direct company',async subtest=>{
+      // Execute the catalog's real SQL only on the explicitly isolated fixture.
+      const {default:applicationPool} = await import('../../config/database.js');
+      subtest.mock.method(applicationPool,'execute',pool.execute.bind(pool));
+      const {default:User} = await import('../../models/User.model.js');
+      await setup.execute("INSERT INTO users(id,role) VALUES(9001,'provider')");
+      await setup.execute("INSERT INTO agencies(id,name,slug,is_active) VALUES(9011,'Synthetic disabled','synthetic-disabled',0),(9022,'Synthetic active','synthetic-active',1)");
+      await setup.execute('INSERT INTO user_agencies(user_id,agency_id,is_default) VALUES(9001,9011,1),(9001,9022,0)');
+      const catalog = await User.getAgencies(9001);
+      assert.deepEqual(catalog.map(row=>[row.id,row.is_active,row.is_default,row.is_direct_membership]).sort((a,b)=>a[0]-b[0]),
+        [[9011,0,1,1],[9022,1,0,1]]);
+      assert.equal(await service.readAgencyAccess(9001,9011,pool),null);
+      assert.equal((await service.readAgencyAccess(9001,9022,pool)).membership,true);
     });
   } finally {if(pool)await pool.end();await setup.end();await (await import('../../config/database.js')).default.end();}
 });
