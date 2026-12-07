@@ -6,6 +6,7 @@ import { getGmailClient, getImpersonatedUser } from './unifiedEmail/gmailClient.
 import { PLOTTWIST_HEADQUARTERS_NAME } from '../constants/platformBranding.js';
 import { base64UrlEncode, buildMimeMessage } from './unifiedEmail/mime.js';
 import { rewriteHogwartsOutboundRecipient } from '../utils/hogwartsTestEmail.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 function parseServiceAccountJson() {
   const raw = process.env.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON;
@@ -55,6 +56,9 @@ class GoogleWorkspaceEmailService {
     securityCode = false,
     communicationId = null
   }) {
+    if (isPerfIsolationEnabled()) {
+      return perfSyntheticBlockedResult('google_workspace_email', to);
+    }
     const redirected = await rewriteHogwartsOutboundRecipient({
       to,
       cc,

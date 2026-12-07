@@ -4024,7 +4024,8 @@ export async function listHubConversationFeed({
   limit = 60,
   sort = 'newest',
   channel: channelFilter = 'all',
-  mode = 'inbox', inboxId = null, category = null, claimState = null, includeGlobal = true, cursor = null, viewer = null, strictAgencyId = null
+  mode = 'inbox', inboxId = null, category = null, claimState = null, includeGlobal = true, cursor = null, viewer = null, strictAgencyId = null,
+  includePhotos = true
 } = {}) {
   const aid = Number(agencyId || 0) || null;
   const uid = Number(userId || 0);
@@ -4044,331 +4045,344 @@ export async function listHubConversationFeed({
   }
 
   await pruneUserCompanyEventConversations(uid);
-  const items = [];
   const CLIENT_FACING_ROLES = new Set(['client', 'client_guardian', 'guardian']);
   const { publicUploadsUrlFromStoredPath } = await import('../utils/uploads.js');
 
   // Email / SMS / call conversations (personal-scoped like hubScope)
-  try {
-    const { listConversations } = await import('./unifiedInbox.service.js');
-    const { principal: mailViewer } = await resolveCommunicationResourcePrincipal(viewer || { id: uid, role: 'provider' }, aid, { restrictBroadMailboxRole: !viewer });
-    const emailRows = await listConversations({
-      viewer: mailViewer,
-      agencyId: aid,
-      filter: assignedOnly ? 'assigned' : unreadOnly ? 'unread' : 'all',
-      channel: channelFilter === 'calls' ? 'call' : ['group','groups','email'].includes(channelFilter) ? 'email' : channelFilter === 'sms' ? 'sms' : null,
-      groupOnly: ['group','groups'].includes(channelFilter) && (!category || claimedTicketNotices),
-      excludeGroup: channelFilter === 'email',
-      syncTickets: false,
-      hideSupportReminderSms: true,
-      userId: uid,
-      scopeToUserId: uid,
-      inboxId, category, sort, claimState, includeGlobal: strictAgencyId == null && includeGlobal,
-      limit: lim + 1,
-      offset: 0,
-      isAdminViewer: false, feedCursor: cursor
-    });
-    const emailAddrs = [
-      ...new Set(
-        (emailRows || [])
-          .map((c) => String(!unreadOnly && c.last_message_direction === 'outbound'
-            ? c.primary_participant_email || ''
-            : messageSender(unreadOnly ? c.last_inbound_sender_json : c.last_sender_json)?.email || c.primary_participant_email || '').trim().toLowerCase())
-          .filter(Boolean)
-      )
-    ];
-    const photoByEmail = new Map();
-    if (emailAddrs.length) {
-      try {
-        const ph = emailAddrs.map(() => '?').join(',');
-        const [userPhotos] = await pool.execute(
-          `SELECT LOWER(email) AS email, profile_photo_path
-           FROM users
-           WHERE LOWER(email) IN (${ph})
-             AND profile_photo_path IS NOT NULL
-             AND TRIM(profile_photo_path) <> ''
-           LIMIT 200`,
-          emailAddrs
-        );
-        for (const u of userPhotos || []) {
-          const url = publicUploadsUrlFromStoredPath(u.profile_photo_path);
-          if (url) photoByEmail.set(String(u.email || '').toLowerCase(), url);
+  const loadEmailBranch = async () => {
+    const emailItems = [];
+    try {
+      const { listConversations } = await import('./unifiedInbox.service.js');
+      const { principal: mailViewer } = await resolveCommunicationResourcePrincipal(viewer || { id: uid, role: 'provider' }, aid, { restrictBroadMailboxRole: !viewer });
+      const emailRows = await listConversations({
+        viewer: mailViewer,
+        agencyId: aid,
+        filter: assignedOnly ? 'assigned' : unreadOnly ? 'unread' : 'all',
+        channel: channelFilter === 'calls' ? 'call' : ['group','groups','email'].includes(channelFilter) ? 'email' : channelFilter === 'sms' ? 'sms' : null,
+        groupOnly: ['group','groups'].includes(channelFilter) && (!category || claimedTicketNotices),
+        excludeGroup: channelFilter === 'email',
+        syncTickets: false,
+        hideSupportReminderSms: true,
+        userId: uid,
+        scopeToUserId: uid,
+        inboxId, category, sort, claimState, includeGlobal: strictAgencyId == null && includeGlobal,
+        limit: lim + 1,
+        offset: 0,
+        isAdminViewer: false, feedCursor: cursor
+      });
+      const photoByEmail = new Map();
+      if (includePhotos) {
+        const emailAddrs = [
+          ...new Set(
+            (emailRows || [])
+              .map((c) => String(!unreadOnly && c.last_message_direction === 'outbound'
+                ? c.primary_participant_email || ''
+                : messageSender(unreadOnly ? c.last_inbound_sender_json : c.last_sender_json)?.email || c.primary_participant_email || '').trim().toLowerCase())
+              .filter(Boolean)
+          )
+        ];
+        if (emailAddrs.length) {
+          try {
+            const ph = emailAddrs.map(() => '?').join(',');
+            const [[userPhotos], [altPhotos]] = await Promise.all([
+              pool.execute(
+                `SELECT LOWER(email) AS email, profile_photo_path
+                 FROM users
+                 WHERE LOWER(email) IN (${ph})
+                   AND profile_photo_path IS NOT NULL
+                   AND TRIM(profile_photo_path) <> ''
+                 LIMIT 200`,
+                emailAddrs
+              ),
+              pool.execute(
+                `SELECT LOWER(COALESCE(work_email, '')) AS work_email,
+                        LOWER(COALESCE(personal_email, '')) AS personal_email,
+                        profile_photo_path
+                 FROM users
+                 WHERE profile_photo_path IS NOT NULL
+                   AND TRIM(profile_photo_path) <> ''
+                   AND (
+                     LOWER(COALESCE(work_email, '')) IN (${ph})
+                     OR LOWER(COALESCE(personal_email, '')) IN (${ph})
+                   )
+                 LIMIT 200`,
+                [...emailAddrs, ...emailAddrs]
+              )
+            ]);
+            for (const u of userPhotos || []) {
+              const url = publicUploadsUrlFromStoredPath(u.profile_photo_path);
+              if (url) photoByEmail.set(String(u.email || '').toLowerCase(), url);
+            }
+            for (const u of altPhotos || []) {
+              const url = publicUploadsUrlFromStoredPath(u.profile_photo_path);
+              if (!url) continue;
+              if (u.work_email) photoByEmail.set(u.work_email, url);
+              if (u.personal_email) photoByEmail.set(u.personal_email, url);
+            }
+          } catch (e) {
+            console.warn('[listHubConversationFeed] email photos:', e?.message || e);
+          }
         }
-        // Also match work_email / personal_email when present
-        const [altPhotos] = await pool.execute(
-          `SELECT LOWER(COALESCE(work_email, '')) AS work_email,
-                  LOWER(COALESCE(personal_email, '')) AS personal_email,
-                  profile_photo_path
-           FROM users
-           WHERE profile_photo_path IS NOT NULL
-             AND TRIM(profile_photo_path) <> ''
-             AND (
-               LOWER(COALESCE(work_email, '')) IN (${ph})
-               OR LOWER(COALESCE(personal_email, '')) IN (${ph})
-             )
-           LIMIT 200`,
-          [...emailAddrs, ...emailAddrs]
-        );
-        for (const u of altPhotos || []) {
-          const url = publicUploadsUrlFromStoredPath(u.profile_photo_path);
-          if (!url) continue;
-          if (u.work_email) photoByEmail.set(u.work_email, url);
-          if (u.personal_email) photoByEmail.set(u.personal_email, url);
-        }
-      } catch (e) {
-        console.warn('[listHubConversationFeed] email photos:', e?.message || e);
+      }
+      for (const c of emailRows || []) {
+        const channel = String(c.channel || 'email').toLowerCase();
+        const resolvedChannel = ['sms', 'call', 'voicemail'].includes(channel) ? channel : 'email';
+        const isUnread = !!c.is_unread;
+        if (unreadOnly && !isUnread) continue;
+        const primaryEmail = c.primary_participant_email || null;
+        const sender = messageSender(unreadOnly ? c.last_inbound_sender_json : c.last_sender_json);
+        const latestMessageDirection = unreadOnly ? 'inbound' : c.last_message_direction || null;
+        const photoEmail = latestMessageDirection === 'outbound' ? primaryEmail : sender?.email || primaryEmail;
+        const photoUrl = includePhotos && photoEmail
+          ? photoByEmail.get(String(photoEmail).toLowerCase()) || null
+          : null;
+        emailItems.push({
+          id: `email-${c.id}`,
+          kind: resolvedChannel === 'sms' ? 'sms' : 'email',
+          channel: resolvedChannel,
+          sortAt: c.last_message_at || c.updated_at || c.created_at,
+          unreadCount: isUnread ? 1 : 0,
+          is_unread: isUnread,
+          conversationId: Number(c.id),
+          agencyId: c.agency_id || aid,
+          sms: c.sms || null,
+          inbox_id: c.inbox_id || null,
+          message_category: c.message_category || 'correspondence', is_review_notice: !!c.is_review_notice,
+          subject: c.subject || null,
+          preview: unreadOnly
+            ? c.last_inbound_preview || c.last_message_preview || c.subject || ''
+            : c.last_message_preview || c.last_inbound_preview || c.subject || '',
+          displayName: c.primary_participant_name || primaryEmail || c.subject || 'Conversation',
+          latestSenderName: sender?.name || null,
+          latestMessageDirection,
+          primaryEmail,
+          photoUrl,
+          personKey: null,
+          threadId: null,
+          starred: !!c.starred,
+          snoozedUntil: c.snoozed_until || null,
+          senderTrust: c.sender_trust || null,
+          isUnknownSender: !!c.is_unknown_sender,
+          group_key: c.group_key || null,
+          group_name: c.group_name || null,
+          inbox_identity_key: c.inbox_identity_key || null,
+          school_group_email: c.school_group_email || null,
+          school_group_logo_url: c.school_group_logo_url || null,
+          is_group_email: !!c.is_group_email, is_ticketed_group: !!c.is_ticketed_group,
+          support_ticket_id: c.support_ticket_id || null, ticket_status: c.ticket_status || null,
+          ticket_claimed_by_user_id: c.ticket_claimed_by_user_id || null, ticket_replied: !!c.ticket_replied,
+          can_claim_ticket: !!c.can_claim_ticket,
+          inbox_from_email: c.inbox_from_email || null, inbox_display_name: c.inbox_display_name || null
+        });
+      }
+    } catch (e) {
+      console.warn('[listHubConversationFeed] email:', e?.code || 'load_failed');
+      if ([401,403,404].includes(Number(e.status))) {
+        if (['email', 'sms', 'calls'].includes(channelFilter)) throw e;
+      } else if (['all', 'email', 'sms', 'calls', 'group', 'groups'].includes(channelFilter)) {
+        const failure = new Error('Could not load your conversations. Please try Refresh.');
+        failure.status = 503;
+        throw failure;
       }
     }
-    for (const c of emailRows || []) {
-      const channel = String(c.channel || 'email').toLowerCase();
-      const resolvedChannel = ['sms', 'call', 'voicemail'].includes(channel) ? channel : 'email';
-      const isUnread = !!c.is_unread;
-      if (unreadOnly && !isUnread) continue;
-      const primaryEmail = c.primary_participant_email || null;
-      const sender = messageSender(unreadOnly ? c.last_inbound_sender_json : c.last_sender_json);
-      const latestMessageDirection = unreadOnly ? 'inbound' : c.last_message_direction || null;
-      const photoEmail = latestMessageDirection === 'outbound' ? primaryEmail : sender?.email || primaryEmail;
-      const photoUrl = photoEmail
-        ? photoByEmail.get(String(photoEmail).toLowerCase()) || null
-        : null;
-      items.push({
-        id: `email-${c.id}`,
-        kind: resolvedChannel === 'sms' ? 'sms' : 'email',
-        channel: resolvedChannel,
-        sortAt: c.last_message_at || c.updated_at || c.created_at,
-        unreadCount: isUnread ? 1 : 0,
-        is_unread: isUnread,
-        conversationId: Number(c.id),
-        agencyId: c.agency_id || aid,
-        sms: c.sms || null,
-        inbox_id: c.inbox_id || null,
-        message_category: c.message_category || 'correspondence', is_review_notice: !!c.is_review_notice,
-        subject: c.subject || null,
-        preview: unreadOnly
-          ? c.last_inbound_preview || c.last_message_preview || c.subject || ''
-          : c.last_message_preview || c.last_inbound_preview || c.subject || '',
-        displayName: c.primary_participant_name || primaryEmail || c.subject || 'Conversation',
-        latestSenderName: sender?.name || null,
-        latestMessageDirection,
-        primaryEmail,
-        photoUrl,
-        personKey: null,
-        threadId: null,
-        starred: !!c.starred,
-        snoozedUntil: c.snoozed_until || null,
-        senderTrust: c.sender_trust || null,
-        isUnknownSender: !!c.is_unknown_sender,
-        group_key: c.group_key || null,
-        group_name: c.group_name || null,
-        inbox_identity_key: c.inbox_identity_key || null,
-        school_group_email: c.school_group_email || null,
-        school_group_logo_url: c.school_group_logo_url || null,
-        is_group_email: !!c.is_group_email, is_ticketed_group: !!c.is_ticketed_group,
-        support_ticket_id: c.support_ticket_id || null, ticket_status: c.ticket_status || null,
-        ticket_claimed_by_user_id: c.ticket_claimed_by_user_id || null, ticket_replied: !!c.ticket_replied,
-        can_claim_ticket: !!c.can_claim_ticket,
-        inbox_from_email: c.inbox_from_email || null, inbox_display_name: c.inbox_display_name || null
-      });
-    }
-  } catch (e) {
-    console.warn('[listHubConversationFeed] email:', e?.code || 'load_failed');
-    if ([401,403,404].includes(Number(e.status))) {
-      if (['email', 'sms', 'calls'].includes(channelFilter)) throw e;
-    } else if (['all', 'email', 'sms', 'calls', 'group', 'groups'].includes(channelFilter)) {
-      const failure = new Error('Could not load your conversations. Please try Refresh.');
-      failure.status = 503;
-      throw failure;
-    }
-  }
+    return emailItems;
+  };
 
   // Chat threads (direct + channels / team / club)
-  if (!['email', 'sms', 'calls'].includes(channelFilter) && !(inboxId || category || claimState)) try {
-    const currentAccess = await currentChatCollectionFilterSql(uid, 't', { strictAgencyId, scopeAgencyId: aid, includeCrossAgencyEvents: includeGlobal });
-    const globalEvent = "(t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal')";
-    const agencyClause = aid ? (strictAgencyId != null ? 'AND t.agency_id = ?' : includeGlobal
-      ? `AND (t.agency_id = ? OR ${globalEvent})`
-      : `AND t.agency_id = ? AND NOT ${globalEvent}`) : '';
-    // unread(2) + other(1) + tp/r/td(3) + lm delete(1) + ou(1) [+ agency]
-    // For inbox, last message is any sender; for unread, prefer unread inbound preview.
-    const params = unreadOnly
-      ? [uid, uid, uid, uid, uid, uid, uid, uid, uid]
-      : [uid, uid, uid, uid, uid, uid, uid, uid];
-    if (aid) params.push(aid);
-    const activitySql = 'COALESCE(lm.created_at,t.updated_at)';
-    const boundary = messageFeedBoundary(cursor, 0, activitySql, 't.id', !sortNewest);
-    params.push(...boundary.params);
-    const chatFilter = {
-      secure: "AND t.message_channel='secure'",
-      internal: "AND t.message_channel='internal' AND t.thread_type IN ('direct','group','client_secure')",
-      channel: "AND t.thread_type='channel'",
-      group: "AND t.thread_type NOT IN ('direct','client_secure')",
-      groups: "AND t.thread_type NOT IN ('direct','client_secure')"
-    }[channelFilter] || '';
+  const loadChatBranch = async () => {
+    const chatItems = [];
+    if (['email', 'sms', 'calls'].includes(channelFilter) || (inboxId || category || claimState)) return chatItems;
+    try {
+      const currentAccess = await currentChatCollectionFilterSql(uid, 't', { strictAgencyId, scopeAgencyId: aid, includeCrossAgencyEvents: includeGlobal });
+      const globalEvent = "(t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal')";
+      const agencyClause = aid ? (strictAgencyId != null ? 'AND t.agency_id = ?' : includeGlobal
+        ? `AND (t.agency_id = ? OR ${globalEvent})`
+        : `AND t.agency_id = ? AND NOT ${globalEvent}`) : '';
+      // unread(2) + other(1) + tp/r/td(3) + lm delete(1) + ou(1) [+ agency]
+      // For inbox, last message is any sender; for unread, prefer unread inbound preview.
+      const params = unreadOnly
+        ? [uid, uid, uid, uid, uid, uid, uid, uid, uid]
+        : [uid, uid, uid, uid, uid, uid, uid, uid];
+      if (aid) params.push(aid);
+      const activitySql = 'COALESCE(lm.created_at,t.updated_at)';
+      const boundary = messageFeedBoundary(cursor, 0, activitySql, 't.id', !sortNewest);
+      params.push(...boundary.params);
+      const chatFilter = {
+        secure: "AND t.message_channel='secure'",
+        internal: "AND t.message_channel='internal' AND t.thread_type IN ('direct','group','client_secure')",
+        channel: "AND t.thread_type='channel'",
+        group: "AND t.thread_type NOT IN ('direct','client_secure')",
+        groups: "AND t.thread_type NOT IN ('direct','client_secure')"
+      }[channelFilter] || '';
 
-    const lastMessageSql = unreadOnly
-      ? `LEFT JOIN chat_messages lm ON lm.id = (
-           SELECT m.id
-           FROM chat_messages m
-           LEFT JOIN chat_message_deletes d ON d.message_id = m.id AND d.user_id = ?
-           WHERE m.thread_id = t.id AND ${familyMessageVisibilitySql(uid)}
-             AND d.message_id IS NULL
-             AND m.sender_user_id <> ?
-             AND ${chatUnreadPredicate({ messageAlias: 'm', readAlias: 'r', userId: uid })}
-           ORDER BY m.id DESC
+      const lastMessageSql = unreadOnly
+        ? `LEFT JOIN chat_messages lm ON lm.id = (
+             SELECT m.id
+             FROM chat_messages m
+             LEFT JOIN chat_message_deletes d ON d.message_id = m.id AND d.user_id = ?
+             WHERE m.thread_id = t.id AND ${familyMessageVisibilitySql(uid)}
+               AND d.message_id IS NULL
+               AND m.sender_user_id <> ?
+               AND ${chatUnreadPredicate({ messageAlias: 'm', readAlias: 'r', userId: uid })}
+             ORDER BY m.id DESC
+             LIMIT 1
+           )`
+        : `LEFT JOIN chat_messages lm ON lm.id = (
+             SELECT m.id
+             FROM chat_messages m
+             LEFT JOIN chat_message_deletes d ON d.message_id = m.id AND d.user_id = ?
+             WHERE m.thread_id = t.id AND ${familyMessageVisibilitySql(uid)} AND d.message_id IS NULL
+             ORDER BY m.id DESC
+             LIMIT 1
+           )`;
+
+      const havingClause = unreadOnly ? 'HAVING unread_count > 0' : 'HAVING last_message_id IS NOT NULL';
+
+      const [chatRows] = await pool.execute(
+        `SELECT t.id AS thread_id,
+                t.agency_id,
+                t.thread_type,
+                t.message_channel, t.client_id,
+                (SELECT COALESCE(c.full_name, c.initials) FROM clients c WHERE c.id = t.client_id) AS client_name,
+                t.name AS channel_name,
+                lm.id AS last_message_id,
+                lm.body AS last_message_body,
+                lm.body_ciphertext,
+                lm.body_iv,
+                lm.body_auth_tag,
+                lm.encryption_key_id,
+                ${activitySql} AS last_message_at,
+                lm.sender_user_id AS last_sender_id,
+                (
+                  SELECT COUNT(*)
+                  FROM chat_messages m2
+                  WHERE m2.thread_id = t.id AND ${familyMessageVisibilitySql(uid, 'm2')}
+                    AND ${chatUnreadPredicate({ messageAlias: 'm2', readAlias: 'r', userId: uid })}
+                    AND m2.sender_user_id <> ?
+                    AND NOT EXISTS (
+                      SELECT 1 FROM chat_message_deletes d2
+                      WHERE d2.user_id = ? AND d2.message_id = m2.id
+                    )
+                ) AS unread_count,
+                (
+                  SELECT tp2.user_id
+                  FROM chat_thread_participants tp2
+                  WHERE tp2.thread_id = t.id AND tp2.user_id <> ?
+                  ORDER BY tp2.user_id ASC
+                  LIMIT 1
+                ) AS other_user_id,
+                ou.first_name AS other_first_name,
+                ou.last_name AS other_last_name,
+                ou.profile_photo_path AS other_photo,
+                ou.role AS other_role
+         FROM chat_threads t
+         JOIN chat_thread_participants tp ON tp.thread_id = t.id AND tp.user_id = ?
+         LEFT JOIN chat_thread_reads r ON r.thread_id = t.id AND r.user_id = ?
+         LEFT JOIN chat_thread_deletes td ON td.thread_id = t.id AND td.user_id = ?
+         ${lastMessageSql}
+         LEFT JOIN users ou ON ou.id = (
+           SELECT tp2.user_id
+           FROM chat_thread_participants tp2
+           WHERE tp2.thread_id = t.id AND tp2.user_id <> ?
+           ORDER BY tp2.user_id ASC
            LIMIT 1
-         )`
-      : `LEFT JOIN chat_messages lm ON lm.id = (
-           SELECT m.id
-           FROM chat_messages m
-           LEFT JOIN chat_message_deletes d ON d.message_id = m.id AND d.user_id = ?
-           WHERE m.thread_id = t.id AND ${familyMessageVisibilitySql(uid)} AND d.message_id IS NULL
-           ORDER BY m.id DESC
-           LIMIT 1
-         )`;
+         )
+         WHERE td.deleted_at IS NULL AND ${currentAccess} AND NOT ${personalChatArchiveSql({ userId: uid })}
+           AND ${inboxId || category || claimState ? '0=1' : chatInboxVisibilitySql(uid)}
+           ${agencyClause} ${chatFilter} ${boundary.sql}
+         ${havingClause}
+         ORDER BY COALESCE(last_message_at, t.updated_at) ${sortNewest ? 'DESC' : 'ASC'},t.id ${sortNewest ? 'DESC' : 'ASC'}
+         LIMIT ${lim + 1}`,
+        params
+      );
 
-    const havingClause = unreadOnly ? 'HAVING unread_count > 0' : 'HAVING last_message_id IS NOT NULL';
-
-    const [chatRows] = await pool.execute(
-      `SELECT t.id AS thread_id,
-              t.agency_id,
-              t.thread_type,
-              t.message_channel, t.client_id,
-              (SELECT COALESCE(c.full_name, c.initials) FROM clients c WHERE c.id = t.client_id) AS client_name,
-              t.name AS channel_name,
-              lm.id AS last_message_id,
-              lm.body AS last_message_body,
-              lm.body_ciphertext,
-              lm.body_iv,
-              lm.body_auth_tag,
-              lm.encryption_key_id,
-              ${activitySql} AS last_message_at,
-              lm.sender_user_id AS last_sender_id,
-              (
-                SELECT COUNT(*)
-                FROM chat_messages m2
-                WHERE m2.thread_id = t.id AND ${familyMessageVisibilitySql(uid, 'm2')}
-                  AND ${chatUnreadPredicate({ messageAlias: 'm2', readAlias: 'r', userId: uid })}
-                  AND m2.sender_user_id <> ?
-                  AND NOT EXISTS (
-                    SELECT 1 FROM chat_message_deletes d2
-                    WHERE d2.user_id = ? AND d2.message_id = m2.id
-                  )
-              ) AS unread_count,
-              (
-                SELECT tp2.user_id
-                FROM chat_thread_participants tp2
-                WHERE tp2.thread_id = t.id AND tp2.user_id <> ?
-                ORDER BY tp2.user_id ASC
-                LIMIT 1
-              ) AS other_user_id,
-              ou.first_name AS other_first_name,
-              ou.last_name AS other_last_name,
-              ou.profile_photo_path AS other_photo,
-              ou.role AS other_role
-       FROM chat_threads t
-       JOIN chat_thread_participants tp ON tp.thread_id = t.id AND tp.user_id = ?
-       LEFT JOIN chat_thread_reads r ON r.thread_id = t.id AND r.user_id = ?
-       LEFT JOIN chat_thread_deletes td ON td.thread_id = t.id AND td.user_id = ?
-       ${lastMessageSql}
-       LEFT JOIN users ou ON ou.id = (
-         SELECT tp2.user_id
-         FROM chat_thread_participants tp2
-         WHERE tp2.thread_id = t.id AND tp2.user_id <> ?
-         ORDER BY tp2.user_id ASC
-         LIMIT 1
-       )
-       WHERE td.deleted_at IS NULL AND ${currentAccess} AND NOT ${personalChatArchiveSql({ userId: uid })}
-         AND ${inboxId || category || claimState ? '0=1' : chatInboxVisibilitySql(uid)}
-         ${agencyClause} ${chatFilter} ${boundary.sql}
-       ${havingClause}
-       ORDER BY COALESCE(last_message_at, t.updated_at) ${sortNewest ? 'DESC' : 'ASC'},t.id ${sortNewest ? 'DESC' : 'ASC'}
-       LIMIT ${lim + 1}`,
-      params
-    );
-
-    for (const row of chatRows || []) {
-      if (row.client_id || row.thread_type === 'client_secure' || row.message_channel === 'secure') {
-        try { await refreshClientSecureAccess(row.thread_id, userId); }
-        catch (e) { if ([403, 404].includes(e.status)) continue; throw e; }
-      }
-      const unreadCount = Number(row.unread_count || 0);
-      if (unreadOnly && unreadCount <= 0) continue;
-      const threadType = String(row.thread_type || 'direct').toLowerCase();
-      const isDirect = threadType === 'direct' || threadType === 'client_secure';
-      const isChannel = threadType === 'channel';
-      let preview = String(row.last_message_body || '').trim();
-      if (row.message_channel !== 'secure' && !preview && row.body_ciphertext && isChatEncryptionConfigured()) {
-        try {
-          preview = decryptChatText({
-            ciphertextB64: row.body_ciphertext,
-            ivB64: row.body_iv,
-            authTagB64: row.body_auth_tag,
-            keyId: row.encryption_key_id
-          });
-        } catch {
-          preview = '[encrypted message]';
+      for (const row of chatRows || []) {
+        if (row.client_id || row.thread_type === 'client_secure' || row.message_channel === 'secure') {
+          try { await refreshClientSecureAccess(row.thread_id, userId); }
+          catch (e) { if ([403, 404].includes(e.status)) continue; throw e; }
         }
+        const unreadCount = Number(row.unread_count || 0);
+        if (unreadOnly && unreadCount <= 0) continue;
+        const threadType = String(row.thread_type || 'direct').toLowerCase();
+        const isDirect = threadType === 'direct' || threadType === 'client_secure';
+        const isChannel = threadType === 'channel';
+        let preview = includePhotos ? String(row.last_message_body || '').trim() : '';
+        if (includePhotos && row.message_channel !== 'secure' && !preview && row.body_ciphertext && isChatEncryptionConfigured()) {
+          try {
+            preview = decryptChatText({
+              ciphertextB64: row.body_ciphertext,
+              ivB64: row.body_iv,
+              authTagB64: row.body_auth_tag,
+              keyId: row.encryption_key_id
+            });
+          } catch {
+            preview = '[encrypted message]';
+          }
+        }
+        const otherId = row.other_user_id ? Number(row.other_user_id) : null;
+        let displayName;
+        let kind;
+        let channel;
+        if (isDirect) {
+          displayName =
+            [row.other_first_name, row.other_last_name].filter(Boolean).join(' ').trim() ||
+            `User #${otherId || '?'}`;
+          kind = 'chat';
+          if (threadType === 'client_secure') displayName = `${row.client_name || 'Client'} · Shared care`;
+          channel = row.message_channel || 'internal';
+          if (channel === 'secure') preview = 'Secure message — open to read';
+        } else if (isChannel) {
+          displayName = row.channel_name || 'Channel';
+          kind = 'channel';
+          channel = 'channel';
+        } else if (threadType === 'skill_builders_event') {
+          displayName = row.channel_name || 'Event chat';
+          kind = 'group';
+          channel = 'group';
+        } else {
+          displayName = row.channel_name || (threadType === 'team' ? 'Team chat' : 'Group chat');
+          kind = 'group';
+          channel = 'group';
+        }
+        chatItems.push({
+          id: `chat-${row.thread_id}`,
+          kind,
+          channel,
+          sortAt: row.last_message_at || null,
+          unreadCount,
+          is_unread: unreadCount > 0,
+          conversationId: null,
+          subject: null,
+          preview: String(preview || '').slice(0, 200),
+          displayName,
+          primaryEmail: null,
+          personKey: isDirect && otherId ? formatPersonKey('user', otherId, row.agency_id || aid) : null,
+          threadId: Number(row.thread_id),
+          threadType, isGroupDirect: threadType === 'group' && row.message_channel === 'internal', clientId: row.client_id || null,
+          photoUrl: includePhotos && isDirect
+            ? publicUploadsUrlFromStoredPath(row.other_photo) || row.other_photo || null
+            : null,
+          otherUserId: isDirect ? otherId : null,
+          agencyId: row.agency_id ? Number(row.agency_id) : aid,
+          starred: false,
+          snoozedUntil: null,
+          senderTrust: null,
+          isUnknownSender: false
+        });
       }
-      const otherId = row.other_user_id ? Number(row.other_user_id) : null;
-      const otherRole = String(row.other_role || '').toLowerCase();
-      let displayName;
-      let kind;
-      let channel;
-      if (isDirect) {
-        displayName =
-          [row.other_first_name, row.other_last_name].filter(Boolean).join(' ').trim() ||
-          `User #${otherId || '?'}`;
-        kind = 'chat';
-        if (threadType === 'client_secure') displayName = `${row.client_name || 'Client'} · Shared care`;
-        channel = row.message_channel || 'internal';
-        if (channel === 'secure') preview = 'Secure message — open to read';
-      } else if (isChannel) {
-        displayName = row.channel_name || 'Channel';
-        kind = 'channel';
-        channel = 'channel';
-      } else if (threadType === 'skill_builders_event') {
-        displayName = row.channel_name || 'Event chat';
-        kind = 'group';
-        channel = 'group';
-      } else {
-        displayName = row.channel_name || (threadType === 'team' ? 'Team chat' : 'Group chat');
-        kind = 'group';
-        channel = 'group';
+    } catch (e) {
+      console.warn('[listHubConversationFeed] chat:', e?.code || 'load_failed');
+      if (!['email', 'sms', 'calls'].includes(channelFilter)) {
+        const failure = new Error('Could not load your messages. Please try Refresh.');
+        failure.status = 503;
+        throw failure;
       }
-      items.push({
-        id: `chat-${row.thread_id}`,
-        kind,
-        channel,
-        sortAt: row.last_message_at || null,
-        unreadCount,
-        is_unread: unreadCount > 0,
-        conversationId: null,
-        subject: null,
-        preview: String(preview || '').slice(0, 200),
-        displayName,
-        primaryEmail: null,
-        personKey: isDirect && otherId ? formatPersonKey('user', otherId, row.agency_id || aid) : null,
-        threadId: Number(row.thread_id),
-        threadType, isGroupDirect: threadType === 'group' && row.message_channel === 'internal', clientId: row.client_id || null,
-        photoUrl: isDirect
-          ? publicUploadsUrlFromStoredPath(row.other_photo) || row.other_photo || null
-          : null,
-        otherUserId: isDirect ? otherId : null,
-        agencyId: row.agency_id ? Number(row.agency_id) : aid,
-        starred: false,
-        snoozedUntil: null,
-        senderTrust: null,
-        isUnknownSender: false
-      });
     }
-  } catch (e) {
-    console.warn('[listHubConversationFeed] chat:', e?.code || 'load_failed');
-    if (!['email', 'sms', 'calls'].includes(channelFilter)) {
-      const failure = new Error('Could not load your messages. Please try Refresh.');
-      failure.status = 503;
-      throw failure;
-    }
-  }
+    return chatItems;
+  };
+
+  const [emailItems, chatItems] = await Promise.all([loadEmailBranch(), loadChatBranch()]);
+  const items = [...emailItems, ...chatItems];
 
   // Person browsing for direct chat; each email conversation keeps its own identity.
   const byPerson = new Map();
@@ -4524,12 +4538,14 @@ export async function countHubChatUnreadThreads({ agencyId, userId, byChannel = 
 /**
  * Count unread email conversations + unread chat threads for Hub badge.
  */
-export async function countHubUnreadTotal({ agencyId, userId } = {}) {
+export async function countHubUnreadTotal({ agencyId, userId, viewer = null } = {}) {
   const feed = await listHubUnreadFeed({
     agencyId,
     userId,
+    viewer,
     limit: 200,
-    sort: 'newest'
+    sort: 'newest',
+    includePhotos: false
   });
   return feed.counts;
 }

@@ -2319,35 +2319,46 @@ export const listOfficeAvailabilityRequests = async (req, res, next) => {
     );
 
     const out = [];
-    for (const r of rows || []) {
-      let slotRows = [];
+    const reqIds = [...new Set((rows || []).map((r) => r.id).filter(Boolean))];
+    const slotsByRequestId = new Map();
+    if (reqIds.length) {
+      const reqPlaceholders = reqIds.map(() => '?').join(',');
+      let allSlotRows = [];
       try {
-        [slotRows] = await pool.execute(
-          `SELECT s.weekday, s.start_hour, s.end_hour, s.room_id,
+        [allSlotRows] = await pool.execute(
+          `SELECT s.request_id, s.weekday, s.start_hour, s.end_hour, s.room_id,
                   rm.location_id AS room_office_location_id,
                   rm.room_number, rm.label AS room_label,
                   ol.name AS office_name
            FROM provider_office_availability_request_slots s
            LEFT JOIN office_rooms rm ON rm.id = s.room_id
            LEFT JOIN office_locations ol ON ol.id = rm.location_id
-           WHERE s.request_id = ?
-           ORDER BY s.weekday ASC, s.start_hour ASC`,
-          [r.id]
+           WHERE s.request_id IN (${reqPlaceholders})
+           ORDER BY s.request_id ASC, s.weekday ASC, s.start_hour ASC`,
+          reqIds
         );
       } catch (slotErr) {
         if (slotErr?.code === 'ER_BAD_FIELD_ERROR' || slotErr?.errno === 1054) {
-          [slotRows] = await pool.execute(
-            `SELECT s.weekday, s.start_hour, s.end_hour
+          [allSlotRows] = await pool.execute(
+            `SELECT s.request_id, s.weekday, s.start_hour, s.end_hour
              FROM provider_office_availability_request_slots s
-             WHERE s.request_id = ?
-             ORDER BY s.weekday ASC, s.start_hour ASC`,
-            [r.id]
+             WHERE s.request_id IN (${reqPlaceholders})
+             ORDER BY s.request_id ASC, s.weekday ASC, s.start_hour ASC`,
+            reqIds
           );
-          slotRows = (slotRows || []).map((s) => ({ ...s, room_id: null, room_office_location_id: null }));
+          allSlotRows = (allSlotRows || []).map((s) => ({ ...s, room_id: null, room_office_location_id: null }));
         } else {
           throw slotErr;
         }
       }
+      for (const s of allSlotRows || []) {
+        const rid = Number(s.request_id);
+        if (!slotsByRequestId.has(rid)) slotsByRequestId.set(rid, []);
+        slotsByRequestId.get(rid).push(s);
+      }
+    }
+    for (const r of rows || []) {
+      const slotRows = slotsByRequestId.get(Number(r.id)) || [];
       const prefIds = (() => {
         const raw = r.preferred_office_ids_json;
         if (Array.isArray(raw)) return raw;

@@ -17,13 +17,23 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useAuthStore } from '../../store/auth';
-import { canAccessBillingWorkspace, canAccessMedicalBilling } from '../../config/medicalBillingAccess';
+import { canAccessBillingWorkspace, canAccessMedicalBilling, isMedicalBillingEnabled } from '../../config/medicalBillingAccess';
 import api from '../../services/api';
 
-const props=defineProps({agencyId:{type:Number,default:null}});
+const props=defineProps({agencyId:{type:Number,default:null},billingEnabled:{type:Boolean,default:null}});
 const auth=useAuthStore(),summary=ref(null),loading=ref(false),error=ref('');
 let sequence=0,active=true;
-const permitted=computed(()=>canAccessBillingWorkspace(auth.user)&&(!props.agencyId||canAccessMedicalBilling(auth.user,props.agencyId)));
+const agencyBillingFlagAllowed=computed(()=>{
+ if(props.billingEnabled===false)return false;
+ if(props.agencyId && Array.isArray(auth.user?.agencies)){
+  const matched=auth.user.agencies.find(a=>Number(a?.id)===Number(props.agencyId));
+  if(matched && (matched.feature_flags!=null || matched.featureFlags!=null)){
+   return isMedicalBillingEnabled(matched.feature_flags ?? matched.featureFlags);
+  }
+ }
+ return true;
+});
+const permitted=computed(()=>agencyBillingFlagAllowed.value&&canAccessBillingWorkspace(auth.user)&&(!props.agencyId||canAccessMedicalBilling(auth.user,props.agencyId)));
 const scopeLabel=computed(()=>summary.value?.organizations?.length===1?summary.value.organizations[0].name:'Your billing organizations');
 const queue=status=>({path:'/admin/medical-billing',query:{billingSection:'claims',billingStatus:status,...(props.agencyId?{agencyId:String(props.agencyId)}:{})}});
 async function load(){

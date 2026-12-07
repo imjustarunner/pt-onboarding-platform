@@ -2338,7 +2338,7 @@ import { resolvePreferredAgencySlug } from './utils/demoTenant.js';
 import AppVersionReloadBanner from './components/AppVersionReloadBanner.vue';
 import { isSessionEntryRoute } from './utils/loginHandoff';
 import { applicantInterviewMode } from './utils/applicantInterviewMode';
-import { startActivityTracking, stopActivityTracking, resetActivityTimer } from './utils/activityTracker';
+import { startActivityTracking, stopActivityTracking, resetActivityTimer, getLastActivityConfigFetchedAt } from './utils/activityTracker';
 import { isSupervisor } from './utils/helpers.js';
 import { canSeeClientExchangeNav } from './utils/clientExchangeNav.js';
 import {
@@ -6053,7 +6053,7 @@ function syncAuthenticatedSideEffects(authenticated) {
   if (route.meta?.familyCommandCenter) { stopActivityTracking(); return; }
   if (authenticated) {
     maybeShowLoginSplash();
-    startActivityTracking({ force: true });
+    startActivityTracking();
     void maybePromptPlannedOutConflict();
     fetchBuildingsPendingCounts();
     if (buildingsPendingInterval) clearInterval(buildingsPendingInterval);
@@ -6137,7 +6137,9 @@ watch(
   { immediate: true }
 );
 
-watch(sessionSettingsKey, () => {
+watch(sessionSettingsKey, (nextKey, prevKey) => {
+  if (nextKey === prevKey) return;
+  if (!prevKey && Date.now() - getLastActivityConfigFetchedAt() < 15000) return;
   if (isAuthenticated.value && !route.meta?.familyCommandCenter) {
     startActivityTracking({ force: true });
   }
@@ -6661,12 +6663,16 @@ useSessionPolling(() => {
   if (shouldFetchNotificationsCounts.value) { void fetchNotificationsCounts(); void showNewNotificationToast(); }
   if (showEngagementMenu.value) void communicationsCountsStore.fetchCounts();
 });
-watch(() => agencyStore.currentAgency?.id, () => {
+watch(() => agencyStore.currentAgency?.id, (nextId, prevId) => {
+  if (nextId === prevId) return;
   if (showEngagementMenu.value) void communicationsCountsStore.fetchCounts();
 });
 
-watch(() => route.path, (path) => {
-  if (path && (path.includes('/admin/communications') || path.includes('/tickets') || path.includes('/messages'))) {
+watch(() => route.path, (path, prevPath) => {
+  if (!path || path === prevPath) return;
+  if (path.includes('/admin/communications') || path.includes('/tickets')) {
+    void communicationsCountsStore.fetchCounts();
+  } else if (path.includes('/messages') && !communicationsCountsStore.unreadCountKnown) {
     void communicationsCountsStore.fetchCounts();
   }
 });

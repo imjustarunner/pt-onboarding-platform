@@ -22,6 +22,7 @@ import {
   createMissingAliasTaskAndBlock,
   isForbiddenFallbackFrom
 } from './emailAliasFallbackTask.service.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 /**
  * Look up a user_id by email address, best-effort. Used when callers don't
@@ -445,21 +446,25 @@ class EmailService {
 
     let sendResult;
     try {
-      sendResult = await GoogleWorkspaceEmailService.sendEmail({
-        to: redirectedPreview.to || to,
-        cc: redirectedPreview.cc || null,
-        subject: redirectedPreview.subject || subject,
-        text: outboundText,
-        html: outboundHtml,
-        fromName,
-        fromAddress,
-        replyTo,
-        attachments,
-        agencyId,
-        userId: resolvedUserId,
-        clientId,
-        communicationId: comm?.id || null
-      });
+      if (isPerfIsolationEnabled()) {
+        sendResult = perfSyntheticBlockedResult('email_service', to);
+      } else {
+        sendResult = await GoogleWorkspaceEmailService.sendEmail({
+          to: redirectedPreview.to || to,
+          cc: redirectedPreview.cc || null,
+          subject: redirectedPreview.subject || subject,
+          text: outboundText,
+          html: outboundHtml,
+          fromName,
+          fromAddress,
+          replyTo,
+          attachments,
+          agencyId,
+          userId: resolvedUserId,
+          clientId,
+          communicationId: comm?.id || null
+        });
+      }
     } catch (sendErr) {
       // Mark the comm row as failed so it shows up as such instead of stuck "pending".
       if (comm?.id) {

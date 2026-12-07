@@ -3,6 +3,7 @@ import { smsPolicyError, validateSmsRegistration } from '../utils/smsComplianceP
 import { assertSmsCarrierPurpose, assertNotifyreAgencyCampaign } from '../utils/smsCarrierPolicy.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { tagSmsSubmissionError } from './clinicalSmsAttempt.service.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 export { CLIENT_SMS_PURPOSES } from '../utils/smsCarrierPolicy.js';
 export function smsTransport(delivery, env = process.env) {
@@ -20,6 +21,10 @@ export function smsTransport(delivery, env = process.env) {
 }
 
 export async function sendNotifyreSms(delivery, { fetchImpl = fetch, env = process.env } = {}) {
+  if (isPerfIsolationEnabled(env)) {
+    const res = perfSyntheticBlockedResult('notifyre_sms', delivery?.to);
+    return { sid: `notifyre:${res.id}`, status: 'isolated_no_external_send', to: delivery?.to || null, provider: 'notifyre', perfIsolationBlocked: true };
+  }
   try {
     if (smsTransport(delivery, env) !== 'notifyre') throw new Error('A Notifyre registration is required.');
   } catch (error) { throw tagSmsSubmissionError(error, 'not_submitted', 'notifyre'); }

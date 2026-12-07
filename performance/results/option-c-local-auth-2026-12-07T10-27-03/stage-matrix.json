@@ -1,0 +1,629 @@
+{
+  "label": "option-c-local-auth",
+  "scenario": "scenario2-auth-shell.js",
+  "targetUrl": "http://127.0.0.1:38080",
+  "durationPerStage": "10s",
+  "abortedReason": null,
+  "completedStages": [
+    5,
+    10,
+    25
+  ],
+  "stages": [
+    {
+      "vus": 5,
+      "k6ExitCode": 0,
+      "totalRequests": 318,
+      "rps": 30.28,
+      "errorRatePct": 0,
+      "latencyMs": {
+        "p50": 73.02,
+        "p95": 381.11,
+        "p99": 851.52,
+        "max": 851.52
+      },
+      "serverMetrics": {
+        "uptimeSec": 10.57,
+        "activeRequests": 1,
+        "peakActiveRequests": 5,
+        "statusCounts": {
+          "s2xx": 319,
+          "s3xx": 0,
+          "s4xx": 0,
+          "s5xx": 0
+        },
+        "eventLoopDelay": {
+          "p50Ms": 10.15,
+          "p95Ms": 14.83,
+          "p99Ms": 23.36,
+          "maxMs": 48.86
+        },
+        "memoryMb": {
+          "rss": 802.2,
+          "heapUsed": 648.1,
+          "heapTotal": 694.8
+        },
+        "pools": {
+          "main": {
+            "all": 10,
+            "free": 10,
+            "active": 0,
+            "queued": 0
+          },
+          "clinical": {
+            "all": 0,
+            "free": 0,
+            "active": 0,
+            "queued": 0
+          }
+        },
+        "poolSamplePeak": {
+          "mainActive": 20,
+          "mainQueued": 13,
+          "clinActive": 0,
+          "clinQueued": 0
+        },
+        "phases": {
+          "securityEvidenceReceivedMs": {
+            "count": 266,
+            "p50": 1.5,
+            "p95": 4.83,
+            "p99": 22.97,
+            "max": 39.21,
+            "avg": 2.35
+          },
+          "securityEvidenceAuthMs": {
+            "count": 265,
+            "p50": 1.19,
+            "p95": 3.04,
+            "p99": 4.23,
+            "max": 5.34,
+            "avg": 1.41
+          },
+          "securityEvidenceCompletedMs": {
+            "count": 266,
+            "p50": 2.01,
+            "p95": 5.66,
+            "p99": 20.41,
+            "max": 39.53,
+            "avg": 2.7
+          },
+          "authMiddlewareMs": {
+            "count": 318,
+            "p50": 17.39,
+            "p95": 35.24,
+            "p99": 70.31,
+            "max": 82.14,
+            "avg": 20.01
+          },
+          "commReadQueueMs": {
+            "count": 880,
+            "p50": 14.78,
+            "p95": 69.59,
+            "p99": 95,
+            "max": 132.08,
+            "avg": 20.84
+          },
+          "commReadSqlMs": {
+            "count": 880,
+            "p50": 18.03,
+            "p95": 52.08,
+            "p99": 73.08,
+            "max": 98.07,
+            "avg": 17.73
+          },
+          "commReadTotalMs": {
+            "count": 880,
+            "p50": 35.86,
+            "p95": 88.51,
+            "p99": 126.95,
+            "max": 165.89,
+            "avg": 38.57
+          }
+        },
+        "commReadQueuePeak": 7,
+        "commReadErrors": {
+          "queue_busy": 0,
+          "sql_timeout": 0,
+          "lock": 0,
+          "connection": 0,
+          "other": 0
+        },
+        "isolation": {
+          "enabled": true,
+          "blockedOutboundAttempts": 0,
+          "recentBlockedTargets": []
+        },
+        "routes": {
+          "POST /api/perf/reset": {
+            "count": 1,
+            "p50": 1.92,
+            "p95": 1.92,
+            "p99": 1.92,
+            "max": 1.92,
+            "avg": 1.92,
+            "s2xx": 1,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/users/me": {
+            "count": 53,
+            "p50": 39.28,
+            "p95": 75.51,
+            "p99": 116.08,
+            "max": 116.08,
+            "avg": 42.66,
+            "s2xx": 53,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/notifications/counts": {
+            "count": 53,
+            "p50": 38.31,
+            "p95": 70.68,
+            "p99": 113.09,
+            "max": 113.09,
+            "avg": 40.53,
+            "s2xx": 53,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/notifications/": {
+            "count": 53,
+            "p50": 128.38,
+            "p95": 245.43,
+            "p99": 255.22,
+            "max": 255.22,
+            "avg": 136.76,
+            "s2xx": 53,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/unread-summary": {
+            "count": 53,
+            "p50": 300.27,
+            "p95": 782.6,
+            "p99": 849.45,
+            "max": 849.45,
+            "avg": 354.73,
+            "s2xx": 53,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/attention-summary": {
+            "count": 53,
+            "p50": 110.15,
+            "p95": 188.33,
+            "p99": 217.5,
+            "max": 217.5,
+            "avg": 115.14,
+            "s2xx": 53,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "POST /api/auth/session-activity": {
+            "count": 53,
+            "p50": 19.1,
+            "p95": 46.96,
+            "p99": 83.68,
+            "max": 83.68,
+            "avg": 23.14,
+            "s2xx": 53,
+            "s4xx": 0,
+            "s5xx": 0
+          }
+        }
+      }
+    },
+    {
+      "vus": 10,
+      "k6ExitCode": 0,
+      "totalRequests": 462,
+      "rps": 42.25,
+      "errorRatePct": 0,
+      "latencyMs": {
+        "p50": 100.02,
+        "p95": 683.49,
+        "p99": 1367.2,
+        "max": 1367.2
+      },
+      "serverMetrics": {
+        "uptimeSec": 11.01,
+        "activeRequests": 1,
+        "peakActiveRequests": 10,
+        "statusCounts": {
+          "s2xx": 463,
+          "s3xx": 0,
+          "s4xx": 0,
+          "s5xx": 0
+        },
+        "eventLoopDelay": {
+          "p50Ms": 10.13,
+          "p95Ms": 18.17,
+          "p99Ms": 26.59,
+          "maxMs": 100.99
+        },
+        "memoryMb": {
+          "rss": 902,
+          "heapUsed": 546.3,
+          "heapTotal": 587.7
+        },
+        "pools": {
+          "main": {
+            "all": 10,
+            "free": 10,
+            "active": 0,
+            "queued": 0
+          },
+          "clinical": {
+            "all": 0,
+            "free": 0,
+            "active": 0,
+            "queued": 0
+          }
+        },
+        "poolSamplePeak": {
+          "mainActive": 20,
+          "mainQueued": 5,
+          "clinActive": 0,
+          "clinQueued": 0
+        },
+        "phases": {
+          "securityEvidenceReceivedMs": {
+            "count": 386,
+            "p50": 1.74,
+            "p95": 6.36,
+            "p99": 19.73,
+            "max": 37.45,
+            "avg": 2.69
+          },
+          "securityEvidenceAuthMs": {
+            "count": 385,
+            "p50": 1.38,
+            "p95": 4.07,
+            "p99": 21.68,
+            "max": 23.6,
+            "avg": 2.06
+          },
+          "securityEvidenceCompletedMs": {
+            "count": 386,
+            "p50": 2.14,
+            "p95": 7.54,
+            "p99": 20.43,
+            "max": 41.22,
+            "avg": 3.11
+          },
+          "authMiddlewareMs": {
+            "count": 462,
+            "p50": 21,
+            "p95": 55.88,
+            "p99": 107.17,
+            "max": 119.5,
+            "avg": 26.29
+          },
+          "commReadQueueMs": {
+            "count": 1232,
+            "p50": 52.02,
+            "p95": 134.49,
+            "p99": 184.43,
+            "max": 256.73,
+            "avg": 58.74
+          },
+          "commReadSqlMs": {
+            "count": 1232,
+            "p50": 17.41,
+            "p95": 43.07,
+            "p99": 69.62,
+            "max": 110.04,
+            "avg": 16.13
+          },
+          "commReadTotalMs": {
+            "count": 1232,
+            "p50": 68.54,
+            "p95": 153.09,
+            "p99": 203.76,
+            "max": 271.34,
+            "avg": 74.87
+          }
+        },
+        "commReadQueuePeak": 17,
+        "commReadErrors": {
+          "queue_busy": 0,
+          "sql_timeout": 0,
+          "lock": 0,
+          "connection": 0,
+          "other": 0
+        },
+        "isolation": {
+          "enabled": true,
+          "blockedOutboundAttempts": 0,
+          "recentBlockedTargets": []
+        },
+        "routes": {
+          "POST /api/perf/reset": {
+            "count": 1,
+            "p50": 2.57,
+            "p95": 2.57,
+            "p99": 2.57,
+            "max": 2.57,
+            "avg": 2.57,
+            "s2xx": 1,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/users/me": {
+            "count": 77,
+            "p50": 50.85,
+            "p95": 127.29,
+            "p99": 185.7,
+            "max": 185.7,
+            "avg": 63.67,
+            "s2xx": 77,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/notifications/counts": {
+            "count": 77,
+            "p50": 43.58,
+            "p95": 87.77,
+            "p99": 147.33,
+            "max": 147.33,
+            "avg": 50.41,
+            "s2xx": 77,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/notifications/": {
+            "count": 77,
+            "p50": 135.31,
+            "p95": 413.75,
+            "p99": 418.37,
+            "max": 418.37,
+            "avg": 171.72,
+            "s2xx": 77,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/unread-summary": {
+            "count": 77,
+            "p50": 597.78,
+            "p95": 1169.42,
+            "p99": 1366.82,
+            "max": 1366.82,
+            "avg": 633.19,
+            "s2xx": 77,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/attention-summary": {
+            "count": 77,
+            "p50": 189.78,
+            "p95": 264.75,
+            "p99": 359.04,
+            "max": 359.04,
+            "avg": 188.7,
+            "s2xx": 77,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "POST /api/auth/session-activity": {
+            "count": 77,
+            "p50": 25.07,
+            "p95": 65.05,
+            "p99": 100.93,
+            "max": 100.93,
+            "avg": 28.72,
+            "s2xx": 77,
+            "s4xx": 0,
+            "s5xx": 0
+          }
+        }
+      }
+    },
+    {
+      "vus": 25,
+      "k6ExitCode": 0,
+      "totalRequests": 624,
+      "rps": 52.33,
+      "errorRatePct": 3.04,
+      "latencyMs": {
+        "p50": 113.34,
+        "p95": 1963.87,
+        "p99": 4737.36,
+        "max": 4737.36
+      },
+      "serverMetrics": {
+        "uptimeSec": 11.96,
+        "activeRequests": 1,
+        "peakActiveRequests": 25,
+        "statusCounts": {
+          "s2xx": 606,
+          "s3xx": 0,
+          "s4xx": 0,
+          "s5xx": 19
+        },
+        "eventLoopDelay": {
+          "p50Ms": 10.09,
+          "p95Ms": 17.32,
+          "p99Ms": 27.85,
+          "maxMs": 81.07
+        },
+        "memoryMb": {
+          "rss": 921.9,
+          "heapUsed": 463.1,
+          "heapTotal": 537.7
+        },
+        "pools": {
+          "main": {
+            "all": 10,
+            "free": 10,
+            "active": 0,
+            "queued": 0
+          },
+          "clinical": {
+            "all": 0,
+            "free": 0,
+            "active": 0,
+            "queued": 0
+          }
+        },
+        "poolSamplePeak": {
+          "mainActive": 20,
+          "mainQueued": 50,
+          "clinActive": 0,
+          "clinQueued": 0
+        },
+        "phases": {
+          "securityEvidenceReceivedMs": {
+            "count": 521,
+            "p50": 2.53,
+            "p95": 12.35,
+            "p99": 42.9,
+            "max": 116.35,
+            "avg": 4.9
+          },
+          "securityEvidenceAuthMs": {
+            "count": 520,
+            "p50": 2.23,
+            "p95": 7.86,
+            "p99": 19.86,
+            "max": 29.73,
+            "avg": 3.14
+          },
+          "securityEvidenceCompletedMs": {
+            "count": 521,
+            "p50": 2.97,
+            "p95": 9.68,
+            "p99": 22.73,
+            "max": 158.53,
+            "avg": 4.65
+          },
+          "authMiddlewareMs": {
+            "count": 624,
+            "p50": 29.21,
+            "p95": 85.42,
+            "p99": 168.44,
+            "max": 340.03,
+            "avg": 39.36
+          },
+          "commReadQueueMs": {
+            "count": 1391,
+            "p50": 200.92,
+            "p95": 459.4,
+            "p99": 510.86,
+            "max": 558.44,
+            "avg": 205.97
+          },
+          "commReadSqlMs": {
+            "count": 1391,
+            "p50": 3.1,
+            "p95": 49.35,
+            "p99": 68.47,
+            "max": 105.71,
+            "avg": 15.14
+          },
+          "commReadTotalMs": {
+            "count": 1391,
+            "p50": 221.23,
+            "p95": 479.41,
+            "p99": 533.15,
+            "max": 589.24,
+            "avg": 221.11
+          }
+        },
+        "commReadQueuePeak": 32,
+        "commReadErrors": {
+          "queue_busy": 249,
+          "sql_timeout": 0,
+          "lock": 0,
+          "connection": 0,
+          "other": 0
+        },
+        "isolation": {
+          "enabled": true,
+          "blockedOutboundAttempts": 0,
+          "recentBlockedTargets": []
+        },
+        "routes": {
+          "POST /api/perf/reset": {
+            "count": 1,
+            "p50": 2.07,
+            "p95": 2.07,
+            "p99": 2.07,
+            "max": 2.07,
+            "avg": 2.07,
+            "s2xx": 1,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/users/me": {
+            "count": 104,
+            "p50": 64.72,
+            "p95": 197.12,
+            "p99": 214.81,
+            "max": 219.78,
+            "avg": 89.17,
+            "s2xx": 104,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/notifications/counts": {
+            "count": 104,
+            "p50": 64.91,
+            "p95": 132.49,
+            "p99": 140.06,
+            "max": 140.1,
+            "avg": 75.66,
+            "s2xx": 104,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/notifications/": {
+            "count": 104,
+            "p50": 155.76,
+            "p95": 657.61,
+            "p99": 692.98,
+            "max": 777.16,
+            "avg": 226.99,
+            "s2xx": 104,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/unread-summary": {
+            "count": 104,
+            "p50": 1732.2,
+            "p95": 2464.72,
+            "p99": 4205.44,
+            "max": 4735.52,
+            "avg": 1551.81,
+            "s2xx": 104,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/attention-summary": {
+            "count": 104,
+            "p50": 575.74,
+            "p95": 715.75,
+            "p99": 769.44,
+            "max": 790.51,
+            "avg": 470.54,
+            "s2xx": 85,
+            "s4xx": 0,
+            "s5xx": 19
+          },
+          "POST /api/auth/session-activity": {
+            "count": 104,
+            "p50": 31.38,
+            "p95": 72.22,
+            "p99": 94.45,
+            "max": 96.87,
+            "avg": 34.13,
+            "s2xx": 104,
+            "s4xx": 0,
+            "s5xx": 0
+          }
+        }
+      }
+    }
+  ]
+}

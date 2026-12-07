@@ -31,6 +31,7 @@ import { eligibleClientAfterHoursReply, eligibleVacationReply } from '../afterHo
 import { priorityEventEmailRecipient, savePriorityEventInboxCopy, PRIORITY_EVENT_EMAILS } from '../priorityEventEmail.service.js';
 import { protectOutboundEmail } from '../activityProtection.service.js';
 import { assertMessageReminderRecipient } from '../messageReminderRecipient.service.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../../utils/perfIsolation.js';
 async function guardSessionCommentNotice(input) {
   if (!String(input.templateType || '').startsWith('secure_session_comment_notice:')) return;
   const { assertSessionCommentEmailRecipient } = await import('../secureSessionCommentNotifications.service.js');
@@ -653,6 +654,9 @@ export async function sendNotificationEmail({
   replyToOverride = null,
   afterHoursReplyContext = null
 }) {
+  if (isPerfIsolationEnabled()) {
+    return perfSyntheticBlockedResult('unified_notification_email', to);
+  }
   if ((templateType || triggerKey) === HIRE_MONITOR_TEMPLATE) throw new Error('Hiring monitor notices require their saved delivery record.');
   if ((templateType || triggerKey) === 'portal_transition_campaign') throw new Error('Transition campaigns require their scheduled dispatcher.');
   assertSchoolStatusEmailAudience({templateType,triggerKey});
@@ -1083,6 +1087,9 @@ export async function sendEmailFromIdentity({
   automationContext = null
 }) {
   let payrollAudit = {};
+  if (isPerfIsolationEnabled()) {
+    return perfSyntheticBlockedResult('unified_identity_email', to);
+  }
   if (automationContext) {
     if (!['payroll_bonus_applied','payroll_time_claim_added'].includes(templateType) || generatedByUserId
         || typeof automationContext.subject !== 'string' || !automationContext.subject || automationContext.subject.length > 100) {

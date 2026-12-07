@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { GoogleAuth } from 'google-auth-library';
 import { parseGoogleWorkspaceServiceAccountFromEnv } from './googleWorkspaceAuth.service.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 const DEFAULT_VERTEX_EMBEDDING_MODEL = 'text-embedding-005';
 const DEFAULT_API_EMBEDDING_MODEL = 'text-embedding-004';
@@ -136,6 +137,10 @@ export function hashEmbeddingContent(text) {
  * taskType: RETRIEVAL_DOCUMENT | RETRIEVAL_QUERY (Vertex only; ignored on API key path).
  */
 export async function embedTextForRetrieval(text, { taskType = 'RETRIEVAL_DOCUMENT', vertexOnly = false, sensitive = false } = {}) {
+  if (isPerfIsolationEnabled()) {
+    perfSyntheticBlockedResult('gemini_embedding', taskType);
+    throw Object.assign(new Error('PERF_ISOLATION_BLOCKED: Gemini embedding is disabled in isolated perf mode'), { status: 503, code: 'PERF_ISOLATION_BLOCKED' });
+  }
   const content = String(text || '').trim();
   if (!content) {
     const err = new Error('Text is required for embedding');

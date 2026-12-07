@@ -207,7 +207,10 @@
         </div>
       </section>
 
-      <AuricwellBillingSummary :agency-id="Number(currentAgency?.id) || null" />
+      <AuricwellBillingSummary
+        :agency-id="Number(currentAgency?.id) || null"
+        :billing-enabled="currentAgency ? isMedicalBillingEnabled(currentAgency.feature_flags ?? currentAgency.featureFlags) : null"
+      />
 
       <NotificationCards />
 
@@ -246,6 +249,7 @@
 
 <script setup>
 import AuricwellBillingSummary from '../../components/dashboard/AuricwellBillingSummary.vue';
+import { isMedicalBillingEnabled } from '../../config/medicalBillingAccess.js';
 import { CONVERSA_ICON_URL } from '../../constants/conversa';
 import { ref, onMounted, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';

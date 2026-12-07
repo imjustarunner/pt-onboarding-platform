@@ -1,5 +1,6 @@
 import { guardGmailClient } from './unifiedEmail/gmailTrafficGuard.js';
 import { google } from '../utils/googleApis.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 // Required scopes (match Admin Console DWD configuration)
 export const GOOGLE_WORKSPACE_SCOPES = [
@@ -62,6 +63,10 @@ export async function buildImpersonatedJwtClient({
   subjectEmail,
   scopes = GOOGLE_WORKSPACE_SCOPES
 } = {}) {
+  if (isPerfIsolationEnabled()) {
+    perfSyntheticBlockedResult('google_workspace_jwt', subjectEmail);
+    throw Object.assign(new Error('PERF_ISOLATION_BLOCKED: Google Workspace JWT auth is disabled in isolated perf mode'), { status: 503, code: 'PERF_ISOLATION_BLOCKED' });
+  }
   const sa = parseGoogleWorkspaceServiceAccountFromEnv();
   if (!sa?.client_email || !sa?.private_key) {
     throw new Error(

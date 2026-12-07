@@ -18,6 +18,7 @@ import Stripe from 'stripe';
 import {quoteAgencyCardFee} from './medicalServiceFees.service.js';
 import {stripeConfiguration} from '../utils/qaStripeConfiguration.js';
 import {stripePaymentConfiguration} from './stripePaymentContext.service.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 // Express with Stripe Managed Risk requires this documented preview version.
 // Keep it scoped to account creation; existing payment API calls retain theirs.
@@ -54,6 +55,10 @@ async function paymentStripe(connectedAccountId=null,agencyId=null){
   if(String(connectedAccountId||'').startsWith('qa_simulator_')){
     const {qaSimulationGateway}=await import('./qaPaymentSimulator.service.js');
     return qaSimulationGateway(connectedAccountId);
+  }
+  if (isPerfIsolationEnabled()) {
+    perfSyntheticBlockedResult('stripe_payments', connectedAccountId || `agency:${agencyId || 'platform'}`);
+    throw Object.assign(new Error('PERF_ISOLATION_BLOCKED: Live Stripe calls are disabled in isolated perf mode'), { status: 503, code: 'PERF_ISOLATION_BLOCKED' });
   }
   const config=await stripePaymentConfiguration({connectedAccountId,agencyId});
   return getStripe(config.secret);
