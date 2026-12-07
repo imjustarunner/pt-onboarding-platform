@@ -17,14 +17,16 @@ import {maybeEncryptNotePayload} from '../clinicalNoteCrypto.service.js';
 import Rating from '../../models/clinical/ClinicalTreatmentObjectiveRating.model.js';
 import {queueSignedObjectiveAchievements,syncTreatmentPlanAchievementTasks} from '../treatmentPlanAchievement.service.js';
 
-describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and intake amendments on isolated MySQL',()=>{
+describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET && process.env.FALLBACK_SYNTHETIC_MYSQL_PORT!=='33326')('clinical context and intake amendments on isolated MySQL',()=>{
  const scope={agencyId:2,clientId:7,intakeDraftId:21},user={id:12,role:'provider'};
  let admin;const name='note_context_'+randomBytes(6).toString('hex');
  beforeAll(async()=>{
   const socketPath=process.env.NOTE_CONTEXT_TEST_SOCKET;
-  if(!socketPath.startsWith('/private/tmp/pt-note-followup-validation/'))throw new Error('Use the isolated synthetic test socket.');
-  admin=await mysql.createConnection({socketPath,user:'root'});await admin.query('CREATE DATABASE '+name);
-  fixture.db=mysql.createPool({socketPath,user:'root',database:name,connectionLimit:4,dateStrings:true});
+  const options=socketPath?.startsWith('/private/tmp/pt-note-followup-validation/') ? {socketPath,user:'root'} :
+    process.env.CI==='true' && process.env.FALLBACK_SYNTHETIC_MYSQL_PORT==='33326' ? {host:'127.0.0.1',port:33326,user:'root'} : null;
+  if(!options)throw new Error('Use the isolated synthetic test socket or dedicated CI fixture.');
+  admin=await mysql.createConnection(options);await admin.query('CREATE DATABASE '+name);
+  fixture.db=mysql.createPool({...options,database:name,connectionLimit:4,dateStrings:true});
   for(const file of ['045_current_clinical_context.sql','046_intake_section_amendments.sql','047_client_chart_medications.sql']){
    const sql=await readFile(new URL('../../../../database/clinical_migrations/'+file,import.meta.url),'utf8');
    for(const statement of sql.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
@@ -96,6 +98,31 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
   const before=await readClientClinicalContext(scope);const [history]=await fixture.db.query('SELECT justification,is_active FROM clinical_diagnoses ORDER BY is_active,id');expect(history).toEqual([{justification:'Earlier rationale',is_active:0},{justification:'Reviewed replacement rationale',is_active:1}]);
   await saveClientClinicalContext({...scope,actorUserId:12,input:{revision:before.revision,medications:{noneOnFile:true,items:[]}}},fixture.db);
   expect((await readClientClinicalContext(scope)).diagnosesRecordedAt).toBe(before.diagnosesRecordedAt);
+ });
+ it('preserves the newer active chart when approving a previously persisted historical-only amendment',async()=>{
+  const newer={icd10Code:'F41.9',description:'Current synthetic assessment',justification:'Current reasoning',isPrimary:true};
+  await saveClientClinicalContext({...scope,actorUserId:12,input:{revision:0,diagnoses:[newer]}},fixture.db);
+  const priorChart=await readClientClinicalContext(scope),original=structuredClone(fixture.source);
+  const historical=[{icd10Code:'F43.21',description:'Historical one',justification:'Retain original rationale',isPrimary:true},
+    {icd10Code:'Z63.5',description:'Historical two',justification:'Retain second rationale',isPrimary:false}];
+  const changes=[{key:'__diagnoses',label:'Confirmed diagnoses and justification',before:fixture.source.confirmed_dx_json,
+    after:JSON.stringify(historical),effect:'historical_intake_only',requiresClinicalReview:false}];
+  const encrypted=maybeEncryptNotePayload(JSON.stringify(changes));
+  const hash='b'.repeat(64);
+  const [amendment]=await fixture.db.execute('INSERT INTO clinical_intake_amendments(agency_id,client_id,intake_draft_id,author_user_id,supervisor_user_id,reason,changes_enc,content_hash) VALUES(2,7,21,12,99,?,?,?)',['Synthetic historical amendment',encrypted,hash]);
+  await fixture.db.execute('INSERT INTO clinical_intake_amendment_heads(agency_id,intake_draft_id,pending_id) VALUES(2,21,?)',[amendment.insertId]);
+  fixture.supervisor=99;
+  await approveIntakeSectionAmendment({id:99},scope,{amendmentId:amendment.insertId,contentHash:hash,attested:true});
+  const current=await readClientClinicalContext(scope);
+  expect(current.diagnoses.map(d=>[d.icd10_code,d.justification])).toEqual(priorChart.diagnoses.map(d=>[d.icd10_code,d.justification]));
+  expect(current.revision).toBe(priorChart.revision);expect(current.diagnosesRecordedAt).toBe(priorChart.diagnosesRecordedAt);
+  const effective=await getIntakeSectionAmendments(user,scope);
+  expect(effective.diagnoses.map(d=>[d.code,d.justification])).toEqual(historical.map(d=>[d.icd10Code,d.justification]));
+  expect(fixture.source).toEqual(original);
+  const [[saved]]=await fixture.db.execute('SELECT * FROM clinical_intake_amendments WHERE id=?',[amendment.insertId]);
+  expect(saved).toMatchObject({author_user_id:12,supervisor_user_id:99,changes_enc:encrypted,content_hash:hash});
+  const [[approval]]=await fixture.db.execute('SELECT * FROM clinical_intake_amendment_approvals WHERE amendment_id=?',[amendment.insertId]);
+  expect(approval).toMatchObject({actor_user_id:99,content_hash:hash});
  });
  it('rejects unknown sections and stale source hashes with no partial publication',async()=>{
   const scoped={...scope,intakeDraftId:23};const version=await getIntakeSectionAmendments(user,scoped);

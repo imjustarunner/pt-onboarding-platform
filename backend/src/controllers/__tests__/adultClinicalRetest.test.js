@@ -92,3 +92,21 @@ it('requires and preserves the documented event month during intake diagnosis co
  expect(saved.diagnoses).toEqual([{...suggested,stressorEventMonth:'2026-10'}]);
  expect(mocks.confirmation).toHaveBeenCalledWith(expect.objectContaining({actorUserId:1433,confirmedDxJson:JSON.stringify(saved)}));
 });
+
+it('reads an already corrected empty imported intake as awaiting clinical review',async()=>{
+ const source={...row,status:'diagnosis_pending',session_context_enc:JSON.stringify({source:'client_records_import',dateOfService:'2026-12-01'}),confirmed_dx_json:JSON.stringify({diagnoses:[],importedDiagnosisReviewRequired:true}),suggested_dx_json:JSON.stringify({code:'R69'})};
+ mocks.draft.mockResolvedValue(source);const res=response(),next=vi.fn();
+ await getClientIntakeNote({params:{id:'2304'},query:{draftId:'1'},user:{id:2,role:'provider'}},res,next);
+ expect(next).not.toHaveBeenCalled();expect(res.json.mock.calls[0][0].draft.confirmedDiagnosis).toMatchObject({diagnoses:[],importedDiagnosisReviewRequired:true});
+ expect(mocks.update).not.toHaveBeenCalled();expect(mocks.reopen).not.toHaveBeenCalled();
+});
+it('reads original aliases and justifications from an approved historical amendment',async()=>{
+ const source={...row,status:'final',confirmed_dx_json:JSON.stringify({code:'H0031'}),suggested_dx_json:JSON.stringify({code:'H0031'})};
+ const after=[{code:'F41.9',justification:'Original documented reason'},{icd10_code:'Z63.5',justification:'Separate original reason'}];
+ mocks.draft.mockResolvedValue(source);
+ mocks.clinical.mockImplementation(async sql=>sql.includes('clinical_intake_amendments a')?[[{id:9,approved_at:'2026-12-01',content_hash:'sample',changes_enc:JSON.stringify([{key:'__diagnoses',before:source.confirmed_dx_json,after:JSON.stringify(after),effect:'historical_intake_only'}])}]]:[[]]);
+ const res=response(),next=vi.fn();await getClientIntakeNote({params:{id:'2304'},query:{draftId:'1'},user:{id:2,role:'provider'}},res,next);
+ expect(next).not.toHaveBeenCalled();const result=res.json.mock.calls[0][0].draft;
+ expect(result.confirmedDiagnosis.diagnoses.map(d=>[d.code,d.justification])).toEqual([['F41.9',after[0].justification],['Z63.5',after[1].justification]]);
+ expect(result.suggestedDiagnosis).toBeNull();expect(mocks.update).not.toHaveBeenCalled();
+});

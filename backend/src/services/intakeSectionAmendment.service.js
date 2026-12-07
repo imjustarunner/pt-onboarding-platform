@@ -41,7 +41,7 @@ export async function readIntakeAmendments({agencyId,clientId,intakeDraftId,sour
  const confirmed=intakeDiagnoses(source.confirmed_dx_json);
  const diagnoses=diagnosisChange ? intakeDiagnoses(diagnosisChange.after) : confirmed.length ? confirmed : intakeDiagnoses(source.suggested_dx_json);
  return {sourceHash:hash([source.id,source.note_body_enc,source.note_sections_json_enc,amendments.filter(a=>a.approved_at).map(a=>a.content_hash)]),
-  original,sections,diagnoses,amendments:amendments.map(({changes_enc,...row})=>row)};
+  original,sections,diagnoses,requiresClinicalReview:diagnosisChange?.requiresClinicalReview===true,amendments:amendments.map(({changes_enc,...row})=>row)};
 }
 async function sourceFor(user,agencyId,clientId,intakeDraftId) {
  await requireNarrivaClient(user,agencyId,clientId);
@@ -54,14 +54,18 @@ export async function getIntakeSectionAmendments(user,scope) {
  return readIntakeAmendments({...scope,source});
 }
 async function publishAmendedProblem(scope, changes, db) {
- const change=changes.find(change=>/^presenting[ _]problem$/i.test(change.key) || /^presenting problem$/i.test(change.label));
+ // Historical amendments may predate this fallback. Approval changes the effective
+ // historical intake only; clinical context and its chronology retain their state.
+ const currentChanges=changes.filter(change=>change.effect!=='historical_intake_only');
+ if(!currentChanges.length)return;
+ const change=currentChanges.find(change=>/^presenting[ _]problem$/i.test(change.key) || /^presenting problem$/i.test(change.label));
  if(change)await publishPresentingProblem({...scope,presentingProblem:change.after},db);
  const diagnosisChange=changes.find(change=>change.key==='__diagnoses');
- if(diagnosisChange){
+ if(diagnosisChange && diagnosisChange.effect!=='historical_intake_only'){
   await publishReviewedDiagnoses({...scope,diagnoses:parse(diagnosisChange.after)},db);
   await touchClinicalContext(scope,db);
  }
- const rationale=changes.find(change=>/diagnostic[ _]justification|diagnostic rationale/i.test(change.key+' '+change.label));
+ const rationale=currentChanges.find(change=>/diagnostic[ _]justification|diagnostic rationale/i.test(change.key+' '+change.label));
  if(rationale?.diagnosisCode && !diagnosisChange){
   await db.execute('UPDATE clinical_diagnoses SET justification=? WHERE agency_id=? AND client_id=? AND is_active=1 AND is_primary=1 AND icd10_code=?',[rationale.after,scope.agencyId,scope.clientId,rationale.diagnosisCode]);
   await touchClinicalContext(scope,db);
