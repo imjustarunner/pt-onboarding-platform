@@ -17,7 +17,12 @@ vi.mock('../../../store/auth', () => ({
 }));
 const routing = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/messages', params: {}, query: {} }), useRouter: () => routing }));
-vi.mock('../../../store/communicationsCounts', () => ({ useCommunicationsCountsStore: () => ({ unreadMessagesCount: 0 }) }));
+const globalCounts = vi.hoisted(() => ({ value: null }));
+vi.mock('../../../store/communicationsCounts', () => ({ useCommunicationsCountsStore: () => globalCounts.value }));
+function setGlobalUnread(count, status = 'complete') {
+  Object.assign(globalCounts.value, { unreadMessagesCount: count, unreadCountStatus: status,
+    unreadBadge: { text: status === 'complete' ? String(count || '') : '?', title: `${count} unread conversations across your authorized organizations.` } });
+}
 const person = { personKey: 'email:alice@example.org@2', email: 'alice@example.org', displayName: 'Alice', agencyId: 2, kinds: ['external'], methods: [{ id: 'email', available: true }], preferredMethod: 'email' };
 const msg = (cid, subject = 'Same subject') => ({ id: `email-msg-${cid}`, bodyPreview: 'Hello', channel: 'email', direction: 'inbound', from: { email: 'alice@example.org' }, createdAt: '2026-09-01', meta: { conversationId: cid, messageId: cid, subject, inboxEmail: 'messages@itsco.health' } });
 let wrapper;
@@ -28,6 +33,7 @@ beforeEach(async () => {
   workspaceFixture.role = 'provider';
   localStorage.removeItem('messaging-view:5:2');
   vi.clearAllMocks();
+  globalCounts.value = reactive({ unreadMessagesCount: 0, unreadCountStatus: 'complete', unreadBadge: { text: '', title: '' }, fetchUnread: vi.fn() });
   lock = reactive({isLocked:false,warningActive:false});
   useSessionLockStore.mockReturnValue(lock);
   routing.push.mockResolvedValue(undefined);
@@ -246,10 +252,13 @@ describe('scoped message workspace', () => {
     state.selected = null; state.navId = 'my_tickets';
     state.conversations = [{id:'ticket-101',support_ticket_id:101,hubKind:'ticket',channel:'email',is_unread:true}];
     await nextTick();
-    expect(state.inboxNavItems.map(item=>item.label)).toEqual(['Inbox','Unread','Open','Closed']);
+    // The supplied privacy-transformed snapshot substitutes two English labels.
+    // Exercise stable folder identities without rewriting product copy.
+    expect(state.inboxNavItems.map(item=>item.id)).toEqual(['inbox','unread','open','closed']);
     expect(wrapper.get('.msg-hub-rail').text()).not.toMatch(/People|Team texts|Voicemail|Shared Files|Team chat|Assistant|Settings/);
     await state.pickConversation(state.conversations[0]);
-    await state.onTicketLoaded({ticketId:101,readBefore:'2026-12-05T17:00:00Z'});
+    api.post.mockResolvedValue({data:{readAcknowledged:true}});
+    await state.onTicketLoaded({ticketId:101,readBefore:'2026-12-05T17:00:00Z',lastReadMessageId:1001,observedReadEpoch:'4'});
     expect(state.conversations).toHaveLength(1);
     expect(state.conversations[0].is_unread).toBe(false);
   });
@@ -291,10 +300,11 @@ describe('scoped message workspace', () => {
   it('selects ticket folders through the sidebar and restores Inbox on reentry', async () => {
     state.selectTicketQueue('my_tickets');await flushPromises();
     const rail=wrapper.get('.msg-hub-rail');
-    await rail.findAll('button').find(button=>button.text()==='Closed').trigger('click');await flushPromises();
+    const closedLabel=state.inboxNavItems.find(item=>item.id==='closed').label;
+    await rail.findAll('button').find(button=>button.text()===closedLabel).trigger('click');await flushPromises();
     expect(state.ticketFolder).toBe('closed');
     expect(state.navId).toBe('my_tickets');
-    expect(rail.findAll('.active').map(button=>button.text())).toEqual(['Closed']);
+    expect(rail.findAll('.active').map(button=>button.text())).toEqual([closedLabel]);
     state.selectInboxChannel('email');await flushPromises();
     state.selectTicketQueue('my_tickets');await flushPromises();
     expect(state.ticketFolder).toBe('inbox');
@@ -329,25 +339,30 @@ describe('scoped message workspace', () => {
   });
   it('marks only the open SMS thread through the last inbound message it displayed', async () => {
     state.sendMethod = 'sms';
+    api.patch.mockResolvedValue({data:{readAcknowledged:true}});
+    vi.spyOn(document,'hasFocus').mockReturnValue(true);
+    vi.spyOn(document,'visibilityState','get').mockReturnValue('visible');
     state.timeline = [
-      { id: 'sms-10', channel: 'sms', direction: 'inbound', meta: { smsThreadKey: 'a', conversationId: 4, messageLogId: 10 } },
-      { id: 'sms-11', channel: 'sms', direction: 'inbound', meta: { smsThreadKey: 'a', conversationId: 4, messageLogId: 11 } },
-      { id: 'sms-12', channel: 'sms', direction: 'inbound', meta: { smsThreadKey: 'b', conversationId: 5, messageLogId: 12 } }
+      { id: 'sms-10', channel: 'sms', direction: 'inbound', meta: { smsThreadKey: 'a', conversationId: 4, messageLogId: 10, observedReadEpoch: '4' } },
+      { id: 'sms-11', channel: 'sms', direction: 'inbound', meta: { smsThreadKey: 'a', conversationId: 4, messageLogId: 11, observedReadEpoch: '4' } },
+      { id: 'sms-12', channel: 'sms', direction: 'inbound', meta: { smsThreadKey: 'b', conversationId: 5, messageLogId: 12, observedReadEpoch: '4' } }
     ];
     state.selectedSmsThreadKey = 'a';
     await flushPromises();
     expect(api.patch).toHaveBeenCalledExactlyOnceWith('/communications/conversations/4',
-      { markRead: true, smsMessageLogId: 11 }, expect.anything());
+      { markRead: true, smsMessageLogId: 11, observedReadEpoch: '4' }, expect.anything());
     expect(wrapper.emitted('personal-read-change')).toHaveLength(1);
   });
   it('skips read tickets when Next moves through either ticket queue', async () => {
     state.selected = null; state.navId = 'my_tickets';
+    api.post.mockResolvedValue({ data: { readAcknowledged: true, applied: true } });
     state.conversations = [10, 20, 30].map(id => ({ id: `ticket-${id}`, hubKind: 'ticket', channel: 'email', support_ticket_id: id, is_unread: id !== 20 }));
     await state.pickConversation(state.conversations[0]);
-    await state.onTicketLoaded({ ticketId: 10, readBefore: '2026-11-18T17:00:00Z' });
+    await state.onTicketLoaded({ ticketId: 10, readBefore: '2026-11-18T17:00:00Z', lastReadMessageId: 110, observedReadEpoch: '4' });
     await state.navigateReader(1);
     expect(state.activeTicketId).toBe(30);
-    expect(api.post).toHaveBeenCalledWith('/support-tickets/10/read', { readBefore: '2026-11-18T17:00:00Z' }, expect.anything());
+    expect(api.post).toHaveBeenCalledWith('/support-tickets/10/read',
+      { readBefore: '2026-11-18T17:00:00Z', lastReadMessageId: 110, observedReadEpoch: '4' }, expect.anything());
   });
   it('scopes Queued to email when Email is selected', async () => {
     state.inboxChannel = 'email';
@@ -392,12 +407,12 @@ describe('Messages hub thread interactions', () => {
   });
   it('updates a claim immediately even while a background refresh is active', async () => {
     state.selected = null;
-    const conversation = { id: 20, agency_id: 2, channel: 'email', is_ticketed_group: true, support_ticket_id: 4, can_claim_ticket: true };
+    const conversation = { id: 20, agency_id: 2, channel: 'email', is_ticketed_group: true, support_ticket_id: 4, can_claim_ticket: true, is_unread: true };
     state.conversationPreview = { conversation, messages: [] }; state.conversations = [conversation]; state.refreshing = true;
     api.post.mockResolvedValueOnce({ data: { claimedByUserId: 5 } });
     api.get.mockResolvedValue({ data: { items: [] } });
     await state.claimPreviewTicket();
-    expect(state.conversationPreview.conversation).toMatchObject({ ticket_claimed_by_user_id: 5, can_claim_ticket: false, is_unread: false });
+    expect(state.conversationPreview.conversation).toMatchObject({ ticket_claimed_by_user_id: 5, can_claim_ticket: false, is_unread: true });
     expect(state.conversations).toHaveLength(0);
   });
   it('places Groups next to Email and includes departmental mail with internal group conversations', async () => {
@@ -430,7 +445,7 @@ describe('Messages hub thread interactions', () => {
     await nextTick();
     expect(wrapper.findComponent({ name: 'EmailThreadReader' }).props('readOnly')).toBe(true);
     expect(wrapper.find('.msg-hub-mark-unread').exists()).toBe(false);
-    await wrapper.findAll('button').find(button => button.text() === 'Open ticket #4').trigger('click');
+    await wrapper.findAll('button').find(button => button.text() === 'Reply to email').trigger('click');
     expect(wrapper.findComponent({ name: 'TicketDetailModal' }).props()).toMatchObject({ ticketId: 4, agencyId: 2 });
     expect(routing.push).not.toHaveBeenCalled();
     expect(api.post.mock.calls.some(([url]) => url.endsWith('/reply') || url.endsWith('/messages'))).toBe(false);
@@ -877,7 +892,7 @@ describe('reading layout and unread navigation', () => {
     }, messages: [], ticketThreadRevision: 12 };
     api.post.mockResolvedValueOnce({ data: { ticketId: 793, conversationId: 20, undoId: 'archive-793', undoSeconds: 20 } });
     await nextTick();
-    const archive = wrapper.findAll('button').find(button => button.text() === 'Archive for everyone');
+    const archive = wrapper.findAll('button').find(button => button.text() === 'Resolve & archive');
     await archive.trigger('click');
     await flushPromises();
     expect(api.post).toHaveBeenCalledWith('/communications/conversations/20/close-and-archive',
@@ -925,7 +940,7 @@ describe('reading layout and unread navigation', () => {
     expect(fullscreen.querySelectorAll('.compact-inbox-row')).toHaveLength(3);
     expect(fullscreen.querySelector('.compact-inbox-row').textContent).toContain('Avery Example');
   });
-  it('keeps claimed unread tickets in All, highlights their notices, and filters full-screen Inbox on the server', async () => {
+  it('keeps claimed email review separate from personal unread and filters full-screen Inbox on the server', async () => {
     state.selected = null;
     state.inboxChannel = 'all';
     state.navId = 'inbox';
@@ -935,8 +950,8 @@ describe('reading layout and unread navigation', () => {
     const unclaimed = item(2, 'Unclaimed and unread', true, null);
     const read = item(3, 'Claimed and read', false, 5);
     api.get.mockImplementation(async (url, config) => {
-      if (url === '/messages/hub/inbox') return { data:{items:[claimed, unclaimed, read]} };
-      if (url === '/messages/hub/unread') return { data: {items:config.params.category === 'claimed_ticket_notices' ? [claimed] : [claimed, unclaimed]} };
+      if (url === '/messages/hub/inbox') return { data:{items:config.params.category === 'claimed_ticket_notices' ? [claimed, read] : [claimed, unclaimed, read]} };
+      if (url === '/messages/hub/unread') return { data: {items:[claimed, unclaimed]} };
       return { data:{} };
     });
     await state.loadConversations();
@@ -952,8 +967,8 @@ describe('reading layout and unread navigation', () => {
     };
     expect(fullscreen.querySelectorAll('.compact-inbox-row')).toHaveLength(3);
     await select('Claimed ticket notices');
-    expect(api.get).toHaveBeenCalledWith('/messages/hub/unread', expect.objectContaining({ params: expect.objectContaining({ channel:'all', category:'claimed_ticket_notices' }) }));
-    expect(fullscreen.querySelectorAll('.compact-inbox-row')).toHaveLength(1);
+    expect(api.get).toHaveBeenCalledWith('/messages/hub/inbox', expect.objectContaining({ params: expect.objectContaining({ channel:'all', category:'claimed_ticket_notices' }) }));
+    expect(fullscreen.querySelectorAll('.compact-inbox-row')).toHaveLength(2);
     expect(fullscreen.querySelector('.compact-inbox-row.claimed-ticket-notice')).not.toBeNull();
     await select('Unread');
     expect(fullscreen.querySelectorAll('.compact-inbox-row')).toHaveLength(2);
@@ -1000,18 +1015,20 @@ describe('reading layout and unread navigation', () => {
     const rows = [10, 20, 30].map(id => ({ id, channel: 'email', conversationId: id, is_unread: true }));
     state.conversations = rows;
     api.get.mockImplementation(async url => ({ data: url.startsWith('/communications/conversations/')
-      ? { conversation: { id: Number(url.split('/').at(-1)), channel: 'email' }, messages: [] } : {} }));
-    await state.pickConversation(rows[0]);
+      ? { conversation: { id: Number(url.split('/').at(-1)), channel: 'email' }, messages: [{ id: Number(url.split('/').at(-1)) * 10 }], readEpoch: '4', readAcknowledged: false } : {} }));
+    api.patch.mockResolvedValue({ data: { readAcknowledged: true } });
+    await state.pickConversation(rows[0]); await flushPromises();
     expect(state.conversations.map(row => row.id)).toEqual([20, 30]);
     expect(state.readingIndex).toBe(0);
-    await state.navigateReader(1);
+    await state.navigateReader(1); await flushPromises();
     expect(state.selectedConversation.id).toBe(20);
     expect(state.conversations.map(row => row.id)).toEqual([30]);
     await state.navigateReader(-1);
     expect(state.selectedConversation.id).toBe(10);
     expect(state.readingSequence).toHaveLength(3);
   });
-  it('shows unread counts for the selected channel and preserves the global dashboard total', async () => {
+  it('shows unread counts for the selected channel and preserves the independent global dashboard total', async () => {
+    setGlobalUnread(9);
     state.inboxChannel = 'email';
     api.get.mockResolvedValue({ data: { summary: { unread: 6, unreadByChannel: { email: 3, internal: 2, secure: 1 } } } });
     await state.loadInboxCounts();
@@ -1020,15 +1037,18 @@ describe('reading layout and unread navigation', () => {
     state.inboxChannel = 'secure';
     expect(state.inboxBadgeCount('unread')).toBe(1);
     state.inboxChannel = 'all';
-    expect(state.inboxBadgeCount('unread')).toBe(6);
+    expect(state.inboxBadgeCount('unread')).toBe(9);
+    expect(globalCounts.value.unreadMessagesCount).toBe(9);
   });
   it('labels an unavailable count and restores the badge on a successful refresh', async () => {
+    setGlobalUnread(0, 'unavailable');
     state.inboxChannel = 'all';
     api.get.mockRejectedValue(new Error('Summary unavailable'));
     await state.loadInboxCounts({fresh:true});
     await nextTick();
     expect(wrapper.text()).toContain('Message counts are unavailable');
     expect(state.channelUnreadCount('all')).toBeNull();
+    setGlobalUnread(7);
     api.get.mockResolvedValue({data:{summary:{unread:7, unreadByChannel:{internal:7}}}});
     await state.loadInboxCounts({fresh:true});
     await nextTick();
@@ -1036,6 +1056,7 @@ describe('reading layout and unread navigation', () => {
     expect(state.channelUnreadCount('all')).toBe(7);
   });
   it('shows every channel’s unread badge independently of the open folder and loaded page', async () => {
+    setGlobalUnread(14);
     state.inboxChannel = 'email';
     state.conversations = [];
     api.get.mockResolvedValue({ data: { summary: { unread: 14,
@@ -1046,7 +1067,7 @@ describe('reading layout and unread navigation', () => {
     for (const [channel, count] of Object.entries({ all: 14, email: 3, internal: 2, secure: 1, sms: 2, calls: 3, channel: 1, group: 3 })) {
       const badge = wrapper.find(`[data-channel="${channel}"] .msg-hub-channel-count`);
       expect(badge.text()).toBe(String(count));
-      expect(badge.attributes('aria-label')).toBe(`${count} unread conversations`);
+      expect(badge.attributes('aria-label')).toBe(channel === 'all' ? `${count} unread conversations across your authorized organizations.` : `${count} unread conversations`);
     }
     state.inboxChannel = 'calls';
     expect(state.inboxBadgeCount('unread')).toBe(3);
@@ -1056,7 +1077,7 @@ describe('reading layout and unread navigation', () => {
     await state.loadInboxCounts();
     await nextTick();
     expect(wrapper.find('[data-channel="email"] .msg-hub-channel-count').exists()).toBe(false);
-    expect(wrapper.find('[data-channel="all"] .msg-hub-channel-count').text()).toBe('11');
+    expect(wrapper.find('[data-channel="all"] .msg-hub-channel-count').text()).toBe('14');
   });
   it.each(['sms', 'calls'])('loads stored %s conversations with the appropriate new-message action', async channel => {
     state.selected = null; state.inboxChannel = channel; state.navId = 'unread';

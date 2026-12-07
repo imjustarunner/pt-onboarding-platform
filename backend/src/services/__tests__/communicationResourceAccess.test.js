@@ -33,6 +33,14 @@ beforeEach(() => {
 });
 
 describe('conversation access uses current resource authority', () => {
+  it.each(['is_unknown_sender','routing_review_required'])('holds %s mail even for an old owner, author or group member',async flag=>{
+    conversation[flag]=1;conversation.owner_user_id=51;authored=true;groupMember=true;
+    m.groupKey.mockReturnValue('billing');m.groupAccess.mockResolvedValue(true);
+    await expect(requireConversationAccess({id:51,role:'support',scopedAgencyId:101},9001)).rejects.toMatchObject({status:404});
+    expect(m.groupAccess).not.toHaveBeenCalled();
+    m.access.mockResolvedValue({role:'support',permissions:{}});
+    await expect(requireConversationAccess({id:51,role:'provider',scopedAgencyId:101},9001)).resolves.toBe(conversation);
+  });
   it('denies role A privileges on an unassigned shared resource in B', async () => {
     await expect(requireConversationAccess({ id: 51, role: 'support', scopedAgencyId: 101 }, 9001)).rejects.toMatchObject({ status: 404 });
     expect(m.access).toHaveBeenCalledWith(51, 202);

@@ -153,6 +153,7 @@ export async function ingestHubEmailReply({
     threadId, fromEmail, subject, bodyText,
     bodyHtml: await readGmailBodyHtml(gmailPayload, { gmail, gmailMessageId }),
     to: toAddresses.map((email) => ({ email })), cc: ccAddresses.map((email) => ({ email })),
+    headers: { autoSubmitted: (gmailPayload?.headers || []).find(header => String(header.name || '').toLowerCase() === 'auto-submitted')?.value || null },
     inReplyTo, referencesHeader, receivedAt: receivedAt || new Date(), attachments, isGroupEmail: isDistributionMail(gmailPayload?.headers, null)
   });
   return { ...result, personKey };

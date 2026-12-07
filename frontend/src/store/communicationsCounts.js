@@ -1,11 +1,13 @@
 import {canPollWorkspace} from '../composables/useSessionPolling';
 import { canAccessTicketDesk } from '../utils/ticketAccess.js';
 import { defineStore } from 'pinia';
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onScopeDispose } from 'vue';
 import api from '../services/api';
 import { getStartupData, startupRequestScope } from '../services/startupRequests';
 import { useAuthStore } from './auth';
 import { useAgencyStore } from './agency';
+import { completeUnreadSnapshot, unreadBadgePresentation } from '../utils/conversaUnreadSnapshot.js';
+import { CONVERSA_READ_STATE_EVENT, conversaUnreadIdentity } from '../utils/conversaUnreadEvents.js';
 
 /**
  * Store for Communications tab badge counts: unread messages, support attention, pending deliveries.
@@ -14,7 +16,16 @@ import { useAgencyStore } from './agency';
 export const useCommunicationsCountsStore = defineStore('communicationsCounts', () => {
   const pendingDeliveryCount = ref(0);
   const openTicketsCount = ref(0);
-  const unreadMessagesCount = ref(0);
+  const unreadCount = ref(0);
+  // Read-only outside this store: a folder, tenant or open Hub cannot replace
+  // the global total with its own list count.
+  const unreadMessagesCount = computed(() => unreadCount.value);
+  const unreadByChannel = ref({});
+  const unreadCountStatus = ref('loading');
+  const unreadCountKnown = ref(false);
+  const unreadObservedAt = ref(null);
+  const unreadBadge = computed(() => unreadBadgePresentation({ count: unreadCount.value,
+    status: unreadCountStatus.value, known: unreadCountKnown.value }));
   const supportAttentionCount = ref(0);
   const qualityIssuesCount = ref(0);
 
@@ -28,6 +39,85 @@ export const useCommunicationsCountsStore = defineStore('communicationsCounts', 
 
   const pendingCounts = new Map();
   let activeContext = null;
+  let unreadContext = null;
+  let unreadGeneration = 0;
+  let pendingUnread = null;
+  const unreadContextKey = () => {
+    const user = useAuthStore().user;
+    // Organization selection affects auxiliary work counters, not the global
+    // personal unread identity. Session/demo credentials remain part of it.
+    return JSON.stringify({ actorId: user?.id ?? null, role: user?.role ?? null,
+      scopedAgencyId: user?.scopedAgencyId ?? null,
+      demo: user?.demoMode === true, requestIdentity: conversaUnreadIdentity() });
+  };
+  const resetUnread = (status = 'loading') => {
+    unreadGeneration++;
+    unreadCount.value = 0;
+    unreadByChannel.value = {};
+    unreadCountKnown.value = false;
+    unreadCountStatus.value = status;
+    unreadObservedAt.value = null;
+  };
+  const fetchUnread = ({ fresh = false } = {}) => {
+    if (!canPollWorkspace()) return Promise.resolve(false);
+    const key = unreadContextKey();
+    if (key !== unreadContext) { resetUnread(); unreadContext = key; }
+    const user = useAuthStore().user;
+    if (!user?.id || ['client_guardian', 'client', 'school_staff'].includes(String(user.role || '').toLowerCase())) {
+      resetUnread('unavailable');
+      return Promise.resolve(false);
+    }
+    if (pendingUnread?.key === key && !fresh) return pendingUnread.promise;
+    const generation = ++unreadGeneration;
+    const current = () => generation === unreadGeneration && key === unreadContextKey();
+    const entry = { key, promise: null };
+    entry.promise = api.get('/communications/unread-summary', {
+      timeout: 30000, skipGlobalLoading: true, skipAuthRedirect: true
+    }).then(({ data }) => {
+      if (!current()) return false;
+      const snapshot = completeUnreadSnapshot(data);
+      if (!snapshot) {
+        unreadCountStatus.value = unreadCountKnown.value ? 'stale' : 'unavailable';
+        return false;
+      }
+      unreadCount.value = snapshot.unread;
+      unreadByChannel.value = snapshot.unreadByChannel;
+      unreadObservedAt.value = snapshot.observedAt;
+      unreadCountKnown.value = true;
+      unreadCountStatus.value = 'complete';
+      return true;
+    }).catch(error => {
+      if (!current()) return false;
+      if ([401, 403].includes(Number(error?.response?.status))) resetUnread('unavailable');
+      else unreadCountStatus.value = unreadCountKnown.value ? 'stale' : 'unavailable';
+      return false;
+    }).finally(() => { if (pendingUnread === entry) pendingUnread = null; });
+    pendingUnread = entry;
+    return entry.promise;
+  };
+  // Read receipts from the Hub, Workspace, ticket desk and embedded readers
+  // all refresh this authority. A short debounce collapses visible-message
+  // batches, and a fresh generation cannot be overwritten by a pre-read scan.
+  let readRefreshTimer = null;
+  const refreshAfterRead = () => {
+    if (readRefreshTimer != null) return;
+    readRefreshTimer = setTimeout(() => {
+      readRefreshTimer = null;
+      void fetchUnread({ fresh: true });
+    }, 200);
+  };
+  if (typeof window !== 'undefined') window.addEventListener(CONVERSA_READ_STATE_EVENT, refreshAfterRead);
+  watch(unreadContextKey, key => {
+    if (key === unreadContext) return;
+    resetUnread(useAuthStore().user?.id ? 'loading' : 'unavailable');
+    unreadContext = key;
+    if (useAuthStore().user?.id) refreshAfterRead();
+  }, { flush: 'sync' });
+  onScopeDispose(() => {
+    if (typeof window !== 'undefined') window.removeEventListener(CONVERSA_READ_STATE_EVENT, refreshAfterRead);
+    if (readRefreshTimer != null) clearTimeout(readRefreshTimer);
+    unreadGeneration++;
+  });
   const contextKey = () => {
     const user = useAuthStore().user;
     return JSON.stringify([user?.id, user?.role, useAgencyStore().currentAgency?.id, startupRequestScope()]);
@@ -35,7 +125,6 @@ export const useCommunicationsCountsStore = defineStore('communicationsCounts', 
   const clearCounts = () => {
     pendingDeliveryCount.value = 0;
     openTicketsCount.value = 0;
-    unreadMessagesCount.value = 0;
     supportAttentionCount.value = 0;
     qualityIssuesCount.value = 0;
   };
@@ -45,7 +134,6 @@ export const useCommunicationsCountsStore = defineStore('communicationsCounts', 
       const authStore = useAuthStore();
       const agencyStore = useAgencyStore();
       const role = String(authStore.user?.role || '').toLowerCase();
-      const isFamilyAccount = ['client_guardian', 'client'].includes(role);
       // Match the summary endpoint's narrower role check; staff ticket access
       // alone does not authorize an organization-wide communications summary.
       const canFetchCenterSummary = ['admin', 'support', 'super_admin'].includes(role);
@@ -70,16 +158,14 @@ export const useCommunicationsCountsStore = defineStore('communicationsCounts', 
         qualityIssuesCount.value = 0;
       }
 
-      let [pendingRes, centerRes, personalRes, ticketsRes] = await Promise.allSettled([
+      let [pendingRes, centerRes, , ticketsRes] = await Promise.allSettled([
         canFetchPendingDelivery && !canFetchCenterSummary
           ? api.get('/communications/pending-count', { timeout: 30000, skipGlobalLoading: true, skipAuthRedirect: true })
           : Promise.resolve({ data: { count: 0 } }),
         canFetchCenterSummary
           ? getStartupData('/communications/center-summary', { params, skipGlobalLoading: true, skipAuthRedirect: true })
           : Promise.resolve({ data: {} }),
-        agencyId && !isFamilyAccount && role !== 'school_staff'
-          ? api.get('/communications/attention-summary', { params: { agencyId, hubScope: 1, unreadOnly: '1' }, timeout: 30000, skipGlobalLoading: true, skipAuthRedirect: true })
-          : Promise.resolve({ data: { summary: { unread: 0 } } }),
+        fetchUnread(),
         canFetchOpenTicketCount
           ? api.get('/support-tickets/count', { params: { status: 'open' }, timeout: 30000, skipGlobalLoading: true, skipAuthRedirect: true })
           : Promise.resolve({ data: {} })
@@ -124,9 +210,6 @@ export const useCommunicationsCountsStore = defineStore('communicationsCounts', 
         openTicketsCount.value = Number(ticketsRes.value.data.count);
       }
 
-      if (personalRes.status === 'fulfilled' && personalRes.value?.data?.summary) {
-        unreadMessagesCount.value = Number(personalRes.value.data.summary.unread || 0);
-      }
     } catch (e) {
       // Silently ignore - counts are best-effort for badge display
     }
@@ -139,7 +222,7 @@ export const useCommunicationsCountsStore = defineStore('communicationsCounts', 
       clearCounts();
       activeContext = key;
     }
-    if (!useAuthStore().user?.id) return Promise.resolve();
+    if (!useAuthStore().user?.id) { resetUnread('unavailable'); return Promise.resolve(); }
     if (pendingCounts.has(key)) return pendingCounts.get(key);
     const request = loadCounts(key).finally(() => {
       if (pendingCounts.get(key) === request) pendingCounts.delete(key);
@@ -152,6 +235,12 @@ export const useCommunicationsCountsStore = defineStore('communicationsCounts', 
     pendingDeliveryCount,
     openTicketsCount,
     unreadMessagesCount,
+    unreadByChannel,
+    unreadCountStatus,
+    unreadCountKnown,
+    unreadObservedAt,
+    unreadBadge,
+    fetchUnread,
     supportAttentionCount,
     qualityIssuesCount,
     totalAttentionCount,

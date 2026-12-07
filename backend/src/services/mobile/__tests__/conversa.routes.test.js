@@ -6,6 +6,8 @@ import User from '../../../models/User.model.js';
 import {listClinicalSmsLines,findConfirmedSmsRecipients,browseConfirmedSmsRecipients} from '../../../services/clinicalSmsDirectory.service.js';
 import {sendMessage} from '../../../controllers/message.controller.js';
 import Conversation from '../../../models/CommunicationConversation.model.js';
+import {markSupportTicketReadOrdered} from '../../../services/supportTicketRead.service.js';
+vi.mock('../../../services/supportTicketRead.service.js',()=>({markSupportTicketReadOrdered:vi.fn()}));
 import Contact from '../../../models/UserCommunicationContact.model.js';
 import {beforeEach,expect,it,vi} from 'vitest';
 const mocks=vi.hoisted(()=>({execute:vi.fn(),access:vi.fn(),conversationAccess:vi.fn(),archive:vi.fn(),emails:vi.fn(),emailCounts:vi.fn(),archives:vi.fn(),extraCounts:vi.fn(),threads:vi.fn(),drafts:vi.fn()}));
@@ -87,10 +89,28 @@ it('browses available channels including an empty joined channel, while Unread f
  req.query.filter='unread';res=response();await getMobileInbox(req,res,vi.fn());expect(res.json.mock.calls[0][0].items).toEqual([]);expect(res.json.mock.calls[0][0].counts.channels.total).toBe(2);
 });
 
-it('uses per-user read markers for authorized group email without changing its ticket',async()=>{
- mocks.conversationAccess.mockResolvedValue({id:10,agency_id:2,channel:'email',support_ticket_id:77});const req=request();req.params.kind='email';req.body={read:true};const res=response();await patchMobileMessageState(req,res,vi.fn());expect(Conversation.markRead).toHaveBeenCalledWith(10,3);expect(res.json).toHaveBeenCalledWith({ok:true});
- req.body.read=false;await patchMobileMessageState(req,response(),vi.fn());expect(Conversation.markUnread).toHaveBeenCalledWith(10,3);
- mocks.conversationAccess.mockRejectedValue(Object.assign(new Error('Not authorized'),{status:403}));Conversation.markRead.mockClear();await patchMobileMessageState(req,response(),vi.fn());expect(Conversation.markRead).not.toHaveBeenCalled();
+it('uses canonical personal receipts for authorized group email without changing ticket work',async()=>{
+ mocks.conversationAccess.mockResolvedValue({id:10,agency_id:2,channel:'email',support_ticket_id:77});
+ mocks.execute.mockResolvedValue([[{id:77,agency_id:2,source_channel:'email'}]]);
+ markSupportTicketReadOrdered.mockResolvedValue({applied:true,readEpoch:'0'});
+ const req=request();req.params.kind='email';req.body={read:true,ticketMessageId:40,observedReadEpoch:'0'};
+ const res=response(),next=vi.fn();await patchMobileMessageState(req,res,next);
+ expect(next).not.toHaveBeenCalled();
+ expect(markSupportTicketReadOrdered).toHaveBeenCalledWith({ticketId:77,userId:3,unread:false,messageId:40,observedReadEpoch:'0'});
+ expect(Conversation.markRead).not.toHaveBeenCalled();
+ expect(res.json).toHaveBeenCalledWith({ok:true,readAcknowledged:true,readEpoch:'0'});
+ req.body.read=false;await patchMobileMessageState(req,response(),vi.fn());
+ expect(markSupportTicketReadOrdered).toHaveBeenLastCalledWith(expect.objectContaining({ticketId:77,userId:3,unread:true}));
+ expect(Conversation.markUnread).not.toHaveBeenCalled();
+ expect(mocks.execute.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
+ mocks.conversationAccess.mockRejectedValue(Object.assign(new Error('Not authorized'),{status:403}));
+ markSupportTicketReadOrdered.mockClear();await patchMobileMessageState(req,response(),vi.fn());
+ expect(markSupportTicketReadOrdered).not.toHaveBeenCalled();
+});
+it('rejects an old mobile body receipt without its observed epoch before writing',async()=>{
+ const req=request();req.params.kind='email';req.body={read:true,ticketMessageId:40};const res=response();
+ await patchMobileMessageState(req,res,vi.fn());expect(res.status).toHaveBeenCalledWith(409);
+ expect(markSupportTicketReadOrdered).not.toHaveBeenCalled();expect(Conversation.markRead).not.toHaveBeenCalled();
 });
 it('saves the authorized conversation sender for this owner and rejects blocked contacts',async()=>{
  mocks.conversationAccess.mockResolvedValue({id:10,agency_id:2,channel:'email'});mocks.execute.mockResolvedValue([[{email:'outside@example.invalid',display_name:'External sender'}]]);Contact.upsertSafe.mockResolvedValue({id:9,email:'outside@example.invalid',trust_status:'safe'});const res=response();await postMobileKnownSender(request(),res,vi.fn());expect(Contact.upsertSafe).toHaveBeenCalledWith(expect.objectContaining({ownerUserId:3,agencyId:2,email:'outside@example.invalid',source:'mark_known'}));

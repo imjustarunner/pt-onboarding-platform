@@ -1,0 +1,160 @@
+{
+  "recordedUTC": "2026-12-07T02:48:17.599412+00:00",
+  "application": "d01ab8e365297b6d0b50babb27ede95327b1fd8b",
+  "published0405Application": "357d8d95f516c4246b28cc57ee6e9755cb97a063",
+  "published0405Handoff": "35846df56b19ffaf5a736c9d9384f2f0dbd46c7a",
+  "03b": "388a4222c4cdd3bc3e352179cfaa940ab6420216",
+  "releaseCoordination": {
+    "completed0203ReceiptAvailable": false,
+    "mainChecked": "6ec397c867e5d0326848c01690bf4c24c7d20f39",
+    "coordinatorStatusUTC": "2026-12-07T02:36:52.206408+00:00",
+    "coordinatorPhase": "CI-only6ec397 repair validating; retain032991 images; reviewed promotion runner waits for all corrected CI before any production changes",
+    "prospectiveApplicationMergeTree": "5e423aa32e3e8edb0cdd673190a2fb52ae71742b",
+    "appliedMerge": false,
+    "lastCompletedPackage01ServingCommit": "1419d578572ae5a39299ea4881f965d974185d2c"
+  },
+  "runtime": {
+    "node": "22.16.0",
+    "mysql": "8.0.44 InnoDB",
+    "browser": "158.0.8127.108"
+  },
+  "results": [
+    {
+      "suite": "combined backend including HTTP/native and other Conversa gates",
+      "config": "backend/vitest.conversa-package07.config.mjs",
+      "files": 57,
+      "passed": 636,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "combined frontend",
+      "config": "frontend/vitest.conversa-packages04-05.config.mjs",
+      "files": 24,
+      "passed": 387,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "direct Package 02, 03A, 03B and release gates; separate 1941 native schema enabled",
+      "passed": 111,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "new native Notifyre cases (included in backend total)",
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "final synthetic acceptance browser/fixture cases",
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "final independent Chrome timing samples",
+      "success": 540,
+      "failures": 0,
+      "perCell": 30,
+      "versions": 3,
+      "conditions": 3,
+      "channels": 2
+    },
+    {
+      "suite": "initial signed diagnostic and intermediate three-way comparison",
+      "pilotSamples": 24,
+      "intermediateSamples": 540,
+      "failed": 0
+    },
+    {
+      "suite": "complete application build",
+      "command": "NODE_OPTIONS=--max-old-space-size=8192 npm run build --prefix frontend",
+      "exitCode": 0,
+      "notes": "Vite and public website/tenant postbuild steps completed. Existing chunk/asset warnings retained. The Node backend has no separate compile target."
+    }
+  ],
+  "fixtureAssembly": {
+    "historicalDdlStatementsApplied": 3726,
+    "tablesAfterAssembly": 1689,
+    "historicalCompatibilityErrors": {
+      "ER_BAD_FIELD_ERROR": 8,
+      "ER_CANT_DROP_FIELD_OR_KEY": 12,
+      "ER_NO_SUCH_TABLE": 68,
+      "ER_DUP_FIELDNAME": 137,
+      "ER_DUP_KEYNAME": 94,
+      "ER_FK_DUP_NAME": 38,
+      "ER_KEY_COLUMN_DOES_NOT_EXITS": 5,
+      "ER_FK_COLUMN_CANNOT_DROP": 1,
+      "ER_FK_COLUMN_NOT_NULL": 1,
+      "ER_PARSE_ERROR": 18
+    },
+    "targetValidation": "schema.json contains independent target DDL and migration-runner checks."
+  },
+  "redEvidence": [
+    {
+      "evidence": "evidence/logs/native-first.log",
+      "result": "29 passed, 2 failed. Restart fixture used an unintended fallback password. Terminal status regressed on the initial native case."
+    },
+    {
+      "evidence": "evidence/logs/legacy-native-red.log",
+      "result": "5 passed, 1 failed when a repeated legacy link overwrote delivered. Regression now passes against MySQL."
+    },
+    {
+      "evidence": "evidence/logs/legacy-regression-red.log",
+      "result": "Incorrect runner path. No tests executed in that invocation."
+    },
+    {
+      "evidence": "evidence/logs/build07-final.log",
+      "result": "Vite exhausted default Node heap. Entire final build passed with an 8 GiB heap."
+    },
+    {
+      "evidence": "evidence/first07-browser.json; second07-browser.json; final07-browser.json; mobile07-browser.json",
+      "result": "Retained early sign-in throttle, incorrect consumed-query assertion, export review and mapping assumptions, synthetic schema errors and missing mobile auth on a hand-written request. Corrected probes use independent ordinary review and the actual mobile deep link."
+    },
+    {
+      "evidence": "evidence/logs/backend-combined.log",
+      "result": "Initial combined configuration left 33 native cases gated. Final backend enabled the owned synthetic database gates and had zero skips."
+    }
+  ],
+  "unverified": [
+    "Serving latency and production-scale concurrency",
+    "live Notifyre or family/handset delivery and historical impact",
+    "current shared-family positive chart export",
+    "external OS push, complete signed-in school portal journey and every multi-recipient composer outcome",
+    "projection freshness or completeness with 1941 enabled on a serving target",
+    "completed 02/03 release receipt"
+  ],
+  "migrationFiles": {
+    "1939_conversa_chat_attachment_lookup.sql": {
+      "sourceSHA256": "c5eb39684054c5443f715909208d66ae654724b7f2159fd7683a83c258f82830",
+      "unchangedSince0405": true
+    },
+    "1940_conversa_send_intents.sql": {
+      "sourceSHA256": "daaeeebab24d986ad857805213cb6fd0d460f21137834e4dd558d1ca9369f81a",
+      "unchangedSince0405": true
+    },
+    "1941_conversa_ticket_projection_work.sql": {
+      "sourceSHA256": "ef5fb011ec3721d5867415996717038c004bcb3c68f83d6791a5f10b231c78c3",
+      "unchangedSince0405": true
+    },
+    "1942_conversa_email_work_review.sql": {
+      "sourceSHA256": "78f7263f043fd109e9f2c2170853e5646d06ad4e4216ed036aa225094c165ed0",
+      "unchangedSince0405": true
+    },
+    "1943_conversa_routing_provenance.sql": {
+      "sourceSHA256": "3c9c3b9444c6bcc1a02493759a2f33e1a2aab4391c17b8eadbb508310f3721ed",
+      "unchangedSince0405": true
+    },
+    "1944_conversa_personal_read_positions.sql": {
+      "sourceSHA256": "dba38702ed4076bbd80353441e4c12ed94d6379425a3932e11b18a08d2753bd8",
+      "unchangedSince0405": true
+    },
+    "1945_notifyre_delivery_reconciliation.sql": {
+      "sourceSHA256": "e44dbe3e11838cb0e90e8229ad71e83c362ce48638c1e8672d5c2695f869b02b",
+      "unchangedSince0405": false
+    }
+  },
+  "actor": "Synthetic scoped support/provider/guardian/school application accounts with ordinary sign-in. Separate synthetic privacy reviewer. No production application or cloud identity used."
+}

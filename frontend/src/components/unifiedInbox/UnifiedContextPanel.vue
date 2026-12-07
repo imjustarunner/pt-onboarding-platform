@@ -230,7 +230,7 @@ async function addSchoolNote() {
 
       <section class="uc-card">
         <h4>Conversation info</h4>
-        <label class="uc-field">
+        <label v-if="conv.channel !== 'email'" class="uc-field">
           <span>Status</span>
           <select
             :value="conv.status"
@@ -265,7 +265,8 @@ async function addSchoolNote() {
         <p v-if="conv.due_at" class="uc-muted">Due: {{ new Date(conv.due_at).toLocaleString() }}</p>
         <p v-if="conv.snoozed_until" class="uc-muted">Snoozed until: {{ new Date(conv.snoozed_until).toLocaleString() }}</p>
         <p v-if="conv.inbox_from_email" class="uc-muted">Inbox: {{ conv.inbox_from_email }}</p>
-        <p v-if="ticketOwnsConversation" class="uc-muted">Manage status, priority, and assignment in the linked ticket.</p>
+        <p v-if="conv.channel === 'email'" class="uc-muted">Use Email work in the conversation to manage response status, assignment, and your personal review.</p>
+        <p v-else-if="ticketOwnsConversation" class="uc-muted">Manage status, priority, and assignment in the linked ticket.</p>
         <p v-else-if="linked.ticket" class="uc-muted">The related ticket has its own status. Replies stay in this conversation.</p>
         <p class="uc-muted">Channel: {{ conv.channel }}</p>
       </section>

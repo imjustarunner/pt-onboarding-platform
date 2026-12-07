@@ -1,3 +1,4 @@
+import { captureReadEpoch } from '../services/conversaReadEpoch.service.js';
 import { makeConversaSendIntent, withConversaSendIntent, isConversaIntentError } from '../services/conversaSendIntent.service.js';
 import { isClinicalSmsReviewError } from '../services/clinicalSmsAttempt.service.js';
 import { conversaAgencyMemberships, readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
@@ -307,6 +308,7 @@ export const getMessagesHubTimeline = async (req, res, next) => {
   try {
     const agencyId = parseAgencyId(req);
     const personKey = decodeURIComponent(String(req.params.personKey || ''));
+    const readEpoch = await captureReadEpoch(req.user.id);
     const data = await getHubPersonTimeline({
       agencyId,
       userId: req.user.id,
@@ -331,10 +333,10 @@ export const getMessagesHubTimeline = async (req, res, next) => {
       await markHubPersonRead({
         agencyId,
         userId: req.user.id,
-        person: data.person, channel: req.query?.channel || 'internal'
+        person: data.person, channel: req.query?.channel || 'internal', visibleItems: data.items || [], observedReadEpoch: readEpoch
       }).catch((e) => console.warn('[hub timeline] markRead:', e?.message || e));
     }
-    res.json(data);
+    res.json({...data,readEpoch});
   } catch (e) {
     next(e);
   }
@@ -607,17 +609,13 @@ export const postMessagesHubSend = async (req, res, next) => {
       }
     }
     agencyId = sendAgencyId;
+    // Sending does not establish that any incoming messages were displayed.
+    // The reader acknowledges its own captured body separately.
     const submissionIntent = req.body?.conversaIntentId != null && ['email','sms'].includes(method) ? makeConversaSendIntent({
       key: req.body?.conversaIntentId, actorId: req.user.id, agencyId, operation: `hub_${method}`,
       payload: { ...req.body, personKey, method, resolvedPerson: { agencyId: person.agencyId || agencyId,
         userId: person.userId || null, clientId: person.clientId || null, contactId: person.contactId || null,
         email: person.email || null } } }) : null;
-    await markHubPersonRead({
-      agencyId: person.agencyId || agencyId,
-      userId: req.user.id,
-      person,
-      includeEmail: false, channel: method
-    }).catch((e) => console.warn('[hub send] markRead:', e?.message || e));
 
     // Per-channel undo delay / schedule → queue (email keeps communication_messages path)
     const prefs = await getCommunicationPrefs(req.user.id).catch(() => null);

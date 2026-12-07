@@ -55,7 +55,7 @@
     <div class="email-channel-filters" role="group" aria-label="Filter conversations by channel">
       <button v-for="channel in inboxChannels" :key="channel.id" type="button" :data-channel="channel.id" :aria-pressed="!isTicketQueue && inboxChannel === channel.id" @click="selectInboxChannel(channel.id)">
         <ConversaIcon :type="channel.id" :size="16" />{{ channel.label }}
-        <span v-if="channelUnreadCount(channel.id)" class="msg-hub-channel-count" :aria-label="`${channelUnreadCount(channel.id)} unread conversations`">{{ channelUnreadCount(channel.id) }}</span>
+        <span v-if="channelBadgeText(channel.id)" class="msg-hub-channel-count" :title="channel.id === 'all' ? communicationsCountsStore.unreadBadge?.title : undefined" :aria-label="channel.id === 'all' ? communicationsCountsStore.unreadBadge?.title : `${channelUnreadCount(channel.id)} unread conversations`">{{ channelBadgeText(channel.id) }}</span>
       </button>
       <template v-if="canUseTickets">
         <button type="button" data-ticket-queue="mine" :aria-pressed="navId === 'my_tickets'" @click="selectTicketQueue('my_tickets')">My tickets <span v-if="ticketUnreadCounts.mine" class="msg-hub-channel-count" :aria-label="`${ticketUnreadCounts.mine} unread assigned tickets`">{{ ticketUnreadCounts.mine }}</span></button>
@@ -159,6 +159,9 @@
               :aria-label="`${inboxBadgeCount(item.id)} ${item.label}`"
             >{{ inboxBadgeCount(item.id) }}</span>
           </button>
+        </div>
+        <div v-if="['all','internal'].includes(inboxChannel) && !isTicketQueue" class="msg-hub-rail-section">
+          <button type="button" class="msg-hub-rail-item" @click="showPersonalChatArchive = true">Archived direct messages</button>
         </div>
         <div v-if="peopleNavItems.length" class="msg-hub-rail-section">
           <p class="msg-hub-rail-label">People</p>
@@ -510,6 +513,12 @@
         </section>
 
         <section class="msg-hub-thread-col" aria-label="Conversation">
+          <div v-if="selected && sendMethod === 'internal' && chatThreadId" class="msg-hub-group-help">
+            <button type="button" class="btn btn-secondary" :disabled="archivingPersonalChat" @click="archiveCurrentChat">
+              {{ archivingPersonalChat ? 'Updating…' : 'Archive for me' }}
+            </button>
+            <span v-if="personalArchiveNotice" role="status">{{ personalArchiveNotice }}</span>
+          </div>
           <SecureMessageBanner v-if="selected && sendMethod === 'secure'" :thread-id="chatThreadId" :shared="!!clientMessaging || !!selectedClientId || (selected.kinds || []).some(k => ['guardian', 'client'].includes(k))" />
           <SecureFamilyAudience v-if="selected && familySecureCompose" ref="secureFamilyAudience" required :personal-user-id="personalSecureRecipientId" :agency-id="selected.agencyId || agencyId" :client-id="clientMessaging?.clientId || selectedClientId || selected.clientId" :person-key="selected.personKey" :me-id="authStore.user?.id" :scope-key="`${selected.personKey}:${sendMethod}`" />
           <template v-if="selected">
@@ -1324,17 +1333,14 @@
                 </button>
               </div>
             </header>
-            <div v-if="ticketedEmailPreview && selectedConversation?.message_category !== 'email_notifications'" class="msg-hub-ticket-panel" role="status">
+            <EmailWorkPanel v-if="conversationPreview.conversation?.channel === 'email'" :conversation="conversationPreview.conversation"
+              :activity-id="conversationPreview.emailWorkActivityId" :viewer-id="authStore.user?.id"
+              @updated="refreshEmailWork" @refresh="refreshEmailWork" />
+            <div v-if="ticketedEmailPreview && selectedConversation?.message_category !== 'email_notifications'" class="msg-hub-ticket-panel">
               <GroupEmailBadge v-if="isTicketedGroup(conversationPreview.conversation)" :mailbox="conversationPreview.conversation" />
-              <strong v-if="conversationPreview.conversation.support_ticket_id">Support ticket #{{ conversationPreview.conversation.support_ticket_id }}</strong>
-              <span v-if="['closed','resolved','done'].includes(conversationPreview.conversation.ticket_status)">Closed</span>
-              <span v-else-if="conversationPreview.conversation.ticket_replied">Replied</span>
-              <span v-else-if="conversationPreview.conversation.ticket_claimed_by_user_id">Claimed · managed in tickets</span>
-              <span v-else>Available to claim</span>
-              <p>This email is read only. Open the ticket to manage it and reply from the group address.</p>
-              <button v-if="conversationPreview.conversation.can_claim_ticket && !conversationPreview.conversation.ticket_claimed_by_user_id" type="button" class="btn btn-secondary" :disabled="claimingGroupTicket" @click="claimPreviewTicket">{{ claimingGroupTicket ? 'Claiming…' : 'Claim ticket' }}</button>
-              <button v-if="conversationPreview.conversation.support_ticket_id" type="button" class="btn btn-primary" @click="openPreviewTicket">Open ticket #{{ conversationPreview.conversation.support_ticket_id }}</button>
-              <button v-if="canArchivePreviewTicket" type="button" class="btn btn-secondary" :disabled="closingPreviewTicket" @click="closePreviewTicketWithoutReply">{{ closingPreviewTicket ? 'Closing…' : archivePreviewLabel }}</button>
+              <button v-if="conversationPreview.conversation.support_ticket_id" type="button" class="btn btn-primary" @click="openPreviewTicket">Reply to email</button>
+              <span>Replies use this email’s existing shared conversation.</span>
+              <button v-if="canArchivePreviewTicket" type="button" class="btn btn-secondary" :disabled="closingPreviewTicket" @click="closePreviewTicketWithoutReply">{{ closingPreviewTicket ? 'Resolving…' : 'Resolve & archive' }}</button>
             </div>
             <ConversaBadge v-else-if="selectedConversation?.message_category === 'email_notifications'" type="email_notification" />
             <div v-if="isUnknownConversation" class="msg-hub-unknown-banner">
@@ -1745,6 +1751,8 @@
       </div>
     </div>
   </div>
+  <PersonalChatArchive v-if="showPersonalChatArchive && authStore.user?.id" :viewer-id="authStore.user.id"
+    @close="showPersonalChatArchive = false" @open="openArchivedChat" @updated="refreshAfterPersonalArchive" />
   <TicketDetailModal v-if="activeTicketId" :ticket-id="activeTicketId" :agency-id="activeTicketAgencyId" :has-next="hasNextReader && !readerNavigating" :fullscreen="readerFullscreen" @next="navigateReader(1)" @fullscreen="readerFullscreen = !readerFullscreen" @loaded="onTicketLoaded" @close="closeTicketModal" @updated="refreshMail({ quiet: true })" />
   <Teleport to="body"><aside v-if="hoverEmail" class="email-hover-preview" role="tooltip" :style="{top:hoverEmail.top+'px',left:hoverEmail.left+'px'}" @mouseenter="clearTimeout(hidePreviewTimer)" @mouseleave="scheduleHidePreview">
     <strong>{{ hoverEmail.subject || '(No subject)' }}</strong><pre>{{ hoverEmail.body || 'Loading message…' }}</pre>
@@ -1793,9 +1801,12 @@ import GroupEmailBadge from '../unifiedInbox/GroupEmailBadge.vue';
 import { isGroupEmail, isTicketedGroup } from '../../utils/groupEmailPresentation';
 import { canAccessTicketDesk } from '../../utils/ticketAccess';
 import TicketDetailModal from '../tickets/TicketDetailModal.vue';
+import EmailWorkPanel from './EmailWorkPanel.vue';
+import PersonalChatArchive from './PersonalChatArchive.vue';
 import { mergeInboxSummaries, uniqueMessageRows, groupMailboxes } from '../../utils/messageWorkspace';
 import { createConversaReadLane } from '../../utils/conversaReadLane';
 import { createConversaReadContext } from '../../utils/conversaReadContext.js';
+import { conversationBodyReadReceipt, earliestReadEpoch, responseReadEpoch, validReadEpoch } from '../../utils/conversaMessageReceipt.js';
 import { lockMessageScroll } from '../../utils/messageScrollLock';
 
 const readerSmsInput = ref(null);
@@ -1837,11 +1848,12 @@ const fullscreenInboxFilters = [
   { id: 'unread', label: 'Unread' },
   { id: claimedTicketNoticeCategory, label: claimedTicketNoticeLabel }
 ];
-const isClaimedTicketNotice = row => !row.is_review_notice && row.channel === 'email' && !!row.is_unread
+const isClaimedEmail = row => !row.is_review_notice && row.channel === 'email'
   && !!row.support_ticket_id && !!row.ticket_claimed_by_user_id;
+const isClaimedTicketNotice = row => isClaimedEmail(row) && !!row.is_unread;
 const needsNoticeReview = row => row.is_review_notice || isClaimedTicketNotice(row);
 const claimedNoticeView = computed(() => navId.value === claimedTicketNoticeCategory);
-const unreadListView = computed(() => navId.value === 'unread' || claimedNoticeView.value);
+const unreadListView = computed(() => navId.value === 'unread');
 const availableFullscreenInboxFilters = computed(() => fullscreenInboxFilters.filter(item =>
   item.id !== claimedTicketNoticeCategory || ['all','email','group'].includes(inboxChannel.value)));
 const fullscreenInboxFiltersVisible = computed(() => isConversationMode.value && !selectedReviewCategory.value
@@ -2011,14 +2023,20 @@ function openPreviewTicket() {
   activeTicketAgencyId.value = conversation.agency_id || agencyId.value;
   activeTicketId.value = conversation.support_ticket_id;
 }
+async function refreshEmailWork() {
+  // Passive reload preserves drafts and does not turn management review into a read receipt.
+  await refreshMail({ quiet: true });
+}
 function closeTicketModal() { activeTicketId.value = null; closePerson(); selectedConversation.value = null; conversationPreview.value = null; void refreshMail({ quiet: true }); }
-async function onTicketLoaded({ ticketId, readBefore }) {
+async function onTicketLoaded({ticketId,readBefore,lastReadMessageId,observedReadEpoch}) {
+  if (observedReadEpoch == null || !Number.isSafeInteger(Number(lastReadMessageId))) return;
+  const actorId=authStore.user?.id;
   try {
-    await api.post(`/support-tickets/${ticketId}/read`, { readBefore }, { skipGlobalLoading: true });
-    markLocalMessageRead(readingSequence.value.find(row => Number(row.support_ticket_id) === Number(ticketId)));
+    const {data}=await api.post(`/support-tickets/${ticketId}/read`,{readBefore,lastReadMessageId,observedReadEpoch},{skipGlobalLoading:true});
+    if(actorId!==authStore.user?.id || Number(activeTicketId.value)!==Number(ticketId) || data?.readAcknowledged!==true)return;
+    markLocalMessageRead(readingSequence.value.find(row=>Number(row.support_ticket_id)===Number(ticketId)));
     void loadTicketUnreadCounts();
-  }
-  catch (e) { error.value = messagingError(e, 'Could not mark the ticket read.'); }
+  } catch(e) {if(actorId===authStore.user?.id && Number(activeTicketId.value)===Number(ticketId))error.value=messagingError(e,'Could not confirm personal read status.');}
 }
 async function claimPreviewTicket() {
   const conversation = conversationPreview.value?.conversation;
@@ -2026,7 +2044,7 @@ async function claimPreviewTicket() {
   claimingGroupTicket.value = true;
   try {
     const { data } = await api.post(`/communications/conversations/${conversation.id}/claim`, {}, { skipGlobalLoading: true });
-    const claimed = { ...conversation, ticket_claimed_by_user_id: data?.claimedByUserId || authStore.user?.id, can_claim_ticket: false, is_unread: false };
+    const claimed = { ...conversation, ticket_claimed_by_user_id: data?.claimedByUserId || authStore.user?.id, can_claim_ticket: false };
     if (conversationPreview.value?.conversation?.id === conversation.id) {
       conversationPreview.value = { ...conversationPreview.value, conversation: claimed };
       selectedConversation.value = { ...selectedConversation.value, ...claimed };
@@ -2442,6 +2460,37 @@ let suppressDraftAutosave = false;
 const composeAttachments = ref([]);
 const chatStagedAttachments = ref([]);
 const chatThreadId = ref(null);
+const showPersonalChatArchive = ref(false), archivingPersonalChat = ref(false), personalArchiveNotice = ref('');
+async function refreshAfterPersonalArchive() {
+  await Promise.all([refreshMail({ quiet: true }), communicationsCountsStore.fetchUnread({ fresh: true })]);
+}
+async function archiveCurrentChat() {
+  const threadId = Number(chatThreadId.value), viewerId = authStore.user?.id;
+  if (!threadId || archivingPersonalChat.value || sendMethod.value !== 'internal') return;
+  const ids = timeline.value.filter(item => Number(item.meta?.threadId) === threadId)
+    .map(item => Number(item.meta?.messageId)).filter(id => Number.isSafeInteger(id) && id > 0);
+  if (!ids.length) { personalArchiveNotice.value = 'Refresh this conversation before archiving it.'; return; }
+  archivingPersonalChat.value = true;
+  try {
+    const { data } = await api.post(`/chat/threads/${threadId}/archive`, { archived: true, messageId: Math.max(...ids) }, { skipGlobalLoading: true });
+    if (viewerId !== authStore.user?.id || threadId !== Number(chatThreadId.value)) return;
+    personalArchiveNotice.value = data?.archived
+      ? 'Archived for you. Your draft and the conversation history are retained.'
+      : 'A new incoming message keeps this conversation in your inbox.';
+    await refreshAfterPersonalArchive();
+  } catch (e) {
+    if (viewerId === authStore.user?.id && threadId === Number(chatThreadId.value)) personalArchiveNotice.value = messagingError(e, 'Could not archive this conversation.');
+  } finally { if (viewerId === authStore.user?.id) archivingPersonalChat.value = false; }
+}
+async function openArchivedChat(item) {
+  showPersonalChatArchive.value = false;
+  const slug = String(route.params.organizationSlug || '').trim();
+  await router.push({ path: slug ? `/${slug}/messages` : '/messages', query: {
+    threadId: String(item.threadId), ...(item.messageId ? { messageId: String(item.messageId) } : {})
+  } });
+}
+watch([() => authStore.user?.id, chatThreadId], () => { personalArchiveNotice.value = ''; archivingPersonalChat.value = false; });
+
 const uploadingChatAttach = ref(false);
 const emojiPickerOpen = ref(false);
 const reactionPickerFor = ref(null);
@@ -2804,7 +2853,7 @@ const filteredConversations = computed(() => {
   if (!isTicketQueue.value && inboxChannel.value !== 'all') list = list.filter(c => inboxChannel.value === 'calls' ? ['call', 'voicemail'].includes(c.channel)
     : inboxChannel.value === 'group' ? claimedNoticeView.value ? isGroupEmail(c) : selectedReviewCategory.value ? c.message_category === selectedReviewCategory.value : isGroupEmail(c) || ['group', 'channel'].includes(c.channel)
     : inboxChannel.value === 'email' ? c.channel === 'email' && !isTicketedGroup(c) : c.channel === inboxChannel.value);
-  if (claimedNoticeView.value) list = list.filter(isClaimedTicketNotice);
+  if (claimedNoticeView.value) list = list.filter(isClaimedEmail);
   if (inboxChannel.value === 'group' && selectedGroupInboxId.value != null) list = list.filter(c => selectedDepartment.value ? selectedDepartment.value.mailboxes.some(box => String(box.id) === String(c.inbox_id)) : String(c.inbox_id) === String(selectedGroupInboxId.value));
   const field = inboxSort.value;
   if (hubPagesExpanded.value) {
@@ -3382,21 +3431,22 @@ async function downloadHubAttachment(event, attachment) {
 }
 const selectedSmsThreadKey = ref(null);
 const visibleInboundSms = computed(() => {
-  if (!selected.value || sendMethod.value !== 'sms' || !selectedSmsThreadKey.value || sessionBlocked.value) return null;
-  return timeline.value.findLast(message => message.channel === 'sms' && message.direction === 'inbound'
-    && message.meta?.smsThreadKey === selectedSmsThreadKey.value && message.meta?.conversationId) || null;
+  if(!selected.value || sendMethod.value!=='sms' || !selectedSmsThreadKey.value || inboxReadsSuspended.value)return null;
+  return timeline.value.filter(message=>message.channel==='sms' && message.direction==='inbound'
+    && message.meta?.smsThreadKey===selectedSmsThreadKey.value && message.meta?.conversationId)
+    .reduce((latest,message)=>Number(message.meta?.messageLogId)>Number(latest?.meta?.messageLogId||0)?message:latest,null);
 });
-watch(() => visibleInboundSms.value?.id, async (id) => {
-  if (!id) return;
-  const { conversationId, messageLogId } = visibleInboundSms.value.meta;
+watch(() => visibleInboundSms.value?.id, async id => {
+  if(!id || document.visibilityState!=='visible' || !document.hasFocus())return;
+  const scope=personReadScope();
+  const {conversationId,messageLogId,observedReadEpoch}=visibleInboundSms.value.meta;
+  if(validReadEpoch(observedReadEpoch)==null)return;
   try {
-    await api.patch(`/communications/conversations/${conversationId}`, { markRead: true, smsMessageLogId: messageLogId }, { skipGlobalLoading: true });
-    emit('personal-read-change');
-    void loadInboxCounts({ fresh: true });
-  } catch (e) {
-    if (id === visibleInboundSms.value?.id) error.value = messagingError(e, 'Could not mark this text conversation read.');
-  }
-}, { flush: 'post' });
+    const {data}=await api.patch(`/communications/conversations/${conversationId}`,{markRead:true,smsMessageLogId:messageLogId,observedReadEpoch},{skipGlobalLoading:true});
+    if(scope!==personReadScope() || data?.readAcknowledged!==true)return;
+    emit('personal-read-change');void loadInboxCounts({fresh:true});
+  } catch(e) {if(scope===personReadScope() && id===visibleInboundSms.value?.id)error.value=messagingError(e,'Could not confirm read status for this text conversation.');}
+},{flush:'post'});
 const smsConversationChoiceExplicit = ref(false);
 const smsThreads = computed(() => [...new Set((timeline.value || []).filter((m) => m.channel === 'sms').map((m) => m.meta?.smsThreadKey).filter(Boolean))]);
 watch(() => selected.value?.personKey, () => { selectedSmsThreadKey.value = null; smsConversationChoiceExplicit.value = false; });
@@ -3444,10 +3494,10 @@ function startNewSubjectCompose() {
 }
 
 function openPersonSubjectThread(thread) {
-  openEmailSubjectThread(thread);
+  return openEmailSubjectThread(thread);
 }
 
-function openEmailSubjectThread(thread) {
+async function openEmailSubjectThread(thread) {
   if (sendMethod.value === 'email' && thread?.conversationId) return pickConversation({ id: thread.conversationId, channel: 'email', subject: thread.subject });
   if (!thread?.key) return;
   if (thread.key !== activeEmailThreadKey.value) {
@@ -3466,9 +3516,10 @@ function openEmailSubjectThread(thread) {
   composeBcc.value = emailDrafts.get(thread.key)?.bcc || '';
   forwardToEmails.value = '';
   mobileShowThread.value = true;
-  if (thread.conversationId) {
+  if (sendMethod.value === 'email' && thread.conversationId) {
     api.get(`/communications/conversations/${thread.conversationId}`, { skipGlobalLoading: true })
-      .then(() => {
+      .then(({data}) => {
+        if(data?.readAcknowledged!==true)return;
         dropOpenedFromUnread({ conversationId: thread.conversationId });
         refreshUnreadAfterOpen();
       }).catch(() => {});
@@ -3477,6 +3528,18 @@ function openEmailSubjectThread(thread) {
   if (sub && sub !== '(No subject)') {
     const bare = sub.replace(/^(re|fw|fwd)\s*:\s*/gi, '').trim();
     composeSubject.value = bare.startsWith('Re:') ? bare : `Re: ${bare}`;
+  }
+  if (sendMethod.value === 'secure') {
+    const scope = personReadScope(), key = thread.key;
+    const messages = [...(thread.messages || [])];
+    const observedReadEpoch = earliestReadEpoch(messages.map(message => message.meta?.observedReadEpoch));
+    await nextTick();
+    if (scope === personReadScope() && key === activeEmailThreadKey.value && document.visibilityState === 'visible' && document.hasFocus()) {
+      const threadId = Number(thread.threadId || messages[0]?.meta?.threadId);
+      void markChatThreadOpened(threadId, messages, observedReadEpoch).then(acknowledged => {
+        if (acknowledged && scope === personReadScope() && key === activeEmailThreadKey.value) void refreshUnreadAfterOpen();
+      });
+    }
   }
 }
 
@@ -4728,7 +4791,7 @@ async function fetchConversations({ quiet = false, append = false, nextUnread = 
     }
 
     if (emailSearchEnabled.value && listSearch.value.trim()) {
-      const rows = await scopedGet('/communications/conversations', {hubScope:1,channel:'email',filter:claimedNoticeView.value?'unread':id==='inbox'?'all':id,category:claimedNoticeView.value?claimedTicketNoticeCategory:undefined,q:listSearch.value.trim(),limit:80}, {signal:controller.signal, append});
+      const rows = await scopedGet('/communications/conversations', {hubScope:1,channel:'email',filter:claimedNoticeView.value?'all':id==='inbox'?'all':id,category:claimedNoticeView.value?claimedTicketNoticeCategory:undefined,q:listSearch.value.trim(),limit:80}, {signal:controller.signal, append});
       if(request!==inboxRequest)return;
       conversations.value=append?[...conversations.value,...rows.filter(row=>!conversations.value.some(existing=>existing.id===row.id))]:rows;
       hasMoreEmailResults.value=rows.length===80;
@@ -4736,7 +4799,7 @@ async function fetchConversations({ quiet = false, append = false, nextUnread = 
     }
     hasMoreEmailResults.value=false;
     // Unified Inbox / Unread: email + secure + internal + SMS + groups
-    if (unreadListView.value || id === 'inbox') {
+    if (unreadListView.value || claimedNoticeView.value || id === 'inbox') {
       const { rows: items, nextCursors, unavailable, inaccessible } = await scopedGet(unreadListView.value ? '/messages/hub/unread' : '/messages/hub/inbox', {
           agencyId: agencyId.value,
           sort: unreadSort.value,
@@ -4878,6 +4941,7 @@ async function readAttentionSummaries(ids, params, signal) {
 
 function loadInboxCounts({ passive = false, fresh = false } = {}) {
   if (inboxReadsSuspended.value || authStore.user?.role === 'school_staff') return;
+  void communicationsCountsStore.fetchUnread?.({ fresh });
   const countScope = currentCountScope();
   const ids = [...messageAgencyIds.value];
   const channel = inboxChannel.value;
@@ -4902,7 +4966,6 @@ function loadInboxCounts({ passive = false, fresh = false } = {}) {
         snoozed: Number(s.snoozed || 0),
         unknown: Number(s.unknownSenders || 0), unknownByInbox: s.unknownByInbox || {}, unknownByChannel: s.unknownByChannel || {}
       };
-      communicationsCountsStore.unreadMessagesCount = inboxCounts.value.unread;
       if (useScopedCounts) {
         const scoped = await readAttentionSummaries(scopedIds, { channel, claimState: channel === 'group' ? claim || undefined : undefined }, signal);
         if (signal.aborted || countScope !== currentCountScope()) return false;
@@ -4945,13 +5008,18 @@ function inboxBadgeCount(id) {
 }
 
 function channelUnreadCount(channel) {
+  if (channel === 'all') return communicationsCountsStore.unreadCountStatus === 'complete'
+    ? Number(communicationsCountsStore.unreadMessagesCount || 0) : null;
   if (countsUnavailable.value) return null;
   const count = value => Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0;
-  if (channel === 'all') return count(inboxCounts.value.unread);
   const counts = inboxCounts.value.unreadByChannel || {};
   if (channel === 'calls') return count(counts.call) + count(counts.voicemail);
   if (channel === 'group') return count(counts.group) + count(counts.channel);
   return count(counts[channel]);
+}
+
+function channelBadgeText(channel) {
+  return channel === 'all' ? communicationsCountsStore.unreadBadge?.text || '' : channelUnreadCount(channel);
 }
 
 const isUnknownConversation = computed(() => {
@@ -5114,7 +5182,6 @@ async function pickConversation(conv, { preserveSequence = false } = {}) {
           photoUrl: conv.photoUrl,
           preferredMethod: conv.channel || 'internal', clientId: conv.clientId || null
         });
-        dropOpenedFromUnread(conv);
         return;
       } catch {
         /* fall through */
@@ -5144,12 +5211,17 @@ async function pickConversation(conv, { preserveSequence = false } = {}) {
     return;
   }
   loadingEmail.value = true;
+  const actorScope = () => JSON.stringify([authStore.user?.id, authStore.user?.role,
+    authStore.user?.scopedAgencyId, agencyId.value]);
+  const capturedActorScope = actorScope(), openedReaderKey = activeReaderKey.value;
+  const isCurrent = () => request === emailReadRequest && capturedActorScope === actorScope()
+    && activeReaderKey.value === openedReaderKey && !selected.value && !inboxReadsSuspended.value;
   try {
     const { data } = await api.get(`/communications/conversations/${emailConvId}`, {
-      params: { agencyId: conv.agency_id || conv.agencyId || agencyId.value },
+      params: { agencyId: conv.agency_id || conv.agencyId || agencyId.value, markRead: '0' },
       signal: controller.signal
     });
-    if (request !== emailReadRequest) return;
+    if (!isCurrent()) return;
     conversationPreview.value = data;
     const detailConv = data?.conversation;
     if (detailConv) {
@@ -5164,12 +5236,23 @@ async function pickConversation(conv, { preserveSequence = false } = {}) {
       };
 
     }
-    dropOpenedFromUnread({ ...conv, conversationId: emailConvId });
-    if (detailConv?.channel === 'sms' && conv.is_unread) emit('personal-read-change');
-    if (detailConv?.support_ticket_id) void loadTicketUnreadCounts();
-    await refreshUnreadAfterOpen();
+    loadingEmail.value = false;
+    await nextTick();
+    const receipt = conversationBodyReadReceipt(data);
+    if (receipt && isCurrent() && document.visibilityState === 'visible' && document.hasFocus()) {
+      // The body is visible before its read receipt starts. A lost body GET or
+      // a reader closed during its request must leave personal unread intact.
+      void api.patch(`/communications/conversations/${emailConvId}`, receipt, { skipGlobalLoading: true })
+        .then(({ data: acknowledged }) => {
+          if (!isCurrent() || acknowledged?.readAcknowledged !== true) return;
+          dropOpenedFromUnread({ ...conv, conversationId: emailConvId });
+          emit('personal-read-change');
+          if (detailConv?.support_ticket_id) void loadTicketUnreadCounts();
+          void refreshUnreadAfterOpen();
+        }).catch(() => {});
+    }
   } catch (e) {
-    if (request === emailReadRequest && e?.code !== 'ERR_CANCELED') {
+    if (isCurrent() && e?.code !== 'ERR_CANCELED') {
       error.value = messagingError(e, 'Could not open conversation. Please try again.');
     }
   } finally {
@@ -5433,11 +5516,21 @@ function dropOpenedFromUnread(match = {}) {
   });
 }
 
-async function markChatThreadOpened(threadId) {
+async function markChatThreadOpened(threadId, messages, observedReadEpoch) {
   const id = Number(threadId || 0);
-  if (!id) return false;
+  const positions = (messages || []).filter(item => Number(item.meta?.threadId) === id)
+    .map(item => Number(item.meta?.messageId)).filter(value => Number.isSafeInteger(value) && value > 0);
+  observedReadEpoch = validReadEpoch(observedReadEpoch);
+  if (!id || !positions.length || observedReadEpoch == null) return false;
+  const lastReadMessageId = Math.max(...positions);
   try {
-    await api.post(`/chat/threads/${id}/read`, {}, { skipGlobalLoading: true });
+    const secure = messages.some(item => item.channel === 'secure');
+    const batches = secure ? Array.from({ length: Math.ceil(positions.length / 200) }, (_, index) => positions.slice(index * 200, (index + 1) * 200)) : [null];
+    for (const batch of batches) {
+      const { data } = await api.post(`/chat/threads/${id}/${secure ? 'read-messages' : 'read'}`,
+        secure ? { messageIds: batch, observedReadEpoch } : { lastReadMessageId, observedReadEpoch }, { skipGlobalLoading: true });
+      if (data?.readAcknowledged !== true) return false;
+    }
     emit('personal-read-change');
     return true;
   } catch {
@@ -5513,12 +5606,8 @@ async function pickPerson(person, opts = {}) {
   const loaded = await content;
   if (!current()) return;
   if (!loaded) { suppressDraftAutosave = false; return; }
-  dropOpenedFromUnread({
-    personKey: person.personKey,
-    conversationId: fromConversation?.conversationId || fromConversation?.id,
-    id: fromConversation?.id
-  });
-  void refreshUnreadAfterOpen();
+  // Loading a person includes secure subject summaries. A successful body
+  // fetch is not a personal read receipt and must not remove that inbox row.
   const ctx = selected.value?.clientMessaging;
   if (ctx?.talkingToUserId) {
     talkingToUserId.value = ctx.talkingToUserId;
@@ -5650,7 +5739,8 @@ async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) 
         clientMessaging: data.person.clientMessaging || priorMessaging || null
       };
     }
-    const incoming = Array.isArray(data?.items) ? data.items : [];
+    const incoming = (Array.isArray(data?.items) ? data.items : []).map(item => ['secure','sms'].includes(item.channel)
+      ? { ...item, meta: { ...item.meta, observedReadEpoch: validReadEpoch(data.readEpoch) } } : item);
     const older = samePerson ? timeline.value.filter((m) => {
       if (m.meta?.queueId || m.meta?.sendStatus === 'scheduled') return false;
       const batch = incoming.filter((n) => n.channel === m.channel);
@@ -5688,11 +5778,15 @@ async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) 
     await nextTick();
     if (request.isCurrent() && markRead && typeof document !== 'undefined'
         && document.visibilityState === 'visible' && document.hasFocus()
-        && ['internal', 'secure'].includes(sendMethod.value) && chatThreadId.value) {
-      void markChatThreadOpened(chatThreadId.value).then(acknowledged => {
+        && sendMethod.value === 'internal' && chatThreadId.value) {
+      const openedThreadId = chatThreadId.value;
+      void markChatThreadOpened(openedThreadId, incoming, data.readEpoch).then(acknowledged => {
         // Counts must observe the completed receipt, without delaying the body
         // or refreshing a different person/tenant after this reader was left.
-        if (acknowledged && request.isCurrent()) void refreshUnreadAfterOpen();
+        if (acknowledged && request.isCurrent()) {
+          dropOpenedFromUnread({ threadId: openedThreadId });
+          void refreshUnreadAfterOpen();
+        }
       });
     }
     // Person-focus email/secure: stay on the summary list until they click a thread.
@@ -6292,13 +6386,15 @@ async function openLinkedSecureClient(){
    if(rootId){
     const root=await api.get(`/chat/threads/${tid}/messages`,{params:{messageId:rootId},skipGlobalLoading:true});
     const replies=await api.get(`/chat/threads/${tid}/messages`,{params:{parentMessageId:rootId},skipGlobalLoading:true});
+    const bodyEpochs=[responseReadEpoch(root),responseReadEpoch(replies)];
     let records=[...(Array.isArray(root.data)?root.data:root.data.messages||[]),...(Array.isArray(replies.data)?replies.data:replies.data.messages||[])];
     if(mid!==rootId&&!records.some(m=>Number(m.id)===mid)){
      const exact=await api.get(`/chat/threads/${tid}/messages`,{params:{parentMessageId:rootId,replyMessageId:mid},skipGlobalLoading:true});
+     bodyEpochs.push(responseReadEpoch(exact));
      records.push(...(Array.isArray(exact.data)?exact.data:exact.data.messages||[]));
     }
     if(!current())return;
-    const incoming=records.map(m=>({id:`chat-${m.id}`,channel:'secure',bodyPreview:m.body,createdAt:m.created_at,direction:Number(m.sender_user_id)===Number(authStore.user.id)?'outbound':'inbound',from:{displayName:[m.sender_first_name,m.sender_last_name].filter(Boolean).join(' ')},attachments:m.attachments||[],meta:{threadId:tid,messageId:Number(m.id),legacyRootMessageId:Number(m.parent_message_id||m.id),topicId:m.topic_id||null,subject:m.subject}}));
+    const incoming=records.map(m=>({id:`chat-${m.id}`,channel:'secure',bodyPreview:m.body,createdAt:m.created_at,direction:Number(m.sender_user_id)===Number(authStore.user.id)?'outbound':'inbound',from:{displayName:[m.sender_first_name,m.sender_last_name].filter(Boolean).join(' ')},attachments:m.attachments||[],meta:{threadId:tid,messageId:Number(m.id),legacyRootMessageId:Number(m.parent_message_id||m.id),topicId:m.topic_id||null,subject:m.subject,observedReadEpoch:earliestReadEpoch(bodyEpochs)}}));
     timeline.value=[...timeline.value.filter(m=>!incoming.some(i=>i.id===m.id)),...incoming];
     topic=secureSubjectThreads.value.find(t=>Number(t.threadId)===tid&&t.messages.some(m=>Number(m.meta?.messageId)===rootId));
    }
@@ -6312,17 +6408,30 @@ watch(()=>[route.query.secureRecipient,route.query.secureGuardianUserId,route.qu
 
 let linkedThreadRequest=0;
 async function openLinkedSecureThread() {
- const request=++linkedThreadRequest, raw=String(route.query.threadId||'');
+ const request=++linkedThreadRequest, raw=String(route.query.threadId||''), actorId=authStore.user?.id;
+ const linkedMessage=String(route.query.messageId || '');
+ const current=()=>request===linkedThreadRequest && String(route.query.threadId)===raw
+   && String(route.query.messageId || '')===linkedMessage && authStore.user?.id===actorId && !inboxReadsSuspended.value;
  if(!raw || route.query.secureClientId || inboxReadsSuspended.value)return;
- if(!/^[1-9]\d*$/.test(raw)){error.value='Invalid secure conversation link.';return;}
+ if(!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw)) || linkedMessage && (!/^[1-9]\d*$/.test(linkedMessage) || !Number.isSafeInteger(Number(linkedMessage)))){error.value='Invalid conversation link.';return;}
  try {
   const {data}=await api.get(`/chat/threads/${Number(raw)}/meta`,{skipGlobalLoading:true});
-  if(request!==linkedThreadRequest||String(route.query.threadId)!==raw||inboxReadsSuspended.value)return;
-  if(data.message_channel!=='secure'||!Number(data.client_id)||!Number(data.agency_id))throw Error('This secure conversation is unavailable to your account.');
-  await router.replace({path:route.path,query:{...route.query,secureClientId:String(data.client_id),agencyId:String(data.agency_id),channel:'secure'}});
- } catch(e){if(request===linkedThreadRequest)error.value=e.response?.data?.error?.message||e.message||'The linked secure conversation could not be opened.';}
+  if(!current())return;
+  if(Number(data.thread_id)!==Number(raw) || !['internal','secure'].includes(data.message_channel))throw Error('This conversation is unavailable to your account.');
+  if(data.message_channel==='secure' && Number(data.client_id) && Number(data.agency_id)) {
+   await router.replace({path:route.path,query:{...route.query,secureClientId:String(data.client_id),agencyId:String(data.agency_id),channel:'secure'}});
+  } else {
+   // The existing Team chat reader opens the exact authorized thread. Do not
+   // select a person and accidentally reuse a different organization's DM.
+   await router.replace({path:route.path,query:{...route.query,view:'workspace',
+    tab:data.thread_type==='channel'?'channels':'dms',
+    ...(Number(data.agency_id)>0?{agencyId:String(data.agency_id)}:{})}});
+  }
+ } catch(e){if(current())error.value=[401,403,404].includes(Number(e.response?.status))
+   ?'This conversation is no longer available to your account.'
+   :e.response?.data?.error?.message||e.message||'The linked conversation could not be opened.';}
 }
-watch(()=>[route.query.threadId,sessionBlocked.value],()=>openLinkedSecureThread());
+watch(()=>[route.query.threadId,route.query.messageId,authStore.user?.id,sessionBlocked.value],()=>openLinkedSecureThread());
 
 let linkedConversationRequest = 0;
 async function openLinkedConversation() {

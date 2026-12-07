@@ -8,6 +8,8 @@ import api from '@/services/api';
 import SecureFamilyAudience from '../session-comments/SecureFamilyAudience.vue';
 import UserAvatar from '@/components/common/UserAvatar.vue';
 import { toUploadsUrl } from '@/utils/uploadsUrl.js';
+import { responseReadEpoch } from '../../utils/conversaMessageReceipt.js';
+import { conversaUnreadIdentity } from '../../utils/conversaUnreadEvents.js';
 
 const composerInput = ref(null);
 const props = defineProps({
@@ -86,20 +88,43 @@ const renderedItems = computed(() => {
   return out;
 });
 
-async function loadMessages() {
+let messageRequest = 0, disposed = false;
+function readerVisible() {
+  if (document.visibilityState !== 'visible' || !document.hasFocus() || !scrollEl.value?.isConnected) return false;
+  for (let element = scrollEl.value; element; element = element.parentElement) {
+    const style = window.getComputedStyle(element);
+    if (element.hidden || element.getAttribute('aria-hidden') === 'true' || style.display === 'none' || style.visibility === 'hidden') return false;
+  }
+  return true;
+}
+async function loadMessages({ acknowledge = true } = {}) {
+  const request = ++messageRequest, threadId = props.threadId, actorId = props.meId;
+  const identity = conversaUnreadIdentity();
+  const current = () => !disposed && request === messageRequest && String(threadId) === String(props.threadId)
+    && String(actorId) === String(props.meId) && identity === conversaUnreadIdentity();
   loading.value = true;
   error.value = '';
   try {
-    const { data } = await api.get(`/chat/threads/${props.threadId}/messages`, { params: { limit: 100 } });
+    const response = await api.get(`/chat/threads/${threadId}/messages`, { params: { limit: 100 } });
+    if (!current()) return;
+    const { data } = response;
     messages.value = Array.isArray(data) ? data : [];
     emit('messages-updated', messages.value);
+    loading.value = false;
     await nextTick();
+    if (!current()) return;
     scrollToBottom();
-    markRead();
+    const observedReadEpoch = responseReadEpoch(response);
+    if (acknowledge && observedReadEpoch != null && readerVisible()) {
+      void markRead({ threadId, rows: messages.value, observedReadEpoch, current,
+        channel: data?.[0]?.message_channel || response.headers?.['x-message-channel'] });
+    }
   } catch (e) {
+    if (!current()) return;
+    if ([401, 403, 404].includes(e?.response?.status)) messages.value = [];
     error.value = e?.response?.data?.error?.message || e?.message || 'Failed to load messages';
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 
@@ -110,11 +135,12 @@ function scrollToBottom() {
   }
 }
 
-async function markRead() {
-  const last = messages.value[messages.value.length - 1];
-  if (!last?.id) return;
+async function markRead({ threadId, rows, observedReadEpoch, current, channel }) {
+  const ids = rows.map(row => Number(row.id)).filter(id => Number.isSafeInteger(id) && id > 0);
+  if (!ids.length || !current()) return;
   try {
-    await api.post(`/chat/threads/${props.threadId}/read`, { lastReadMessageId: last.id });
+    await api.post(`/chat/threads/${threadId}/${channel === 'secure' ? 'read-messages' : 'read'}`,
+      channel === 'secure' ? { messageIds: ids, observedReadEpoch } : { lastReadMessageId: Math.max(...ids), observedReadEpoch });
   } catch {
     // best-effort
   }
@@ -173,7 +199,6 @@ async function send() {
       stagedAttachments.value = [];
       await nextTick();
       scrollToBottom();
-      markRead();
     }
   } catch (e) {
     if (['FAMILY_SHARED_AUDIENCE_REVIEW_REQUIRED','FAMILY_SHARED_AUDIENCE_CHANGED'].includes(e.response?.data?.error?.code)) await sharedAudience.value?.refreshAfterAudienceChange();
@@ -236,7 +261,7 @@ function onComposerKeydown(e) {
 let pollTimer = null;
 function startPolling() {
   if (pollTimer) return;
-  pollTimer = setInterval(loadMessages, 12000);
+  pollTimer = setInterval(() => { if (!loading.value) void loadMessages({ acknowledge: false }); }, 12000);
 }
 function stopPolling() {
   if (pollTimer) {
@@ -249,9 +274,10 @@ onMounted(() => {
   loadMessages();
   startPolling();
 });
-onBeforeUnmount(() => stopPolling());
+onBeforeUnmount(() => { disposed = true; ++messageRequest; stopPolling(); });
 
-watch(() => props.threadId, () => {
+watch(() => [props.threadId, props.meId], () => {
+  messages.value = [];
   loadMessages();
 });
 

@@ -226,7 +226,7 @@
                   v-if="showSscMessagesLink"
                   :to="orgTo('/messages')"
                   @click="closeMobileMenu"
-                ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsUnreadMessagesCount > 0" class="nav-badge" :title="`${communicationsUnreadMessagesCount} unread conversations`">{{ formatNavBadgeCount(communicationsUnreadMessagesCount) }}</span></router-link>
+                ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsCountsStore.unreadBadge?.text" class="nav-badge" :title="communicationsCountsStore.unreadBadge.title">{{ communicationsCountsStore.unreadCountStatus === 'complete' ? formatNavBadgeCount(communicationsUnreadMessagesCount) : communicationsCountsStore.unreadBadge.text }}</span></router-link>
                 <router-link :to="orgTo('/clubs')" @click="closeMobileMenu">Browse Clubs</router-link>
               </template>
               <template v-else-if="isSummitStatsChallengeChrome && isAuthenticated">
@@ -320,7 +320,7 @@
                   v-if="showSscMessagesLink"
                   :to="orgTo('/messages')"
                   @click="closeMobileMenu"
-                ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsUnreadMessagesCount > 0" class="nav-badge" :title="`${communicationsUnreadMessagesCount} unread conversations`">{{ formatNavBadgeCount(communicationsUnreadMessagesCount) }}</span></router-link>
+                ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsCountsStore.unreadBadge?.text" class="nav-badge" :title="communicationsCountsStore.unreadBadge.title">{{ communicationsCountsStore.unreadCountStatus === 'complete' ? formatNavBadgeCount(communicationsUnreadMessagesCount) : communicationsCountsStore.unreadBadge.text }}</span></router-link>
                 <router-link :to="orgTo('/clubs')" @click="closeMobileMenu">Browse Clubs</router-link>
               </template>
               <template v-else>
@@ -817,7 +817,7 @@
                     <router-link
                       v-if="canUseChats && !canUseCommunicationsCenter"
                       :to="orgTo('/messages')"
-                    ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsUnreadMessagesCount > 0" class="nav-badge" :title="`${communicationsUnreadMessagesCount} unread conversations`">{{ formatNavBadgeCount(communicationsUnreadMessagesCount) }}</span></router-link>
+                    ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsCountsStore.unreadBadge?.text" class="nav-badge" :title="communicationsCountsStore.unreadBadge.title">{{ communicationsCountsStore.unreadCountStatus === 'complete' ? formatNavBadgeCount(communicationsUnreadMessagesCount) : communicationsCountsStore.unreadBadge.text }}</span></router-link>
                     <router-link
                       v-if="canUseAgencyCampaigns && !isSscSstcTenant"
                       :to="orgTo('/admin/communications/campaigns')"
@@ -1286,7 +1286,7 @@
                 :to="orgTo('/messages')"
                 @click="closeMobileMenu"
                 class="mobile-nav-link"
-              ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsUnreadMessagesCount > 0" class="nav-badge" :title="`${communicationsUnreadMessagesCount} unread conversations`">{{ formatNavBadgeCount(communicationsUnreadMessagesCount) }}</span></router-link>
+              ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsCountsStore.unreadBadge?.text" class="nav-badge" :title="communicationsCountsStore.unreadBadge.title">{{ communicationsCountsStore.unreadCountStatus === 'complete' ? formatNavBadgeCount(communicationsUnreadMessagesCount) : communicationsCountsStore.unreadBadge.text }}</span></router-link>
               <router-link :to="orgTo('/clubs')" @click="closeMobileMenu" class="mobile-nav-link">Browse Clubs</router-link>
             </template>
             <template v-else-if="isSummitStatsChallengeChrome && isAuthenticated">
@@ -1367,7 +1367,7 @@
                 :to="orgTo('/messages')"
                 @click="closeMobileMenu"
                 class="mobile-nav-link"
-              ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsUnreadMessagesCount > 0" class="nav-badge" :title="`${communicationsUnreadMessagesCount} unread conversations`">{{ formatNavBadgeCount(communicationsUnreadMessagesCount) }}</span></router-link>
+              ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsCountsStore.unreadBadge?.text" class="nav-badge" :title="communicationsCountsStore.unreadBadge.title">{{ communicationsCountsStore.unreadCountStatus === 'complete' ? formatNavBadgeCount(communicationsUnreadMessagesCount) : communicationsCountsStore.unreadBadge.text }}</span></router-link>
               <router-link :to="orgTo('/clubs')" @click="closeMobileMenu" class="mobile-nav-link">Browse Clubs</router-link>
             </template>
             <template v-else>
@@ -1450,7 +1450,7 @@
               :to="orgTo('/messages')"
               @click="closeMobileMenu"
               class="mobile-nav-link"
-            ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsUnreadMessagesCount > 0" class="nav-badge" :title="`${communicationsUnreadMessagesCount} unread conversations`">{{ formatNavBadgeCount(communicationsUnreadMessagesCount) }}</span></router-link>
+            ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsCountsStore.unreadBadge?.text" class="nav-badge" :title="communicationsCountsStore.unreadBadge.title">{{ communicationsCountsStore.unreadCountStatus === 'complete' ? formatNavBadgeCount(communicationsUnreadMessagesCount) : communicationsCountsStore.unreadBadge.text }}</span></router-link>
             </template>
             <router-link
               v-if="hasCapability('canJoinProgramEvents') && user?.role !== 'provider' && !isSscSstcTenant"
@@ -1879,7 +1879,7 @@
                     :to="orgTo('/messages')"
                     @click="closeMobileMenu"
                     class="mobile-nav-link mobile-nav-sublink"
-                  ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsUnreadMessagesCount > 0" class="nav-badge" :title="`${communicationsUnreadMessagesCount} unread conversations`">{{ formatNavBadgeCount(communicationsUnreadMessagesCount) }}</span></router-link>
+                  ><span class="conversa-nav-label"><img class="conversa-nav-mark" :src="CONVERSA_ICON_URL" alt="" />Messages</span><span v-if="communicationsCountsStore.unreadBadge?.text" class="nav-badge" :title="communicationsCountsStore.unreadBadge.title">{{ communicationsCountsStore.unreadCountStatus === 'complete' ? formatNavBadgeCount(communicationsUnreadMessagesCount) : communicationsCountsStore.unreadBadge.text }}</span></router-link>
                   <router-link v-if="canUseAgencyCampaigns && !isSscSstcTenant" :to="orgTo('/admin/communications/campaigns')" @click="closeMobileMenu" class="mobile-nav-link mobile-nav-sublink">Campaigns</router-link>
                   <router-link
                     v-if="canUseCommunicationsCenter && !isSscSstcTenant"

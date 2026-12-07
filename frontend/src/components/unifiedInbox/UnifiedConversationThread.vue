@@ -6,6 +6,7 @@ import MessageLinkControl from '../messages/MessageLinkControl.vue';
 import EmailAudioAttachment from '../messages/EmailAudioAttachment.vue';
 import EmailSendReceipt from '../messages/EmailSendReceipt.vue';
 import EmailDeliveryChoice from '../messages/EmailDeliveryChoice.vue';
+import EmailWorkPanel from '../messages/EmailWorkPanel.vue';
 
 const messageInput = ref(null);
 const availabilityPrompt = ref(null);
@@ -19,7 +20,6 @@ import ConversationEmailBody from '../messages/ConversationEmailBody.vue';
 import ThreadEmailSearch from '../messages/ThreadEmailSearch.vue';
 import { emailConversationText } from '../../utils/emailConversationText';
 import { rankEmailMessages } from '../../utils/threadEmailSearch';
-import TicketAssignmentControl from '../tickets/TicketAssignmentControl.vue';
 import { emailReplyRecipients } from '../../utils/messageThreads';
 import DirectoryRecipientInput from './DirectoryRecipientInput.vue';
 import GroupEmailBadge from './GroupEmailBadge.vue';
@@ -545,30 +545,14 @@ watch([to, cc, bcc, body, subject], () => { availabilityPrompt.value = null; });
         </div>
       </header>
 
+      <EmailWorkPanel v-if="conv.channel === 'email'" :conversation="conv" :activity-id="detail.emailWorkActivityId"
+        :viewer-id="viewerId" @updated="emit('refresh')" @refresh="emit('refresh')" />
       <div v-if="ticketManaged" class="uc-ticket-summary">
-        <a v-if="conv.support_ticket_id" class="uc-btn primary" :href="ticketUrl" @click.prevent="emit('open-ticket', conv.support_ticket_id)">Open ticket #{{ conv.support_ticket_id }}</a>
-        <span v-if="conv.ticket_replied">Replied · waiting for a response</span>
-        <span v-else-if="claimedBy">Claimed{{ conv.owner_first_name ? ` by ${conv.owner_first_name} ${conv.owner_last_name || ''}` : '' }}</span>
-        <span v-else>Available to claim · reading does not take ownership</span>
-        <span v-if="conv.ticket_status">{{ conv.ticket_status.replace(/_/g, ' ') }}</span>
-        <button v-if="conv.can_claim_ticket && !claimedBy" type="button" class="uc-btn ghost" :disabled="claimBusy" @click="emit('claim-ticket')">{{ claimBusy ? 'Claiming…' : 'Claim ticket' }}</button>
-        <TicketAssignmentControl
-          v-if="canCloseTicket && conv.support_ticket_id && !conv.archived_at && conv.ticket_status !== 'closed'"
-          :ticket-id="conv.support_ticket_id"
-          :agency-id="conv.agency_id || agencyId"
-          :owner-id="claimedBy"
-          :owner-name="[conv.owner_first_name, conv.owner_last_name].filter(Boolean).join(' ')"
-          :viewer-id="viewerId"
-          @updated="emit('ticket-updated')"
-          @refresh="emit('ticket-updated')"
-        />
-        <button
-          v-if="canCloseTicket && (conv.is_ticketed_group || isTicketedGroup(conv)) && conv.support_ticket_id && !conv.archived_at"
-          type="button"
-          class="uc-btn ghost uc-close-archive"
-          :disabled="ticketArchiveBusy"
-          @click="emit('close-and-archive')"
-        >Close &amp; archive</button>
+        <button v-if="conv.support_ticket_id" type="button" class="uc-btn primary" @click="emit('open-ticket', conv.support_ticket_id)">Reply to email</button>
+        <span>Replies use this email’s existing shared conversation.</span>
+        <button v-if="canCloseTicket && (conv.is_ticketed_group || isTicketedGroup(conv)) && conv.support_ticket_id && !conv.archived_at"
+          type="button" class="uc-btn ghost uc-close-archive" :disabled="ticketArchiveBusy"
+          @click="emit('close-and-archive')">Resolve &amp; archive</button>
       </div>
 
       <EmailSendReceipt v-if="undoBanner" :receipt="undoBanner" :check-status="checkSendStatus" :busy="sending" @undo="undoSend" @status="emit('refresh')" />
@@ -584,7 +568,7 @@ watch([to, cc, bcc, body, subject], () => { availabilityPrompt.value = null; });
         <p v-if="insight.suggestedAction" class="uc-insight-action">
           Next: {{ insight.suggestedAction }}
           <button
-            v-if="insight.suggestedStatus && !ticketManaged"
+            v-if="insight.suggestedStatus && !ticketManaged && conv.channel !== 'email'"
             type="button"
             class="uc-btn ghost"
             @click="applySuggestedStatus"

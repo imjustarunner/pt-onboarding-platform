@@ -1,0 +1,752 @@
+{
+  "application": "357d8d95f516c4246b28cc57ee6e9755cb97a063",
+  "inputs": {
+    "03B": "7e2d7e0e5e02134c1b6bf7301570aa670e1e4423",
+    "implementationZipSHA256": "2cb43af5060309741fce0fa5680d0cc9591e505fa663bb8131dfa2411db0a79e",
+    "acceptanceKitSHA256": "c2154ee6bf358ab7e9ed5b19ca5a12e9f90579d0429440e0c755913cfbc0af3b"
+  },
+  "runtime": {
+    "classification": "Disposable, entirely synthetic",
+    "nodeVersion": "22.16.0",
+    "mysqlVersion": "8.0.44",
+    "browserVersion": "158.0.8127.108",
+    "transportMode": "CONTROLLED",
+    "actorAndTenantAliases": [
+      "support A",
+      "staff/provider A and B",
+      "guardian A and sibling household",
+      "school staff",
+      "second support reviewer",
+      "multi-organization user"
+    ]
+  },
+  "checks": {
+    "backendFocused": 604,
+    "frontendFocused": 386,
+    "broadBackend": {
+      "passed": 4785,
+      "gated": 3,
+      "gatedRerunPassed": 3
+    },
+    "priorNodeSuitesPlusStartupWithNativeGate": 111,
+    "canonicalEmailNode": 24,
+    "readScaleSuite": 31,
+    "kitPython": 8,
+    "source": {
+      "changedSourceFiles": 138,
+      "changedVueFiles": 17,
+      "staticReferencesParsed": 1380,
+      "relativeReferencesChecked": 1205,
+      "sfcFailures": 0,
+      "scriptSyntaxFailures": 0,
+      "newMissingRelativeImports": 0,
+      "inheritedMissingRelativeImports": 0,
+      "nonliteralImportsNotResolved": 0,
+      "concurrentChanges": 0
+    },
+    "build": "Complete checkout normal production Vite app build, mobile entry and public-site postbuild",
+    "rollback": {
+      "pausedCommand": 503,
+      "legacyPatch": 503,
+      "readsAndDraftsAvailable": true,
+      "heldRowsRetained": true,
+      "privateDenied": 404,
+      "queueAndAttachmentsStable": {
+        "queued": 2,
+        "attachments": 3,
+        "events": 0
+      }
+    },
+    "native": [
+      {
+        "name": "16 concurrent personal commands including first insert, stale rejection and injected rollback",
+        "before": 0,
+        "after": 16
+      },
+      {
+        "name": "clean and recovered migration metadata",
+        "files": [
+          "1942_conversa_email_work_review.sql",
+          "1943_conversa_routing_provenance.sql",
+          "1944_conversa_personal_read_positions.sql"
+        ],
+        "newTables": [
+          "communication_work_reviews",
+          "communication_work_events",
+          "communication_routing_assignments",
+          "communication_routing_events",
+          "communication_sender_review_events",
+          "conversa_user_read_epochs"
+        ],
+        "altered": [
+          [
+            "support_ticket_email_messages",
+            "is_automated_notice"
+          ],
+          [
+            "communication_conversation_reads",
+            "last_read_message_id"
+          ],
+          [
+            "communication_conversation_reads",
+            "last_read_sms_message_id"
+          ],
+          [
+            "support_ticket_reads",
+            "last_read_message_id"
+          ],
+          [
+            "mobile_message_archives",
+            "last_message_id"
+          ],
+          [
+            "chat_thread_reads",
+            "forced_unread"
+          ]
+        ],
+        "partialPositions": 2,
+        "projectionTriggers": 0,
+        "existingIntents": 8
+      }
+    ],
+    "matrixCounts": {
+      "PASS": 22,
+      "PASS WITH LIMITS": 8,
+      "OPEN DEFECT REPRODUCED": 1,
+      "PASS FOR HELD MODE": 1,
+      "PARTIAL": 1
+    },
+    "coordinatorUpdatedHubFixture": {
+      "passed": 6,
+      "source": "a3b6a5e097071311ecd73a2a9db3e37ce3fda6d5"
+    }
+  },
+  "timings": [
+    {
+      "series": "performance-quiet",
+      "surface": "email-unified",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "397.5",
+      "p95_ms": "435.6",
+      "p99_ms": "449.5",
+      "max_ms": "453"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "email-unified",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "911.5",
+      "p95_ms": "945.1",
+      "p99_ms": "971.6",
+      "max_ms": "982"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "email-unified",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "362.5",
+      "p95_ms": "485.3",
+      "p99_ms": "868.8",
+      "max_ms": "1015"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "email-unified",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "939.5",
+      "p95_ms": "991.8",
+      "p99_ms": "1005.6",
+      "max_ms": "1010"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "sms-hub",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "902.0",
+      "p95_ms": "928.2",
+      "p99_ms": "935.7",
+      "max_ms": "938"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "sms-hub",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "900.5",
+      "p95_ms": "945.9",
+      "p99_ms": "1020.7",
+      "max_ms": "1050"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "sms-hub",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "944.0",
+      "p95_ms": "975.3",
+      "p99_ms": "985.1",
+      "max_ms": "988"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "sms-hub",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "953.0",
+      "p95_ms": "971.0",
+      "p99_ms": "976.7",
+      "max_ms": "979"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "sms-unified",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "409.0",
+      "p95_ms": "431.8",
+      "p99_ms": "439.7",
+      "max_ms": "442"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "sms-unified",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "919.0",
+      "p95_ms": "982.0",
+      "p99_ms": "990.5",
+      "max_ms": "994"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "sms-unified",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "357.0",
+      "p95_ms": "432.3",
+      "p99_ms": "808.5",
+      "max_ms": "961"
+    },
+    {
+      "series": "performance-quiet",
+      "surface": "sms-unified",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "491.0",
+      "p95_ms": "982.9",
+      "p99_ms": "1091.1",
+      "max_ms": "1132"
+    },
+    {
+      "series": "performance-chat",
+      "surface": "dm-workspace",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "408.0",
+      "p95_ms": "715.7",
+      "p99_ms": "914.3",
+      "max_ms": "923"
+    },
+    {
+      "series": "performance-chat",
+      "surface": "dm-workspace",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "412.5",
+      "p95_ms": "886.0",
+      "p99_ms": "921.2",
+      "max_ms": "934"
+    },
+    {
+      "series": "performance-chat",
+      "surface": "dm-workspace",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "344.5",
+      "p95_ms": "461.8",
+      "p99_ms": "808.4",
+      "max_ms": "947"
+    },
+    {
+      "series": "performance-chat",
+      "surface": "dm-workspace",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "341.5",
+      "p95_ms": "481.2",
+      "p99_ms": "935.8",
+      "max_ms": "1117"
+    },
+    {
+      "series": "performance-chat",
+      "surface": "group-workspace",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "411.5",
+      "p95_ms": "905.7",
+      "p99_ms": "938.3",
+      "max_ms": "949"
+    },
+    {
+      "series": "performance-chat",
+      "surface": "group-workspace",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "405.5",
+      "p95_ms": "451.6",
+      "p99_ms": "786.0",
+      "max_ms": "922"
+    },
+    {
+      "series": "performance-chat",
+      "surface": "group-workspace",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "347.5",
+      "p95_ms": "470.3",
+      "p99_ms": "480.1",
+      "max_ms": "483"
+    },
+    {
+      "series": "performance-chat",
+      "surface": "group-workspace",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "343.0",
+      "p95_ms": "439.0",
+      "p99_ms": "807.5",
+      "max_ms": "958"
+    },
+    {
+      "series": "performance",
+      "surface": "email-unified",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "404.0",
+      "p95_ms": "733.2",
+      "p99_ms": "1058.0",
+      "max_ms": "1087"
+    },
+    {
+      "series": "performance",
+      "surface": "email-unified",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "907.5",
+      "p95_ms": "971.8",
+      "p99_ms": "1007.2",
+      "max_ms": "1013"
+    },
+    {
+      "series": "performance",
+      "surface": "email-unified",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "352.0",
+      "p95_ms": "473.5",
+      "p99_ms": "903.3",
+      "max_ms": "1066"
+    },
+    {
+      "series": "performance",
+      "surface": "email-unified",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": "29",
+      "failed": "1",
+      "p50_ms": "475.0",
+      "p95_ms": "948.0",
+      "p99_ms": "965.1",
+      "max_ms": "971"
+    },
+    {
+      "series": "performance",
+      "surface": "sms-hub",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "898.0",
+      "p95_ms": "947.9",
+      "p99_ms": "973.0",
+      "max_ms": "982"
+    },
+    {
+      "series": "performance",
+      "surface": "sms-hub",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "896.0",
+      "p95_ms": "994.8",
+      "p99_ms": "1369.1",
+      "max_ms": "1508"
+    },
+    {
+      "series": "performance",
+      "surface": "sms-hub",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "945.0",
+      "p95_ms": "1520.5",
+      "p99_ms": "1873.4",
+      "max_ms": "2001"
+    },
+    {
+      "series": "performance",
+      "surface": "sms-hub",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "944.5",
+      "p95_ms": "1760.5",
+      "p99_ms": "2467.1",
+      "max_ms": "2671"
+    },
+    {
+      "series": "performance",
+      "surface": "sms-unified",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "390.5",
+      "p95_ms": "427.9",
+      "p99_ms": "439.1",
+      "max_ms": "442"
+    },
+    {
+      "series": "performance",
+      "surface": "sms-unified",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "905.0",
+      "p95_ms": "941.0",
+      "p99_ms": "956.4",
+      "max_ms": "959"
+    },
+    {
+      "series": "performance",
+      "surface": "sms-unified",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "357.5",
+      "p95_ms": "466.8",
+      "p99_ms": "750.2",
+      "max_ms": "863"
+    },
+    {
+      "series": "performance",
+      "surface": "sms-unified",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": "30",
+      "failed": "0",
+      "p50_ms": "478.0",
+      "p95_ms": "965.2",
+      "p99_ms": "1013.9",
+      "max_ms": "1033"
+    },
+    {
+      "series": "performance-surfaces",
+      "surface": "secure-hub",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 874.5,
+      "p95_ms": 894.1,
+      "p99_ms": 900.7,
+      "max_ms": 903
+    },
+    {
+      "series": "performance-surfaces",
+      "surface": "secure-hub",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 864.0,
+      "p95_ms": 896.2,
+      "p99_ms": 1246.6,
+      "max_ms": 1389
+    },
+    {
+      "series": "performance-surfaces",
+      "surface": "secure-hub",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 874.5,
+      "p95_ms": 950.3,
+      "p99_ms": 1257.6,
+      "max_ms": 1371
+    },
+    {
+      "series": "performance-surfaces",
+      "surface": "secure-hub",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 877.0,
+      "p95_ms": 1457.4,
+      "p99_ms": 1918.0,
+      "max_ms": 2090
+    },
+    {
+      "series": "performance-surfaces",
+      "surface": "sms-mobile",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": 0,
+      "failed": 3,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "max_ms": null
+    },
+    {
+      "series": "performance-surfaces",
+      "surface": "sms-mobile",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": 0,
+      "failed": 3,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "max_ms": null
+    },
+    {
+      "series": "performance-surfaces",
+      "surface": "sms-mobile",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": 0,
+      "failed": 3,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "max_ms": null
+    },
+    {
+      "series": "performance-surfaces",
+      "surface": "sms-mobile",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": 0,
+      "failed": 3,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "max_ms": null
+    },
+    {
+      "series": "performance-mobile",
+      "surface": "dm-mobile",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 353.5,
+      "p95_ms": 856.5,
+      "p99_ms": 890.6,
+      "max_ms": 901
+    },
+    {
+      "series": "performance-mobile",
+      "surface": "dm-mobile",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 349.0,
+      "p95_ms": 668.4,
+      "p99_ms": 852.7,
+      "max_ms": 853
+    },
+    {
+      "series": "performance-mobile",
+      "surface": "dm-mobile",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 358.5,
+      "p95_ms": 873.1,
+      "p99_ms": 924.4,
+      "max_ms": 945
+    },
+    {
+      "series": "performance-mobile",
+      "surface": "dm-mobile",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 358.5,
+      "p95_ms": 869.0,
+      "p99_ms": 869.7,
+      "max_ms": 870
+    },
+    {
+      "series": "performance-mobile-sms",
+      "surface": "sms-mobile-owner",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 866.5,
+      "p95_ms": 885.0,
+      "p99_ms": 899.9,
+      "max_ms": 904
+    },
+    {
+      "series": "performance-mobile-sms",
+      "surface": "sms-mobile-owner",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 857.5,
+      "p95_ms": 885.8,
+      "p99_ms": 922.8,
+      "max_ms": 937
+    },
+    {
+      "series": "performance-mobile-sms",
+      "surface": "sms-mobile-owner",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 856.5,
+      "p95_ms": 880.0,
+      "p99_ms": 888.5,
+      "max_ms": 892
+    },
+    {
+      "series": "performance-mobile-sms",
+      "surface": "sms-mobile-owner",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 854.0,
+      "p95_ms": 905.0,
+      "p99_ms": 911.8,
+      "max_ms": 913
+    },
+    {
+      "series": "performance-secure-message",
+      "surface": "secure-message-hub",
+      "condition": "cold",
+      "version": "baseline",
+      "successful": 0,
+      "failed": 3,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "max_ms": null
+    },
+    {
+      "series": "performance-secure-message",
+      "surface": "secure-message-hub",
+      "condition": "cold",
+      "version": "candidate",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 867.0,
+      "p95_ms": 885.2,
+      "p99_ms": 1252.7,
+      "max_ms": 1402
+    },
+    {
+      "series": "performance-secure-message",
+      "surface": "secure-message-hub",
+      "condition": "warm",
+      "version": "baseline",
+      "successful": 0,
+      "failed": 3,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "max_ms": null
+    },
+    {
+      "series": "performance-secure-message",
+      "surface": "secure-message-hub",
+      "condition": "warm",
+      "version": "candidate",
+      "successful": 30,
+      "failed": 0,
+      "p50_ms": 863.0,
+      "p95_ms": 1175.7,
+      "p99_ms": 1410.8,
+      "max_ms": 1414
+    }
+  ],
+  "independentServingAcceptance": "pending coordinator",
+  "overlappingSuites": true
+}

@@ -40,11 +40,14 @@ describe('review storage and access',()=>{
 
 import { requireCommunicationReviewer } from '../../controllers/communicationReview.controller.js';
 vi.mock('../auditEvent.service.js',()=>({logAuditEvent:vi.fn()}));
+vi.mock('../communicationReviewerAccess.service.js',()=>({resolveCommunicationReviewer:vi.fn()}));
+vi.mock('../../utils/agencyAccessContext.js',()=>({runWithAgencyAccess:(_id,work)=>work()}));
+import {resolveCommunicationReviewer} from '../communicationReviewerAccess.service.js';
 describe('reviewer tenant authorization',()=>{
  const res=()=>({status:vi.fn().mockReturnThis(),json:vi.fn()});
- it('denies another agency even to support staff',async()=>{const response=res(),next=vi.fn();pool.execute.mockResolvedValue([[]]);await requireCommunicationReviewer({user:{id:5,role:'support'},params:{agencyId:'2'}},response,next);expect(response.status).toHaveBeenCalledWith(403);expect(next).not.toHaveBeenCalled();expect(pool.execute.mock.calls[0][1]).toEqual([5,2]);});
- it('denies ordinary providers',async()=>{const response=res();await requireCommunicationReviewer({user:{id:5,role:'provider'},params:{agencyId:'2'}},response,vi.fn());expect(response.status).toHaveBeenCalledWith(403);expect(pool.execute).not.toHaveBeenCalled();});
- it('permits current support membership',async()=>{pool.execute.mockResolvedValue([[{id:5,is_active:1,status:'ACTIVE_EMPLOYEE'}]]);const next=vi.fn();await requireCommunicationReviewer({user:{id:5,role:'support'},params:{agencyId:'2'}},res(),next);expect(next).toHaveBeenCalledWith();});
+ it('denies another agency even to selected-tenant support staff',async()=>{const response=res(),next=vi.fn();resolveCommunicationReviewer.mockRejectedValue(Object.assign(Error('revoked'),{status:404}));await requireCommunicationReviewer({user:{id:5,role:'support'},params:{agencyId:'2'}},response,next);expect(response.status).toHaveBeenCalledWith(403);expect(next).not.toHaveBeenCalled();expect(resolveCommunicationReviewer).toHaveBeenCalledWith({id:5,role:'support'},2);});
+ it('denies a current provider role in the resource tenant',async()=>{const response=res();resolveCommunicationReviewer.mockRejectedValue(Object.assign(Error('review role required'),{status:403}));await requireCommunicationReviewer({user:{id:5,role:'provider'},params:{agencyId:'2'}},response,vi.fn());expect(response.status).toHaveBeenCalledWith(403);expect(pool.execute).not.toHaveBeenCalled();});
+ it('uses the current support role in the resource tenant',async()=>{resolveCommunicationReviewer.mockResolvedValue({principal:{id:5,role:'support',scopedAgencyId:2},access:{role:'support'}});const next=vi.fn(),req={user:{id:5,role:'provider'},params:{agencyId:'2'}};await requireCommunicationReviewer(req,res(),next);expect(next).toHaveBeenCalledWith();expect(req.user).toMatchObject({role:'support',scopedAgencyId:2});});
 });
 
 describe('shared care line reception',()=>{

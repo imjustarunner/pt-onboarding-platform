@@ -4,13 +4,14 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createServer} from 'node:http';
 import {readFile,writeFile} from 'node:fs/promises';
+import {applyConversaPackageMigrations} from './fixtures/conversaPackageMigrations.js';
 import {messageInboxPolicySql,messageInboxPolicyCteSql,messageEvidenceKeySql} from '../messageInboxPolicy.js';
 import {mailboxAccessCteSql,privateMailboxVisibilitySql,resolvedMailboxVisibilitySql} from '../privateMailboxPolicy.js';
 import {performance} from 'node:perf_hooks';
 import {channel} from 'node:diagnostics_channel';
 import {loadSchoolEventStaffing,loadSchoolEventWarningCounts} from '../schoolEventStaffingRead.js';
 const state=vi.hoisted(()=>({db:null,queries:[],plans:[]}));
-vi.mock('../../config/database.js',()=>({default:{execute:async(sql,params)=>{state.queries.push([sql,params]);
+vi.mock('../../config/database.js',()=>({default:{getConnection:()=>state.db.getConnection(),execute:async(sql,params)=>{state.queries.push([sql,params]);
  if(process.env.COMMUNICATIONS_EXPLAIN && sql.startsWith('WITH')){const [[plan]]=await state.db.execute('EXPLAIN FORMAT=JSON '+sql,params);state.plans.push(JSON.parse(plan.EXPLAIN));}
  return state.db.execute(sql,params);},query:async(sql,params)=>{state.queries.push([sql,params]);return state.db.query(sql,params);}},onTableWrite:vi.fn()}));
 import Conversation from '../../models/CommunicationConversation.model.js';
@@ -41,9 +42,9 @@ beforeAll(async()=>{
  await db.query(foundation.split('-- Seed shared inboxes')[0]);
  await db.query(`ALTER TABLE communication_inboxes ADD owner_user_id INT;
  ALTER TABLE communication_conversations ADD is_spam BOOLEAN DEFAULT 0, ADD is_unknown_sender BOOLEAN DEFAULT 0;
- ALTER TABLE communication_messages ADD send_status VARCHAR(30) DEFAULT 'received', ADD auto_reply_kind VARCHAR(60);
+ ALTER TABLE communication_messages ADD send_status VARCHAR(30) DEFAULT 'received', ADD auto_reply_kind VARCHAR(60), ADD is_auto_reply BOOLEAN DEFAULT 0;
  ALTER TABLE communication_conversation_reads MODIFY last_read_at DATETIME NULL, ADD forced_unread BOOLEAN DEFAULT 0;
- CREATE TABLE user_communications(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,template_type VARCHAR(100),subject VARCHAR(500),metadata JSON,KEY idx_communications_inbox_category(agency_id,template_type,subject(191)));
+ CREATE TABLE user_communications(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,channel VARCHAR(20) DEFAULT 'email',delivery_status VARCHAR(20) DEFAULT 'sent',template_type VARCHAR(100),subject VARCHAR(500),metadata JSON,KEY idx_communications_inbox_category(agency_id,template_type,subject(191)));
  CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,provider_id INT,created_via_dev_fill BOOLEAN DEFAULT 0,full_name VARCHAR(100),initials VARCHAR(20),contact_phone VARCHAR(30));
  CREATE TABLE client_provider_assignments(client_id INT,provider_user_id INT,is_active BOOLEAN);
  CREATE TABLE message_logs(id INT PRIMARY KEY,agency_id INT,sms_thread_key VARCHAR(255),client_id INT,user_id INT,assigned_user_id INT,number_id INT,direction VARCHAR(20),delivery_status VARCHAR(30),created_at DATETIME,KEY(agency_id,sms_thread_key));
@@ -55,6 +56,11 @@ beforeAll(async()=>{
  CREATE TABLE organization_affiliations(organization_id INT,agency_id INT,is_active BOOLEAN);CREATE TABLE agency_schools(school_organization_id INT,agency_id INT,is_active BOOLEAN);
  CREATE TABLE school_profiles(school_organization_id INT,itsco_email VARCHAR(255));CREATE TABLE icons(id INT PRIMARY KEY,file_path VARCHAR(255));
  CREATE TABLE client_guardians(client_id INT,guardian_user_id INT,relationship_type VARCHAR(30),relationship_title VARCHAR(30),access_enabled BOOLEAN);`);
+ await db.query(`ALTER TABLE support_tickets ADD created_at DATETIME DEFAULT CURRENT_TIMESTAMP;
+ ALTER TABLE support_ticket_messages ADD ticket_id INT,ADD author_user_id INT,ADD is_deleted BOOLEAN DEFAULT 0,ADD created_at DATETIME DEFAULT CURRENT_TIMESTAMP;
+ CREATE TABLE support_ticket_reads(ticket_id INT,user_id INT,last_read_at DATETIME,forced_unread BOOLEAN DEFAULT 0,PRIMARY KEY(ticket_id,user_id));
+ CREATE TABLE chat_thread_reads(thread_id INT,user_id INT,last_read_message_id INT,last_read_at DATETIME,PRIMARY KEY(thread_id,user_id));`);
+ await applyConversaPackageMigrations(db);
  await db.query("INSERT INTO agencies(id,slug,name) VALUES(10,'real-tenant','Synthetic agency'),(20,'other-tenant','Other agency')");
  const users=Array.from({length:3000},(_,i)=>[i+1,`person${i+1}@example.invalid`,`work${i+1}@example.invalid`,`person${i+1}@example.invalid`]);
  await rows('INSERT INTO users(id,email,work_email,username)',users);await rows('INSERT INTO user_agencies(user_id,agency_id)',users.map(([id])=>[id,id<=600?10:20]));
@@ -86,7 +92,7 @@ it('measures real inbox and summary/list SQL at scale',async()=>{
 it('preserves historical classification for actual thread/message evidence, human replies and demo boundaries',async()=>{
  const start=1000000;
  const cases=[
-  ['trusted assignment','Provider assignment','support@example.invalid',null,'provider_assignments'],
+  ['staff From and subject alone','Provider assignment','support@example.invalid',null,'correspondence'],
   ['untrusted subject','Provider assignment','external@example.invalid',null,'correspondence'],
   ['human reply','Digital enrollment packet','support@example.invalid',null,'correspondence'],
   ['demo before human','DEMO: example','support@example.invalid',null,'demo'],
@@ -102,13 +108,13 @@ it('preserves historical classification for actual thread/message evidence, huma
   ['case insensitive evidence','Mixed evidence','external@example.invalid','mixed-thread','provider_assignments'],
   ['duplicate evidence','Duplicates','external@example.invalid','duplicate-thread','provider_assignments'],
   ['null evidence','Null evidence','external@example.invalid',null,'correspondence'],
-  ['array sender','Provider assigned','support@example.invalid',null,'provider_assignments'],
+  ['array staff From alone','Provider assigned','support@example.invalid',null,'correspondence'],
   ['other agency sender','Provider assignment','other@example.invalid',null,'correspondence'],
   ['full Unicode evidence','Unicode equality','external@example.invalid','ß'.repeat(128),'provider_assignments'],
   ['trusted demo name','Ordinary subject','support@example.invalid',null,'demo'],
   ['untrusted demo name','Ordinary subject','external@example.invalid',null,'correspondence'],
   ['internal assignment','Provider assignment','support@example.invalid',null,'correspondence'],
-  ['cancelled assignment classification','Provider assignment','support@example.invalid',null,'provider_assignments']
+  ['cancelled human correspondence','Provider assignment','support@example.invalid',null,'correspondence']
  ];
  await db.query("INSERT INTO agencies(id,slug) VALUES(99,'synthetic-qa-tenant');INSERT INTO email_sender_identities(id,agency_id,identity_key,from_email) VALUES(9,20,'other','other@example.invalid');INSERT INTO clients(id,agency_id,created_via_dev_fill) VALUES(1,10,1)");
  for(let n=0;n<cases.length;n++){
@@ -130,6 +136,9 @@ it('preserves historical classification for actual thread/message evidence, huma
  await log(6,'client_assigned',{threadId:'other-agency'},20);await log(7,'client_assigned',{threadId:'wrong-subject'},10,'Different subject');
  await log(12,'client_assigned',{threadId:'x'.repeat(255)+'not-the-same'});await log(13,'client_assigned',{threadId:'MIXED-THREAD'});
  await log(14,'client_assigned',{threadId:'duplicate-thread'});await log(14,'client_assigned',{threadId:'duplicate-thread'});await log(15,'client_assigned',{threadId:null});await log(18,'client_assigned',{threadId:'s'.repeat(256)});
+ // Thread-level evidence cannot suppress a human message. These four historical
+ // fixtures represent independently identified application-generated messages.
+ await db.query('UPDATE communication_messages SET is_auto_reply=1 WHERE id IN (?,?,?,?)',[4,13,14,18].map(n=>start+n));
  const old=messageInboxPolicySql({userId:1}),next=messageInboxPolicySql({userId:1,materializedEvidence:true});
  const [classified]=await db.execute(`WITH authorized_conversations AS (SELECT * FROM communication_conversations WHERE id>=${start} LIMIT 18446744073709551615),${messageInboxPolicyCteSql()}
  SELECT c.id,${old.category} AS original_category,${next.category} AS revised_category FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id ORDER BY c.id`);
@@ -163,6 +172,8 @@ it('rechecks full canonical message and thread IDs even when candidate keys coll
  for(const args of [['c.external_thread_id'],['pm.internet_message_id'],['pu.metadata','threadId'],['pu.metadata','internetMessageId']]){
   const expression=messageEvidenceKeySql(...args),key=forced.includes(expression)?expression:args[1]==='threadId'?'pu.inbox_thread_key':'pu.inbox_message_key';expect(forced).toContain(key);forced=forced.replaceAll(key,'0');
  }
+ // The collision injection must apply to both sides of the exact-message lookup.
+ forced=forced.replaceAll('notice_source.inbox_message_key','0');
  const original=messageInboxPolicySql({userId:1}),materialized=messageInboxPolicySql({userId:1,materializedEvidence:true});
  const [classified]=await db.query(`WITH authorized_conversations AS (SELECT * FROM communication_conversations WHERE agency_id=1234 LIMIT 18446744073709551615),${forced}
  SELECT c.id,${original.category} AS original_category,${materialized.category} AS revised_category FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id ORDER BY c.id`);

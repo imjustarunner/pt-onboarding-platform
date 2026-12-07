@@ -1244,6 +1244,7 @@ import {
 } from '../../utils/chatTenantResolve';
 import { detectLocalTimezone } from '../../utils/timezones.js';
 import { createConversaReadContext } from '../../utils/conversaReadContext.js';
+import { responseReadEpoch } from '../../utils/conversaMessageReceipt.js';
 
 const props = defineProps({
   layout: {
@@ -2694,24 +2695,28 @@ const loadMentionsInbox = async () => {
   }
 };
 
+let replyPanelRequest = 0;
 const openReplyPanel = async (rootMsg) => {
   if (!rootMsg?.id || !activeThreadId.value) return;
+  const request = ++replyPanelRequest, threadId = activeThreadId.value, scope = messageReadScope();
+  const current = () => request === replyPanelRequest && messageReadScope() === scope && Number(replyRoot.value?.id) === Number(rootMsg.id);
   replyRoot.value = rootMsg;
   try {
     repliesLoading.value = true;
-    const resp = await api.get(`/chat/threads/${activeThreadId.value}/messages`, {
+    const resp = await api.get(`/chat/threads/${threadId}/messages`, {
       params: { parentMessageId: rootMsg.id, limit: 100 },
       skipGlobalLoading: true
     });
-    replyMessages.value = resp.data || [];
+    if (current()) replyMessages.value = resp.data || [];
   } catch {
-    replyMessages.value = [];
+    if (current()) replyMessages.value = [];
   } finally {
-    repliesLoading.value = false;
+    if (current()) repliesLoading.value = false;
   }
 };
 
 const closeReplyPanel = () => {
+  replyPanelRequest++;
   replyRoot.value = null;
   replyMessages.value = [];
   repliesLoading.value = false;
@@ -2728,9 +2733,12 @@ async function openConversationByThreadId({
   threadType,
   channelName,
   focusRootId = null,
-  focusMessageId = null
+  focusMessageId = null,
+  isCurrent = () => true
 }) {
   if (!threadId) return;
+  const actorId = meId.value;
+  const current = () => isCurrent() && meId.value === actorId && Number(activeThreadId.value) === Number(threadId);
   chatError.value = '';
   chatMessages.value = [];
   draft.value = '';
@@ -2752,14 +2760,31 @@ async function openConversationByThreadId({
     } else {
       activeChatUser.value = { first_name: channelName || 'Conversation', last_name: '', id: null };
     }
-    await loadMessages({ markRead: true, scrollToBottom: !focusMessageId });
+    if (await loadMessages({ markRead: !focusRootId && !focusMessageId, scrollToBottom: !focusMessageId }) === false || !current()) return false;
     if (focusRootId) {
-      const root = (chatMessages.value || []).find((m) => Number(m.id) === Number(focusRootId));
-      if (root) await openReplyPanel(root);
+      let root = (chatMessages.value || []).find((m) => Number(m.id) === Number(focusRootId));
+      if (!root) {
+        const exact = await api.get(`/chat/threads/${threadId}/messages`, { params: { messageId: focusRootId }, skipGlobalLoading: true });
+        if (!current()) return false;
+        root = (Array.isArray(exact.data) ? exact.data : exact.data?.messages || []).find(m => Number(m.id) === Number(focusRootId));
+        if (!root) throw new Error('The notified message is no longer available.');
+        chatMessages.value = [...chatMessages.value, root].sort((a, b) => Number(a.id) - Number(b.id));
+      }
+      await openReplyPanel(root);
+      if (!current()) return false;
+      if (focusMessageId && Number(focusMessageId) !== Number(focusRootId)
+        && !replyMessages.value.some(m => Number(m.id) === Number(focusMessageId))) {
+        const exact = await api.get(`/chat/threads/${threadId}/messages`, { params: { parentMessageId: focusRootId, replyMessageId: focusMessageId }, skipGlobalLoading: true });
+        if (!current()) return false;
+        const message = (Array.isArray(exact.data) ? exact.data : exact.data?.messages || []).find(m => Number(m.id) === Number(focusMessageId));
+        if (!message) throw new Error('The notified reply is no longer available.');
+        replyMessages.value = [...replyMessages.value, message].sort((a, b) => Number(a.id) - Number(b.id));
+      }
     }
     if (focusMessageId) {
       highlightMessageId.value = Number(focusMessageId);
       await nextTick();
+      if (!current()) return false;
       const el = chatMessagesEl.value?.querySelector?.(`[data-message-id="${focusMessageId}"]`);
       if (el?.scrollIntoView) el.scrollIntoView({ block: 'center' });
       window.setTimeout(() => {
@@ -2767,9 +2792,12 @@ async function openConversationByThreadId({
       }, 2500);
     }
   } catch (e) {
-    chatError.value = e.response?.data?.error?.message || 'Failed to open conversation';
+    if (current()) chatError.value = [401,403,404].includes(Number(e.response?.status))
+      ? 'This conversation or message is no longer available to your account.'
+      : e.response?.data?.error?.message || e.message || 'Failed to open conversation';
+    return false;
   } finally {
-    chatLoading.value = false;
+    if (current()) chatLoading.value = false;
   }
 }
 
@@ -3251,14 +3279,18 @@ const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scr
     const last = chatMessages.value[chatMessages.value.length - 1];
     const canMarkRead =
       !!markRead && typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus();
-    if (canMarkRead && last?.id) {
+    const observedReadEpoch = responseReadEpoch(resp);
+    if (canMarkRead && last?.id && observedReadEpoch != null) {
       // Fire-and-forget: don't block UI on read receipts or thread refresh.
+      const secure = activeMessageChannel.value === 'secure';
+      const messageIds = chatMessages.value.map(message => Number(message.id)).filter(id => Number.isSafeInteger(id) && id > 0);
       api.post(
-        `/chat/threads/${threadId}/read`,
-        { lastReadMessageId: last.id },
+        `/chat/threads/${threadId}/${secure ? 'read-messages' : 'read'}`,
+        secure ? { messageIds, observedReadEpoch } : { lastReadMessageId: last.id, observedReadEpoch },
         { skipGlobalLoading: true }
-      ).catch(() => {});
-      loadThreads().catch(() => {});
+      ).then(({ data }) => {
+        if (request.isCurrent() && data?.readAcknowledged === true) return loadThreads();
+      }).catch(() => {});
     }
     return true;
   } catch (e) {
@@ -3539,21 +3571,47 @@ watch(
 
 // When URL has openChatWith + agencyId (e.g. supervisor clicked "Chat with supervisee"), open that thread in the drawer and clear those params.
 // When URL has threadId (e.g. from Communications Center or Notifications), open that thread and clear the param.
+const linkedThreadReads = createConversaReadContext(() => JSON.stringify([
+  meId.value, authStore.user?.role, route.path, route.query?.threadId, route.query?.messageId
+]));
 watch(
   () => ({ query: route.query, path: route.path }),
   async (newVal) => {
+    const request = linkedThreadReads.begin();
     const threadIdStr = newVal.query?.threadId;
     if (threadIdStr) {
-      const tid = Number(String(threadIdStr).replace(/^chat-/, ''));
+      const raw = String(threadIdStr).replace(/^chat-/, ''), tid = Number(raw);
+      const rawMessage = newVal.query?.messageId == null ? '' : String(newVal.query.messageId);
+      if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(tid)
+        || rawMessage && (!/^[1-9]\d*$/.test(rawMessage) || !Number.isSafeInteger(Number(rawMessage)))) {
+        chatError.value = 'Invalid conversation link.'; return;
+      }
       if (tid) {
         try {
           const metaRes = await api.get(`/chat/threads/${tid}/meta`, { skipGlobalLoading: true });
+          if (!request.isCurrent()) return;
           const meta = metaRes.data;
           const metaType = String(meta.thread_type || '').toLowerCase();
+          if (meta.message_channel === 'secure' && Number(meta.client_id) && Number(meta.agency_id)) {
+            await router.replace({ path: newVal.path, query: { ...newVal.query, view: 'hub', channel: 'secure',
+              secureClientId: String(meta.client_id), agencyId: String(meta.agency_id) } });
+            return;
+          }
+          let location = null;
+          if (rawMessage) {
+            const located = await api.get(`/chat/threads/${tid}/locate/${Number(rawMessage)}`, { skipGlobalLoading: true });
+            if (!request.isCurrent()) return;
+            location = located.data;
+            if (Number(location?.threadId) !== tid || Number(location?.messageId) !== Number(rawMessage)
+              || !Number.isSafeInteger(Number(location?.rootMessageId)) || Number(location.rootMessageId) < 1) {
+              throw new Error('The notified message is no longer available.');
+            }
+          }
 
           let cName = meta.thread_name || meta.organization_name || 'Conversation';
           if (metaType === 'channel') {
             if (!channels.value.length) await loadChannels();
+            if (!request.isCurrent()) return;
             const found = channels.value.find(c => c.thread_id === tid);
             if (found) cName = found.name || cName;
             mainTab.value = 'channels';
@@ -3566,14 +3624,20 @@ watch(
             mainTab.value = 'dms';
           }
 
-          await openConversationByThreadId({
+          const opened = await openConversationByThreadId({
             threadId: tid,
             agencyId: meta.agency_id,
             threadType: meta.thread_type,
-            channelName: cName
+            channelName: cName,
+            focusRootId: location?.rootMessageId || null,
+            focusMessageId: location?.messageId || null,
+            isCurrent: request.isCurrent
           });
+          if (!request.isCurrent() || opened === false) return;
         } catch (e) {
-          chatError.value = e.response?.data?.error?.message || 'Could not open this conversation. It has not been marked read.';
+          if (request.isCurrent()) chatError.value = [401,403,404].includes(Number(e.response?.status))
+            ? 'This conversation or message is no longer available to your account.'
+            : e.response?.data?.error?.message || e.message || 'Could not open this conversation. It has not been marked read.';
           return;
         }
       }
@@ -3582,6 +3646,7 @@ watch(
       // its selection. Otherwise the parent switches back to the email inbox.
       const q = { ...newVal.query, ...(layout.value === 'page' ? { view: 'workspace', tab: mainTab.value } : {}) };
       delete q.threadId;
+      delete q.messageId;
       router.replace({ path: newVal.path, query: q }).catch(() => {});
       return;
     }
@@ -3637,6 +3702,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  linkedThreadReads.cancel();
+  replyPanelRequest++;
   messageReads.cancel();
   document.removeEventListener('click', onDocClickClosePickers);
   stopPolling();

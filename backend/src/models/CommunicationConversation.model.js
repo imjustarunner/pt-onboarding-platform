@@ -1,3 +1,6 @@
+import { withReadEpoch, markUnreadEpoch } from '../services/conversaReadEpoch.service.js';
+import { markCommunicationReadThrough } from '../services/conversaReadState.service.js';
+import { markSmsReadPosition } from '../services/conversaSmsReadState.service.js';
 import { communicationReadQuery } from '../services/communicationReadQuery.js';
 import { messageFeedBoundary } from '../utils/messageFeedCursor.js';
 import { assignedSmsConversationSql, sentSmsConversationSql, supportReminderSmsConversationSql, latestInboundSmsAtSql } from '../utils/assignedSmsAccessSql.js';
@@ -7,6 +10,10 @@ import { groupEmailConversationSql, schoolGroupConversationSql, personalConversa
 import { messageInboxPolicySql, messageInboxPolicyCteSql, INBOX_REVIEW_CATEGORIES, CLAIMED_TICKET_NOTICE_CATEGORY, claimedTicketEmailSql } from '../services/messageInboxPolicy.js';
 import { mailboxAccessCteSql, resolvedMailboxVisibilitySql } from '../services/privateMailboxPolicy.js';
 import { authoritativeConversationTicketSql, conversationTicketRelationshipSql, legacyEmailAppTicketSql } from '../services/conversationTicketPolicy.js';
+
+const canonicalEmailStatusSql = `(CASE WHEN t.id IS NULL THEN c.status WHEN t.status IN ('closed','resolved','done') THEN 'resolved'
+                WHEN t.status IN ('answered','waiting','pending_external') THEN 'waiting_on_them'
+                WHEN t.status='follow_up' THEN 'follow_up' ELSE 'needs_reply' END)`;
 
 async function hydrateTicketMessageBodies(messages) {
   const ids = [...new Set(messages.map((m) => Number(m?.support_ticket_message_id)).filter(Boolean))];
@@ -66,6 +73,7 @@ class CommunicationConversation {
               i.display_name AS inbox_display_name,
               i.from_email AS inbox_from_email,
               i.sender_identity_id, i.identity_key AS inbox_identity_key, i.kind AS inbox_kind,
+              ${canonicalEmailStatusSql} AS status,
               t.status AS ticket_status, t.claimed_by_user_id AS ticket_claimed_by_user_id,
               u.first_name AS owner_first_name,
               u.last_name AS owner_last_name
@@ -179,14 +187,16 @@ class CommunicationConversation {
     offset = 0,
     userId = null,
     includeHeld = false,
-    unknownOnly = false,
+    unknownOnly = false, canReviewUnknown = false,
     isAdminViewer = false,
     /** When set (non-admin feeds), only personal inbox + assigned-to-user threads. */
     scopeToUserId = null,
     groupInboxIds = [], allowedGroupInboxIds = [], schoolGroupInboxIds = [], groupOnly = false, excludeGroup = false,
     category = null, sort = 'newest', reviewBefore = null, schoolGroupsOnly = false, claimState = null, includeGlobal = true, hideSupportReminderSms = false, feedCursor = null
   } = {}) {
+    if ((unknownOnly || filter === 'unknown') && !canReviewUnknown) throw Object.assign(new Error('Unknown-sender review requires current support access in this organization.'), { status: 403 });
     const where = ['c.archived_at IS NULL', 'COALESCE(c.is_spam, 0) = 0'];
+    if (!canReviewUnknown) where.push('NOT EXISTS (SELECT 1 FROM communication_routing_assignments routing_hold WHERE routing_hold.conversation_id=c.id AND routing_hold.agency_id=c.agency_id AND routing_hold.needs_review=1)');
     if (hideSupportReminderSms) where.push(`NOT ${supportReminderSmsConversationSql}`);
     const params = [];
     if(Array.isArray(linkedClientIds)){
@@ -199,9 +209,8 @@ class CommunicationConversation {
     if (userId) where.push(resolvedMailboxVisibilitySql(userId, 'i'));
     const reviewCategory = INBOX_REVIEW_CATEGORIES.includes(category) ? category : null;
     if (category === CLAIMED_TICKET_NOTICE_CATEGORY) {
-      // Apply the predicate before pagination and keep the existing unread policy in one place.
+      // Compatibility URL for assigned work includes read and unread email.
       where.push(claimedTicketEmailSql);
-      filter = 'unread';
     }
     let categoryPredicate = reviewCategory ? `${policy.category}='${reviewCategory}'` : policy.correspondence;
     if (reviewCategory === 'enrollment_packets' && !reviewBefore) {
@@ -225,8 +234,8 @@ class CommunicationConversation {
     // Already-received mail stays readable, including legacy availability holds.
     if (unknownOnly) {
       where.push('COALESCE(c.is_unknown_sender, 0) = 1');
-    } else if (!isAdminViewer && filter !== 'unknown' && !reviewCategory) {
-      // Default feed hides unknown senders (they live in Unknown Sender box)
+    } else if (filter !== 'unknown') {
+      // Every ordinary feed hides unknown senders; review is a separate restricted queue.
       where.push('COALESCE(c.is_unknown_sender, 0) = 0');
     }
     if (filter === 'unknown') {
@@ -264,7 +273,7 @@ class CommunicationConversation {
       }
     }
     if (status) {
-      where.push('c.status = ?');
+      where.push(`${canonicalEmailStatusSql} = ?`);
       params.push(status);
     }
     if (ownerUserId) {
@@ -362,7 +371,7 @@ class CommunicationConversation {
 
     const now = new Date();
     if (filter === 'needs_reply') {
-      where.push(`c.status IN ('new', 'needs_reply')`);
+      where.push(`${canonicalEmailStatusSql} IN ('new', 'needs_reply')`);
       where.push('(c.snoozed_until IS NULL OR c.snoozed_until <= ?)');
       params.push(now);
     } else if (filter === 'unread' && userId && reviewCategory) {
@@ -408,9 +417,9 @@ class CommunicationConversation {
       where.push(`c.draft_body IS NOT NULL AND TRIM(c.draft_body) <> ''
         AND (c.last_message_at IS NULL OR c.draft_updated_at IS NULL OR c.draft_updated_at > c.last_message_at)`);
     } else if (filter === 'waiting') {
-      where.push(`c.status = 'waiting_on_them'`);
+      where.push(`${canonicalEmailStatusSql} = 'waiting_on_them'`);
     } else if (filter === 'follow_up') {
-      where.push(`(c.status = 'follow_up' OR (c.due_at IS NOT NULL AND c.due_at <= ? AND c.status <> 'resolved'))`);
+      where.push(`(${canonicalEmailStatusSql} = 'follow_up' OR (c.due_at IS NOT NULL AND c.due_at <= ? AND ${canonicalEmailStatusSql} <> 'resolved'))`);
       params.push(now);
     } else if (filter === 'all' || filter === 'inbox' || !filter) {
       // Inbox keeps snoozed rows visible (with a snooze icon in the UI).
@@ -453,8 +462,10 @@ class CommunicationConversation {
               ${conversationTicketRelationshipSql()} AS ticket_relationship,
               ${policy.category} AS message_category, (${policy.schoolAutoRead}) AS school_auto_read,
               (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END) AS owner_user_id,
+              ${canonicalEmailStatusSql} AS status,
               t.status AS ticket_status, t.claimed_by_user_id AS ticket_claimed_by_user_id,
               (${groupSql.unread}) AS group_ticket_unread,
+              (${personalConversationUnreadSql(userId)}) AS personal_is_unread,
               (SELECT m.from_json FROM communication_messages m
                WHERE m.conversation_id = c.id AND COALESCE(m.is_internal_note, 0) = 0
                  AND (m.send_status IS NULL OR m.send_status IN ('sent','received'))
@@ -542,14 +553,7 @@ class CommunicationConversation {
         is_review_notice: INBOX_REVIEW_CATEGORIES.includes(r.message_category),
         is_unread: INBOX_REVIEW_CATEGORIES.includes(r.message_category)
           ? !!userId && (Number(r.forced_unread || 0) === 1 || !r.last_read_at || new Date(r.last_read_at) < new Date(r.last_message_at || r.created_at))
-          : Number(r.school_auto_read) ? false : userId
-          ? !!(
-              !isSnoozed &&
-              (Number(r.forced_unread || 0) === 1 ||
-                (r.last_inbound_at &&
-                  (!r.last_read_at || new Date(r.last_read_at) < new Date(r.last_inbound_at))))
-            )
-          : false
+          : !!userId && !Number(r.school_auto_read) && !isSnoozed && !!Number(r.personal_is_unread)
       };
     });
   }
@@ -606,10 +610,12 @@ class CommunicationConversation {
     return rows.length;
   }
 
-  static async attentionSummary({ agencyId, userId, scopeToUserId = null, groupInboxIds = [], allowedGroupInboxIds = [], schoolGroupInboxIds = [], channel, inboxId, claimState, groupOnly, excludeGroup, includeGlobal = true, hideSupportReminderSms = false, unreadOnly = false } = {}) {
+  static async attentionSummary({ agencyId, userId, scopeToUserId = null, groupInboxIds = [], allowedGroupInboxIds = [], schoolGroupInboxIds = [], channel, inboxId, claimState, groupOnly, excludeGroup, includeGlobal = true, hideSupportReminderSms = false, unreadOnly = false, canReviewUnknown = false } = {}) {
     const groupSql = groupEmailConversationSql({ groupInboxIds, allowedGroupInboxIds, userId });
     const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds, materializedEvidence: true });
     const where = ['c.archived_at IS NULL', 'COALESCE(c.is_spam,0)=0', groupSql.access, resolvedMailboxVisibilitySql(userId, 'i')];
+    if (!canReviewUnknown) where.push('COALESCE(c.is_unknown_sender,0)=0',
+      'NOT EXISTS (SELECT 1 FROM communication_routing_assignments routing_hold WHERE routing_hold.conversation_id=c.id AND routing_hold.agency_id=c.agency_id AND routing_hold.needs_review=1)');
     if (hideSupportReminderSms) where.push(`NOT ${supportReminderSmsConversationSql}`);
     const params = [];
     if (agencyId != null) { where.push(includeGlobal ? '(c.agency_id=? OR c.agency_id IS NULL)' : 'c.agency_id=?'); params.push(agencyId); }
@@ -638,7 +644,7 @@ class CommunicationConversation {
         personalConversationUnreadSql(userId), `NOT (${policy.schoolAutoRead})`);
     }
     const noticeWhere = [...where];
-    const accessible = `(SELECT c.id,c.agency_id,c.inbox_id,c.channel,c.status,c.starred,c.snoozed_until,c.is_unknown_sender,c.owner_user_id,c.support_ticket_id,c.due_at,c.last_message_at,c.created_at,c.external_thread_id,c.subject FROM communication_conversations c
+    const accessible = `(SELECT c.id,c.agency_id,c.inbox_id,c.channel,${canonicalEmailStatusSql} AS status,c.starred,c.snoozed_until,c.is_unknown_sender,c.owner_user_id,c.support_ticket_id,c.due_at,c.last_message_at,c.created_at,c.external_thread_id,c.subject FROM communication_conversations c
       LEFT JOIN mailbox_access i ON i.id=c.inbox_id
       LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}
       WHERE ${noticeWhere.join(' AND ')} LIMIT 18446744073709551615)`;
@@ -667,16 +673,16 @@ class CommunicationConversation {
     }
     const [rows] = await communicationReadQuery(pool,`${classification}
       SELECT /*+ MAX_EXECUTION_TIME(12000) */ inbox_id,channel,inbox_read_category AS category,COUNT(*) AS total,
-      SUM(notice_unread) AS notice_unread_count,
+      SUM(notice_unread AND NOT unknown_sender) AS notice_unread_count,
       SUM(is_unread AND NOT unknown_sender) AS unread_count,SUM(is_unread AND is_group AND NOT unknown_sender) AS group_unread,
-      SUM(is_unread AND is_school) AS school_unread,SUM(needs_reply) AS needs_reply,
-      SUM(waiting) AS waiting,SUM(follow_up) AS follow_up,SUM(assigned AND status<>'resolved') AS assigned,
+      SUM(is_unread AND is_school AND NOT unknown_sender) AS school_unread,SUM(needs_reply AND NOT unknown_sender) AS needs_reply,
+      SUM(waiting AND NOT unknown_sender) AS waiting,SUM(follow_up AND NOT unknown_sender) AS follow_up,SUM(assigned AND status<>'resolved' AND NOT unknown_sender) AS assigned,
       SUM(unknown_sender) AS unknown_sender,SUM(snoozed AND NOT unknown_sender) AS snoozed,
       SUM(is_unread AND assigned) AS unread_assigned,SUM(is_unread AND starred) AS unread_starred,
       SUM(is_unread AND needs_reply) AS unread_needs_reply,SUM(is_unread AND waiting) AS unread_waiting,
       SUM(is_unread AND follow_up) AS unread_follow_up,SUM(is_unread AND unknown_sender) AS unread_unknown,
       SUM(is_unread AND open_ticket) AS unread_tickets,
-      SUM(is_unread AND claimed_ticket AND NOT unknown_sender) AS claimed_ticket_notices
+      SUM(claimed_ticket AND NOT unknown_sender) AS claimed_ticket_notices
       FROM (SELECT c.inbox_id,c.inbox_read_category,
         (CASE WHEN c.inbox_read_category IN ('provider_assignments','enrollment_packets','email_notifications') THEN NOT EXISTS
           (SELECT 1 FROM communication_conversation_reads nr WHERE nr.conversation_id=c.id AND nr.user_id=${uid}
@@ -728,61 +734,35 @@ class CommunicationConversation {
     return summary;
   }
 
-  static async markSmsReadThrough(conversationId, userId, messageLogId) {
-    await pool.execute(
-      `INSERT INTO communication_conversation_reads (conversation_id, user_id, last_read_at, forced_unread)
-       SELECT c.id, ?, ml.created_at, 0
-       FROM communication_conversations c
-       JOIN message_logs ml ON ml.agency_id=c.agency_id AND ml.sms_thread_key=c.external_thread_id
-       WHERE c.id=? AND c.channel='sms' AND ml.id=? AND ml.direction='INBOUND'
-       ON DUPLICATE KEY UPDATE last_read_at=GREATEST(COALESCE(last_read_at,'1000-01-01'),VALUES(last_read_at)),
-         forced_unread=0`,
-      [userId, conversationId, messageLogId]
-    );
+  static async markSmsReadThrough(conversationId, userId, messageLogId, { observedReadEpoch } = {}, database = pool) {
+    return withReadEpoch(userId, observedReadEpoch,
+      db => markSmsReadPosition({ conversationId, userId, messageLogId }, db), database);
   }
 
-  static async markRead(conversationId, userId) {
-    try {
-      await pool.execute(
-        `INSERT INTO communication_conversation_reads (conversation_id, user_id, last_read_at, forced_unread)
-         VALUES (?, ?, NOW(), 0)
-         ON DUPLICATE KEY UPDATE last_read_at = NOW(), forced_unread = 0`,
-        [conversationId, userId]
-      );
-    } catch (e) {
-      if (e?.code === 'ER_BAD_FIELD_ERROR') {
-        await pool.execute(
-          `INSERT INTO communication_conversation_reads (conversation_id, user_id, last_read_at)
-           VALUES (?, ?, NOW())
-           ON DUPLICATE KEY UPDATE last_read_at = NOW()`,
-          [conversationId, userId]
-        );
-        return;
+  static async markRead(conversationId, userId, { messageId, observedReadEpoch } = {}) {
+    return withReadEpoch(userId, observedReadEpoch, async db => {
+      // Missing messageId is a deliberate Mark read action. Reader opens pass
+      // the exact position and epoch captured with their returned body.
+      if (messageId === undefined) {
+        const [[conversation]]=await db.execute('SELECT channel,agency_id,external_thread_id FROM communication_conversations WHERE id=?',[conversationId]);
+        if(conversation?.channel==='sms' && !/^sms:(client|contact):\d+$/.test(conversation.external_thread_id||'')) {
+          const [[lastSms]]=await db.execute(`SELECT MAX(id) AS id FROM message_logs WHERE agency_id=? AND sms_thread_key=? AND direction='INBOUND'`,[conversation.agency_id,conversation.external_thread_id]);
+          return markSmsReadPosition({conversationId,userId,messageLogId:Number(lastSms?.id||0)},db);
+        }
+        const [[last]] = await db.execute(`SELECT MAX(id) AS id FROM communication_messages
+          WHERE conversation_id=? AND COALESCE(send_status,'sent') NOT IN ('cancelled','preparing')`, [conversationId]);
+        messageId = Number(last?.id || 0);
       }
-      throw e;
-    }
+      return markCommunicationReadThrough({ conversationId, userId, messageId }, db);
+    });
   }
 
   static async markUnread(conversationId, userId) {
-    // Keep a read row so we can flag forced unread (outbound-only threads have no inbound).
-    try {
-      await pool.execute(
-        `INSERT INTO communication_conversation_reads (conversation_id, user_id, last_read_at, forced_unread)
-         VALUES (?, ?, '1970-01-01 00:00:00', 1)
-         ON DUPLICATE KEY UPDATE forced_unread = 1, last_read_at = '1970-01-01 00:00:00'`,
-        [conversationId, userId]
-      );
-    } catch (e) {
-      // Column may not exist until migration 1390
-      if (e?.code === 'ER_BAD_FIELD_ERROR') {
-        await pool.execute(
-          `DELETE FROM communication_conversation_reads WHERE conversation_id = ? AND user_id = ?`,
-          [conversationId, userId]
-        );
-        return;
-      }
-      throw e;
-    }
+    return markUnreadEpoch(userId, async db => {
+      await db.execute(`INSERT INTO communication_conversation_reads (conversation_id,user_id,last_read_at,forced_unread)
+        VALUES (?,?,'1970-01-01 00:00:00',1) ON DUPLICATE KEY UPDATE forced_unread=1,last_read_at='1970-01-01 00:00:00'`,[conversationId,userId]);
+      return {unread:true};
+    });
   }
 
   static async listParticipants(conversationId) {

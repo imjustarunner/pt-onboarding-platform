@@ -117,3 +117,16 @@ it('opens the exact supervision agreement from its private pending-signature not
 it('opens in-app reminder RSVP links using a local invitation path',()=>{
  const notification={type:'meeting_reminder',audience_json:{navigationUrl:'https://example.test/join/invitation/private-test-token?rsvp=1&eventId=7'}};expect(notificationDestination(notification)).toBe('/join/invitation/private-test-token?rsvp=1&eventId=7');expect(notificationDestination({...notification,audience_json:{navigationUrl:'https://example.test/other/path'}})).toBeNull();
 });
+
+it('routes chat notices to their exact thread rather than the recipient profile', () => {
+  expect(notificationDestination({type:'chat_message',related_entity_type:'chat_thread',related_entity_id:73,agency_id:2,user_id:9},{organizationSlug:'practice',role:'support'}))
+    .toEqual({path:'/practice/messages',query:{threadId:'73',agencyId:'2'}});
+});
+it('preserves an exact notified message when the saved audience includes it', () => {
+  expect(notificationDestination({type:'chat_message',related_entity_type:'chat_thread',related_entity_id:73,agency_id:2,audience_json:'{"messageId":103,"navigationUrl":"https://untrusted.example"}'},{role:'provider'}))
+    .toEqual({path:'/messages',query:{threadId:'73',agencyId:'2',messageId:'103'}});
+});
+it('does not fall back to a person when a messaging destination is invalid', () => {
+  for(const id of [0,-2,'garbage',Number.MAX_SAFE_INTEGER+1]) expect(notificationDestination({type:'chat_message',related_entity_type:'chat_thread',related_entity_id:id,user_id:9},{role:'support'})).toBeNull();
+  expect(notificationDestination({type:'chat_message',related_entity_type:'user',related_entity_id:9,user_id:9},{role:'admin'})).toBeNull();
+});

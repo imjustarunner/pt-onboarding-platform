@@ -2,6 +2,18 @@ import { schoolCareBridgePath } from './schoolCareBridge.js';
 export function notificationDestination(notification, { organizationSlug = null, role = null } = {}) {
   const n = notification || {};
   const base = organizationSlug ? `/${organizationSlug}` : '';
+  // Message notifications identify a resource, never a person's profile.
+  // Authorization is rechecked by the thread reader when the link is opened.
+  if (n.type === 'chat_message' || n.related_entity_type === 'chat_thread') {
+    const threadId = Number(n.related_entity_id);
+    if (n.related_entity_type !== 'chat_thread' || !Number.isSafeInteger(threadId) || threadId < 1) return null;
+    let audience = n.audience_json || n.audienceJson || {};
+    if (typeof audience === 'string') { try { audience = JSON.parse(audience); } catch { audience = {}; } }
+    const messageId = Number(audience?.messageId), agencyId = Number(n.agency_id);
+    return { path: `${base}/messages`, query: { threadId: String(threadId),
+      ...(Number.isSafeInteger(agencyId) && agencyId > 0 ? { agencyId: String(agencyId) } : {}),
+      ...(Number.isSafeInteger(messageId) && messageId > 0 ? { messageId: String(messageId) } : {}) } };
+  }
   if(n.type==='supervision_agreement_signature_required' && n.related_entity_type==='supervision_agreement' && Number(n.related_entity_id)>0)return {path:`${base}/supervision/agreements`,query:{agencyId:String(n.agency_id),agreementId:String(n.related_entity_id)}};
   if(n.type==='school_group_email_received' && n.related_entity_type==='communication_conversation' && Number(n.related_entity_id)>0)return {path:`${base}/admin/communications`,query:{mode:'home',conversationId:String(n.related_entity_id),agencyId:String(n.agency_id)}};
   if (n.type === 'new_job_application_submitted' && n.related_entity_type === 'hiring_candidate' && Number(n.related_entity_id) > 0 && Number(n.agency_id) > 0) {
@@ -156,6 +168,7 @@ export function notificationDestination(notification, { organizationSlug = null,
 
 export function notificationPrimaryLabel(notification) {
   if (!notification) return null;
+  if (notification.related_entity_type === 'chat_thread' && notificationDestination(notification)) return 'Open conversation';
   if(notification.type==='supervision_agreement_signature_required')return 'Review and sign agreement';
   if (notification.type === 'hiring_reference_received') return 'Open reference';
   if(notification.related_entity_type==='school_client_attachment')return 'Open school document';

@@ -20,7 +20,7 @@ beforeEach(()=>{
 const acknowledgments=()=>confirmReceipt.mock.calls.map(([input])=>[input.receiptId,input.agencyId,input.clientId,input.communicationId]);
 it('uses the direct cancellation parent, even when References contains a newer notice for the same child',async()=>{
  await route(reply);
- expect(persist).toHaveBeenCalledWith(expect.objectContaining({ownerUserId:12,verifiedParentMessageId:reply.inReplyTo,inReplyTo:reply.inReplyTo,referencesHeader:reply.referencesHeader}));
+ expect(persist).toHaveBeenCalledWith(expect.objectContaining({routingContext:{clientId:7,appointmentId:20,sourceCommunicationId:51},verifiedParentMessageId:reply.inReplyTo,inReplyTo:reply.inReplyTo,referencesHeader:reply.referencesHeader}));
  expect(acknowledgments()).toEqual([[30,2,7,51]]);
 });
 it('does not acknowledge an old cancellation when the direct parent is ordinary correspondence',async()=>{

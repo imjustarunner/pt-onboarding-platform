@@ -1,3 +1,5 @@
+import { requireBodyReceiptEpoch } from '../services/conversaReadEpoch.service.js';
+import { getEmailWorkState, changeEmailWork } from '../services/emailWork.service.js';
 import { makeConversaSendIntent, withConversaSendIntent } from '../services/conversaSendIntent.service.js';
 import { countHubChatUnreadThreads } from '../services/messagesHub.service.js';
 import { requireConversationAccess } from '../services/communicationAccess.service.js';
@@ -156,7 +158,7 @@ async function readUnifiedAttentionSummary(user, agencyId, query, previewAgencyI
       const chatByChannel = await countHubChatUnreadThreads({
         agencyId,
         userId: user.id,
-        byChannel: true, ...(previewAgencyId != null ? { strictAgencyId: previewAgencyId } : {})
+        byChannel: true, includeGlobal: previewAgencyId == null && query.includeGlobal !== '0', ...(previewAgencyId != null ? { strictAgencyId: previewAgencyId } : {})
       });
       const unreadByChannel = { ...(summary.unreadByChannel || {}) };
       for (const [channel, count] of Object.entries(chatByChannel)) {
@@ -372,8 +374,9 @@ export async function patchUnifiedConversation(req, res, next) {
     if (!isAllowedRole(req.user)) return deny(res);
     const id = parseInt(req.params.id, 10);
     if (!id) return res.status(400).json({ error: { message: 'Invalid id' } });
-    const conversation = await updateConversation(id, req.body || {}, { userId: req.user.id });
-    res.json({ conversation });
+    if(req.body?.markRead===true)requireBodyReceiptEpoch(req.body,['messageId','ticketMessageId','smsMessageLogId']);
+    const conversation = await updateConversation(id, req.body || {}, { userId: req.user.id, user: req.user });
+    res.json({conversation,readAcknowledged:conversation?.readAcknowledged,readEpoch:conversation?.readEpoch});
   } catch (e) {
     next(e);
   }
@@ -398,14 +401,16 @@ export async function postUnifiedReply(req, res, next) {
       { summarize: out => ({ conversationId: out.forwardedConversationId || id, messageId: out.messageId, messageLogId: out.messageLogId }) }) : await reply(null);
     let detail;
     const detailId = result.forwardedConversationId || id;
+    // Canonical ticket replies use clientRequestId. Their accepted email has
+    // the same post-send authorization boundary as a guarded native reply.
     const hasReceipt = (result.channel === 'sms' && result.deliveryOutcome === 'accepted') ||
-      (intent && (result.sent === true || result.scheduled === true));
+      ((intent || resource?.channel === 'email') && (result.sent === true || result.scheduled === true));
     try {
       // Carrier I/O may outlive a membership or assignment. Recheck before hydrating the reply.
       if (hasReceipt) {
         await requireConversationAccess(req.user, detailId);
       }
-      detail = await getConversationDetail(detailId, { userId: req.user.id, markRead: true });
+      detail = await getConversationDetail(detailId, { userId: req.user.id, markRead: false });
       if (!detail && hasReceipt) throw new Error('Conversation unavailable');
     }
     catch (error) {
@@ -450,7 +455,7 @@ export async function postUnifiedCompose(req, res, next) {
       userId: req.user.id,
       payload: {...req.body,deliveryPlan:undefined,availabilityChoiceRequired:true}
     });
-    const detail = await getConversationDetail(conversation.id, { userId: req.user.id, markRead: true });
+    const detail = await getConversationDetail(conversation.id, { userId: req.user.id, markRead: false });
     res.status(201).json(detail);
   } catch (e) {
     if(e.availability) return res.status(409).json({error:{message:e.message,code:e.code,availability:e.availability}});
@@ -882,25 +887,11 @@ export async function postMyCommunicationContact(req, res, next) {
       linkedClientId: req.body?.linkedClientId || null,
       source: req.body?.source || 'manual'
     });
-    // If marking known from a conversation, clear unknown flag
-    const conversationId = Number(req.body?.conversationId || 0);
-    if (conversationId) {
-      await poolOrUpdateUnknown(conversationId);
-    }
+    // Personal contacts never promote a shared unknown-sender conversation.
     res.json({ contact });
   } catch (e) {
     next(e);
   }
-}
-
-async function poolOrUpdateUnknown(conversationId) {
-  const pool = (await import('../config/database.js')).default;
-  await pool.execute(
-    `UPDATE communication_conversations
-     SET is_unknown_sender = 0, sender_trust = COALESCE(NULLIF(sender_trust,''), 'contact')
-     WHERE id = ?`,
-    [conversationId]
-  );
 }
 
 /**
@@ -980,7 +971,7 @@ export async function deleteMyCommunicationContact(req, res, next) {
 export async function postMarkSenderKnown(req, res, next) {
   try {
     if (!isAllowedRole(req.user)) return deny(res);
-    const agencyId = resolveAgencyId(req);
+    const agencyId = Number(req.communicationConversation?.agency_id);
     const id = parseInt(req.params.id, 10);
     if (!agencyId || !id) return res.status(400).json({ error: { message: 'agencyId and id required' } });
     const { resolveUnknownSenderConversation } = await import('../services/resolveUnknownSender.service.js');
@@ -988,6 +979,7 @@ export async function postMarkSenderKnown(req, res, next) {
       agencyId,
       userId: req.user.id,
       role: req.user.role,
+      user: req.user,
       conversationId: id,
       mode: 'known_only',
       markUnreadIfNeeded: true
@@ -1014,7 +1006,7 @@ export async function postMarkSenderKnown(req, res, next) {
 export async function postResolveUnknownSender(req, res, next) {
   try {
     if (!isAllowedRole(req.user)) return deny(res);
-    const agencyId = resolveAgencyId(req);
+    const agencyId = Number(req.communicationConversation?.agency_id);
     const id = parseInt(req.params.id, 10);
     if (!agencyId || !id) return res.status(400).json({ error: { message: 'agencyId and id required' } });
     const mode = String(req.body?.mode || 'new_contact').trim();
@@ -1026,6 +1018,7 @@ export async function postResolveUnknownSender(req, res, next) {
       agencyId,
       userId: req.user.id,
       role: req.user.role,
+      user: req.user,
       conversationId: id,
       mode,
       existingContactId: req.body?.existingContactId || null,
@@ -1071,4 +1064,24 @@ export async function postSecureNotify(req, res, next) {
     const { postMessagesHubSend } = await import('./messagesHub.controller.js');
     return postMessagesHubSend(req, res, next);
   } catch (e) { next(e); }
+}
+
+// Work commands use the conversation's resource-scoped principal supplied by
+// conversationAccessMiddleware. A selected company is never an authority.
+export async function getUnifiedEmailWork(req, res, next) {
+  try { res.set('Cache-Control', 'private, no-store').json(await getEmailWorkState({ conversationId: Number(req.params.id), user: req.user })); }
+  catch (error) { next(error); }
+}
+export async function postUnifiedEmailWork(req, res, next) {
+  try { res.set('Cache-Control', 'private, no-store').json(await changeEmailWork({
+    conversationId: Number(req.params.id), user: req.user, action: req.body?.action,
+    ownerUserId: req.body?.ownerUserId ?? null, status: req.body?.status,
+    expectedRevision: req.body?.expectedRevision, expectedActivityId: req.body?.expectedActivityId
+  })); } catch (error) { next(error); }
+}
+export async function postUnifiedEmailReview(req, res, next) {
+  try { res.set('Cache-Control', 'private, no-store').json(await changeEmailWork({
+    conversationId: Number(req.params.id), user: req.user, action: 'review',
+    expectedRevision: req.body?.expectedRevision, expectedActivityId: req.body?.expectedActivityId
+  })); } catch (error) { next(error); }
 }

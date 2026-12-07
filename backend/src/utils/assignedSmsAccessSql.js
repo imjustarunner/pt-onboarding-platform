@@ -46,3 +46,20 @@ export const latestInboundSmsAtSql = `(SELECT MAX(inbound_sms.created_at)
   FROM message_logs inbound_sms
   WHERE inbound_sms.agency_id=c.agency_id AND inbound_sms.sms_thread_key=c.external_thread_id
     AND inbound_sms.direction='INBOUND')`;
+
+/** The source ID distinguishes arrivals in the same second. Historical reads
+ * retain timestamp behavior until this user acknowledges an actual SMS body.
+ * The conversation alias is fixed; caller authorization remains independent.
+ */
+export function unreadSmsConversationSql(userId) {
+  const uid = Number(userId);
+  if (!Number.isSafeInteger(uid) || uid < 1) return '0=1';
+  return `(c.channel='sms' AND EXISTS (
+    SELECT 1 FROM message_logs inbound_sms
+    LEFT JOIN communication_conversation_reads sms_read ON sms_read.conversation_id=c.id AND sms_read.user_id=${uid}
+    WHERE inbound_sms.agency_id=c.agency_id AND inbound_sms.sms_thread_key=c.external_thread_id
+      AND inbound_sms.direction='INBOUND' AND (
+        CASE WHEN sms_read.last_read_sms_message_id IS NOT NULL THEN inbound_sms.id>sms_read.last_read_sms_message_id
+          ELSE (sms_read.last_read_at IS NULL OR sms_read.last_read_at<inbound_sms.created_at) END
+      )))`;
+}

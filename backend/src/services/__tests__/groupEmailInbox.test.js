@@ -34,12 +34,13 @@ test('Technology and Compliance retain department ticket routing and People Oper
 });
 
 test('group queue predicates preserve mailbox-less calls, sanitize ids, and exclude unpermitted departments', () => {
-  const sql = groupEmailConversationSql({ groupInboxIds: [3, 4, '4 OR 1=1'], allowedGroupInboxIds: [3, 900] });
+  const sql = groupEmailConversationSql({ groupInboxIds: [3, 4, '4 OR 1=1'], allowedGroupInboxIds: [3, 900], userId: 7 });
   assert.match(sql.access, /COALESCE\(c.inbox_id,0\) IN \(3,4\)/);
   assert.match(sql.allowedGroup, /IN \(3\)/);
   assert.doesNotMatch(sql.access, /900|4 OR/);
   assert.match(sql.sharedQueue, /t.claimed_by_user_id IS NULL/);
-  assert.match(sql.unread, /group_reply.send_status='sent'/);
+  assert.match(sql.unread, /support_ticket_reads/);
+  assert.doesNotMatch(sql.unread, /claimed_by_user_id|t.status/);
 });
 
 function claimFixture({ claimedBy = null, affectedRows = 1, deny = false, actorRole = 'support', groupKey = 'payroll' } = {}) {
@@ -91,7 +92,7 @@ test('list and badge queries share group privacy, unread, and canonical assignme
     let depth = 0;
     for (const c of withoutStrings) { if (c === '(') depth++; if (c === ')') depth--; assert.ok(depth >= 0, 'SQL parentheses remain balanced'); }
     assert.equal(depth, 0);
-    return sql.includes('COUNT(*)') ? [[{ n: 0 }]] : [[{ id: 22, inbox_id: 3, support_ticket_id: 11, last_inbound_at: new Date(), last_read_at: null }]];
+    return sql.includes('COUNT(*)') ? [[{ n: 0 }]] : [[{ id: 22, inbox_id: 3, support_ticket_id: 11, last_inbound_at: new Date(), last_read_at: null, personal_is_unread: 1 }]];
   };
   try {
     const options = { agencyId: 2, userId: 8, scopeToUserId: 8, groupInboxIds: [3,4], allowedGroupInboxIds: [3] };
@@ -120,20 +121,20 @@ test('group members can follow claimed tickets while Assigned retains the claima
   } finally { pool.execute = original.execute; pool.query = original.query; }
 });
 
-test('historical outbound notices share the review badge rule even without an inbound message', async () => {
+test('historical known-sender outbound notices share the review badge rule even without an inbound message', async () => {
   const original = { execute:pool.execute,query:pool.query };
   let query;
   pool.execute = pool.query = async (sql, params) => {
     query = sql;
     assert.equal((sql.replace(/'[^']*'/g, "''").match(/\?/g) || []).length, params.length);
-    return [[{ id: 22, message_category: 'enrollment_packets', last_message_at: '2026-11-17T17:00:00Z', last_inbound_at: null, is_unknown_sender: 1 }]];
+    return [[{ id: 22, message_category: 'enrollment_packets', last_message_at: '2026-11-17T17:00:00Z', last_inbound_at: null, is_unknown_sender: 0 }]];
   };
   try {
     const rows = await CommunicationConversation.list({ agencyId: 2, userId: 8, category: 'enrollment_packets', filter: 'unread' });
     assert.equal(rows[0].is_review_notice, true); assert.equal(rows[0].is_unread, true);
     assert.match(query, /nr.last_read_at>=COALESCE\(c.last_message_at,c.created_at\)/);
     const where = listFilterWhere(query);
-    assert.doesNotMatch(where, /COALESCE\(c.is_unknown_sender, 0\) = 0/);
+    assert.match(where, /COALESCE\(c.is_unknown_sender, 0\) = 0/);
   } finally { pool.execute = original.execute; pool.query = original.query; }
 });
 

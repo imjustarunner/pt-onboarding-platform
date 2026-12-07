@@ -97,8 +97,7 @@ function onInboxChange(e) {
           <GroupEmailBadge :mailbox="schoolGroups" /><em aria-label="Unread">{{ viewUnread('school_groups') }}</em>
         </button>
       </nav>
-      <p class="uc-inbox-help">Read group email here. Claim a linked support ticket when follow-up is needed.</p>
-      <button type="button" class="uc-tickets-link" @click="emit('open-tickets')"><ConversaIcon type="ticket" :size="16" /> Open tickets <em aria-label="Unread">{{ viewUnread('tickets') }}</em></button>
+      <p class="uc-inbox-help">Assign email and track its response status in the conversation.</p>
     </section>
 
     <label class="uc-inbox-label">Inbox</label>
@@ -132,7 +131,7 @@ function onInboxChange(e) {
       <button type="button" @click="emit('smartFilter', 'follow_up')">
         Follow Ups Due <em>{{ viewUnread('follow_up') }}</em>
       </button>
-      <button type="button" @click="emit('smartFilter', 'unknown')">
+      <button v-if="attention.canReviewUnknown" type="button" @click="emit('smartFilter', 'unknown')">
         Unknown Senders <em>{{ viewUnread('unknown') }}</em>
       </button>
     </div>

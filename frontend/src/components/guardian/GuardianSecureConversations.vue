@@ -12,6 +12,7 @@ import {usePortalCareApi} from '../../composables/usePortalCareApi';
 import FamilySharingNotice from '../session-comments/FamilySharingNotice.vue';
 import SecureMessageBanner from '../conversa/SecureMessageBanner.vue';
 import {downloadAttachment} from '../../utils/communicationAttachments';
+import { earliestReadEpoch, responseReadEpoch } from '../../utils/conversaMessageReceipt.js';
 
 const props=defineProps({threads:{type:Array,default:()=>[]},clientId:[Number,String],initialThreadId:[Number,String],initialMessageId:[Number,String],loading:Boolean,learning:Boolean,unavailable:Boolean,familyWide:Boolean});
 const emit=defineEmits(['refresh','context-change']);
@@ -59,6 +60,20 @@ const params=thread=>({agencyId:thread.agency_id,serviceId:thread.service_id||un
 const title=message=>message?.subject?.trim()||message?.body?.split('\n')[0]?.slice(0,100)||'Secure message';
 const name=message=>[message?.sender_first_name,message?.sender_last_name].filter(Boolean).join(' ')||(learning.value?'Learning team':'Care team');
 const when=value=>value?new Date(value).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+async function acknowledgeVisibleSubject(thread, rows, epochs, current) {
+  const observedReadEpoch=earliestReadEpoch(epochs);
+  if(observedReadEpoch==null || !current() || !threadEl.value || document.visibilityState!=='visible' || !document.hasFocus())return false;
+  const ids=[...new Set(rows.map(row=>Number(row.id)).filter(id=>Number.isSafeInteger(id)&&id>0))];
+  try{
+    for(let start=0;start<ids.length;start+=200){
+      if(!current())return false;
+      const {data}=await api.post(`/chat/threads/${thread.thread_id}/read-messages`,
+        {messageIds:ids.slice(start,start+200),observedReadEpoch},{params:params(thread),skipGlobalLoading:true});
+      if(data?.readAcknowledged!==true)return false;
+    }
+    return current();
+  }catch{return false;}
+}
 const orderedTopics=computed(()=>{
   const groups=new Map();
   for(const topic of topics.value){const key=`${topic.thread.thread_id}:${topic.topic_id||topic.id}`;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(topic);}
@@ -102,7 +117,9 @@ async function loadTopics(){
     topic=topic||(!requestedMessage&&requestedThread?orderedTopics.value.find(m=>Number(m.thread.thread_id)===requestedThread):null);
     if(!topic&&wanted&&!requestedMessage&&!requestedThread)topic=topics.value.find(m=>Number(m.id)===Number(wanted.id)&&Number(m.thread.thread_id)===Number(wanted.threadId));
     if(!topic&&wanted&&!requestedMessage&&!requestedThread){const thread=contextThreads.value.find(t=>Number(t.thread_id)===Number(wanted.threadId));if(thread){const {data}=await api.get(`/guardian-portal/messages/${thread.thread_id}`,{params:{...params(thread),messageId:Number(wanted.id)},skipGlobalLoading:true});if(!current()||openIntent!==openingAtLoad)return;const root=raw(data).find(m=>Number(m.id)===Number(wanted.id));if(root){topic={...root,thread};topics.value.push(topic);}}}
-    if(topic)await openTopic(topic,{notifiedMessageId:requestedMessage||null,notifiedRootId:locatedRootId||topic.id});
+    // A notification may open a subject during list loading. Unhide the reader
+    // before its explicit receipt; hidden bodies are not personal reads.
+    if(topic){busy.value=false;await openTopic(topic,{notifiedMessageId:requestedMessage||null,notifiedRootId:locatedRootId||topic.id});}
     else if(requestedThread||requestedMessage)error.value='This secure conversation is not available for the selected profile. Refresh messages or use Support.';
     else if(wasComposing)await startSubject();
   }catch{if(intent===loadIntent&&key===contextKey.value)error.value='Secure conversations could not be loaded. Refresh messages to try again.';
@@ -118,6 +135,8 @@ async function olderSubjects(){
 async function openTopic(topic,{notifiedMessageId=null,notifiedRootId=null}={}){
   topic=orderedTopics.value.find(t=>Number(t.thread.thread_id)===Number(topic.thread.thread_id)&&(Number(t.id)===Number(topic.id)||t.legacyRoots.some(r=>Number(r.id)===Number(topic.id))))||topic;
   keepDraft();const intent=++openIntent,key=contextKey.value;selected.value=topic;newSubject.value=false;messages.value=[];audience.value=[];replyCursors.value={};verifiedTopicKey.value='';highlightedMessageId.value=null;error.value='';opening.value=true;audienceChanged.value=false;audienceReviewed.value=false;restoreDraft();
+  const actorId=auth.user?.id,current=()=>intent===openIntent&&key===contextKey.value&&actorId===auth.user?.id
+    &&Number(selected.value?.id)===Number(topic.id)&&Number(selected.value?.thread?.thread_id)===Number(topic.thread.thread_id);
   try{
     const thread=topic.thread;
     const roots=topic.legacyRoots||[topic];
@@ -125,15 +144,17 @@ async function openTopic(topic,{notifiedMessageId=null,notifiedRootId=null}={}){
       Promise.all(roots.map(root=>api.get(`/guardian-portal/messages/${thread.thread_id}`,{params:{...params(thread),messageId:root.id},skipGlobalLoading:true}))),
       Promise.all(roots.map(root=>api.get(`/guardian-portal/messages/${thread.thread_id}`,{params:{...params(thread),parentMessageId:root.id},skipGlobalLoading:true})))
     ]);
-    if(intent!==openIntent||key!==contextKey.value)return;
+    if(!current())return;
+    const bodyEpochs=[...originals,...batches].map(responseReadEpoch);
     const replies=batches.flatMap(r=>raw(r.data));
     replyCursors.value=Object.fromEntries(batches.map((r,i)=>({root:roots[i].id,rows:raw(r.data)})).filter(b=>b.rows.length===60).map(b=>[b.root,Math.min(...b.rows.map(m=>Number(m.id)))]));
     const fullRoots=originals.flatMap(r=>raw(r.data)).filter(m=>roots.some(root=>Number(root.id)===Number(m.id)));
     if(fullRoots.length!==roots.length)throw Error('Secure subject no longer available');
     if(notifiedMessageId&&!fullRoots.some(m=>Number(m.id)===Number(notifiedMessageId))&&!replies.some(m=>Number(m.id)===Number(notifiedMessageId))){
       if(!roots.some(root=>Number(root.id)===Number(notifiedRootId)))throw Error('The notified subject is unavailable');
-      const {data}=await api.get(`/guardian-portal/messages/${thread.thread_id}`,{params:{...params(thread),parentMessageId:Number(notifiedRootId),replyMessageId:Number(notifiedMessageId)},skipGlobalLoading:true});
-      if(intent!==openIntent||key!==contextKey.value)return;
+      const exactResponse=await api.get(`/guardian-portal/messages/${thread.thread_id}`,{params:{...params(thread),parentMessageId:Number(notifiedRootId),replyMessageId:Number(notifiedMessageId)},skipGlobalLoading:true});
+      const {data}=exactResponse;bodyEpochs.push(responseReadEpoch(exactResponse));
+      if(!current())return;
       const exact=raw(data).find(m=>Number(m.id)===Number(notifiedMessageId)&&Number(m.parent_message_id)===Number(notifiedRootId));
       if(!exact)throw Error('The notified reply is unavailable');
       replies.push(exact);
@@ -143,20 +164,29 @@ async function openTopic(topic,{notifiedMessageId=null,notifiedRootId=null}={}){
     // depend on current compose eligibility. Send rechecks these exact people.
     audience.value=thread.participants||[];
     verifiedTopicKey.value=topicKey(topic);
+    opening.value=false;
+    await nextTick();
+    if(!current())return;
+    await acknowledgeVisibleSubject(thread,messages.value,bodyEpochs,current);
+    if(!current())return;
     const summary=await api.get(`/guardian-portal/messages/${thread.thread_id}`,{params:{...params(thread),summaryOnly:1},skipGlobalLoading:true}).catch(()=>({data:[]}));
-    if(intent!==openIntent||key!==contextKey.value)return;
+    if(!current())return;
     for(const row of raw(summary.data)){const stored=topics.value.find(t=>Number(t.id)===Number(row.id)&&Number(t.thread.thread_id)===Number(thread.thread_id));if(stored)stored.unread_count=Number(row.unread_count)||0;}highlightedMessageId.value=notifiedMessageId;
     if(!thread.readOnly&&!audience.value.length)error.value='The recipients could not be verified. Refresh messages before replying.';
-    await nextTick();if(intent!==openIntent||key!==contextKey.value)return;const target=notifiedMessageId&&threadEl.value?.querySelector(`[data-message-id="${Number(notifiedMessageId)}"]`);if(target?.scrollIntoView)target.scrollIntoView({block:'center'});else if(threadEl.value)threadEl.value.scrollTop=threadEl.value.scrollHeight;
+    await nextTick();if(!current())return;const target=notifiedMessageId&&threadEl.value?.querySelector(`[data-message-id="${Number(notifiedMessageId)}"]`);if(target?.scrollIntoView)target.scrollIntoView({block:'center'});else if(threadEl.value)threadEl.value.scrollTop=threadEl.value.scrollHeight;
   }catch{if(intent===openIntent)error.value='This secure conversation could not be opened. Refresh messages to try again.';}
   finally{if(intent===openIntent)opening.value=false;}
 }
 async function earlierReplies(){
   const topic=selected.value,intent=openIntent,key=contextKey.value;if(!topic||opening.value)return;opening.value=true;
-  try{const batches=await Promise.all(Object.entries(replyCursors.value).map(async([root,beforeId])=>{const {data}=await api.get(`/guardian-portal/messages/${topic.thread.thread_id}`,{params:{...params(topic.thread),parentMessageId:Number(root),beforeId},skipGlobalLoading:true});return {root,messages:raw(data)};}));
-    if(intent!==openIntent||key!==contextKey.value)return;const old=batches.flatMap(b=>b.messages);
+  const actorId=auth.user?.id,current=()=>intent===openIntent&&key===contextKey.value&&actorId===auth.user?.id
+    &&Number(selected.value?.id)===Number(topic.id)&&Number(selected.value?.thread?.thread_id)===Number(topic.thread.thread_id);
+  try{const batches=await Promise.all(Object.entries(replyCursors.value).map(async([root,beforeId])=>{const response=await api.get(`/guardian-portal/messages/${topic.thread.thread_id}`,{params:{...params(topic.thread),parentMessageId:Number(root),beforeId},skipGlobalLoading:true});return {root,messages:raw(response.data),readEpoch:responseReadEpoch(response)};}));
+    if(!current())return;const old=batches.flatMap(b=>b.messages);
     for(const b of batches){if(b.messages.length===60)replyCursors.value[b.root]=Math.min(...b.messages.map(m=>Number(m.id)));else delete replyCursors.value[b.root];}
     messages.value=[...messages.value,...old.filter(m=>!messages.value.some(v=>Number(v.id)===Number(m.id)))].sort((a,b)=>Number(a.id)-Number(b.id));
+    opening.value=false;await nextTick();
+    await acknowledgeVisibleSubject(topic.thread,old,batches.map(batch=>batch.readEpoch),current);
   }catch{if(intent===openIntent)error.value='Earlier replies could not be loaded. Try again.';}finally{if(intent===openIntent)opening.value=false;}
 }
 async function startSubject(){
@@ -204,6 +234,7 @@ async function send(){
 function chooseContextForNotification(rows){const notification=`${props.initialThreadId||''}:${props.initialMessageId||''}`;const requested=notification!==consumedNotification&&props.threads.find(t=>Number(t.thread_id)===Number(props.initialThreadId));const matching=requested&&rows.find(c=>Number(c.client_id)===Number(requested.client_id)&&Number(c.agency_id)===Number(requested.agency_id)&&(!Number(requested.service_id)||Number(c.service_id)===Number(requested.service_id)));const wanted=matching?.key||(!rows.some(c=>c.key===contextKey.value)?rows[0]?.key||'':contextKey.value);if(wanted!==contextKey.value){keepDraft();contextKey.value=wanted;selected.value=null;newSubject.value=false;openedThread.value=null;draft.value='';subject.value='';}}
 watch(contexts,chooseContextForNotification,{immediate:true});
 watch(()=>[props.initialThreadId,props.initialMessageId],()=>chooseContextForNotification(contexts.value));
+watch(()=>auth.user?.id,()=>{++loadIntent;++openIntent;++sendIntent;topics.value=[];selected.value=null;messages.value=[];audience.value=[];drafts.clear();});
 watch(()=>[contextKey.value,props.threads,props.initialThreadId,props.initialMessageId],()=>{if(contextKey.value)loadTopics();else{++loadIntent;++openIntent;topics.value=[];selected.value=null;messages.value=[];}},{immediate:true});
 onBeforeUnmount(()=>{++loadIntent;++openIntent;++sendIntent;drafts.clear();});
 </script>

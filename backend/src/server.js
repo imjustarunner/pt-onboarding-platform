@@ -2707,6 +2707,23 @@ if (shouldStartServerBackgroundJobs()) {
   scheduleSupportReplyReview();
   setInterval(scheduleSupportReplyReview, 60 * 1000).unref();
 
+  // Recover authenticated callbacks whose exact native identifier arrived later.
+  let notifyreReconciliationRunning = false;
+  const reconcileNotifyre = async () => {
+    if (notifyreReconciliationRunning) return;
+    notifyreReconciliationRunning = true;
+    try {
+      const { reconcilePendingNotifyreDeliveries } = await import('./services/notifyreDeliveryReconciliation.service.js');
+      await reconcilePendingNotifyreDeliveries();
+    } catch (error) {
+      console.warn('[notifyre-delivery-reconciliation]', error.code || 'reconciliation_failed');
+    } finally {
+      notifyreReconciliationRunning = false;
+    }
+  };
+  void reconcileNotifyre();
+  setInterval(reconcileNotifyre, 15000).unref();
+
   // Durable arrival fallback, shared safely across always-on Cloud Run replicas.
   let arrivalTickRunning=false;
   const arrivalTick=async()=>{if(arrivalTickRunning)return;arrivalTickRunning=true;try{const {runOfficeArrivalTick}=await import('./services/officeArrivalNotifications.service.js');await runOfficeArrivalTick();}catch(e){console.warn('[office-arrival]',e.code||'scheduler_error');}finally{arrivalTickRunning=false;}};

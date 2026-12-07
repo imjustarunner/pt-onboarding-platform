@@ -1,4 +1,4 @@
-import {beforeEach,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {defineComponent} from 'vue';
 import {flushPromises,mount} from '@vue/test-utils';
 import Conversations from '../GuardianSecureConversations.vue';
@@ -13,6 +13,43 @@ const root={id:100,subject:'Preparing for next session',body:'Original secure me
 const reply={id:101,parent_message_id:100,body:'Parent reply',created_at:'2026-11-14T13:00:00Z',sender_user_id:10,sender_first_name:'Parent'};
 const opts=props=>({props:{threads:[current,history],clientId:8,...props},global:{stubs:{FamilySharingNotice:Notice,SecureMessageBanner:true}}});
 beforeEach(()=>{vi.clearAllMocks();acknowledge.mockResolvedValue(true);api.get.mockImplementation(async(url,{params}={})=>({data:url.includes('/care-access')?{participants:current.participants}:url==='/guardian-portal/messages/5'?(params?.parentMessageId?[reply]:[root]):[]}));api.post.mockResolvedValue({data:{id:102,body:'New reply',created_at:'2026-11-14T14:00:00Z'}});});
+afterEach(()=>vi.restoreAllMocks());
+
+it('acknowledges only a rendered selected subject using the oldest body epoch',async()=>{
+ vi.spyOn(document,'hasFocus').mockReturnValue(true);
+ const other={...root,id:110,subject:'Unopened subject',unread_count:1};
+ api.get.mockImplementation(async(url,{params}={})=>({
+  data:url==='/guardian-portal/messages/5'?(params?.summaryOnly?[{...root,unread_count:1},other]:params?.parentMessageId?[reply]:[root]):[],
+  headers:{'x-conversa-read-epoch':params?.parentMessageId?'5':'4'}
+ }));
+ api.post.mockResolvedValue({data:{readAcknowledged:true,applied:true}});
+ const w=mount(Conversations,opts());await flushPromises();expect(api.post).not.toHaveBeenCalled();
+ await w.findAll('.subject-row').find(row=>row.text().includes(root.subject)).trigger('click');await flushPromises();
+ expect(w.findAll('.gmsg-message-text').map(n=>n.text())).toEqual([root.body,reply.body]);
+ expect(api.post).toHaveBeenCalledExactlyOnceWith('/chat/threads/5/read-messages',
+  {messageIds:[100,101],observedReadEpoch:'4'},expect.any(Object));
+ expect(w.findAll('.subject-row').find(row=>row.text().includes(other.subject)).text()).toContain('Unread');w.unmount();
+});
+
+it('does not acknowledge a late secure body after the subject has been closed',async()=>{
+ vi.spyOn(document,'hasFocus').mockReturnValue(true);
+ let finish;const normal=api.get.getMockImplementation();
+ api.get.mockImplementation((url,options)=>options?.params?.messageId===100
+  ?new Promise(resolve=>finish=resolve):normal(url,options).then(result=>({...result,headers:{'x-conversa-read-epoch':'4'}})));
+ const w=mount(Conversations,opts());await flushPromises();await w.get('.subject-row').trigger('click');await flushPromises();
+ await w.get('.back-subjects').trigger('click');
+ finish({data:[root],headers:{'x-conversa-read-epoch':'4'}});await flushPromises();
+ expect(w.findAll('.gmsg-message-text')).toHaveLength(0);expect(api.post).not.toHaveBeenCalled();w.unmount();
+});
+
+it('renders the exact notification before a receipt and never retries a stale read epoch',async()=>{
+ vi.spyOn(document,'hasFocus').mockReturnValue(true);
+ const normal=api.get.getMockImplementation();api.get.mockImplementation(async(...args)=>({...await normal(...args),headers:{'x-conversa-read-epoch':'4'}}));
+ api.post.mockResolvedValue({data:{readAcknowledged:false,applied:false,stale:true,readEpoch:'5'}});
+ const w=mount(Conversations,opts({initialThreadId:5,initialMessageId:100}));await flushPromises();
+ expect(w.findAll('.gmsg-message-text')).toHaveLength(2);
+ expect(api.post).toHaveBeenCalledExactlyOnceWith('/chat/threads/5/read-messages',{messageIds:[100,101],observedReadEpoch:'4'},expect.any(Object));w.unmount();
+});
 it('shows the delivered subject across authorized older/current storage instead of an empty new conversation',async()=>{
  const w=mount(Conversations,opts());await flushPromises();expect(w.findAll('.subject-row')).toHaveLength(1);expect(w.get('.subject-row').text()).toContain(root.subject);expect(w.text()).not.toContain('No messages yet');await w.get('.subject-row').trigger('click');await flushPromises();expect(w.findAll('.gmsg-message-text').map(n=>n.text())).toEqual([root.body,reply.body]);expect(w.text()).toContain('Who can read and reply');expect(api.get).toHaveBeenCalledWith('/guardian-portal/messages/5',expect.objectContaining({params:expect.objectContaining({parentMessageId:100})}));w.unmount();
 });

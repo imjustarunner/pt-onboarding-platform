@@ -1,4 +1,7 @@
+import { captureReadEpoch, withReadEpoch, markUnreadEpoch, requireBodyReceiptEpoch } from '../services/conversaReadEpoch.service.js';
+import { personalChatArchiveSql } from '../services/conversaChatArchive.service.js';
 import { assertCompanyEventConversationMember, pruneUserCompanyEventConversations } from '../services/companyEventConversation.service.js';
+import { chatUnreadPredicate } from '../services/conversaReadState.service.js';
 import { familyMessageVisibilitySql, assertCanReadFamilySecureMessage, describeFamilySecureThread } from '../services/familySecureMessageAccess.service.js';
 import {listMobileAgencies} from '../services/mobile/agencyScope.service.js';
 import {linkedInternalOrganizationSql} from '../services/mobile/conversa.service.js';
@@ -116,7 +119,7 @@ function mobileInboxCutoff(req,params,dateColumn,idColumn){
 }
 
 function mobileUnreadMessage(req,alias='m'){
-  const me=Number(req.user.id);return `(${alias}.sender_user_id<>${me} AND NOT EXISTS(SELECT 1 FROM chat_thread_reads tr WHERE tr.thread_id=${alias}.thread_id AND tr.user_id=${me} AND tr.last_read_message_id>=${alias}.id) AND NOT EXISTS(SELECT 1 FROM chat_message_views v WHERE v.message_id=${alias}.id AND v.user_id=${me}))`;
+  return chatUnreadPredicate({ messageAlias: alias, userId: req.user.id });
 }
 
 /** Resolve a parent id to the root message id (Slack-style: no nested trees). */
@@ -220,9 +223,8 @@ async function loadSubjectUnreadCounts(rootIds, viewerUserId) {
     FROM chat_messages m WHERE COALESCE(m.parent_message_id,m.id) IN (${rootIds.map(()=>'?').join(',')})
       AND m.sender_user_id<>? AND ${familyMessageVisibilitySql(uid)}
       AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?)
-      AND NOT EXISTS(SELECT 1 FROM chat_thread_reads r WHERE r.thread_id=m.thread_id AND r.user_id=? AND r.last_read_message_id>=m.id)
-      AND NOT EXISTS(SELECT 1 FROM secure_message_events e WHERE e.thread_id=m.thread_id AND e.message_id=m.id AND e.actor_user_id=? AND e.event_type='message_opened')
-    GROUP BY COALESCE(m.parent_message_id,m.id)`,[...rootIds,uid,uid,uid,uid]);
+      AND ${chatUnreadPredicate({ userId: uid })}
+    GROUP BY COALESCE(m.parent_message_id,m.id)`,[...rootIds,uid,uid]);
   for(const row of rows)out.set(Number(row.root_id),Number(row.unread_count));
   return out;
 }
@@ -415,7 +417,7 @@ export async function findExistingDirectThreadBetweenUsers(
               LEFT JOIN chat_thread_reads r ON r.thread_id = t.id AND r.user_id = ?
               WHERE m2.thread_id = t.id AND ${familyMessageVisibilitySql(me, 'm2')}
                 AND m2.sender_user_id <> ?
-                AND (r.last_read_message_id IS NULL OR m2.id > r.last_read_message_id)
+                AND ${chatUnreadPredicate({ messageAlias: 'm2', readAlias: 'r', userId: me })}
                 AND NOT EXISTS (
                   SELECT 1 FROM chat_message_deletes d
                   WHERE d.user_id = ? AND d.message_id = m2.id
@@ -928,15 +930,16 @@ export const listMyThreads = async (req, res, next) => {
               lm.sender_user_id AS last_message_sender_user_id,
               ${attachmentCountSql} AS last_message_attachment_count,
               r.last_read_message_id,
+              COALESCE(r.forced_unread,0) AS forced_unread,
               EXISTS(SELECT 1 FROM chat_messages sent WHERE sent.thread_id=t.id AND ${familyMessageVisibilitySql(userId, 'sent')} AND sent.sender_user_id=${Number(userId)} AND (td.deleted_at IS NULL OR sent.created_at>td.deleted_at) AND NOT EXISTS(SELECT 1 FROM chat_message_deletes hidden WHERE hidden.message_id=sent.id AND hidden.user_id=${Number(userId)})) AS has_sent,
               td.deleted_at AS thread_deleted_at,
+              ${personalChatArchiveSql({ userId })} AS is_personally_archived,
               (
                 SELECT COUNT(*)
                 FROM chat_messages m2
                 WHERE m2.thread_id = t.id AND ${familyMessageVisibilitySql(userId, 'm2')}
-                  AND (r.last_read_message_id IS NULL OR m2.id > r.last_read_message_id)
+                  AND ${chatUnreadPredicate({ messageAlias: 'm2', readAlias: 'r', userId })}
                   AND m2.sender_user_id <> ?
-                  ${req.quickView?.mobileDeviceSessionId ? `AND NOT EXISTS(SELECT 1 FROM chat_message_views seen WHERE seen.message_id=m2.id AND seen.user_id=${Number(userId)})` : ''}
                   AND NOT EXISTS (
                     SELECT 1 FROM chat_message_deletes d2
                     WHERE d2.user_id = ? AND d2.message_id = m2.id
@@ -960,6 +963,8 @@ export const listMyThreads = async (req, res, next) => {
          ${req.quickView?.mobileDeviceSessionId && req.user.role==='school_staff'?"AND t.message_channel='internal'":''}
          ${mobile?'AND a.is_active=1 AND COALESCE(a.is_archived,0)=0':''}
          AND ${currentAccess}
+         ${req.query.archive === 'all' ? '' : req.query.archive === 'archived'
+           ? `AND ${personalChatArchiveSql({ userId })}` : `AND NOT ${personalChatArchiveSql({ userId })}`}
          AND (td.deleted_at IS NULL OR (lm.created_at IS NOT NULL AND lm.created_at > td.deleted_at))
        ORDER BY t.updated_at DESC`,
       [userId, userId, userId, userId, userId, userId, ...agencyIds]
@@ -1069,6 +1074,7 @@ export const listMyThreads = async (req, res, next) => {
       if (tType === 'client_secure') label = r.personal_portal ? 'Personal portal' : 'Shared care';
       return {
         thread_id: r.thread_id,
+        is_personally_archived: !!Number(r.is_personally_archived),
         agency_id: r.agency_id,
         agency_name: r.agency_name || null,agency_slug:r.agency_slug,agency_logo_path:r.agency_logo_path,
         organization_id: r.organization_id || null,
@@ -1082,6 +1088,7 @@ export const listMyThreads = async (req, res, next) => {
         updated_at: r.updated_at,
         unread_count: Number(r.unread_count || 0),has_sent:!!Number(r.has_sent),
         last_read_message_id: Number(r.last_read_message_id) || 0,
+        forced_unread: !!Number(r.forced_unread),
         last_message: r.last_message_id
           ? {
               id: r.last_message_id,
@@ -1338,6 +1345,11 @@ export const listMessages = async (req, res, next) => {
       }
     }
 
+    const readEpoch = await captureReadEpoch(req.user.id);
+    res.set?.('X-Conversa-Read-Epoch', readEpoch);
+    const exposedHeaders = res.get?.('Access-Control-Expose-Headers');
+    res.set?.('Access-Control-Expose-Headers', [exposedHeaders, 'X-Conversa-Read-Epoch'].filter(Boolean).join(', '));
+
     // Read receipts (direct threads): determine what the other participant has read.
     // For now, we support "read by other" by using the max last_read_message_id among all other participants.
     let otherLastReadMessageId = null;
@@ -1478,8 +1490,8 @@ export const listMessages = async (req, res, next) => {
       : enriched;
     const result=visible.map((message)=>({...message,message_channel:messageChannel}));
     if(req.quickView?.mobileDeviceSessionId){
-      const [[first]]=await pool.execute(`SELECT COALESCE(m.parent_message_id,m.id) AS id FROM chat_messages m LEFT JOIN chat_thread_reads r ON r.thread_id=m.thread_id AND r.user_id=? WHERE m.thread_id=? AND ${familyMessageVisibilitySql(me)} AND m.sender_user_id<>? AND (r.last_read_message_id IS NULL OR m.id>r.last_read_message_id)
-        AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?) AND NOT EXISTS(SELECT 1 FROM chat_message_views v WHERE v.message_id=m.id AND v.user_id=?) ORDER BY m.id LIMIT 1`,[me,threadId,me,me,me]);
+      const [[first]]=await pool.execute(`SELECT COALESCE(m.parent_message_id,m.id) AS id FROM chat_messages m LEFT JOIN chat_thread_reads r ON r.thread_id=m.thread_id AND r.user_id=? WHERE m.thread_id=? AND ${familyMessageVisibilitySql(me)} AND ${chatUnreadPredicate({ userId: me, readAlias: 'r' })}
+        AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?) ORDER BY m.id LIMIT 1`,[me,threadId,me]);
       return res.json({messages:result,hasOlder:rows.length===limit,firstUnreadId:first?.id || null});
     }
     res.json(result);
@@ -1703,19 +1715,7 @@ export const sendMessage = async (req, res, next) => {
     catch(e) { console.warn('[parent contact secure]', insertedMessageId, e.code || 'sync_failed'); }
     await pool.execute('UPDATE chat_threads SET updated_at = NOW() WHERE id = ?', [threadId]);
 
-    // Sending means this user has seen the thread — own outbound must never keep Unread.
-    try {
-      await pool.execute(
-        `INSERT INTO chat_thread_reads (thread_id, user_id, last_read_message_id, last_read_at)
-         VALUES (?, ?, ?, NOW())
-         ON DUPLICATE KEY UPDATE
-           last_read_message_id = GREATEST(COALESCE(last_read_message_id, 0), VALUES(last_read_message_id)),
-           last_read_at = NOW()`,
-        [threadId, req.user.id, insertedMessageId]
-      );
-    } catch {
-      /* ignore */
-    }
+    // Sending acknowledges only the outbound write; it does not read unseen incoming messages.
 
     // Secure notifications contain only a sign-in link, for every client type.
     try {
@@ -1774,6 +1774,7 @@ export const sendMessage = async (req, res, next) => {
         agencyId,
         relatedEntityType: 'chat_thread',
         relatedEntityId: threadId,
+        audienceJson: { messageId: insertedMessageId },
         actorUserId: req.user.id
       });
     }
@@ -1859,8 +1860,8 @@ export const listThreadsInbox = async (req, res, next) => {
                 ON tr.thread_id = r2.thread_id AND tr.user_id = ?
              WHERE r2.parent_message_id = root.id
                AND r2.sender_user_id <> ?
-               AND (tr.last_read_message_id IS NULL OR r2.id > tr.last_read_message_id)
-               ${req.quickView?.mobileDeviceSessionId?`AND NOT EXISTS(SELECT 1 FROM chat_message_views v WHERE v.message_id=r2.id AND v.user_id=${Number(me)}) AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=r2.id AND d.user_id=${Number(me)})`:''}
+               AND ${chatUnreadPredicate({ messageAlias: 'r2', readAlias: 'tr', userId: me })}
+               ${req.quickView?.mobileDeviceSessionId?`AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=r2.id AND d.user_id=${Number(me)})`:''}
           ) AS unread_reply_count,
           (
             SELECT COUNT(*) FROM chat_messages r3 WHERE r3.parent_message_id = root.id ${req.quickView?.mobileDeviceSessionId?`AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=r3.id AND d.user_id=${Number(me)})`:''}
@@ -1949,7 +1950,7 @@ export const listMentionsInbox = async (req, res, next) => {
     const agencyClause = Number.isFinite(agencyId) && agencyId > 0 ? 'AND t.agency_id = ?' : '';
     const hasParentCol = await hasParentMessageColumn();
     const parentCol = hasParentCol ? 'm.parent_message_id,' : '';
-    const sqlParams = [me, me, me];
+    const sqlParams = [me, me];
     if (agencyClause) sqlParams.push(agencyId);
 
     const mobileCutoff=mobileInboxCutoff(req,sqlParams,'mn.created_at','m.id');
@@ -1969,15 +1970,7 @@ export const listMentionsInbox = async (req, res, next) => {
           t.name AS channel_name,
           t.slug AS channel_slug,
           mn.created_at AS mentioned_at,
-          (
-            SELECT 1
-              FROM chat_thread_reads tr
-             WHERE tr.thread_id = m.thread_id
-               AND tr.user_id = ?
-               AND tr.last_read_message_id IS NOT NULL
-               AND tr.last_read_message_id >= m.id
-             LIMIT 1
-          ) AS is_read
+          (CASE WHEN ${chatUnreadPredicate({ userId: me })} THEN 0 ELSE 1 END) AS is_read
        FROM chat_message_mentions mn
        JOIN chat_messages m ON m.id = mn.message_id
        JOIN chat_threads t ON t.id = m.thread_id
@@ -2154,15 +2147,7 @@ export const deleteForMe = async (req, res, next) => {
       [messageId, req.user.id]
     );
 
-    // Ensure the hidden message doesn't stay counted as "unread" for this user.
-    await pool.execute(
-      `INSERT INTO chat_thread_reads (thread_id, user_id, last_read_message_id, last_read_at)
-       VALUES (?, ?, ?, NOW())
-       ON DUPLICATE KEY UPDATE
-         last_read_message_id = GREATEST(COALESCE(last_read_message_id, 0), VALUES(last_read_message_id)),
-         last_read_at = NOW()`,
-      [threadId, req.user.id, messageId]
-    );
+    // Personal deletion is excluded by unread queries; it never reads other messages.
 
     // Best-effort: remove the associated notification for THIS user (if present).
     try {
@@ -2227,16 +2212,7 @@ export const bulkDeleteForMe = async (req, res, next) => {
       [req.user.id, threadId, ...validIds]
     );
 
-    // Ensure the newest deleted message doesn't remain counted as unread.
-    const maxId = Math.max(...validIds);
-    await pool.execute(
-      `INSERT INTO chat_thread_reads (thread_id, user_id, last_read_message_id, last_read_at)
-       VALUES (?, ?, ?, NOW())
-       ON DUPLICATE KEY UPDATE
-         last_read_message_id = GREATEST(COALESCE(last_read_message_id, 0), VALUES(last_read_message_id)),
-         last_read_at = NOW()`,
-      [threadId, req.user.id, maxId]
-    );
+    // Personal deletion is excluded by unread queries; it never reads other messages.
 
     res.json({ ok: true, deletedCount: validIds.length });
   } catch (e) {
@@ -2246,67 +2222,52 @@ export const bulkDeleteForMe = async (req, res, next) => {
 
 export const markRead = async (req, res, next) => {
   try {
-    const threadId = parseInt(req.params.threadId, 10);
-    let lastReadMessageId = req.body?.lastReadMessageId
-      ? parseInt(req.body.lastReadMessageId, 10)
-      : null;
-    if (!threadId) {
-      return res.status(400).json({ error: { message: 'threadId is required' } });
+    requireBodyReceiptEpoch(req.body);
+    const threadId = Number(req.params.threadId);
+    const supplied = req.body?.lastReadMessageId;
+    let lastReadMessageId = supplied == null ? null : Number(supplied);
+    if (!Number.isSafeInteger(threadId) || threadId <= 0 || (supplied != null && (!Number.isSafeInteger(lastReadMessageId) || lastReadMessageId < 0))) {
+      return res.status(400).json({ error: { message: 'A valid conversation and read position are required.' } });
     }
     await assertThreadAccess(req.user.id, threadId,{requireActiveAgency:!!req.quickView?.mobileDeviceSessionId});
-
-    if (!lastReadMessageId) {
-      const [rows] = await pool.execute(
-        `SELECT MAX(m.id) AS max_id FROM chat_messages m WHERE thread_id = ? AND ${familyMessageVisibilitySql(req.user.id)}`,
-        [threadId]
-      );
-      lastReadMessageId = Number(rows[0]?.max_id || 0);
-    }
-    if (!lastReadMessageId) return res.json({ ok: true });
-    await assertCanReadFamilySecureMessage({userId:req.user.id,messageId:lastReadMessageId,threadId});
-
-    await pool.execute(
-      `INSERT INTO chat_thread_reads (thread_id, user_id, last_read_message_id, last_read_at)
-       VALUES (?, ?, ?, NOW())
-       ON DUPLICATE KEY UPDATE
-         last_read_message_id = GREATEST(COALESCE(last_read_message_id, 0), VALUES(last_read_message_id)),
-         last_read_at = NOW()`,
-      [threadId, req.user.id, lastReadMessageId]
-    );
-    res.json({ ok: true });
-  } catch (e) {
-    next(e);
-  }
+    const receipt = await withReadEpoch(req.user.id, req.body?.observedReadEpoch, async db => {
+      if (lastReadMessageId == null) {
+        const [[last]] = await db.execute(`SELECT MAX(m.id) AS max_id FROM chat_messages m WHERE thread_id=?
+          AND ${familyMessageVisibilitySql(req.user.id)} AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?)`, [threadId,req.user.id]);
+        lastReadMessageId = Number(last?.max_id || 0);
+      }
+      if (!lastReadMessageId) return { readThroughMessageId: 0 };
+      const [[message]] = await db.execute(`SELECT m.id FROM chat_messages m WHERE m.id=? AND m.thread_id=?
+        AND ${familyMessageVisibilitySql(req.user.id)} AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?)`, [lastReadMessageId,threadId,req.user.id]);
+      if (!message) throw Object.assign(new Error('Refresh this conversation before marking it read.'), {status:409});
+      await assertCanReadFamilySecureMessage({userId:req.user.id,messageId:lastReadMessageId,threadId,checkCurrent:false},db);
+      await db.execute(`INSERT INTO chat_thread_reads (thread_id,user_id,last_read_message_id,last_read_at,forced_unread)
+        VALUES (?,?,?,NOW(),0) ON DUPLICATE KEY UPDATE
+          last_read_message_id=GREATEST(COALESCE(last_read_message_id,0),VALUES(last_read_message_id)),last_read_at=NOW(),forced_unread=0`, [threadId,req.user.id,lastReadMessageId]);
+      return {readThroughMessageId:lastReadMessageId};
+    });
+    res.json({ok:true,readAcknowledged:receipt.applied,readEpoch:receipt.readEpoch,...receipt.value});
+  } catch (e) { next(e); }
 };
 
 export const markUnread = async (req, res, next) => {
   try {
-    const threadId = parseInt(req.params.threadId, 10);
-    if (!threadId) {
-      return res.status(400).json({ error: { message: 'threadId is required' } });
-    }
-    await assertThreadAccess(req.user.id, threadId,{requireActiveAgency:!!req.quickView?.mobileDeviceSessionId});
-    const [rows] = await pool.execute(
-      `SELECT MAX(id) AS last_inbound
-       FROM chat_messages m
-       WHERE thread_id = ? AND ${familyMessageVisibilitySql(req.user.id)}
-         AND sender_user_id <> ?`,
-      [threadId, req.user.id]
-    );
-    const lastInbound = Number(rows[0]?.last_inbound || 0);
-    if (!lastInbound) return res.json({ ok: true, unread: false });
-    await pool.execute(
-      `INSERT INTO chat_thread_reads (thread_id, user_id, last_read_message_id, last_read_at)
-       VALUES (?, ?, ?, NOW())
-       ON DUPLICATE KEY UPDATE
-         last_read_message_id = VALUES(last_read_message_id),
-         last_read_at = NOW()`,
-      [threadId, req.user.id, Math.max(0, lastInbound - 1)]
-    );
-    res.json({ ok: true, unread: true });
-  } catch (e) {
-    next(e);
-  }
+    const threadId = Number(req.params.threadId);
+    if (!Number.isSafeInteger(threadId) || threadId <= 0) return res.status(400).json({error:{message:'A valid conversation is required.'}});
+    await assertThreadAccess(req.user.id,threadId,{requireActiveAgency:!!req.quickView?.mobileDeviceSessionId});
+    const receipt = await markUnreadEpoch(req.user.id, async db => {
+      const [[last]] = await db.execute(`SELECT MAX(m.id) AS last_inbound FROM chat_messages m WHERE thread_id=?
+        AND ${familyMessageVisibilitySql(req.user.id)} AND sender_user_id<>?
+        AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?)`,[threadId,req.user.id,req.user.id]);
+      const lastInbound=Number(last?.last_inbound||0);
+      if (!lastInbound) return {unread:false};
+      await db.execute(`INSERT INTO chat_thread_reads (thread_id,user_id,last_read_message_id,last_read_at,forced_unread)
+        VALUES (?,?,?,NOW(),1) ON DUPLICATE KEY UPDATE last_read_message_id=VALUES(last_read_message_id),last_read_at=NOW(),forced_unread=1`,[threadId,req.user.id,Math.max(0,lastInbound-1)]);
+      await db.execute('DELETE FROM chat_message_views WHERE user_id=? AND message_id=?',[req.user.id,lastInbound]);
+      return {unread:true};
+    });
+    res.json({ok:true,readEpoch:receipt.readEpoch,...receipt.value});
+  } catch (e) { next(e); }
 };
 
 export const getThreadMeta = async (req, res, next) => {

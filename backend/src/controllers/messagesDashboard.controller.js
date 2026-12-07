@@ -141,7 +141,7 @@ export const getMessagesDashboardSummary = async (req, res, next) => {
              AND (c.owner_user_id=? OR EXISTS (SELECT 1 FROM message_logs ml
                WHERE ml.agency_id=c.agency_id AND ml.sms_thread_key=c.external_thread_id
                  AND ml.direction='INBOUND' AND ml.assigned_user_id=?))
-             AND ${personalConversationUnreadSql(userId)}`,
+             AND ${personalConversationUnreadSql(userId, { ticketAlias: null })}`,
           [...smsAgencyIds, userId, userId]
         );
         smsUnread = Number(smsRows?.[0]?.cnt || 0);

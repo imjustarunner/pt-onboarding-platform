@@ -34,6 +34,7 @@ function mapTicketStatus(ticket) {
   const s = String(ticket?.status || '').toLowerCase();
   if (s === 'closed' || s === 'resolved' || s === 'done') return 'resolved';
   if (s === 'answered' || s === 'waiting' || s === 'pending_external') return 'waiting_on_them';
+  if (s === 'follow_up') return 'follow_up';
   // Inbound email awaiting staff → needs reply
   return 'needs_reply';
 }
@@ -88,7 +89,7 @@ export async function syncEmailTicketsToInbox({ agencyId, ticketId = null, limit
       if (ticket.source_email_from) await CommunicationConversation.upsertParticipant(conversation.id,
         { kind: 'school_contact', email: ticket.source_email_from, displayName: ticket.source_email_from, isPrimary: true });
       const [messages] = await db.execute(`SELECT m.*, e.id AS email_id,e.direction AS email_direction,
-        e.send_status AS email_send_status,e.from_email,e.from_name,e.to_json,e.cc_json,e.subject AS email_subject,
+        e.send_status AS email_send_status,e.is_automated_notice,e.from_email,e.from_name,e.to_json,e.cc_json,e.subject AS email_subject,
         e.internet_message_id,e.in_reply_to,e.references_header,e.sent_at AS email_sent_at
         FROM support_ticket_messages m LEFT JOIN support_ticket_email_messages e ON e.ticket_message_id=m.id AND e.ticket_id=m.ticket_id
         WHERE m.ticket_id=? ORDER BY m.created_at ASC,m.id ASC`, [ticket.id]);
@@ -116,7 +117,7 @@ export async function syncEmailTicketsToInbox({ agencyId, ticketId = null, limit
           : state.direction === 'inbound' ? { email: ticket.source_email_from, name: ticket.source_email_from } : null;
         const sentAt = m.email_sent_at || (state.sendStatus === 'sent' || state.direction === 'inbound' ? m.created_at : null);
         const data = { conversationId: conversation.id, channel: 'email', ...state,
-          authorUserId: m.author_user_id || null, from,
+          authorUserId: m.author_user_id || null, isAutoReply: !!Number(m.is_automated_notice), from,
           to: parseEmailList(m.to_json).map((email) => ({ email })), cc: parseEmailList(m.cc_json).map((email) => ({ email })),
           subject: m.email_subject || ticket.source_email_subject || ticket.subject,
           bodyText: null, bodyHtml: null, supportTicketMessageId: m.id,
@@ -124,9 +125,9 @@ export async function syncEmailTicketsToInbox({ agencyId, ticketId = null, limit
           referencesHeader: m.references_header || null, sentAt };
         if (mirror) {
           await db.execute(`UPDATE communication_messages SET support_ticket_message_id=?,direction=?,is_internal_note=?,
-            send_status=?,from_json=?,to_json=?,cc_json=?,internet_message_id=?,in_reply_to=?,references_header=?,
+            send_status=?,is_auto_reply=?,from_json=?,to_json=?,cc_json=?,internet_message_id=?,in_reply_to=?,references_header=?,
             body_text=NULL,body_html=NULL,sent_at=? WHERE id=?`,
-          [m.id,state.direction,state.isInternalNote ? 1 : 0,state.sendStatus,from ? JSON.stringify(from) : null,
+          [m.id,state.direction,state.isInternalNote ? 1 : 0,state.sendStatus,Number(m.is_automated_notice) ? 1 : 0,from ? JSON.stringify(from) : null,
             JSON.stringify(data.to),JSON.stringify(data.cc),data.internetMessageId,data.inReplyTo,data.referencesHeader,sentAt,mirror.id]);
         } else {
           mirror = { id: await CommunicationConversation.addMessage(data) };

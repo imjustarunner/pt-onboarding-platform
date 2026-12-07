@@ -1,23 +1,19 @@
-import pool from '../config/database.js';
-import { isCommunicationStaffActive } from '../utils/communicationReceptionPolicy.js';
+import { resolveCommunicationReviewer } from '../services/communicationReviewerAccess.service.js';
+import { runWithAgencyAccess } from '../utils/agencyAccessContext.js';
 import { listCommunicationReview, reviewCommunication } from '../services/communicationReview.service.js';
 import { logAuditEvent } from '../services/auditEvent.service.js';
 
 export const requireCommunicationReviewer = async (req,res,next) => {
   try {
-    if (!['admin','super_admin','support','clinical_practice_assistant'].includes(req.user?.role)) {
-      return res.status(403).json({error:{message:'Communication review requires agency support or administrator access.'}});
-    }
     const agencyId=Number(req.params.agencyId);
     if (!Number.isSafeInteger(agencyId) || agencyId < 1) return res.status(400).json({error:{message:'Invalid agency'}});
-    // The legacy requireAgencyAccess middleware allows admins/support globally.
-    // This clinical queue always checks their actual, current tenant membership.
-    const [rows]=await pool.execute(`SELECT u.* FROM users u WHERE u.id=?
-      ${req.user.role === 'super_admin' ? '' : 'AND EXISTS (SELECT 1 FROM user_agencies ua WHERE ua.user_id=u.id AND ua.agency_id=? AND ua.is_active=TRUE)'} LIMIT 1`,
-      [req.user.id,...(req.user.role === 'super_admin' ? [] : [agencyId])]);
-    if (!isCommunicationStaffActive(rows[0])) return res.status(403).json({error:{message:'Access denied for this agency'}});
-    next();
-  } catch(e) { next(e); }
+    const {principal,access}=await resolveCommunicationReviewer(req.user,agencyId);
+    req.user=principal;
+    return runWithAgencyAccess(agencyId,next,{userId:principal.id,access,enforceRole:true});
+  } catch(e) {
+    if ([401,403,404].includes(Number(e.status))) return res.status(403).json({error:{message:'Communication review requires support access in this agency.'}});
+    next(e);
+  }
 };
 export const listReview = async (req,res,next) => {
   try {

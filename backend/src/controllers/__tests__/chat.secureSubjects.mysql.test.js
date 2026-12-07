@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { isolatedWorkflowMysql, recoveryMysqlEnabled } from '../../services/__tests__/fixtures/isolatedWorkflowMysql.js';
+import { applyConversaPackageMigrations } from '../../services/__tests__/fixtures/conversaPackageMigrations.js';
 import { splitSqlStatements, stripSqlLineComments } from '../../utils/migrationSql.js';
 
 const state = vi.hoisted(() => ({ db: null, recordAccess: true, shared: null, currentServices: [] }));
@@ -80,6 +81,11 @@ describe.skipIf(!recoveryMysqlEnabled)('encrypted subject conversations on actua
     await db.query('CREATE TABLE secure_message_notifications(chat_thread_id INT,recipient_user_id INT,message_id INT,first_read_at TIMESTAMP NULL,first_read_via VARCHAR(50))');
     await db.query('CREATE TABLE dependent_portal_threads(thread_id INT, client_id INT, service_id INT, agency_id INT)');
     await db.query('CREATE TABLE user_agencies(user_id INT, agency_id INT, is_active TINYINT DEFAULT 1)');
+    await db.query('CREATE TABLE communication_conversation_reads(conversation_id INT,user_id INT,last_read_at DATETIME,forced_unread BOOLEAN DEFAULT 0,PRIMARY KEY(conversation_id,user_id))');
+    await db.query('CREATE TABLE support_ticket_reads(ticket_id INT,user_id INT,last_read_at DATETIME,forced_unread BOOLEAN DEFAULT 0,PRIMARY KEY(ticket_id,user_id))');
+    await db.query('CREATE TABLE mobile_message_archives(user_id INT,source_kind VARCHAR(20),source_id INT,archived_at DATETIME,PRIMARY KEY(user_id,source_kind,source_id))');
+    await applyConversaPackageMigrations(db,['1944_conversa_personal_read_positions.sql']);
+    await db.query(await readFile(migration('1756_conversa_message_views.sql'),'utf8'));
     await db.query("INSERT INTO users(id,role,first_name,last_name) VALUES(1,'provider','Fictional','Provider'),(2,'client_guardian','Original','Guardian'),(3,'client_guardian','Later','Guardian')");
     await db.query('INSERT INTO agencies(id) VALUES(450)'); await db.query('INSERT INTO clients(id) VALUES(10),(11)');
     await db.query('INSERT INTO user_agencies(user_id,agency_id) VALUES(1,450)');
@@ -94,7 +100,7 @@ describe.skipIf(!recoveryMysqlEnabled)('encrypted subject conversations on actua
     ensureClientSecureConversation.mockResolvedValue({ threadId: 100, audienceUserIds: [1, 2] });
     resolveClientForSecureRecipients.mockResolvedValue(10);
     await db.query('SET FOREIGN_KEY_CHECKS=0');
-    for (const table of ['chat_messages', 'chat_topics', 'chat_thread_participants', 'chat_threads', 'chat_thread_reads', 'chat_message_mentions', 'chat_message_deletes', 'client_secure_message_records', 'secure_message_events', 'secure_message_notifications', 'family_shared_conversations', 'dependent_private_conversations', 'hub_message_queue', 'client_guardians']) await db.query(`TRUNCATE ${table}`);
+    for (const table of ['chat_messages', 'chat_topics', 'chat_thread_participants', 'chat_threads', 'chat_thread_reads', 'chat_message_views', 'conversa_user_read_epochs', 'chat_message_mentions', 'chat_message_deletes', 'client_secure_message_records', 'secure_message_events', 'secure_message_notifications', 'family_shared_conversations', 'dependent_private_conversations', 'hub_message_queue', 'client_guardians']) await db.query(`TRUNCATE ${table}`);
     await db.query('SET FOREIGN_KEY_CHECKS=1');
     await db.query("INSERT INTO chat_threads(id,agency_id,thread_type,client_id,message_channel) VALUES(100,450,'client_secure',10,'secure'),(200,450,'client_secure',11,'secure')");
     await db.query('INSERT INTO chat_thread_participants(thread_id,user_id) VALUES(100,1),(100,2),(200,1),(200,2)');

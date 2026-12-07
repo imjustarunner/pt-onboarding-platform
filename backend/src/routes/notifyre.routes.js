@@ -1,6 +1,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import pool from '../config/database.js';
+import { acceptNotifyreDelivery } from '../services/notifyreDeliveryReconciliation.service.js';
 import { verifyNotifyreSignature } from '../services/auricwell/clientMessagingPolicy.js';
 import { platformIntegrations } from '../services/auricwell/platformIntegrations.js';
 import { acceptAuthenticatedNotifyreEvent } from '../services/auricwell/clientMessaging.js';
@@ -36,6 +37,7 @@ export const createNotifyreWebhook = ({ auricwellAlias = false } = {}) => async 
       }
     }
     const { event, sender } = owner;
+    if (event.type === 'sms_sent') return res.json(await acceptNotifyreDelivery(event, sender));
     key = crypto.createHash('sha256').update(`${event.type}:${event.id}:${event.status || ''}`).digest('hex');
     connection = await pool.getConnection();
     const [[lock]] = await connection.execute('SELECT GET_LOCK(?, 5) acquired', [`nr:${key.slice(0,48)}`]);
@@ -44,28 +46,18 @@ export const createNotifyreWebhook = ({ auricwellAlias = false } = {}) => async 
     const [[receipt]] = await connection.execute('SELECT completed_at FROM notifyre_webhook_receipts WHERE event_key = ?', [key]);
     if (receipt?.completed_at) return res.status(200).json({ duplicate: true });
     await connection.execute('INSERT IGNORE INTO notifyre_webhook_receipts (event_key) VALUES (?)', [key]);
-    if (['sms_received', 'mms_received'].includes(event.type)) {
-      // Reuse existing recipient routing, STOP/START/HELP, support and care threads.
-      // Capture the response until routing and durable receipt recording complete.
-      let status = 200, response = { ok: true }, failure;
-      const proxy = { status(value) { status = value; return this; }, json(value) { response = value; return this; } };
-      req.smsProvider = 'notifyre'; req.query = {};
-      req.notifyreMediaReceipt = event.type === 'mms_received' ? event.id : null;
-      req.body = { from: event.from, to: event.to, text: event.text, messageId: event.id, receivedAt: event.at };
-      await inboundSmsWebhook(req, proxy, error => { failure = error; });
-      if (failure) throw failure;
-      if (status >= 400) return res.status(status).json(response);
-      await connection.execute('UPDATE notifyre_webhook_receipts SET completed_at = UTC_TIMESTAMP() WHERE event_key = ?', [key]);
-      return res.status(status).json(response);
-    }
-    // Delivery is distinct from API acceptance. Do not regress a terminal status
-    // when Notifyre retries an earlier queued/sent event out of order.
-    await connection.execute(`UPDATE message_logs SET delivery_status = ?
-      WHERE (twilio_message_sid = ? OR JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.sid')) = ?)
-      AND agency_id = ?
-      AND (delivery_status IS NULL OR delivery_status NOT IN ('delivered','failed','undeliverable','rejected','expired'))`, [event.status,event.id,event.id,sender.agency_id]);
+    // Reuse existing recipient routing, STOP/START/HELP, support and care threads.
+    // Capture the response until routing and durable receipt recording complete.
+    let status = 200, response = { ok: true }, failure;
+    const proxy = { status(value) { status = value; return this; }, json(value) { response = value; return this; } };
+    req.smsProvider = 'notifyre'; req.query = {};
+    req.notifyreMediaReceipt = event.type === 'mms_received' ? event.id : null;
+    req.body = { from: event.from, to: event.to, text: event.text, messageId: event.id, receivedAt: event.at };
+    await inboundSmsWebhook(req, proxy, error => { failure = error; });
+    if (failure) throw failure;
+    if (status >= 400) return res.status(status).json(response);
     await connection.execute('UPDATE notifyre_webhook_receipts SET completed_at = UTC_TIMESTAMP() WHERE event_key = ?', [key]);
-    res.json({ ok: true });
+    return res.status(status).json(response);
   } catch (error) {
     if ([400,403,409].includes(error.status)) return res.status(error.status).json({error:error.status === 403 ? 'Invalid signature or sender registration.' : 'Webhook routing needs review.'});
     next(error);

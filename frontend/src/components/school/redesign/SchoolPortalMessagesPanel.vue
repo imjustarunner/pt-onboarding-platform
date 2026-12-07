@@ -254,6 +254,7 @@ const emailUnread = ref(0);
 import api from '../../../services/api';
 import { useAuthStore } from '../../../store/auth';
 import { GUARDIAN_TICKET_TOPICS } from '../../../utils/ticketTopics';
+import { responseReadEpoch } from '../../../utils/conversaMessageReceipt.js';
 
 const props = defineProps({
   schoolOrganizationId: { type: Number, required: true },
@@ -436,23 +437,28 @@ const loadAll = async () => {
 };
 
 // ── Message loading ────────────────────────────────────────────
-const loadChatMessages = async () => {
+const loadChatMessages = async ({ acknowledge = true } = {}) => {
   if (!selectedKey.value?.startsWith('chat-')) return;
   const threadId = parseInt(selectedKey.value.replace('chat-', ''), 10);
   if (!threadId) return;
-  const generation=++messageGeneration,key=selectedKey.value,school=schoolContext(),current=()=>!disposed&&generation===messageGeneration&&key===selectedKey.value&&school===schoolContext();
+  const generation=++messageGeneration,key=selectedKey.value,school=schoolContext(),actor=meId.value,role=authStore.user?.role;
+  const current=()=>!disposed&&generation===messageGeneration&&key===selectedKey.value&&school===schoolContext()
+    &&actor===meId.value&&role===authStore.user?.role;
   try {
     messagesLoading.value = true;
     messagesError.value = '';
     const resp = await api.get(`/chat/threads/${threadId}/messages`, { params: { limit: 200 } });
     if(!current())return;
     chatMessages.value = resp.data || [];
-    const last = chatMessages.value[chatMessages.value.length - 1];
-    if (last?.id) {
-      api.post(`/chat/threads/${threadId}/read`, { lastReadMessageId: last.id }, { skipGlobalLoading: true }).catch(() => {});
-      loadThreads().catch(() => {});
-    }
+    messagesLoading.value = false;
     await scrollToBottom();
+    const observedReadEpoch=responseReadEpoch(resp),ids=chatMessages.value.map(message=>Number(message.id)).filter(id=>Number.isSafeInteger(id)&&id>0);
+    if(current()&&activeChannel.value==='messages'&&acknowledge&&ids.length&&observedReadEpoch!=null&&messagesEl.value&&document.visibilityState==='visible'&&document.hasFocus()){
+      const secure=(resp.data?.[0]?.message_channel||resp.headers?.['x-message-channel'])==='secure';
+      void api.post(`/chat/threads/${threadId}/${secure?'read-messages':'read'}`,
+        secure?{messageIds:ids,observedReadEpoch}:{lastReadMessageId:Math.max(...ids),observedReadEpoch},{skipGlobalLoading:true})
+        .then(({data})=>{if(current()&&data?.readAcknowledged===true)return loadThreads();}).catch(()=>{});
+    }
   } catch (e) {
     if(current())messagesError.value = e.response?.data?.error?.message || 'Failed to load messages.';
   } finally {if(current())messagesLoading.value = false;}
@@ -520,7 +526,7 @@ const unsend = async (m) => {
   try {
     sending.value = true;
     await api.delete(`/chat/threads/${tid}/messages/${m.id}`, { skipGlobalLoading: true });
-    await loadChatMessages();
+    await loadChatMessages({ acknowledge: false });
     await loadThreads();
   } catch (e) {
     messagesError.value = e.response?.data?.error?.message || 'Failed to unsend.';
@@ -537,7 +543,7 @@ const send = async () => {
       sending.value = true;
       draft.value = '';
       await api.post(`/chat/threads/${threadId}/messages`, { body });
-      await loadChatMessages();
+      await loadChatMessages({ acknowledge: false });
       await loadThreads();
     } catch (e) {
       messagesError.value = e.response?.data?.error?.message || 'Failed to send.';
