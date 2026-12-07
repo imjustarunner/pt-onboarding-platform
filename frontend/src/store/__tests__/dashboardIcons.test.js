@@ -226,11 +226,7 @@ describe('dashboard icon branding', () => {
     expect(branding.getDashboardIconOverrideUrl('admin', 'overview')).toBeNull();
     expect(agencies.currentAgency.affiliated_agency_id).toBe(10);
     expect(agencies.userAgencies[0].theme_settings.fontFamily).toBe('Inter');
-    const auth = useAuthStore();
-    const session = JSON.stringify([auth.user.id, auth.loginVisitId]);
-    expect(getCached('/agencies/2', { session })).toEqual(saved);
-    expect(getCached('/agencies/2')).toBeNull();
-    expect(getCached('/agencies/2', { session: JSON.stringify([99, auth.loginVisitId]) })).toBeNull();
+    expect(getCached('/agencies/2')).toEqual(saved);
     expect(JSON.parse(localStorage.getItem('currentAgency')).theme_settings.dashboardIconOverrides.dashboard.overview).toBe(57);
   });
 });

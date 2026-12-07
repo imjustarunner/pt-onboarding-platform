@@ -16,6 +16,7 @@
         <button v-if="!embedded" type="button" class="ehr-link" :disabled="busy" @click="emit('close')">Close</button>
       </header>
 
+      <ImportedDiagnosisReview v-if="!creationFlow && !delegatedImport" :key="agencyId" :agency-id="agencyId" />
       <p class="ehr-muted">Each section autosaves as a private draft. Import a section when ready.</p>
       <p v-if="drafts.state.loading" class="ehr-muted" role="status">Loading saved drafts…</p>
       <p v-if="drafts.state.loadError" class="ehr-error" role="alert">{{ drafts.state.loadError }} <button type="button" class="ehr-link" @click="retryDraftLoad">Retry loading drafts</button></p>
@@ -165,6 +166,7 @@
 </template>
 
 <script setup>
+import ImportedDiagnosisReview from './ImportedDiagnosisReview.vue';
 import { isProBonoServiceCode } from '../../../utils/clinicalAfterHoursPolicy.js';
 import { automaticEligibilityNotice } from '../../../utils/automaticEligibilityNotice.js';
 import { CLIENT_RECORD_SECTIONS } from '../../../utils/clientRecordSections.js';

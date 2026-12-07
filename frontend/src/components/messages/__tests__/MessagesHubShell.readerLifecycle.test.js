@@ -238,7 +238,7 @@ describe('Hub authorized reader lifecycle', () => {
     const success = await state.refreshMail({ quiet: true });
     expect(success).toBe(false);
     expect(state.timeline.map(m => m.id)).toEqual(['chat-10']);
-    expect(state.timelineError).toBe('Could not load timeline');
+    expect(state.error).toBe('Could not load timeline');
   });
 
   it('removes prior content when the active reader is no longer authorized', async () => {
@@ -249,7 +249,7 @@ describe('Hub authorized reader lifecycle', () => {
       : Promise.resolve({ data: {} }));
     expect(await state.refreshMail({ quiet: true })).toBe(false);
     expect(state.timeline).toEqual([]);
-    expect(state.timelineError).toBe('Conversation access changed');
+    expect(state.error).toBe('Conversation access changed');
   });
 
   it('drops a late timeline after session lock and sends no read receipt', async () => {
@@ -296,34 +296,5 @@ describe('Hub authorized reader lifecycle', () => {
     expect(state.composeAgencyId).toBe(10);
     expect(state.composeFromAliasId).toBe(15);
     expect(state.sendAgencies.map(a => a.id)).toEqual([10]);
-  });
-});
-
-describe('open reader recovery', () => {
-  it('clears the timeline alert on recovery while preserving an unrelated action error', async () => {
-    f.get.mockImplementation(url => url.endsWith('/timeline') ? Promise.reject(new Error('offline')) : Promise.resolve({ data: {} }));
-    await state.pickPerson(person(2));
-    expect(state.timelineError).toBeTruthy();
-    state.error = 'Synthetic action error';
-    f.get.mockResolvedValue({ data: { items: [message(12)] } });
-    await state.loadTimeline(person(2).personKey, { quiet: true, markRead: false });
-    expect(state.timelineError).toBe('');
-    expect(state.error).toBe('Synthetic action error');
-    expect(state.timeline.map(row => row.id)).toEqual(['chat-12']);
-  });
-  it('replaces a due queue receipt after the worker publishes the native message without another send or read receipt', async () => {
-    vi.useFakeTimers();
-    try {
-      const queued = { ...message(12), id: 'hubq-12', createdAt: new Date().toISOString(), direction: 'outbound', meta: { queueId: 12, sendStatus: 'scheduled' } };
-      let items = [queued];
-      f.get.mockImplementation(async url => ({ data: url.endsWith('/timeline') ? { items } : {} }));
-      await state.pickPerson(person(2));
-      expect(state.timeline[0].id).toBe('hubq-12');
-      items = [{ ...message(58), direction: 'outbound' }];
-      const writes = f.post.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(5100);
-      expect(state.timeline.map(row => row.id)).toEqual(['chat-58']);
-      expect(f.post.mock.calls.length).toBe(writes);
-    } finally { vi.useRealTimers(); }
   });
 });

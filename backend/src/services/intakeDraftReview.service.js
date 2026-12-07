@@ -37,7 +37,7 @@ export function intakeDraftChartSummary(row, sessions = []) {
     created_at: row.created_at, updated_at: row.updated_at, finalized_at: row.finalized_at || null,
     clinical_session_id: session?.id || null,
     scheduled_start_at: session?.scheduled_start_at || null,
-    date_of_service: /^\d{4}-\d{2}-\d{2}$/.test(context.dateOfService || '') ? context.dateOfService : imported ? importedClinicalSourceDate(maybeDecryptNotePayload(row.scrubbed_input_enc)) : null
+    date_of_service: /^\d{4}-\d{2}-\d{2}$/.test(context.dateOfService || '') ? context.dateOfService : imported ? importedClinicalSourceDate(maybeDecryptNotePayload(row.scrubbed_input_enc), { allowGenericDate: !context.recordsImport?.reviewedFingerprint }) : null
   };
 }
 

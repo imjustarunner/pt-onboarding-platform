@@ -1210,7 +1210,6 @@ import AuthorizedChatAttachment from './AuthorizedChatAttachment.vue';
 import ConversaBrand from '../../components/conversa/ConversaBrand.vue';
 import SecureMessageBanner from '../conversa/SecureMessageBanner.vue';
 import SecureFamilyAudience from '../session-comments/SecureFamilyAudience.vue';
-import { activeMemberships, isStandalonePlotline } from '../../utils/workingOrganization.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
@@ -1336,17 +1335,17 @@ const membershipAgencies = computed(() => {
   if (isClubContext.value) return [agencyStore.currentAgency];
   const seen = new Map();
   const includeChildOrgs = isSchoolStaffRole(authStore.user?.role);
-  for (const a of activeMemberships(agencyStore.userAgencies)) {
-    if (!a?.id || isStandalonePlotline(a) || seen.has(a.id)) continue;
+  for (const a of agencyStore.userAgencies || []) {
+    if (!a?.id || seen.has(a.id)) continue;
     // Admin/support inherit child schools in userAgencies but cannot call presence for them.
     // Scope compose + presence to tenant agencies (and school org only for school staff).
     if (isTenantOrgForMessaging(a) || (includeChildOrgs && isChildOrgType(a))) {
       seen.set(a.id, { ...a, id: a.id, name: a.name || `Agency ${a.id}` });
     }
   }
-  if (!seen.size && authStore.user?.role === 'super_admin') {
+  if (!seen.size) {
     for (const a of agencyStore.agencies || []) {
-      if (a?.id && !isStandalonePlotline(a) && !seen.has(a.id) && isAgencyOrgType(a)) {
+      if (a?.id && !seen.has(a.id) && isAgencyOrgType(a)) {
         seen.set(a.id, { ...a, id: a.id, name: a.name || `Agency ${a.id}` });
       }
     }
@@ -1775,7 +1774,7 @@ const selectedMessageIds = ref([]);
 const meId = computed(() => authStore.user?.id);
 const messageReadScope = () => JSON.stringify([
   meId.value, authStore.user?.role, authStore.user?.scopedAgencyId,
-  agencyId.value, authStore.loginVisitId, activeThreadAgencyId.value, activeThreadId.value, isAuthenticated.value
+  activeThreadAgencyId.value, activeThreadId.value, isAuthenticated.value
 ]);
 const messageReads = createConversaReadContext(messageReadScope);
 let workspaceComposerGeneration = 0;
@@ -1784,33 +1783,9 @@ function captureWorkspaceComposer() {
   const scope = workspaceComposerScope(), generation = workspaceComposerGeneration;
   return { current: () => generation === workspaceComposerGeneration && scope === workspaceComposerScope() };
 }
-// Session memory only. Restore text after the server authorizes the current
-// native thread. Files and pending submissions never follow a draft.
-const threadDrafts = new Map();
-const sessionDraftScope = () => JSON.stringify([meId.value, authStore.loginVisitId,
-  authStore.user?.role, authStore.user?.scopedAgencyId, agencyId.value, isAuthenticated.value]);
-let authorizedDraftThread = null;
-const draftThreadScope = () => JSON.stringify([sessionDraftScope(), activeThreadAgencyId.value, activeThreadId.value]);
-function currentDraftKey() {
-  if (!isAuthenticated.value || !activeThreadId.value || !activeThreadAgencyId.value
-      || authorizedDraftThread !== draftThreadScope()) return null;
-  return JSON.stringify([authorizedDraftThread, activeMessageChannel.value, replyRoot.value?.id || null]);
-}
-let editingDraftKey = null;
-watch(sessionDraftScope, () => {
-  threadDrafts.clear();
-  authorizedDraftThread = null;
-  editingDraftKey = null;
-  draft.value = '';
-}, { flush: 'sync' });
 watch(workspaceComposerScope, () => {
   ++workspaceComposerGeneration;
-  if (editingDraftKey) {
-    if (draft.value.trim()) threadDrafts.set(editingDraftKey, draft.value);
-    else threadDrafts.delete(editingDraftKey);
-  }
-  editingDraftKey = currentDraftKey();
-  draft.value = threadDrafts.get(editingDraftKey) || '';
+  draft.value = '';
   stagedAttachments.value = [];
   attachError.value = '';
   uploadingAttach.value = false;
@@ -1821,7 +1796,6 @@ const nativeSelectionIdentity = () => JSON.stringify([meId.value, authStore.user
   authStore.user?.scopedAgencyId, isAuthenticated.value, agencyId.value]);
 function beginNativeThreadSelection() {
   const selection = ++nativeThreadSelection, identity = nativeSelectionIdentity();
-  authorizedDraftThread = null;
   // A new recipient header must never retain the previous recipient's send target.
   activeThreadId.value = null;
   activeThreadAgencyId.value = null;
@@ -3337,12 +3311,6 @@ const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scr
     );
     if (!request.isCurrent()) return false;
     activeMessageChannel.value = resp.data?.[0]?.message_channel || resp.headers?.['x-message-channel'] || (threads.value || []).find((t) => Number(t.thread_id) === Number(threadId))?.message_channel || 'internal';
-    authorizedDraftThread = draftThreadScope();
-    const restoredKey = currentDraftKey();
-    if (restoredKey !== editingDraftKey) {
-      editingDraftKey = restoredKey;
-      if (!draft.value) draft.value = threadDrafts.get(restoredKey) || '';
-    }
     chatMessages.value = resp.data || [];
     chatError.value = '';
     if (scrollToBottom) {
@@ -3368,20 +3336,7 @@ const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scr
     return true;
   } catch (e) {
     if (!request.isCurrent()) return false;
-    if ([401, 403, 404].includes(e?.response?.status)) {
-      chatMessages.value = [];
-      if (e.response.status === 401) threadDrafts.clear();
-      else {
-        const deniedScope = draftThreadScope();
-        for (const key of threadDrafts.keys()) {
-          if (JSON.parse(key)[0] === deniedScope) threadDrafts.delete(key);
-        }
-      }
-      authorizedDraftThread = null;
-      editingDraftKey = null;
-      draft.value = '';
-      stagedAttachments.value = [];
-    }
+    if ([401, 403, 404].includes(e?.response?.status)) chatMessages.value = [];
     chatError.value = e?.response?.data?.error?.message || 'Could not refresh this conversation. Please try again.';
     return false;
   } finally {

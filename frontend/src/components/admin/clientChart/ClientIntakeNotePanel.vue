@@ -117,6 +117,7 @@
           <section v-if="activeDiagnosis || draft.recordsImport || diagnosisDisplay.excluded.length" ref="diagnosisAnchor" class="cin-panel cin-dx">
             <div class="cin-panel__head">
               <h4>Diagnosis</h4>
+              <span v-if="draft.confirmedDiagnosis?.importedDiagnosisReviewRequired" class="cin-chip cin-chip--warn">No confirmed diagnosis remains after import correction. Clinical review required.</span>
               <span v-if="diagnosisConfirmed" class="cin-chip cin-chip--ok" role="status">Diagnosis confirmed</span>
               <span v-else-if="diagnosisPending && draft.status !== 'final'" class="cin-chip cin-chip--warn">Review diagnosis</span>
             </div>
@@ -402,6 +403,7 @@ const statusChipClass = computed(() => {
 
 const originalDiagnosis = computed(() => {
   const saved = draft.value?.confirmedDiagnosis;
+  if (saved?.importedDiagnosisReviewRequired) return null;
   return saved?.code ? saved : draft.value?.suggestedDiagnosis;
 });
 const diagnosisDisplay = computed(()=>reviewedDiagnosisRows(originalDiagnosis.value?.diagnoses?.length ? originalDiagnosis.value.diagnoses : originalDiagnosis.value ? [originalDiagnosis.value] : []));
@@ -426,7 +428,7 @@ const diagnosisPending = computed(() => !!activeDiagnosis.value?.code && !diagno
 const canFinalize = computed(() => {
   const note = draft.value;
   if (!note?.sourceReview?.sourceText || !note.sections?.length || !sourceCompared.value || isHistoricalView.value) return false;
-  if (diagnosisTimingNeedsSave.value) return false;
+  if (note.confirmedDiagnosis?.importedDiagnosisReviewRequired || diagnosisTimingNeedsSave.value) return false;
   if (note.recordsImport) return ['draft','ready','diagnosis_pending'].includes(note.status) && !diagnosisPending.value;
   return note.status === 'ready' && !appointmentOptionsUnavailable.value && appointmentReviewed.value
     && (!appointmentOptions.value.length || !!selectedClinicalSessionId.value);

@@ -11,7 +11,10 @@ export default {
       'src/components/admin/clientChart/__tests__/ClientEhrBringUpToDatePanel.test.js',
       'src/components/clinical/__tests__/ClinicalNoteSupervisorReview.test.js',
       'src/components/clinical/__tests__/ClinicalNoteCosignReview.test.js',
-      'src/components/clinical/__tests__/ClinicalNoteVersionHistory.test.js'
+      'src/components/clinical/__tests__/ClinicalNoteVersionHistory.test.js',
+      'src/components/admin/clientChart/__tests__/ImportedDiagnosisReview.test.js',
+      'src/components/admin/clientChart/__tests__/ClientIntakeNotePanel.review.test.js',
+      'src/components/clinical/__tests__/IntakeSectionAmendments.test.js'
     ])]
   }
 };

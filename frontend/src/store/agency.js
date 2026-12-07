@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia';
-import { ref, computed, watch } from 'vue';
-import { useAuthStore } from './auth';
+import { ref, computed } from 'vue';
 import api from '../services/api';
 import { beginOrganizationNavigation } from '../utils/organizationNavigation.js';
 import { getCached, setCached, clearAdminApiCache } from '../utils/adminApiCache';
@@ -11,7 +10,6 @@ import {
 } from '../utils/demoWindowSession';
 import { resolvePortalSlugFromPath } from '../utils/orgScopedPath.js';
 import {
-  namedMembership,
   readChosenOrganizationId,
   rememberChosenOrganization,
   resolveWorkingOrganization
@@ -21,11 +19,9 @@ export const useAgencyStore = defineStore('agency', () => {
   const agencies = ref([]);
   const userAgencies = ref([]);
   const tracks = ref([]);
-  const auth = useAuthStore();
-  const membershipSession = () => JSON.stringify([auth.user?.id ?? null, auth.loginVisitId]);
-  const membershipRequests = new Map();
+  let userAgenciesInFlight = null;
   /** Deduplicate parallel GET /agencies (super_admin); avoids 3× 300KB+ responses on one screen load. */
-  const allAgencyRequests = new Map();
+  let agenciesAllInFlight = null;
   const safeJsonParse = (raw, fallback) => {
     try {
       return JSON.parse(raw);
@@ -141,32 +137,31 @@ export const useAgencyStore = defineStore('agency', () => {
     const id = Number(agencyId);
     if (!Number.isInteger(id) || id < 1) return null;
     const url = `/agencies/${id}`;
-    const session = membershipSession();
-    const key = JSON.stringify([session, id]);
-    const cached = getCached(url, { session });
+
+    const cached = getCached(url);
     if (cached) {
       _applyHydrated(cached);
       return cached;
     }
 
     // Skip refetch while a recent failure (incl. circuit-breaker trip) is cooling down.
-    if (Date.now() < (_hydrateFailUntil.get(key) || 0)) return null;
+    if (Date.now() < (_hydrateFailUntil.get(id) || 0)) return null;
 
     // Deduplicate concurrent / rapid repeat calls for the same id.
-    const existing = _hydrateInflight.get(key);
+    const existing = _hydrateInflight.get(id);
     if (existing) return existing;
 
     const promise = (async () => {
       try {
-        const res = await api.get(url, { headers: { 'X-Agency-Id': String(id) }, skipGlobalLoading: true });
+        const res = await api.get(url, { skipGlobalLoading: true });
         const full = res.data;
-        if (membershipSession() !== session || Number(full?.id) !== id) return null;
+        if (!full?.id) return null;
         _applyHydrated(full);
-        setCached(url, { session }, full);
-        _hydrateFailUntil.delete(key);
+        setCached(url, {}, full);
+        _hydrateFailUntil.delete(id);
         return full;
       } catch (e) {
-        _hydrateFailUntil.set(key, Date.now() + HYDRATE_FAIL_COOLDOWN_MS);
+        _hydrateFailUntil.set(id, Date.now() + HYDRATE_FAIL_COOLDOWN_MS);
         const now = Date.now();
         if (now - _hydrateLastLogAt > 2000) {
           _hydrateLastLogAt = now;
@@ -174,10 +169,10 @@ export const useAgencyStore = defineStore('agency', () => {
         }
         return null;
       } finally {
-        _hydrateInflight.delete(key);
+        _hydrateInflight.delete(id);
       }
     })();
-    _hydrateInflight.set(key, promise);
+    _hydrateInflight.set(id, promise);
     return promise;
   };
 
@@ -218,40 +213,49 @@ export const useAgencyStore = defineStore('agency', () => {
   };
 
   const fetchAgencies = async (userId = null) => {
-    const session = membershipSession();
     try {
       // If userId is provided, fetch user's assigned agencies
       if (userId) {
         const url = `/users/${userId}/agencies`;
         const response = await api.get(url, { skipGlobalLoading: true });
-
-        if (membershipSession() !== session || Number(auth.user?.id) !== Number(userId)) return;
-        userAgencies.value = response.data;
-        if (auth.user?.role !== 'super_admin') agencies.value = response.data;
-
+        
+        try {
+          const { useAuthStore } = await import('./auth');
+          const authStore = useAuthStore();
+          const roleNorm = String(authStore.user?.role || '').toLowerCase();
+          
+          userAgencies.value = response.data;
+          // Super-admin brand switcher needs the full /agencies catalog — never overwrite with memberships.
+          if (roleNorm !== 'super_admin') {
+            agencies.value = response.data;
+          }
+        } catch {
+          // Fallback if auth store is unavailable
+          agencies.value = response.data;
+          userAgencies.value = response.data;
+        }
+        
         // Set default agency if none selected and user has agencies
         if (!currentAgency.value && userAgencies.value.length > 0) {
           const preferred = resolveWorkingOrganization({
             memberships: userAgencies.value,
             chosenOrganizationId: readChosenOrganizationId(signedInUserId()),
-            routeSlug: workingSlug()
+            routeSlug: resolvePortalSlugFromPath(typeof window !== 'undefined' ? window.location.pathname : '')
           });
           if (preferred) setCurrentAgency(preferred);
         }
       } else {
-        if (!allAgencyRequests.has(session)) {
-          const pending = (async () => {
+        if (!agenciesAllInFlight) {
+          agenciesAllInFlight = (async () => {
             const url = '/agencies';
-            const cached = getCached(url, { session });
+            const cached = getCached(url);
             const response = cached ? { data: cached } : await api.get(url, { skipGlobalLoading: true });
-            if (membershipSession() !== session) return [];
             agencies.value = response.data;
-            if (!cached) setCached(url, { session }, response.data);
+            if (!cached) setCached(url, {}, response.data);
 
             try {
               const { useAuthStore } = await import('./auth');
               const authStore = useAuthStore();
-              if (membershipSession() !== session) return [];
               const role = String(authStore.user?.role || '').toLowerCase();
               if (role && role !== 'super_admin') {
                 userAgencies.value = response.data;
@@ -259,7 +263,7 @@ export const useAgencyStore = defineStore('agency', () => {
                   const preferred = resolveWorkingOrganization({
                     memberships: userAgencies.value,
                     chosenOrganizationId: readChosenOrganizationId(signedInUserId()),
-                    routeSlug: workingSlug()
+                    routeSlug: resolvePortalSlugFromPath(typeof window !== 'undefined' ? window.location.pathname : '')
                   });
                   if (preferred) setCurrentAgency(preferred);
                 }
@@ -269,12 +273,11 @@ export const useAgencyStore = defineStore('agency', () => {
             }
             return response.data;
           })();
-          allAgencyRequests.set(session, pending);
         }
         try {
-          await allAgencyRequests.get(session);
+          await agenciesAllInFlight;
         } finally {
-          allAgencyRequests.delete(session);
+          agenciesAllInFlight = null;
         }
       }
 
@@ -297,18 +300,9 @@ export const useAgencyStore = defineStore('agency', () => {
     }
   };
 
-  // The URL in window.location can still be the outgoing URL while a guard is running.
-  // Membership refresh, login and explicit selection all resolve against this same intent.
-  const navigationSlug = ref(null);
-  const workingSlug = () => navigationSlug.value ?? resolvePortalSlugFromPath(
-    typeof window === 'undefined' ? '' : window.location.pathname);
-  const routeOrganization = computed(() => namedMembership(userAgencies.value, navigationSlug.value));
-  const setNavigationSlug = slug => { navigationSlug.value = String(slug || ''); };
-
-  /** Explicit organization change. Save this as the default for later unscoped entry. */
+  /** Explicit organization change. This is the only choice later reloads honor. */
   const chooseOrganization = (agency) => {
     beginOrganizationNavigation();
-    setNavigationSlug(agency?.slug || agency?.portal_url);
     setCurrentAgency(agency);
     if (agency?.id) rememberChosenOrganization(signedInUserId(), agency.id);
   };
@@ -326,7 +320,7 @@ export const useAgencyStore = defineStore('agency', () => {
       memberships: arr,
       chosenOrganizationId: readChosenOrganizationId(userId),
       currentOrganization: currentAgency.value,
-      routeSlug: workingSlug(),
+      routeSlug: resolvePortalSlugFromPath(typeof window !== 'undefined' ? window.location.pathname : ''),
       role: roleNorm
     });
     if (!next) return;
@@ -337,7 +331,6 @@ export const useAgencyStore = defineStore('agency', () => {
 
   /** Hydrate from login payload so post-login UI can skip a /users/me/agencies round-trip. */
   const applyLoginAgencies = (list) => {
-    const session = membershipSession();
     const agencyList = Array.isArray(list) ? list : [];
     userAgencies.value = agencyList;
     let roleNorm = '';
@@ -353,7 +346,7 @@ export const useAgencyStore = defineStore('agency', () => {
     }
     import('../utils/loginRedirect')
       .then(({ storeUserAgencies }) => {
-        if (session === membershipSession()) storeUserAgencies(agencyList);
+        storeUserAgencies(agencyList);
       })
       .catch(() => {});
     syncCurrentAgencyForUser(agencyList, roleNorm);
@@ -364,75 +357,70 @@ export const useAgencyStore = defineStore('agency', () => {
   };
 
   const fetchUserAgencies = async () => {
-    const session = membershipSession();
-    if (membershipRequests.has(session)) return membershipRequests.get(session);
-    const pending = (async () => {
-      try {
-        const authStore = auth;
-        const roleNorm = String(authStore.user?.role || '').toLowerCase();
-
-        // For approved employees, use agencyIds from the user object
-        if (authStore.user?.type === 'approved_employee' && authStore.user?.agencyIds) {
-          // Fetch agency details for each agency ID
-          const agencyPromises = authStore.user.agencyIds.map(async (agencyId) => {
-            try {
-              const response = await api.get(`/agencies/${agencyId}`, { headers: { 'X-Agency-Id': String(agencyId) }, skipGlobalLoading: true, timeout: 15000 });
-              return response.data;
-            } catch (err) {
-              console.error(`Failed to fetch agency ${agencyId}:`, err);
-              return null;
-            }
-          });
-
-          const agencyList = (await Promise.all(agencyPromises)).filter(a => a !== null);
-          if (membershipSession() !== session) return [];
-          userAgencies.value = agencyList;
-          // Super-admin brand switcher needs the full /agencies catalog — never overwrite with memberships.
-          if (roleNorm !== 'super_admin') {
-            agencies.value = agencyList;
-          }
-
-          // Store agencies in localStorage for login redirect after logout
-          const { storeUserAgencies } = await import('../utils/loginRedirect');
-          if (membershipSession() !== session) return [];
-          storeUserAgencies(agencyList);
-          syncCurrentAgencyForUser(userAgencies.value, roleNorm);
-
-          return agencyList;
-        } else {
-          // Regular users - use the API endpoint
-          const response = await api.get('/users/me/agencies', { skipGlobalLoading: true, timeout: 15000 });
-          if (membershipSession() !== session) return [];
-          userAgencies.value = response.data;
-          // Super-admin brand switcher needs the full /agencies catalog — never overwrite with memberships.
-          if (roleNorm !== 'super_admin') {
-            agencies.value = response.data;
-          }
-
-          // Store agencies in localStorage for login redirect after logout
-          const { storeUserAgencies } = await import('../utils/loginRedirect');
-          if (membershipSession() !== session) return [];
-          storeUserAgencies(response.data);
-          syncCurrentAgencyForUser(userAgencies.value, roleNorm);
-
-          // If a current agency is already persisted, ensure we hydrate it so downstream UI
-          // (dashboard card icons, theme settings, etc.) gets the full shape.
-          if (currentAgency.value?.id) {
-            hydrateAgencyById(currentAgency.value.id);
-          }
-
-          return response.data;
-        }
-      } catch (error) {
-        console.error('Failed to fetch user agencies:', error);
-        return [];
-      }
-    })();
-    membershipRequests.set(session, pending);
+    if (userAgenciesInFlight) return await userAgenciesInFlight;
+    userAgenciesInFlight = (async () => {
     try {
-      return await pending;
+      const { useAuthStore } = await import('./auth');
+      const authStore = useAuthStore();
+      const roleNorm = String(authStore.user?.role || '').toLowerCase();
+      
+      // For approved employees, use agencyIds from the user object
+      if (authStore.user?.type === 'approved_employee' && authStore.user?.agencyIds) {
+        // Fetch agency details for each agency ID
+        const agencyPromises = authStore.user.agencyIds.map(async (agencyId) => {
+          try {
+            const response = await api.get(`/agencies/${agencyId}`, { skipGlobalLoading: true, timeout: 15000 });
+            return response.data;
+          } catch (err) {
+            console.error(`Failed to fetch agency ${agencyId}:`, err);
+            return null;
+          }
+        });
+        
+        const agencyList = (await Promise.all(agencyPromises)).filter(a => a !== null);
+        userAgencies.value = agencyList;
+        // Super-admin brand switcher needs the full /agencies catalog — never overwrite with memberships.
+        if (roleNorm !== 'super_admin') {
+          agencies.value = agencyList;
+        }
+        
+        // Store agencies in localStorage for login redirect after logout
+        const { storeUserAgencies } = await import('../utils/loginRedirect');
+        storeUserAgencies(agencyList);
+        syncCurrentAgencyForUser(userAgencies.value, roleNorm);
+        
+        return agencyList;
+      } else {
+        // Regular users - use the API endpoint
+        const response = await api.get('/users/me/agencies', { skipGlobalLoading: true, timeout: 15000 });
+        userAgencies.value = response.data;
+        // Super-admin brand switcher needs the full /agencies catalog — never overwrite with memberships.
+        if (roleNorm !== 'super_admin') {
+          agencies.value = response.data;
+        }
+        
+        // Store agencies in localStorage for login redirect after logout
+        const { storeUserAgencies } = await import('../utils/loginRedirect');
+        storeUserAgencies(response.data);
+        syncCurrentAgencyForUser(userAgencies.value, roleNorm);
+
+        // If a current agency is already persisted, ensure we hydrate it so downstream UI
+        // (dashboard card icons, theme settings, etc.) gets the full shape.
+        if (currentAgency.value?.id) {
+          hydrateAgencyById(currentAgency.value.id);
+        }
+        
+        return response.data;
+      }
+    } catch (error) {
+      console.error('Failed to fetch user agencies:', error);
+      return [];
+    }
+    })();
+    try {
+      return await userAgenciesInFlight;
     } finally {
-      membershipRequests.delete(session);
+      userAgenciesInFlight = null;
     }
   };
 
@@ -473,7 +461,6 @@ export const useAgencyStore = defineStore('agency', () => {
     const { useAuthStore } = await import('./auth');
     const { isSupervisor } = await import('../utils/helpers');
     const authStore = useAuthStore();
-    const session = membershipSession();
     const currentUserId = authStore.user?.id ?? null;
     if (currentUserId !== superviseePortalSlugsUserId) {
       superviseePortalSlugsFetched = false;
@@ -488,24 +475,13 @@ export const useAgencyStore = defineStore('agency', () => {
         return;
       }
       const response = await api.get('/users/me/supervisee-portal-slugs', { skipGlobalLoading: true });
-      if (membershipSession() !== session) return;
       superviseePortalSlugs.value = Array.isArray(response.data?.slugs) ? response.data.slugs : [];
     } catch {
-      if (membershipSession() === session) superviseePortalSlugs.value = [];
+      superviseePortalSlugs.value = [];
     } finally {
-      if (membershipSession() === session) superviseePortalSlugsFetched = true;
+      superviseePortalSlugsFetched = true;
     }
   };
-
-  watch(() => auth.user?.id, (actor, previous) => {
-    if (actor === previous) return;
-    navigationSlug.value = null;
-    agencies.value = [];
-    userAgencies.value = [];
-    superviseePortalSlugs.value = [];
-    superviseePortalSlugsFetched = false;
-    setCurrentAgency(null);
-  }, { flush: 'sync' });
 
   return {
     agencies,
@@ -517,14 +493,12 @@ export const useAgencyStore = defineStore('agency', () => {
     getAgencyTracks,
     setCurrentAgency,
     chooseOrganization,
-    routeOrganization,
-    setNavigationSlug,
     setPlatformMode,
     applyBrandingResponse(full) {
       if (!full?.id) return;
       clearAdminApiCache();
       _applyHydrated(full);
-      setCached(`/agencies/${full.id}`, { session: membershipSession() }, full);
+      setCached(`/agencies/${full.id}`, {}, full);
     },
     hydrateAgencyById,
     applyLoginAgencies,

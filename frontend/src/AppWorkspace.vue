@@ -2063,7 +2063,6 @@
       <HowToVideoWidget
         v-if="isAuthenticated && !isImmersiveJoinRoute && !isPublicIntakeRoute && !isPublicOfficeRoute && !sessionLockStore.isLocked && !sessionLockStore.warningActive"
         :key="user?.id"
-        :agency-slug="agencyStore.currentAgency?.slug"
         :user-id="user?.id"
         :role="user?.role"
         :agency-id="agencyStore.currentAgency?.id"
@@ -4960,7 +4959,7 @@ async function loadProgramWorkspaceOrgs() {
   const generation = ++programWorkspaceOrgsGeneration;
   programWorkspaceOrgs.value = [];
   if (!isAuthenticated.value) return;
-  if (!canSeeProgramWorkspacesTopNav.value || !canAccessSkillBuildersSchoolProgramTenant.value) return;
+  if (!canSeeProgramWorkspacesTopNav.value) return;
   const aid = Number(agencyStore.currentAgency?.id || 0);
   if (!aid) return;
   try {

@@ -2359,7 +2359,6 @@ const handleLogin = async (passkeyResult = null) => {
         loading.value = false;
         return;
       }
-      agencyStore.setNavigationSlug(currentOrgSlug);
       // Prefer agencies from login payload (already fetched server-side). Fall back to a dedicated fetch.
       if (authStore.user.role !== 'super_admin') {
         const loginAgencies = Array.isArray(result.agencies) ? result.agencies : [];

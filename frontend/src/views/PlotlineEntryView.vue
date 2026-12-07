@@ -2,41 +2,35 @@
   <div class="plotline-surface">
     <header class="pl-header"><a :href="PLOTLINE_WEBSITE_URL" aria-label="Plotline home"><PlotlineBrand/></a><span class="pl-eyebrow">Your people’s next chapter</span></header>
     <main v-if="!auth.isAuthenticated" class="pl-entry pl-wrap pl-section"><section><p class="pl-eyebrow">Welcome to Plotline</p><h1>People have<br>a journey.</h1><p class="pl-entry-lead">Pick up where your team left off. Sign in with your organization’s existing account.</p><p>Careers · Hiring · Onboarding · Training · Growth</p></section><section class="pl-login-card" aria-label="Sign in to Plotline"><h2>Welcome back.</h2><router-link class="pl-button" :to="{path:'/login',query:{redirect:'/plotline/app'}}">Sign in to Plotline →</router-link><p><router-link to="/plotline/setup">Start 30 days free</router-link> · No card required.</p></section></main>
-    <main v-else class="pl-wrap pl-section"><p class="pl-eyebrow">Plotline people operations</p><h1>Choose your workspace.</h1><p>Open the people operations workspace available to your account.</p><p v-if="busy" role="status">Loading your workspaces…</p><div v-else-if="error" class="pl-status" role="alert"><p>{{ error }}</p><button class="pl-button" @click="load">Try again</button></div><div v-else class="pl-grid"><router-link v-for="agency in workspaces" :key="agency.id" class="pl-card pl-workspace" :to="isStandalone(agency) ? `/plotline/company/${agency.id}` : `/${agency.portal_url || agency.slug}/people-operations`" @click="agencies.chooseOrganization(agency)"><h2>{{ agency.name }}</h2><span>Open Plotline →</span></router-link><div v-if="!workspaces.length" class="pl-status"><h2>Your next chapter starts here.</h2><p>No Plotline workspaces are available to this account yet. Create your company to get started, or ask your organization’s administrator for access.</p><router-link class="pl-button" to="/plotline/setup">Create your company</router-link><a class="pl-button" :href="PLOTLINE_WEBSITE_URL">Explore Plotline</a></div></div><p><router-link to="/plotline/setup">Create a company or continue setup →</router-link></p></main>
+    <main v-else class="pl-wrap pl-section"><p class="pl-eyebrow">Plotline people operations</p><h1>Choose your workspace.</h1><p>Open the people operations workspace available to your account.</p><p v-if="busy" role="status">Loading your workspaces…</p><div v-else-if="error" class="pl-status" role="alert"><p>{{ error }}</p><button class="pl-button" @click="load">Try again</button></div><div v-else class="pl-grid"><router-link v-for="agency in workspaces" :key="agency.id" class="pl-card pl-workspace" :to="isStandalone(agency) ? `/plotline/company/${agency.id}` : `/${agency.portal_url || agency.slug}/people-operations`" @click="agencies.setCurrentAgency(agency)"><h2>{{ agency.name }}</h2><span>Open Plotline →</span></router-link><div v-if="!workspaces.length" class="pl-status"><h2>Your next chapter starts here.</h2><p>No Plotline workspaces are available to this account yet. Create your company to get started, or ask your organization’s administrator for access.</p><router-link class="pl-button" to="/plotline/setup">Create your company</router-link><a class="pl-button" :href="PLOTLINE_WEBSITE_URL">Explore Plotline</a></div></div><p><router-link to="/plotline/setup">Create a company or continue setup →</router-link></p></main>
     <footer class="pl-footer"><span>Plotline by PlotTwistCo</span><a :href="PLOTLINE_WEBSITE_URL">Explore the people journey →</a></footer>
   </div>
 </template>
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useAuthStore } from '../store/auth';
 import { useAgencyStore } from '../store/agency';
 import { canAccessPeopleOperationsHub } from '../utils/workspaceNavAccess';
 import api from '../services/api';
-import { captureOrganizationNavigation } from '../utils/organizationNavigation.js';
-import { isStandalonePlotline as isStandalone, activeMemberships } from '../utils/workingOrganization.js';
 import { isTenantOrganizationType } from '../utils/organizationTypes';
 import { isPlotlineCompanySlug, PLOTLINE_WEBSITE_URL } from '../utils/plotline';
 import PlotlineBrand from '../components/plotline/PlotlineBrand.vue';
 import '../styles/plotline.css';
 const auth = useAuthStore(), agencies = useAgencyStore();
-let generation = 0;
-onUnmounted(() => { generation++; });
+const isStandalone=agency=>{try{const flags=agency.feature_flags || agency.featureFlags || {};return (typeof flags==='string'?JSON.parse(flags):flags).plotlineOnly===true;}catch{return false;}};
 const busy = ref(false), error = ref('');
-const workspaces = computed(() => activeMemberships(agencies.userAgencies).filter(agency =>
+const workspaces = computed(() => (agencies.userAgencies || []).filter(agency =>
   isTenantOrganizationType(agency) && isPlotlineCompanySlug(agency.portal_url || agency.slug) && canAccessPeopleOperationsHub({ role: auth.user?.role, user: auth.user, agencyFeatureFlags: agency.feature_flags || agency.featureFlags || {} })
 ));
 async function load() {
-  const run = ++generation;
-  const current = captureOrganizationNavigation(auth);
   if (!auth.isAuthenticated) return;
   busy.value = true; error.value = '';
   try {
     const { data } = await api.get('/users/me/agencies', { skipGlobalLoading: true, skipAuthRedirect: true });
-    if (run !== generation || !current()) return;
     if (!Array.isArray(data)) throw new Error('Invalid workspace response');
     agencies.applyLoginAgencies(data);
-  } catch { if (run === generation && current()) error.value = 'We couldn’t load your workspaces. Please try again.'; }
-  finally { if (run === generation) busy.value = false; }
+  } catch { error.value = 'We couldn’t load your workspaces. Please try again.'; }
+  finally { busy.value = false; }
 }
 watch(() => auth.isAuthenticated, load);
 onMounted(() => { document.title = 'Sign in | Plotline'; load(); });
