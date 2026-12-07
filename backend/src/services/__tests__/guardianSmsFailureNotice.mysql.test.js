@@ -50,7 +50,7 @@ describe.skipIf(!recoveryMysqlEnabled)('guardian failure reports and email claim
   const preference = enabled => setGuardianFailureEmail({clientId:3,agencyId:2,userId:4,input:{enabled}});
   beforeAll(async () => {
     fixture = await isolatedWorkflowMysql('guardian_sms_notice'); app.db=db=fixture.db;
-    for (const migration of ['1945_notifyre_delivery_reconciliation','1946_guardian_sms_failure_emails']) {
+    for (const migration of ['1945_notifyre_delivery_reconciliation','1948_guardian_sms_failure_emails']) {
       const sql = await readFile(new URL('../../../../database/migrations/'+migration+'.sql',import.meta.url),'utf8');
       for (const stmt of sql.replace(/^--.*$/gm,'').split(';').map(v=>v.trim()).filter(Boolean)) await db.query(stmt);
     }
