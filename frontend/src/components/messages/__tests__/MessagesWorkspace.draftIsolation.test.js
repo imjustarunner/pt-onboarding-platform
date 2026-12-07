@@ -77,3 +77,35 @@ describe('Team chat delayed files across organization and reply scopes',()=>{
   await selectThread(11);state.draft='actor 1 draft before refresh';state.stagedAttachments=[attachment];wrapper.unmount();fixture.auth.user={id:3,role:'provider'};wrapper=shallowMount(Workspace,{props:{layout:'page'},global:{stubs:{RouterLink:true}}});await flushPromises();state=wrapper.vm.$.setupState;await selectThread(22);expect(state.draft).toBe('');expect(state.stagedAttachments).toEqual([]);
  });
 });
+
+describe('authorized in-memory Team Chat drafts', () => {
+  const open = id => state.openDirectThread({ thread_id: id, agency_id: 10, other_participant: { id: id + 100 } });
+  it('restores A only after its authorized body read and keeps B independent', async () => {
+    await open(11);
+    state.draft = 'synthetic unsent A';
+    await open(22);
+    expect(state.draft).toBe('');
+    state.draft = 'synthetic unsent B';
+    const held = deferred();
+    fixture.get.mockImplementation(url => url === '/chat/threads/11/messages' ? held.promise : Promise.resolve(response([])));
+    const returning = open(11);
+    await flushPromises();
+    expect(state.draft).toBe('');
+    held.resolve(response([]));
+    await returning;
+    expect(state.draft).toBe('synthetic unsent A');
+    await open(22);
+    expect(state.draft).toBe('synthetic unsent B');
+    expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('synthetic unsent');
+  });
+  it('evicts a denied thread and keeps the other authorized composer', async () => {
+    await open(11); state.draft = 'A';
+    await open(22); state.draft = 'B';
+    fixture.get.mockImplementation(url => url === '/chat/threads/11/messages'
+      ? Promise.reject({ response: { status: 403 } }) : Promise.resolve(response([])));
+    await open(11); expect(state.draft).toBe('');
+    await open(22); expect(state.draft).toBe('B');
+    fixture.get.mockResolvedValue(response([]));
+    await open(11); expect(state.draft).toBe('');
+  });
+});

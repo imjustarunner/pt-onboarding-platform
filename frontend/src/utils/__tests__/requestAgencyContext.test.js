@@ -15,3 +15,7 @@ it('uses the navigation workspace only without a request tenant, and never rescu
   expect(requestAgencyId({data:{agencyId:'invalid'}},99)).toBeNull();
   expect(requestAgencyId({params:{agencyId:-7}},99)).toBeNull();
 });
+it.each(['/agencies/463', '/billing/463/addons', '/plotline/companies/463'])('binds %s to its named resource before using the shell default', url => {
+  expect(requestAgencyId({ url }, 464)).toBe(463);
+  expect(requestAgencyId({ url, headers: { 'X-Agency-Id': '450' } }, 464)).toBe(450);
+});

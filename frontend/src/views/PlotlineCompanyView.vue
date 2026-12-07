@@ -14,8 +14,10 @@
  </PlotlineCompanyFrame>
 </template>
 <script setup>
-import {computed,onMounted,ref,watch} from 'vue';
+import {computed,onMounted,onUnmounted,ref,watch} from 'vue';
 import {useRoute} from 'vue-router';
+import {useAuthStore} from '../store/auth';
+import {captureOrganizationNavigation} from '../utils/organizationNavigation.js';
 import {useAgencyStore} from '../store/agency';
 import api from '../services/api';
 import PlotlineCompanyFrame from '../components/plotline/PlotlineCompanyFrame.vue';
@@ -34,7 +36,38 @@ const steps=computed(()=>{const c=company.value,p=`/${c.slug}`;return [
   {label:'Policies', title:'Create your workplace handbook', description:'Fill in guided sections or write your own, then publish it for your team.', action:'Open handbook editor', to:`${p}/admin/workplace-handbook`}
  ] : [])
  ];});
-async function load(){loading.value=true;error.value='';company.value=null;events.value=[];try{company.value=(await api.get(base.value,config)).data;const {data}=await api.get('/users/me/agencies',config);agencies.applyLoginAgencies(data);const selected=data.find(a=>Number(a.id)===Number(company.value.agencyId));if(selected)agencies.setCurrentAgency({...selected,theme_settings:{plotlineBrand:company.value.brand}});}catch(e){error.value=e.response?.data?.error?.message||'We couldn’t open that company. Please refresh to retry.';}finally{loading.value=false;}}
+const auth = useAuthStore();
+let generation = 0;
+onUnmounted(() => { generation++; });
+async function load() {
+  const run = ++generation;
+  const id = Number(route.params.agencyId);
+  const sameNavigation = captureOrganizationNavigation(auth);
+  const current = () => run === generation && Number(route.params.agencyId) === id && sameNavigation();
+  loading.value = true;
+  error.value = '';
+  company.value = null;
+  events.value = [];
+  try {
+    const options = { ...config, headers: { ...config.headers, 'X-Agency-Id': String(id) } };
+    const { data: target } = await api.get(base.value, options);
+    if (!current()) return;
+    if (Number(target?.agencyId) !== id) throw new Error('Unexpected company response');
+    const { data: memberships } = await api.get('/users/me/agencies', options);
+    if (!current()) return;
+    const selected = memberships.find(row => Number(row.id) === id);
+    if (selected) agencies.setNavigationSlug(selected.portal_url || selected.slug);
+    agencies.applyLoginAgencies(memberships);
+    if (selected) agencies.setCurrentAgency({
+      ...selected, theme_settings: { ...selected.theme_settings, plotlineBrand: target.brand }
+    });
+    company.value = target;
+  } catch (e) {
+    if (current()) error.value = e.response?.data?.error?.message || 'We couldn’t open that company. Please refresh to retry.';
+  } finally {
+    if (run === generation) loading.value = false;
+  }
+}
 async function run(fn){if(busy.value)return;busy.value=true;error.value='';try{await fn();}catch(e){error.value=e.response?.data?.error?.message||'We couldn’t save that change. Please retry.';}finally{busy.value=false;}}
 const setPublication=()=>run(async()=>{const {data}=await api.post(`${base.value}/publication`,{published:!company.value.careersPublished,reviewed:publicationReviewed.value},config);company.value.careersPublished=data.published;publicationReviewed.value=false;});
 const requestContinuation=()=>run(async()=>{company.value=(await api.post(`${base.value}/continuation`,{},config)).data;message.value='Your request is saved. Contact Plotline through setup help to discuss the next step. No charge was made.';});

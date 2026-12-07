@@ -6,7 +6,8 @@ export function requestAgencyId(config, fallback) {
   const body = config?.data;
   const bodyId = typeof body?.get === 'function' ? body.get('agencyId') || body.get('agency_id') : body?.agencyId ?? body?.agency_id;
   const queryId = config?.params?.agencyId ?? config?.params?.agency_id;
-  const value = explicit ?? queryId ?? bodyId ?? fallback;
+  const targetId = String(config?.url || '').match(/^\/?(?:agencies|billing|presence\/agency|plotline\/companies)\/(\d+)(?:[/?]|$)/)?.[1];
+  const value = explicit ?? queryId ?? bodyId ?? targetId ?? fallback;
   const id = Number(value);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
