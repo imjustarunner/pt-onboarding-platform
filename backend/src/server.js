@@ -2709,12 +2709,18 @@ if (shouldStartServerBackgroundJobs()) {
 
   // Recover authenticated callbacks whose exact native identifier arrived later.
   let notifyreReconciliationRunning = false;
+  let notifyreReconciliationReadyLogged = false;
   const reconcileNotifyre = async () => {
     if (notifyreReconciliationRunning) return;
     notifyreReconciliationRunning = true;
     try {
       const { reconcilePendingNotifyreDeliveries } = await import('./services/notifyreDeliveryReconciliation.service.js');
-      await reconcilePendingNotifyreDeliveries();
+      const processed = await reconcilePendingNotifyreDeliveries();
+      if (!notifyreReconciliationReadyLogged) {
+        console.info(JSON.stringify({ event: 'conversa_notifyre_reconciler_ready',
+          buildId: process.env.APP_BUILD_ID, revision: process.env.K_REVISION, processed }));
+        notifyreReconciliationReadyLogged = true;
+      }
     } catch (error) {
       console.warn('[notifyre-delivery-reconciliation]', error.code || 'reconciliation_failed');
     } finally {

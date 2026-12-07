@@ -14,7 +14,9 @@ test('classifies actual packet/assignment subjects while leaving replies as corr
 });
 test('the same historical classification preserves human replies, filters QA evidence, and scopes Rachel to schools', () => {
   const policy = messageInboxPolicySql({ userId: 9, schoolGroupInboxIds: [7, '8 OR 1=1'] });
-  assert.match(policy.category, /WHEN .*?human|pm.in_reply_to IS NOT NULL/s);
+  assert.match(policy.category, /AND NOT \(COALESCE\(pm\.is_auto_reply,0\)=1/);
+  assert.ok(policy.category.indexOf('AND NOT (COALESCE(pm.is_auto_reply,0)=1')
+    < policy.category.indexOf("pu.template_type='client_assigned'"));
   assert.match(policy.category, /pu.agency_id=c.agency_id/);
   assert.match(policy.category, /created_via_dev_fill/);
   assert.match(policy.category, /client_exchange_demo_audit/);
