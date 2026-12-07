@@ -1,0 +1,129 @@
+[
+  {
+    "id": "P06-02 group file after membership removal",
+    "pass": true,
+    "evidence": {
+      "before": 200,
+      "removed": 403,
+      "currentMember": 200,
+      "sameFile": true
+    }
+  },
+  {
+    "id": "P06-08 restricted chart export",
+    "pass": true,
+    "evidence": {
+      "preApprovalStatus": 403,
+      "distinctReviewer": true,
+      "approvedCurrentFamilyExport": 404,
+      "approvedHistoricalExport": 200,
+      "exactMessage": true,
+      "guardianSchoolOtherTenantSibling": [
+        403,
+        403,
+        403,
+        403,
+        403,
+        403,
+        403,
+        403
+      ],
+      "noStore": true
+    }
+  },
+  {
+    "id": "F09 signed-in notification click to exact message",
+    "pass": true,
+    "evidence": {
+      "notification": true,
+      "threadMatched": true,
+      "messageMatched": true,
+      "bodyVisible": true
+    }
+  },
+  {
+    "id": "P06-32 mobile provider own SMS and unassigned SMS",
+    "pass": true,
+    "evidence": {
+      "mobileGrant": true,
+      "ownMessageVisible": true,
+      "exactConversation": true,
+      "otherAgencyDenied": 404
+    }
+  },
+  {
+    "id": "P06-20 scheduled native reply completion after newer inbound",
+    "pass": true,
+    "evidence": {
+      "scheduledBySignedInOwner": true,
+      "workerSent": 1,
+      "repeatedWorkerSent": 0,
+      "controlledCarrierCalls": 1,
+      "ownerPreserved": true,
+      "workAfterCompletion": "needs_reply"
+    }
+  },
+  {
+    "id": "P06-09",
+    "pass": true,
+    "evidence": {
+      "conversation": 9105,
+      "owner": 702,
+      "workerTicks": 0
+    }
+  },
+  {
+    "id": "P06-10",
+    "pass": true,
+    "evidence": {
+      "directReceipt": true,
+      "sibling": false,
+      "duplicate": true,
+      "ordinary": false
+    }
+  },
+  {
+    "id": "P06-19/20",
+    "pass": true,
+    "evidence": {
+      "duplicate": true,
+      "lateCompletionApplied": false,
+      "owner": 705
+    }
+  },
+  {
+    "id": "P06-13 former provider cannot export a held conversation or obtain its linked attachment",
+    "pass": true,
+    "evidence": {
+      "reviewerOpened": true,
+      "formerDetailExportAttachment": [
+        404,
+        404,
+        404
+      ],
+      "fileLinkedToHeldRecord": true
+    }
+  },
+  {
+    "id": "P06-16 existing canonical work across TicketDesk queue filters",
+    "pass": true,
+    "evidence": {
+      "queueFilters": [
+        "open",
+        "answered",
+        "closed"
+      ],
+      "sameBackingTicket": true,
+      "unsupportedFollowUp": 400
+    }
+  },
+  {
+    "id": "P06-32 opening a conversation with delayed mailbox metadata",
+    "pass": true,
+    "evidence": {
+      "realMailboxResponseHeld": true,
+      "authorizedListClickable": true,
+      "latestExactBodyBeforeRelease": true
+    }
+  }
+]

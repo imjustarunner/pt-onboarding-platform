@@ -1,0 +1,84 @@
+{
+  "rehearsal": {
+    "cli": {
+      "partial1944Recovered": 2,
+      "ledger": [
+        {
+          "migration_name": "1944_conversa_personal_read_positions",
+          "success": 1
+        },
+        {
+          "migration_name": "1945_notifyre_delivery_reconciliation",
+          "success": 1
+        }
+      ],
+      "new1945IndexCount": 3,
+      "repeated1945": true
+    },
+    "browserFixture": {
+      "registryCaptureTriggers": 2,
+      "sendIntents": true,
+      "projectionTriggers": 0,
+      "projectionTable": 0
+    }
+  },
+  "metadataAndConcurrency": {
+    "database": {
+      "version": "8.0.44",
+      "db": "conversa_07_browser"
+    },
+    "mode": "actual disposable InnoDB",
+    "checks": [
+      {
+        "name": "16 concurrent personal commands including first insert, stale rejection and injected rollback",
+        "before": 0,
+        "after": 16
+      },
+      {
+        "name": "clean and recovered migration metadata",
+        "files": [
+          "1942_conversa_email_work_review.sql",
+          "1943_conversa_routing_provenance.sql",
+          "1944_conversa_personal_read_positions.sql"
+        ],
+        "newTables": [
+          "communication_work_reviews",
+          "communication_work_events",
+          "communication_routing_assignments",
+          "communication_routing_events",
+          "communication_sender_review_events",
+          "conversa_user_read_epochs"
+        ],
+        "altered": [
+          [
+            "support_ticket_email_messages",
+            "is_automated_notice"
+          ],
+          [
+            "communication_conversation_reads",
+            "last_read_message_id"
+          ],
+          [
+            "communication_conversation_reads",
+            "last_read_sms_message_id"
+          ],
+          [
+            "support_ticket_reads",
+            "last_read_message_id"
+          ],
+          [
+            "mobile_message_archives",
+            "last_message_id"
+          ],
+          [
+            "chat_thread_reads",
+            "forced_unread"
+          ]
+        ],
+        "partialPositions": 2,
+        "projectionTriggers": 0,
+        "existingIntents": 3
+      }
+    ]
+  }
+}
