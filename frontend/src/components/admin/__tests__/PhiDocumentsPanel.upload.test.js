@@ -38,7 +38,7 @@ it('preserves a school document denial without treating it as an empty receipt l
 const chartFiles = [1,2].map(id=>({id,client_id:30,document_type:'other',mime_type:'application/pdf',scan_status:'clean',original_name:'File '+id+'.pdf'}));
 const job = (id,status) => ({id:100+id,client_id:30,phi_document_id:id,status,extractionMode:'whole_document',...(status==='completed'?{result_text:'Synthetic text'}:{})});
 async function openFiles(){
- api.get.mockImplementation(async url=>({data:url==='/phi-documents/clients/30'?chartFiles:{requests:[]}}));
+ api.get.mockImplementation(async url=>({data:url==='/phi-documents/clients/30'?chartFiles:url==='/phi-documents/clients/31'?[]:{requests:[]}}));
  wrapper=mount(Panel,{props:{clientId:30,section:'files'}});await flushPromises();
 }
 const extract = id => wrapper.get('[data-document-id="'+id+'"]').findAll('button').find(b=>/Extract Text|Extracting/.test(b.text()));
@@ -60,4 +60,12 @@ it('does not start processing after the clinician switches away from the request
  let release;api.post.mockImplementation(async()=>await new Promise(resolve=>{release=resolve;}));
  await openFiles();await extract(1).trigger('click');await wrapper.setProps({clientId:31});release({data:{request:job(1,'queued')}});await flushPromises();
  expect(api.post).toHaveBeenCalledTimes(1);expect(wrapper.text()).not.toContain('File 1.pdf');
+});
+
+it('reports an unavailable chart document list when a response is malformed',async()=>{
+  api.get.mockResolvedValue({data:{unexpected:true}});
+  wrapper=mount(Panel,{props:{clientId:30,section:'files'}});
+  await flushPromises();
+  expect(wrapper.text()).toContain('Failed to load packets');
+  expect(wrapper.findAll('[data-document-id]')).toHaveLength(0);
 });

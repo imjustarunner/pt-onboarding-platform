@@ -503,10 +503,12 @@ const reloadDocs = async () => {
     receiptOnly.value = false;
     const resp = await api.get(`/phi-documents/clients/${props.clientId}`);
     if (generation !== chartGeneration) return;
-    docs.value = resp.data || [];
+    if (!Array.isArray(resp.data)) throw new Error('Invalid chart document list');
+    docs.value = resp.data;
     receiptOnly.value = false;
   } catch (e) {
     if (generation !== chartGeneration) return;
+    docs.value = [];
     if (e.response?.status === 403 && props.ownOnly && roleNorm.value === 'school_staff') {
       docs.value = [];
       error.value = 'This ROI level only allows documents you uploaded. Other referral documents are not available with your current access.';
@@ -516,7 +518,8 @@ const reloadDocs = async () => {
       try {
         const receipts = await api.get(`/phi-documents/clients/${props.clientId}/enrollment-receipts`);
         if (generation !== chartGeneration) return;
-        docs.value = receipts.data || [];
+        if (!Array.isArray(receipts.data)) throw new Error('Invalid enrollment receipt list');
+        docs.value = receipts.data;
         receiptOnly.value = true;
         error.value = '';
         return;
