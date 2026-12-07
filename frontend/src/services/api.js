@@ -279,7 +279,7 @@ api.interceptors.request.use(
       const demoAgencyRaw = sessionStorage.getItem('__pt_demo_window_agency__');
       const raw = demoAgencyRaw || localStorage.getItem('currentAgency');
       const currentAgency = raw ? JSON.parse(raw) : null;
-      const id = requestAgencyId(config, currentAgency?.id);
+      const id = requestAgencyId(config, currentAgency);
       if (!config.cookieAuthOnly && Number.isFinite(id) && id > 0) {
         config.headers['X-Agency-Id'] = String(id);
       }

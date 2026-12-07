@@ -3394,7 +3394,7 @@ watch(
 
 async function loadSubCoordinatorProgramOrgs() {
   subCoordinatorProgramOrgs.value = [];
-  if (!hasSkillBuilderCoordinatorToolsAccess.value || !isOnboardingComplete.value) return;
+  if (!hasSkillBuilderCoordinatorToolsAccess.value || !canAccessSkillBuildersSchoolProgramTenantDashboard.value || !isOnboardingComplete.value) return;
   const aid = currentAgencyId.value;
   if (!aid) return;
   try {

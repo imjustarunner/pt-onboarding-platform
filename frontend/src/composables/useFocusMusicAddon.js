@@ -10,7 +10,10 @@ export function useFocusMusicAddon(agencyIdRef) {
   const focusMusicEnabled = ref(false);
   const loading = ref(false);
 
+  let generation = 0;
   const fetchAddons = async () => {
+    const run = ++generation;
+    loading.value = false;
     const id = typeof agencyIdRef === 'function' ? agencyIdRef() : (agencyIdRef?.value ?? agencyIdRef);
     const agencyId = Number(id);
     if (!agencyId || !Number.isInteger(agencyId)) {
@@ -21,16 +24,18 @@ export function useFocusMusicAddon(agencyIdRef) {
       focusMusicEnabled.value = true;
       return;
     }
+    focusMusicEnabled.value = false;
     loading.value = true;
     try {
       const res = await api.get(`/billing/${agencyId}/addons`, { skipGlobalLoading: true });
+      if (run !== generation) return;
       const enabled = Boolean(res.data?.focusMusic);
       if (enabled) cache.set(agencyId, true);
       focusMusicEnabled.value = enabled;
     } catch {
-      focusMusicEnabled.value = false;
+      if (run === generation) focusMusicEnabled.value = false;
     } finally {
-      loading.value = false;
+      if (run === generation) loading.value = false;
     }
   };
 

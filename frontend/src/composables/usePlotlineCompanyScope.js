@@ -1,11 +1,6 @@
 import {computed, unref} from 'vue';
 
-function standalone(agency) {
-  try {
-    const flags = agency?.feature_flags || agency?.featureFlags || {};
-    return (typeof flags === 'string' ? JSON.parse(flags) : flags).plotlineOnly === true;
-  } catch { return false; }
-}
+import { isStandalonePlotline as standalone } from '../utils/workingOrganization.js';
 
 // A named standalone company outranks page preferences and stale shell state.
 // While its metadata is loading, a previous Plotline company cannot substitute.
