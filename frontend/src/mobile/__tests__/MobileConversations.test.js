@@ -71,7 +71,23 @@ it('shows the weekday of the selected calendar date rather than only today',asyn
  await router.push('/mobile/workspace?view=calendar');await flushPromises();await wrapper.get('[aria-label="Calendar date"]').setValue('2026-11-10');await flushPromises();expect(wrapper.get('.calendar-heading').text()).toContain('Tuesday');expect(wrapper.get('.calendar-heading').text()).toContain('November 10');
 });
 
-it('reopens a recent email without waiting for a second detail request',async()=>{await email().trigger('click');await flushPromises();const details=()=>mocks.quickGet.mock.calls.filter(([url])=>url.endsWith('/conversations/41')).length;expect(details()).toBe(1);await historyBack();await email().trigger('click');await flushPromises();expect(details()).toBe(1);expect(wrapper.find('.email-reader').exists()).toBe(true);});
+it('rechecks current authorization on reopening before exposing a recent email body',async()=>{
+ await email().trigger('click');await flushPromises();
+ const details=()=>mocks.quickGet.mock.calls.filter(([url])=>url.endsWith('/conversations/41')).length;
+ expect(details()).toBe(1);await historyBack();
+ const original=mocks.quickGet.getMockImplementation();let release;
+ mocks.quickGet.mockImplementation((url,config)=>url.endsWith('/conversations/41')?new Promise(resolve=>{release=()=>resolve(original(url,config));}):original(url,config));
+ await email().trigger('click');await flushPromises();expect(details()).toBe(2);
+ expect(wrapper.find('.email-reader').exists()).toBe(false);
+ release();await flushPromises();expect(wrapper.find('.email-reader').exists()).toBe(true);
+});
+it('withholds a recent email body when current access is revoked on reopening',async()=>{
+ await email().trigger('click');await flushPromises();expect(wrapper.find('.email-reader').exists()).toBe(true);
+ await historyBack();const original=mocks.quickGet.getMockImplementation();
+ mocks.quickGet.mockImplementation((url,config)=>url.endsWith('/conversations/41')?Promise.reject({response:{status:403,data:{error:{message:'Access denied'}}}}):original(url,config));
+ await email().trigger('click');await flushPromises();expect(wrapper.find('.email-reader').exists()).toBe(false);
+ expect(wrapper.text()).toContain('Access denied');
+});
 
 it('keeps Today fixed first and preserves saved order across navigation',async()=>{const nav=()=>wrapper.findAll('[aria-label="Primary navigation"]>button').map(b=>b.text().replace(/\d+|…/g,'').trim());const initial=nav();expect(initial).toEqual(['Today','My Work','Tasks','Messages','More']);await router.push('/mobile/workspace?view=tasks');await flushPromises();await router.push('/mobile/workspace?view=home');await flushPromises();expect(nav()).toEqual(initial);expect(wrapper.get('.qv-fixed-shortcut').text()).toContain('Today');expect(mocks.quickPatch.mock.calls.some(([url,body])=>url.endsWith('/messages/preferences')&&body.usage)).toBe(false);});
 it('loads the unread badge independently of the active message list',async()=>{expect(mocks.quickGet.mock.calls.some(([url,config])=>url.endsWith('/messages/inbox')&&config?.params?.countsOnly==='1')).toBe(true);expect(wrapper.findAll('[aria-label="Primary navigation"]>button').find(b=>b.text().includes('Messages')).text()).toContain('312');});

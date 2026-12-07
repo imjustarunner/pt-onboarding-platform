@@ -132,6 +132,7 @@ it('prevents a requester from posting staff-only People Operations notes',async(
 it('hides internal messages, draft content and review metadata from a People Operations requester',async()=>{
  ticket={...ticket,topic:'people_operations',source_channel:'portal',created_by_user_id:5,question:'My question',ai_draft_answer:'Private staff draft',ai_draft_metadata_json:JSON.stringify({draftSnapshotId:7,reviewWarnings:['Private review']})};
  pool.execute.mockImplementation(async sql=>{
+  if(sql.includes('FROM conversa_user_read_epochs'))return [[]];
   if(sql.includes('FROM support_ticket_messages m')){
    expect(sql).toContain('COALESCE(m.is_internal, 0) = 0');
    return [[{id:11,ticket_id:101,body:'Public reply',is_internal:0}]];

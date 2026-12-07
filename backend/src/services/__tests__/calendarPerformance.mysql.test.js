@@ -36,11 +36,11 @@ describe.skipIf(!enabled)('attention badges in isolated MySQL', () => {
       "CREATE TABLE support_tickets(id INT PRIMARY KEY,agency_id INT,claimed_by_user_id INT,status VARCHAR(30),school_organization_id INT,source_channel VARCHAR(30),subject VARCHAR(100),source_email_from VARCHAR(100),source_email_recipients TEXT)",
       'CREATE TABLE support_ticket_email_messages(id INT PRIMARY KEY,ticket_id INT,direction VARCHAR(30),send_status VARCHAR(30),sent_at DATETIME,created_at DATETIME,from_email VARCHAR(100),from_name VARCHAR(100),internet_message_id VARCHAR(100))',
       "CREATE TABLE communication_conversations(id INT PRIMARY KEY,agency_id INT,channel VARCHAR(20) DEFAULT 'email',owner_user_id INT,inbox_id INT,status VARCHAR(30) DEFAULT 'new',archived_at DATETIME,is_spam BOOL DEFAULT 0,is_unknown_sender BOOL DEFAULT 0,snoozed_until DATETIME,starred BOOL DEFAULT 0,last_message_at DATETIME DEFAULT CURRENT_TIMESTAMP,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,due_at DATETIME,external_thread_id VARCHAR(100),subject VARCHAR(100),support_ticket_id INT,KEY(agency_id))",
-      'CREATE TABLE communication_messages(id INT PRIMARY KEY,conversation_id INT,direction VARCHAR(20),is_internal_note BOOL DEFAULT 0,send_status VARCHAR(20),from_json JSON,to_json JSON,cc_json JSON,sent_at DATETIME,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,subject VARCHAR(100),auto_reply_kind VARCHAR(60),internet_message_id VARCHAR(100),in_reply_to VARCHAR(100),KEY(conversation_id))',
+      'CREATE TABLE communication_messages(id INT PRIMARY KEY,conversation_id INT,direction VARCHAR(20),is_internal_note BOOL DEFAULT 0,send_status VARCHAR(20),from_json JSON,to_json JSON,cc_json JSON,sent_at DATETIME,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,subject VARCHAR(100),is_auto_reply BOOL DEFAULT 0,auto_reply_kind VARCHAR(60),internet_message_id VARCHAR(100),in_reply_to VARCHAR(100),KEY(conversation_id))',
       'CREATE TABLE communication_conversation_reads(conversation_id INT,user_id INT,last_read_at DATETIME,forced_unread BOOL DEFAULT 0,PRIMARY KEY(conversation_id,user_id))',
       'CREATE TABLE communication_links(conversation_id INT,entity_type VARCHAR(30),entity_id INT,KEY(conversation_id))',
       'CREATE TABLE email_sender_identities(id INT PRIMARY KEY,agency_id INT,from_email VARCHAR(100))',
-      'CREATE TABLE user_communications(id INT PRIMARY KEY,agency_id INT,template_type VARCHAR(100),subject VARCHAR(100),metadata JSON,KEY(agency_id,template_type,subject))',
+      'CREATE TABLE user_communications(id INT PRIMARY KEY,agency_id INT,template_type VARCHAR(100),subject VARCHAR(100),channel VARCHAR(20),delivery_status VARCHAR(30),metadata JSON,KEY(agency_id,template_type,subject))',
       "INSERT INTO agencies(id,slug,organization_type) VALUES(2,'fixture','agency'),(3,'other','agency')",
       "INSERT INTO users(id,email) VALUES(1,'own@example.test'),(2,'other@example.test'),(3,'legacy@example.test'),(4,'ambiguous@example.test'),(5,'ambiguous@example.test')",
       'INSERT INTO user_agencies VALUES(1,2,1),(2,2,1),(3,2,1),(4,2,1),(5,2,1)',
@@ -67,13 +67,21 @@ describe.skipIf(!enabled)('attention badges in isolated MySQL', () => {
       CREATE TABLE chat_thread_reads(thread_id INT,user_id INT,last_read_message_id INT,last_read_at DATETIME,PRIMARY KEY(thread_id,user_id));
       CREATE TABLE mobile_message_archives(user_id INT,source_kind VARCHAR(20),source_id INT,archived_at DATETIME,PRIMARY KEY(user_id,source_kind,source_id));`);
     await applyConversaPackageMigrations(state.db);
+    // Operational notice suppression requires the exact sent audit evidence,
+    // rather than a familiar subject or a registered From address alone.
+    await state.db.query(`UPDATE communication_messages SET internet_message_id=CONCAT('<calendar-notice-',id,'@fixture.invalid>') WHERE id IN(23,24);
+      INSERT INTO user_communications(id,agency_id,channel,delivery_status,template_type,subject,metadata) VALUES
+      (23,2,'email','sent','client_assigned','Provider assigned',JSON_OBJECT('internetMessageId','<calendar-notice-23@fixture.invalid>')),
+      (24,2,'email','sent','enrollment_submission_confirmation','Digital enrollment packet',JSON_OBJECT('internetMessageId','<calendar-notice-24@fixture.invalid>'));`);
   });
   afterAll(async () => { if (state.db) { await state.db.query(`DROP DATABASE IF EXISTS ${database}`); await state.db.end(); } });
   const scope = { agencyId: 2, userId: 1, scopeToUserId: 1, groupInboxIds: [5,6], allowedGroupInboxIds: [5] };
   it('preserves personal/group privacy and count semantics while evaluating badge flags once per row', async () => {
     state.queries=[];
     const summary=await Conversation.attentionSummary(scope);
-    expect(summary).toMatchObject({ unread:3,unreadByInbox:{1:2,5:1},reviewByCategory:{provider_assignments:1,enrollment_packets:1} });
+    expect(summary.unread).toBe(3);
+    expect(summary.unreadByInbox).toMatchObject({1:2,5:1});
+    expect(summary.reviewByCategory).toMatchObject({provider_assignments:1,enrollment_packets:1});
     expect(summary.unreadByInbox[2]).toBeUndefined();expect(summary.unreadByInbox[3]).toBeUndefined();expect(summary.unreadByInbox[4]).toBeUndefined();expect(summary.unreadByInbox[6]).toBeUndefined();
     const [sql,params]=state.queries[0];
     const [plan]=await state.db.query(`EXPLAIN FORMAT=JSON ${sql}`,params);

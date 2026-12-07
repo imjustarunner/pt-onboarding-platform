@@ -1,6 +1,6 @@
 vi.mock('../afterHoursEmailPolicy.service.js', () => ({ usesAppEmailAvailability: vi.fn(async () => false) }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(async () => [[]]), getConnection: vi.fn() } }));
+vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(async () => [[]]), getConnection: vi.fn() }, onTableWrite: vi.fn() }));
 vi.mock('../../models/CommunicationConversation.model.js', () => ({ default: {
   findById: vi.fn(), findMessageById: vi.fn(), listParticipants: vi.fn(), listMessages: vi.fn(), addMessage: vi.fn(async () => 50), update: vi.fn(), updateMessage: vi.fn(), upsertParticipant: vi.fn(), create: vi.fn()
 } }));

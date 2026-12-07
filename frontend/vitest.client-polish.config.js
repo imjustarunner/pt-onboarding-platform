@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
-export default defineConfig({root:new URL('.',import.meta.url).pathname,plugins:[vue()],test:{environment:'jsdom',include:[
+export default defineConfig({root:new URL('.',import.meta.url).pathname,plugins:[vue()],resolve:{alias:{'@':new URL('./src',import.meta.url).pathname}},test:{environment:'jsdom',include:[
  'src/components/admin/clientChart/__tests__/*.test.js',
  'src/components/clientExchange/__tests__/ClientExchangePanel.test.js',
  'src/components/clientExchange/__tests__/InternalReferralModal.test.js','src/components/clientExchange/__tests__/QuickPostClientToExchange.test.js',

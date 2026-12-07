@@ -3,6 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, expect, it, vi } from 'vitest';
 
+vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(async () => [[]]) } }));
+import { assertPublicChatAttachmentPathAllowed } from '../publicChatAttachmentGuard.service.js';
+
 // Exercise the actual production handler and its two actual registrations while
 // replacing only its storage dependency. Importing server.js would boot workers.
 const serverUrl = new URL('../../server.js', import.meta.url);
@@ -15,9 +18,11 @@ const storageImport = "const StorageService = (await import('./services/storage.
 if (!productionHandler.includes(storageImport)) throw new Error('Update the storage injection for the production uploads handler.');
 const registrations = [...source.matchAll(/^app\.use\('(?:\/api)?\/uploads', uploadsHandler\);$/gm)].map(match => match[0]);
 const storage = { getGCSBucket: vi.fn(), getSignedUrl: vi.fn() };
-const handler = new Function('__storage', 'config', 'path', '__dirname', 'console',
-  productionHandler.replace(storageImport, 'const StorageService = __storage;') + '\nreturn uploadsHandler;')(
-  storage, { nodeEnv: 'production' }, path, path.dirname(fileURLToPath(serverUrl)), { log() {}, warn() {}, error() {} }
+const guardImport = "const { assertPublicChatAttachmentPathAllowed } = await import('./services/publicChatAttachmentGuard.service.js');";
+if (!productionHandler.includes(guardImport)) throw new Error('Update the real attachment guard injection.');
+const handler = new Function('__storage', '__attachmentGuard', 'config', 'path', '__dirname', 'console',
+  productionHandler.replace(storageImport, 'const StorageService = __storage;').replace(guardImport, 'const assertPublicChatAttachmentPathAllowed = __attachmentGuard;') + '\nreturn uploadsHandler;')(
+  storage, assertPublicChatAttachmentPathAllowed, { nodeEnv: 'production' }, path, path.dirname(fileURLToPath(serverUrl)), { log() {}, warn() {}, error() {} }
 );
 const mounts = new Map();
 new Function('app', 'uploadsHandler', registrations.join('\n'))({ use: (prefix, fn) => mounts.set(prefix, fn) }, handler);

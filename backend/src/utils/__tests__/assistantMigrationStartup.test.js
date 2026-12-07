@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { splitSqlStatements, stripSqlLineComments, isIgnorableSchemaError, isAssistantTriggerMismatch } from '../migrationSql.js';
+import { isCoordinatorGatedMigration } from '../coordinatorMigrationPolicy.js';
 import { bootstrapResponse } from '../bootstrapHealth.js';
 
 function startup(error) {
@@ -19,9 +20,9 @@ function startup(error) {
     readFileSync: () => 'SELECT trigger_mismatch_assistant_membership_insert;' };
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const run = new AsyncFunction('fs', 'path', '__dirname', 'loadDatabase', 'splitSqlStatements', 'stripSqlLineComments',
-    'isIgnorableSchemaError', 'isAssistantTriggerMismatch', 'console', `${functionSource}\nreturn runStartupMigrations();`);
+    'isIgnorableSchemaError', 'isAssistantTriggerMismatch', 'isCoordinatorGatedMigration', 'console', `${functionSource}\nreturn runStartupMigrations();`);
   return { connection, run: () => run(io, path, '/synthetic/src', async () => ({ default: { getConnection: async () => connection } }),
-    splitSqlStatements, stripSqlLineComments, isIgnorableSchemaError, isAssistantTriggerMismatch, { log: vi.fn(), warn: vi.fn(), error: vi.fn() }) };
+    splitSqlStatements, stripSqlLineComments, isIgnorableSchemaError, isAssistantTriggerMismatch, isCoordinatorGatedMigration, { log: vi.fn(), warn: vi.fn(), error: vi.fn() }) };
 }
 it('blocks application/worker imports and readiness after a named trigger integrity failure', async () => {
   const error = Object.assign(new Error("Unknown column 'trigger_mismatch_assistant_membership_insert' in 'field list'"), { code: 'ER_BAD_FIELD_ERROR' });

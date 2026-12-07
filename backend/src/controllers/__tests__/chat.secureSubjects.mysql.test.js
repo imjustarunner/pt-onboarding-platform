@@ -31,7 +31,7 @@ vi.mock('../../services/messagesHub.service.js', async importOriginal => ({ ...(
 }));
 vi.mock('../../services/inboxDigest.service.js', () => ({ getCommunicationPrefs: vi.fn(async () => ({ sendDelaySecureSeconds: 0 })) }));
 import Notification from '../../models/Notification.model.js';
-import { listMessages, sendMessage } from '../chat.controller.js';
+import { listMessages, sendMessage, markRead } from '../chat.controller.js';
 import { getClientSecureMessage } from '../clientSecureMessages.controller.js';
 import { encryptChatText, encryptChatContent, readChatMessageContent } from '../../services/chatEncryption.service.js';
 import { loadChatTimeline, prepareHubSend, sendHubPortalInvitation } from '../../services/messagesHub.service.js';
@@ -366,7 +366,10 @@ describe.skipIf(!recoveryMysqlEnabled)('encrypted subject conversations on actua
     let summary=await invoke(listMessages,{userId:2,summaryOnly:true});
     expect(summary.error).toBeUndefined();expect(summary.data[0].unread_count).toBe(1);
     expect(summary.data[0].body).toBe('');
-    await invoke(listMessages,{userId:2,query:{messageId:root.id}});
+    const opened=await invoke(listMessages,{userId:2,query:{messageId:root.id}});
+    const observedReadEpoch=opened.res.set.mock.calls.find(([name])=>name==='X-Conversa-Read-Epoch')?.[1];
+    const acknowledged=await invoke(markRead,{userId:2,body:{lastReadMessageId:root.id,observedReadEpoch}});
+    expect(acknowledged.error).toBeUndefined();expect(acknowledged.data.readAcknowledged).toBe(true);
     summary=await invoke(listMessages,{userId:2,summaryOnly:true});expect(summary.data[0].unread_count).toBe(0);
     const reply=await invoke(sendMessage,{body:{body:'A new reply',parentMessageId:root.id}});expect(reply.error).toBeUndefined();
     summary=await invoke(listMessages,{userId:2,summaryOnly:true});expect(summary.data[0].unread_count).toBe(1);
