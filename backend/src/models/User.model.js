@@ -87,14 +87,7 @@ export function invalidateUserAgenciesCache(userId = null) {
 // rather than relying on each one to invalidate, drop the cache whenever the
 // underlying tables are written to.
 if (USER_AGENCIES_CACHE_ENABLED) {
-  for (const table of [
-    'user_agencies',
-    'organization_affiliations',
-    'agency_schools',
-    'user_platform_access_defaults',
-    'user_agency_access_profiles',
-    'agency_billing_management'
-  ]) {
+  for (const table of ['user_agencies', 'organization_affiliations', 'agency_schools']) {
     onTableWrite(table, () => _userAgenciesCache.clear());
   }
 }
@@ -2039,12 +2032,9 @@ class User {
 
     const now = Date.now();
     const hit = _userAgenciesCache.get(key);
-    if (hit && hit.expiresAt > now) return hit.promise;
+    if (hit && hit.expiresAt > now) return User._withPlatformAccess(userId, await hit.promise, includeInactive);
 
-    const promise = (async () => {
-      const base = await User._getAgenciesUncached(userId, { includeInactive });
-      return User._withPlatformAccess(userId, base, includeInactive);
-    })().catch((err) => {
+    const promise = User._getAgenciesUncached(userId, { includeInactive }).catch((err) => {
       _userAgenciesCache.delete(key);
       throw err;
     });
@@ -2056,7 +2046,7 @@ class User {
       }
     }
 
-    return promise;
+    return User._withPlatformAccess(userId, await promise, includeInactive);
   }
 
   static async _withPlatformAccess(userId, agencies, includeInactive) {
