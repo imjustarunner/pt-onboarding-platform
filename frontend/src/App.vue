@@ -11,9 +11,9 @@
   <router-view v-else-if="publicEnrollmentSurface" />
   <router-view v-else-if="publicLoginSurface" />
   <router-view v-else-if="plotlineInterview" />
+  <PlotlineCompanyView v-else-if="plotlineCompany && route.meta.companyDashboard" :agency-id="Number(plotlineCompany.id)" />
   <PlotlineWorkspaceShell v-else-if="plotlineCompany" :agency="plotlineCompany">
     <p v-if="route.meta.conversaWorkspace" role="status">Conversa is not enabled for this company.</p>
-    <router-link v-else-if="route.meta.companyDashboard" :to="`/plotline/company/${plotlineCompany.id}`">Open company dashboard</router-link>
     <router-view v-else />
   </PlotlineWorkspaceShell>
   <main v-else-if="auth.isAuthenticated && companyScope.locked.value" role="status">Opening company…</main>
@@ -36,6 +36,7 @@ import {usePlotlineCompanyScope} from './composables/usePlotlineCompanyScope';
 
 // The ordinary workspace owns employee widgets and polling. Never mount it for
 // an assistant, including during a direct navigation to a forbidden staff URL.
+const PlotlineCompanyView = defineAsyncComponent(() => import('./views/PlotlineCompanyView.vue'));
 const AppWorkspace = defineAsyncComponent({
   loader: () => import('./AppWorkspace.vue'),
   delay: 0,
