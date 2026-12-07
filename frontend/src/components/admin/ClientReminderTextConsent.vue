@@ -74,6 +74,7 @@
             </p>
             <p v-if="program.choice.confirmation === 'accepted'">Welcome text accepted for sending.</p>
             <p v-else-if="program.choice.confirmation === 'review'" class="pending">Welcome text needs delivery review.</p>
+            <GuardianSmsDeliveryStatus v-if="program.choice.lastDelivery" :delivery="program.choice.lastDelivery" />
             <p v-if="useCurrentDisclosure && program.choice.state === 'pending'" class="pending">
               Consent is saved under an earlier script. Read the current approved disclosure and record a new agreement to turn on these texts.
             </p>
@@ -140,6 +141,7 @@
 </template>
 
 <script setup>
+import GuardianSmsDeliveryStatus from './GuardianSmsDeliveryStatus.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import api from '../../services/api';
 import { textConsentStateLabel } from '../../utils/textConsentState.js';

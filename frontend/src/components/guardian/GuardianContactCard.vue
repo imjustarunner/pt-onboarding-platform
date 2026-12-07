@@ -1,6 +1,7 @@
 <script setup>
 import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import api from '../../services/api';
+import GuardianSmsFailureEmailPreference from './GuardianSmsFailureEmailPreference.vue';
 import {useFamilyLocale} from '../../composables/useFamilyLocale';
 import {tenantLegalProfiles,canonicalLegalSlug} from '../../content/tenantLegalProfiles';
 const props=defineProps({clientId:[Number,String],agencyId:[Number,String],clientIds:{type:Array,default:()=>[]},textControls:Boolean,hideMessages:Boolean});
@@ -68,6 +69,8 @@ watch(()=>[props.agencyId,props.clientId,props.textControls,props.clientIds.join
   </dl>
   <p class="privacy">{{ spanish ? 'Use el portal seguro para información privada. Los SMS no tienen cifrado de extremo a extremo y pueden aparecer en la pantalla bloqueada.' : 'Use the secure portal for private information. Standard SMS is not end-to-end encrypted and can appear on a lock screen.' }} <a v-if="contact.slug" :href="`/${contact.slug}/platformhipaa`">{{ spanish ? 'Aviso de privacidad HIPAA' : 'HIPAA privacy notice' }}</a></p>
   <div v-if="textControls && setup" class="text-enrollment">
+   <GuardianSmsFailureEmailPreference v-if="typeof setup.failureEmailEnabled === 'boolean'" :client-id="props.clientId"
+     :agency-id="props.agencyId" :enabled="setup.failureEmailEnabled" @updated="setup.failureEmailEnabled = $event" />
    <p v-if="setup.recipientPhone || setup.textConsent?.phone">{{ spanish ? 'Su teléfono guardado termina en' : 'Your saved phone ends in' }} {{ (setup.recipientPhone || setup.textConsent.phone).slice(-4) }}.</p>
    <p>{{ spanish ? 'Una campaña de mensajes de esta agencia, con dos números. Una aceptación activa ambos. STOP detiene ambos; NOREMIND detiene recordatorios y NOPROVIDER detiene mensajes del proveedor.' : 'One texting campaign covers all linked dependents where the campaign is available. One opt-in activates both numbers. STOP stops both; NOREMIND stops appointment texts and NOPROVIDER stops provider texts.' }}</p>
    <p v-if="active" role="status">{{ spanish ? 'Está inscrito en ambos servicios de mensajes.' : 'You are opted in to both texting services.' }}</p>
