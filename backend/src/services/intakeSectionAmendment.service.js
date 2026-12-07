@@ -44,7 +44,7 @@ export async function readIntakeAmendments({agencyId,clientId,intakeDraftId,sour
  const confirmed=intakeDiagnoses(source.confirmed_dx_json);
  const diagnoses=diagnosisChange ? intakeDiagnoses(diagnosisChange.after) : confirmed.length ? confirmed : intakeDiagnoses(source.suggested_dx_json);
  return {sourceHash:hash([source.id,source.note_body_enc,source.note_sections_json_enc,amendments.filter(a=>a.approved_at).map(a=>a.content_hash)]),
-  original,sections,diagnoses,amendments:amendments.map(({changes_enc,...row})=>row)};
+  original,sections,diagnoses,requiresClinicalReview:diagnosisChange?.requiresClinicalReview===true,amendments:amendments.map(({changes_enc,...row})=>row)};
 }
 async function sourceFor(user,agencyId,clientId,intakeDraftId) {
  await requireNarrivaClient(user,agencyId,clientId);
@@ -106,14 +106,14 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
    const coverage=date ? await clientPrimaryCoverage({...scope,dateOfService:date}) : {};
    const plan=proposeImportedIntakeRepair({row:source,source:'confirmed',date,program:coverage.program,imported:isImportedIntake(context) && !context.removedImport});
    if (plan.disposition!=='signed_amendment_required' || plan.sourceHash!==input.importRepairHash) throw fail('The historical diagnosis evidence changed. Refresh the proposal.');
-   historicalDiagnoses=plan.diagnoses;
+   historicalDiagnoses=Array.isArray(plan.replacement) ? plan.replacement : plan.replacement.diagnoses;
   }
   if(input.diagnoses !== undefined || historicalDiagnoses){
    const diagnoses=historicalDiagnoses || normalizeTreatmentPlanDiagnoses(input.diagnoses);
    if((!historicalDiagnoses && (!Array.isArray(input.diagnoses) || diagnoses.length!==input.diagnoses.length)) || diagnoses.length>20)throw fail('Review the diagnosis codes being amended.',400);
    for(const diagnosis of diagnoses)await validateDiagnosisWrite({...scope,createdByUserId:user.id,...diagnosis,icd10Code:diagnosis.icd10Code || diagnosis.icd10_code || diagnosis.code});
    const previous=current.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1)?.after || source.confirmed_dx_json || '{}';
-   if(JSON.stringify(diagnoses)!==previous)changes.push({key:'__diagnoses',label:'Confirmed diagnoses and justification',before:previous,after:JSON.stringify(diagnoses),...(historicalDiagnoses ? {effect:'historical_intake_only',ownerRequest:reviewedIntakeRequest} : {})});
+   if(JSON.stringify(diagnoses)!==previous)changes.push({key:'__diagnoses',label:'Confirmed diagnoses and justification',before:previous,after:JSON.stringify(diagnoses),...(historicalDiagnoses ? {effect:'historical_intake_only',requiresClinicalReview:historicalDiagnoses.length===0,ownerRequest:reviewedIntakeRequest} : {})});
   }
   if(!changes.length)throw fail('Change at least one intake section before signing.',400);
   const contentHash=hash({scope,sourceHash:current.sourceHash,reason:input.reason.trim(),changes,authorUserId:user.id});

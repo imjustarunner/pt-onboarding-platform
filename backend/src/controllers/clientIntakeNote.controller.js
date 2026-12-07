@@ -708,14 +708,15 @@ function formatDraftResponse(row) {
     suggestedDiagnosis = null;
   }
   try {
-    confirmedDiagnosis = row.confirmed_dx_json ? JSON.parse(row.confirmed_dx_json) : null;
+    confirmedDiagnosis = typeof row.confirmed_dx_json === 'string' ? JSON.parse(row.confirmed_dx_json) : row.confirmed_dx_json || null;
   } catch {
     confirmedDiagnosis = null;
   }
   const suggestedCodes = intakeDiagnoses(suggestedDiagnosis);
   const confirmedCodes = intakeDiagnoses(confirmedDiagnosis);
   if (suggestedCodes.length && !suggestedDiagnosis?.code) suggestedDiagnosis = { ...suggestedCodes[0], diagnoses:suggestedCodes };
-  if (!confirmedCodes.length) confirmedDiagnosis = null;
+  if (confirmedCodes.length && !confirmedDiagnosis?.code) confirmedDiagnosis = { ...confirmedCodes[0], diagnoses:confirmedCodes };
+  if (!confirmedCodes.length && confirmedDiagnosis?.importedDiagnosisReviewRequired !== true) confirmedDiagnosis = null;
   if (suggestedDiagnosis?.primary?.code && !suggestedDiagnosis.code) {
     suggestedDiagnosis = {
       ...suggestedDiagnosis.primary,
@@ -850,7 +851,13 @@ export const getClientIntakeNote = async (req, res, next) => {
       const amendments = await readIntakeAmendments({agencyId,clientId,intakeDraftId:row.id,source:row});
       draft.sections = amendments.sections;
       const diagnosisChange=amendments.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1);
-      if(diagnosisChange){const diagnoses=JSON.parse(diagnosisChange.after);draft.confirmedDiagnosis=diagnoses.length?{...diagnoses[0],code:diagnoses[0].icd10Code,diagnoses:diagnoses.map(d=>({...d,code:d.icd10Code}))}:null;draft.suggestedDiagnosis=null;}
+      if (diagnosisChange) {
+        const diagnoses = amendments.diagnoses;
+        draft.confirmedDiagnosis = diagnoses.length ? { ...diagnoses[0], diagnoses }
+          : amendments.requiresClinicalReview ? { diagnoses: [], importedDiagnosisReviewRequired: true } : null;
+        draft.diagnosisReviewStatus = diagnoses.length ? 'confirmed' : 'none';
+        draft.suggestedDiagnosis = null;
+      }
       draft.amendments = amendments.amendments;
       draft.amendmentSourceHash = amendments.sourceHash;
     }
@@ -1094,6 +1101,9 @@ export const confirmClientIntakeDiagnosis = async (req, res, next) => {
       const imported = isImportedIntake(intakeDraftContext(draft));
       if (imported) await requireImportedIntakeClinician(req.user, clientId, agencyId);
       const sourceDiagnoses = intakeDiagnoses(suggestedDx);
+      if (imported && action !== 'updated' && formatDraftResponse(draft).confirmedDiagnosis?.importedDiagnosisReviewRequired === true) {
+        return res.status(409).json({error:{message:'The import correction left no confirmed diagnosis. Review the intake before documenting a diagnosis.'}});
+      }
       if (imported && action === 'confirmed' && !sourceDiagnoses.length) {
         return res.status(409).json({ error: { message: 'The imported intake has no diagnosis code to confirm. Add a diagnosis if supported, or review and finalize the imported note.' } });
       }
@@ -1214,6 +1224,9 @@ export const finalizeClientIntakeNote = async (req, res, next) => {
         if (draft.status === 'failed') return res.status(409).json({error:{message:'Import a readable intake before finalizing it.'}});
         const sections = formatDraftResponse(draft).sections;
         const review = validateIntakeDraftReview(draft, sections, req.body?.sourceReview);
+        if (formatDraftResponse(draft).confirmedDiagnosis?.importedDiagnosisReviewRequired === true) {
+          return res.status(409).json({error:{message:'A clinician must review the empty diagnosis list before finalizing this historical intake.'}});
+        }
         if (intakeDiagnoses(draft.suggested_dx_json).length &&
             (!['confirmed','updated'].includes(draft.diagnosis_action) || !intakeDiagnoses(draft.confirmed_dx_json).length)) {
           return res.status(409).json({ error: { message: 'Review the diagnosis in the imported intake before finalizing the note.' } });
@@ -1260,6 +1273,9 @@ export const finalizeClientIntakeNote = async (req, res, next) => {
             appointmentReviewed: true, sourceCompared: true, unsupportedClaimsRemoved: true } };
       }
       if (draft.status === 'final') {
+        if (isImportedIntake(intakeDraftContext(draft))) {
+          return res.status(409).json({error:{message:'Amend the signed historical intake to correct it.'}});
+        }
         if (!allowReplace) {
           return res.status(409).json({
             error: {
@@ -1806,6 +1822,9 @@ export const updateClientIntakeNoteSections = async (req, res, next) => {
       const allowReplace = req.body?.replace === true || req.body?.forceReplace === true
         || req.query?.replace === '1' || req.query?.forceReplace === '1';
       if (draft.status === 'final') {
+        if (isImportedIntake(intakeDraftContext(draft))) {
+          return res.status(409).json({error:{message:'Amend the signed historical intake to correct it.'}});
+        }
         if (!allowReplace) {
           return res.status(409).json({
             error: {

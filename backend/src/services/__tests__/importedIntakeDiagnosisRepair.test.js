@@ -11,7 +11,9 @@ describe('reviewed intake diagnosis repair',()=>{
     const plan=check();
     expect(plan.disposition).toBe('draft_correction');
     expect(plan.diagnoses.map(d=>d.code)).toEqual(['Z63.5','F43.21']);
-    expect(plan.replacement).toMatchObject({code:'Z63.5',justification:members[1].justification,diagnoses:[{...members[1],is_primary:1},{...members[2],is_primary:0}]});
+    expect(plan.replacement).toMatchObject({code:'Z63.5',justification:members[1].justification,diagnoses:[members[1],members[2]]});
+    expect(plan.replacement.diagnoses).toEqual(members.slice(1));
+    expect(plan.diagnoses.map(row=>row.isPrimary)).toEqual([true,false]);
     expect(members[1].isPrimary).toBeUndefined();
   });
   it.each(['commercial',null,'unknown'])('holds an R/Z primary without verified Medicaid on that date (%s)',program=>{
@@ -45,4 +47,40 @@ describe('reviewed intake diagnosis repair',()=>{
     expect(check(members,{imported:false}).disposition).toBe('review');
     expect(check(members,{date:null}).disposition).toBe('review');
   });
+});
+
+it.each([
+  { code:'90791', description:'Intake service', origin:'import' },
+  { primary:{code:'H0031'}, historicalLabel:'intake' },
+  [{code:'H0031'},{code:'Payer: synthetic',description:'Payer: synthetic'}],
+  { diagnoses:[{code:'90791'}],primary:{code:'90791'} }
+].map(raw=>[raw]))('removes demonstrated invalid entries with no replacement and explicitly flags the intake', raw=>{
+  const plan=check(members,{row:{confirmed_dx_json:raw},program:null});
+  expect(plan.disposition).toBe('draft_correction');
+  expect(plan.replacement).toMatchObject({diagnoses:[],importedDiagnosisReviewRequired:true});
+  expect(plan.replacement.code).toBeUndefined();
+  expect(plan.replacement.primary ?? null).toBeNull();
+  expect(plan.requiresClinicalReview).toBe(true);
+});
+it('holds a lone H00 without administrative corroboration',()=>{
+  expect(check(members,{row:{confirmed_dx_json:{code:'H00'}}}).disposition).toBe('review');
+});
+
+it('keeps H00 for clinical review when a payer description and intake procedure are the only corroboration',()=>{
+  expect(check([code('H00',{description:'Payer: synthetic'}),members[2]]).disposition).toBe('review');
+});
+
+it('retains an unclassified free-text code for review when only its description is administrative',()=>{
+  expect(check([code('Synthetic clinical term',{description:'Payer: synthetic carrier'}),members[2]]).disposition).toBe('review');
+  expect(check([code('Synthetic carrier',{description:'Payer: synthetic carrier'}),members[2]]).disposition).toBe('draft_correction');
+});
+
+it('retains source aliases, arbitrary clinical fields and rank type for surviving members',()=>{
+  const next={icd10_code:'F41.9',justification:'Synthetic clinical rationale',is_primary:'0',assessment:{score:8}};
+  expect(check(members,{row:{confirmed_dx_json:[{code:'90791'},next]}}).replacement).toEqual([{...next,is_primary:'1'}]);
+});
+it('holds service or payer rows with an embedded clinical code and leaves source intact',()=>{
+  for(const row of [{code:'H0031',description:'intake; F41.9'},{code:'Payer: synthetic F41.9'}]){
+    expect(check([row,members[2]]).reason).toBe('mixed_clinical_and_administrative_entry');
+  }
 });
