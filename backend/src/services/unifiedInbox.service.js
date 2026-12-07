@@ -285,9 +285,14 @@ export async function getAttentionSummary({ agencyId, userId, scopeToUserId = nu
 }
 
 export async function getConversationDetail(conversationId, { userId, markRead = true } = {}) {
-  const readEpoch = userId ? await captureReadEpoch(userId) : null;
+  // Both must finish before reading message positions, so a later Mark unread
+  // still invalidates this fetch's acknowledgment.
+  const [readEpoch, initialConversation] = await Promise.all([
+    userId ? captureReadEpoch(userId) : null,
+    CommunicationConversation.findById(conversationId)
+  ]);
   let readAcknowledged = false;
-  let conv = await CommunicationConversation.findById(conversationId);
+  let conv = initialConversation;
   if (!conv) return null;
   const emailWorkTicket = await resolveConversationEmailTicket(conv, pool);
   let ticketThreadRevision = null;

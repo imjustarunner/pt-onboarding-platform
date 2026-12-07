@@ -53,8 +53,8 @@ export function responseChangesConversaReadState(response) {
 }
 
 export function announceConversaReadResponse(response) {
-  if (typeof window === 'undefined' || response?.config?.__conversaUnreadIdentity !== conversaUnreadIdentity()
-    || !responseChangesConversaReadState(response)) return;
+  if (typeof window === 'undefined' || !responseChangesConversaReadState(response)
+    || response?.config?.__conversaUnreadIdentity !== conversaUnreadIdentity()) return;
   // No message content, tenant IDs, or credentials enter the event payload.
   window.dispatchEvent(new CustomEvent(CONVERSA_READ_STATE_EVENT));
 }

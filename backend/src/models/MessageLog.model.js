@@ -98,11 +98,15 @@ class MessageLog {
   static async markSent(id, sid = null, metadata = null) {
     await pool.execute(
       `UPDATE message_logs
-       SET delivery_status = 'sent',
+       SET delivery_status = CASE WHEN (twilio_message_sid LIKE BINARY 'notifyre:%'
+             OR (twilio_message_sid IS NULL AND ? LIKE BINARY 'notifyre:%'
+                 AND BINARY JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.sid')) = ?))
+             AND delivery_status IN ('delivered','failed','undeliverable','undelivered','rejected','expired')
+             THEN delivery_status ELSE 'sent' END,
            twilio_message_sid = COALESCE(twilio_message_sid, ?),
            metadata = COALESCE(?, metadata)
        WHERE id = ?`,
-      [sid, metadata ? JSON.stringify(metadata) : null, id]
+      [sid, sid, sid, metadata ? JSON.stringify(metadata) : null, id]
     );
     await this.syncParentContact(id);
     return this.findById(id);

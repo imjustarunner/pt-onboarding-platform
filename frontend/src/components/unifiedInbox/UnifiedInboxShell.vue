@@ -259,6 +259,7 @@ async function openConversation(id, { markRead = true } = {}) {
     });
     if (!current()) return;
     detail.value = data;
+    detailLoading.value = false;
     await nextTick();
     const receipt=conversationBodyReadReceipt(data);
     if(markRead && receipt && current() && document.visibilityState==='visible' && document.hasFocus()){
@@ -505,6 +506,7 @@ watch(
 );
 
 watch([resolvedAgencyId, () => authStore.user?.id, () => authStore.user?.role], () => {
+  entryLoad = null;
   clearArchiveReceipts();
   clearUnifiedInboxCache(); viewLists.clear(); displayedListKey = null;
   activeListRequest?.controller.abort(); activeListRequest = null;
@@ -518,10 +520,7 @@ watch([resolvedAgencyId, () => authStore.user?.id, () => authStore.user?.role], 
   conversations.value = [];
   inboxes.value = [];
   attention.value = {};
-  refreshAll();
-  // Auth and agency hydration can finish after the initial route lookup.
-  // Reopen only the current URL through fresh scoped authorization.
-  if (props.active && !sessionLock.isLocked && !sessionLock.warningActive) openRouteConversation(route.query.conversationId);
+  loadInboxOnEntry(route.query.conversationId);
 });
 
 watch([selectedInboxId, channel, listFilter, noticeCategory, searchFrom, searchHasAttachment, searchDateFrom, searchDateTo], () => {
@@ -538,11 +537,43 @@ watch(searchQ, () => {
   searchDebounce = setTimeout(searchConversations, 300);
 });
 
+let routeRead = null;
+let entryLoad = null;
 function openRouteConversation(value) {
-  const id=Number(value),agencyId=Number(route.query.agencyId);
-  if(!Number.isSafeInteger(id)||id<1||!resolvedAgencyId.value)return;
-  if(agencyId>0&&agencyId!==Number(resolvedAgencyId.value))return;
-  void openConversation(id);
+  const id = Number(value);
+  const agencyId = Number(route.query.agencyId);
+  if (!Number.isSafeInteger(id) || id < 1 || !resolvedAgencyId.value || !authStore.user?.id ||
+      !props.active || sessionLock.isLocked || sessionLock.warningActive ||
+      (agencyId > 0 && agencyId !== Number(resolvedAgencyId.value))) return null;
+  if (routeRead?.id === id && routeRead.requestId === detailRequestId) return routeRead.promise;
+  const promise = openConversation(id);
+  const request = { id, requestId: detailRequestId, promise };
+  routeRead = request;
+  promise.finally(() => { if (routeRead === request) routeRead = null; });
+  return promise;
+}
+
+function loadInboxOnEntry(value) {
+  const scope = [authStore.user?.id, authStore.user?.role, resolvedAgencyId.value];
+  if (!scope[0] || !scope[2] || !props.active || sessionLock.isLocked || sessionLock.warningActive) return;
+  const reading = openRouteConversation(value);
+  if (entryLoad && scope.every((v, i) => v === entryLoad.scope[i])) return;
+  const entry = { scope };
+  entryLoad = entry;
+  // Reserve the first connection for the requested body. Mailbox provisioning,
+  // preferences and counts can follow without delaying the reader.
+  const refresh = async () => {
+    if (reading) {
+      let timer;
+      try {
+        // The list may synchronize SMS or email. Bound its wait if detail stalls.
+        await Promise.race([reading, new Promise(resolve => { timer = setTimeout(resolve, 100); })]);
+      } finally { clearTimeout(timer); }
+    }
+    if (entryLoad === entry && !disposed && props.active && !sessionLock.isLocked && !sessionLock.warningActive)
+      await refreshAll();
+  };
+  void refresh().finally(() => { if (entryLoad === entry) entryLoad = null; });
 }
 watch(() => [route.query.conversationId, route.query.agencyId], ([id]) => openRouteConversation(id));
 let mailboxPoll = null;
@@ -565,19 +596,17 @@ async function refreshSharedState() {
 }
 watch(() => props.active, active => {
   if (active) {
-    if (!detail.value) openRouteConversation(route.query.conversationId);
-    refreshSharedState();
+    if (!detail.value) loadInboxOnEntry(route.query.conversationId);
+    else refreshSharedState();
   }
 });
 watch(() => sessionLock.isLocked || sessionLock.warningActive, (locked, wasLocked) => {
   if (wasLocked && !locked) {
-    refreshAll();
-    if (props.active && !detail.value) openRouteConversation(route.query.conversationId);
+    loadInboxOnEntry(route.query.conversationId || selectedId.value);
   }
 });
 onMounted(() => {
-  refreshAll();
-  openRouteConversation(route.query.conversationId || selectedId.value);
+  loadInboxOnEntry(route.query.conversationId || selectedId.value);
   mailboxPoll = setInterval(refreshSharedState, 30000);
   window.addEventListener('focus', refreshSharedState);
 });

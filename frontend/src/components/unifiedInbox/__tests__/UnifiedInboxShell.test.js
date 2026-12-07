@@ -35,6 +35,25 @@ describe('conversation switching', () => {
       expect.objectContaining({ params: { agencyId: 3, markRead: 0 } }));
     expect(wrapper.findComponent({ name: 'UnifiedConversationThread' }).props('detail').conversation.id).toBe(42);
   });
+  it('requests a deep-linked body before auxiliary controls and keeps the list usable while detail is pending', async () => {
+    navigation.query = { conversationId: '42', agencyId: '2' };
+    let releaseDetail;
+    const order = [];
+    api.get.mockImplementation(url => {
+      order.push(url);
+      if (url === '/communications/conversations/42') return new Promise(resolve => { releaseDetail = resolve; });
+      return Promise.resolve({ data: url === '/communications/conversations' ? { conversations: [{id: 42}] } : {} });
+    });
+    await render();
+    expect(order[0]).toBe('/communications/conversations/42');
+    expect(order.filter(url => url === '/communications/conversations/42')).toHaveLength(1);
+    expect(order).not.toContain('/communications/conversations');
+    await vi.waitFor(() => expect(wrapper.findComponent({ name: 'UnifiedConversationList' }).props('conversations')).toHaveLength(1));
+    releaseDetail({ data: { conversation: { id: 42, channel: 'email' }, messages: [] } });
+    await flushPromises();
+    expect(order).toContain('/communications/attention-summary');
+    expect(order).toContain('/communications/prefs');
+  });
   it('loads existing conversations while mailbox provisioning is still pending', async () => {
     api.post.mockImplementation(() => new Promise(() => {}));
     api.get.mockImplementation(async url => ({ data: url === '/communications/conversations' ? { conversations: [{ id: 9 }] } : {} }));

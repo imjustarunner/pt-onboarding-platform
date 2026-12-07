@@ -25,7 +25,7 @@ import { isPublicAuthFormActive } from '../utils/publicAuthForm.js';
 import { requestAgencyId } from '../utils/requestAgencyContext.js';
 import { mobileMainCookieSessionOnly } from '../utils/mobileMainHandoff.js';
 import { isNluPrehireWorkspace } from '../utils/nluPrehireForm.js';
-import { announceConversaReadResponse, conversaUnreadIdentity } from '../utils/conversaUnreadEvents.js';
+import { announceConversaReadResponse, conversaUnreadIdentity, responseChangesConversaReadState } from '../utils/conversaUnreadEvents.js';
 
 const api = axios.create({
   baseURL: (typeof window !== 'undefined' && (isProductApiHost(window.location.hostname) || isSchoolCareBridgeHost(window.location.hostname) || (window.location.hostname.replace(/^www\./,'') === 'mh4kidz.org' && isSchoolCareBridgePath(window.location.pathname)))) ? '/api' : getApiBaseUrl(),
@@ -168,7 +168,7 @@ function checkRequestStorm(config) {
 // Request interceptor
 api.interceptors.request.use(
   (config) => {
-    config.__conversaUnreadIdentity = conversaUnreadIdentity();
+    if (responseChangesConversaReadState({ config })) config.__conversaUnreadIdentity = conversaUnreadIdentity();
     const family=familyDeviceContext();
     if(family){
       // Ignore any unrelated full-workspace cookie/token. The server accepts this
