@@ -5424,7 +5424,7 @@ router.beforeEach(async (to, from, next) => {
     cookieBootstrapAttempted = true;
     const bootstrapIsCurrent = captureOrganizationNavigation(authStore, navigation);
     try {
-      const resp = await api.get('/users/me', { skipGlobalLoading: true, skipAuthRedirect: true, timeout: 10000 });
+      const resp = await api.get('/users/me', { skipStoredAgency: true, skipGlobalLoading: true, skipAuthRedirect: true, timeout: 10000 });
       if (!bootstrapIsCurrent()) return authStore.isAuthenticated;
       const u = resp?.data || null;
       if (!u || (!u.id && !u.email)) return false;
