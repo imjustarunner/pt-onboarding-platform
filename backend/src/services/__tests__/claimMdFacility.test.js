@@ -4,7 +4,7 @@ vi.mock('../../config/clinicalDatabase.js', () => ({ default: { execute: vi.fn()
 import { buildClaimMdJsonClaim } from '../claimMd.service.js';
 
 const patient = { firstName:'Demo', lastName:'Patient', dateOfBirth:'1980-01-01', sex:'F', addressLine1:'99 Patient Road', city:'Patient City', state:'CO', postalCode:'80000' };
-const insurance = { verifiedForClaims:true, acceptAssignment:true, patient, primary:{ payerId:'COCHA', memberId:'SYNTHETIC', subscriberFirstName:'Demo', subscriberLastName:'Patient', subscriberDob:patient.dateOfBirth, subscriberSex:'F', subscriberAddressLine1:patient.addressLine1, subscriberCity:patient.city, subscriberState:'CO', subscriberPostalCode:patient.postalCode, relationshipToSubscriber:'self' } };
+const insurance = { verifiedForClaims:true, acceptAssignment:true, patient, primary:{ programType:'medicaid', payerId:'COCHA', memberId:'SYNTHETIC', subscriberFirstName:'Demo', subscriberLastName:'Patient', subscriberDob:patient.dateOfBirth, subscriberSex:'F', subscriberAddressLine1:patient.addressLine1, subscriberCity:patient.city, subscriberState:'CO', subscriberPostalCode:patient.postalCode, relationshipToSubscriber:'self' } };
 const claim = { id:12, agency_id:2, billing_npi:'1215615711', rendering_npi:'1234567893', diagnosis_codes_json:['R69'], place_of_service:'10', date_of_service:'2026-11-02' };
 const lines = [{ procedure_code:'H0002', units:1, charge_cents:3000, modifiers_json:['U9'] }];
 const practice = { name:'Demo Practice LLC', claim_facility_name:'Demo Facility', tax_id:'123456789', phone_number:'3035550100', street_address:'10 Office Street', city:'Denver', state:'CO', postal_code:'802021234' };
@@ -57,5 +57,5 @@ it('uses the stable claim number as the outgoing PCN while retaining an attempt-
 it('blocks a mismatched Medicaid subscriber in either billing position before building a claim',()=>{
  const mismatch={...insurance.primary,insurerName:'Colorado Medicaid',isMedicaid:true,relationshipToSubscriber:'child',subscriberFirstName:'Other',subscriberLastName:'Holder'};
  expect(()=>buildClaimMdJsonClaim(claim,lines,{insurance:{...insurance,primary:mismatch},practice})).toThrow('Medicaid must be checked for this client');
- expect(()=>buildClaimMdJsonClaim(claim,lines,{insurance:{...insurance,primary:{...insurance.primary,payerId:'84146',insurerName:'CHAMPVA'},secondary:mismatch},practice})).toThrow('Medicaid must be checked for this client');
+ expect(()=>buildClaimMdJsonClaim({...claim,diagnosis_codes_json:['F41.1']},[{...lines[0],procedure_code:'90834'}],{insurance:{...insurance,primary:{...insurance.primary,programType:'commercial',payerId:'84146',insurerName:'CHAMPVA'},secondary:mismatch},practice})).toThrow('Medicaid must be checked for this client');
 });

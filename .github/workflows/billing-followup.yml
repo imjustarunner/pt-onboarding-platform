@@ -319,7 +319,7 @@ jobs:
           MYSQL_DATABASE: family_billing_test
           MYSQL_USER: family_billing_test
           MYSQL_PASSWORD: synthetic-only
-        ports: ['33316:3306']
+        ports: ['3306/tcp']
         options: >-
           --health-cmd="mysqladmin ping --silent"
           --health-interval=10s --health-timeout=5s --health-retries=12
@@ -327,12 +327,10 @@ jobs:
       SKIP_DB_CONNECT: '1'
       PUPPETEER_SKIP_DOWNLOAD: 'true'
       DB_HOST: '127.0.0.1'
-      DB_PORT: '33316'
       DB_NAME: family_billing_test
       DB_USER: family_billing_test
       DB_PASSWORD: synthetic-only
       CLINICAL_DB_HOST: '127.0.0.1'
-      CLINICAL_DB_PORT: '33316'
       CLINICAL_DB_NAME: family_billing_test
       CLINICAL_DB_USER: family_billing_test
       CLINICAL_DB_PASSWORD: synthetic-only
@@ -341,6 +339,12 @@ jobs:
       CLIENT_CHAT_ENCRYPTION_KEY_BASE64: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       BILLING_FOLLOWUP_MYSQL_TEST: '1'
     steps:
+      - name: Connect to this job's MySQL fixture
+        env:
+          FIXTURE_PORT: ${{ job.services.mysql.ports['3306'] }}
+        run: |
+          echo "DB_PORT=$FIXTURE_PORT" >> "$GITHUB_ENV"
+          echo "CLINICAL_DB_PORT=$FIXTURE_PORT" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:

@@ -395,6 +395,18 @@
             <button v-if="clientPlanError || awaitingPlanSupervisor" type="button" class="na-btn-outline" @click="loadClientTreatmentPlan(effectiveClientId)">Reload treatment plans</button>
           </template>
         </section>
+        <details v-if="isProgressAid && !chartNoteReadOnly && !loadingClientPlan && chartIntakeSource
+          && chartIntakeSource.clientId === Number(effectiveClientId) && chartIntakeSource.agencyId === Number(chartAgencyIdForSave)"
+          class="na-progress-diagnoses">
+          <summary>Diagnoses on file · {{ primaryChartDiagnosis?.icd10_code || 'No primary diagnosis' }}</summary>
+          <dl v-if="chartDiagnoses.length">
+            <template v-for="dx in chartDiagnoses" :key="dx.icd10_code">
+              <dt><strong>{{ dx.icd10_code }}</strong> · {{ dx.description || 'Description unavailable' }}<span v-if="Number(dx.is_primary) === 1"> · Primary</span></dt>
+              <dd>{{ dx.justification || 'No justification on file' }}</dd>
+            </template>
+          </dl>
+          <p v-else>No current diagnoses on file.</p>
+        </details>
         <div v-if="durationCodeMismatch && !chartNoteReadOnly && !isTerminationAid" class="na-duration-mismatch" role="status">
           <p>{{ durationCodeMismatch.minutes }} minutes is outside the range for {{ durationCodeMismatch.currentCode }}.</p>
           <button v-if="durationCodeMismatch.proposedCode" type="button" class="na-btn-primary"
@@ -14775,4 +14787,8 @@ a.na-chip--link {
 
 <style scoped>
 .na-signing-issues{margin:14px 0;padding:14px;border:1px solid #b42318;border-radius:8px;background:#fff7f6;color:#8a2118}.na-signing-issues ul{display:grid;gap:10px;margin-bottom:0;padding-left:22px}.na-signing-issues li button{display:block;text-decoration:underline;text-align:left}.clinical-note-workspace :deep([data-signing-attention]){outline:3px solid #b9771b;outline-offset:4px;scroll-margin-top:120px}
+.na-progress-diagnoses { margin: .5rem 0; }
+.na-progress-diagnoses summary { cursor: pointer; font-weight: 600; }
+.na-progress-diagnoses dl { margin: .5rem 0; }
+.na-progress-diagnoses dd { margin: 0 0 .4rem 1rem; }
 </style>

@@ -882,6 +882,26 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     }finally{wrapper.unmount();}
   });
 
+  it('shows the current chart diagnosis set in a newly opened progress note before generation', async () => {
+    const { wrapper, state } = await workspace('');
+    const diagnoses = [
+      { icd10_code: 'F41.1', is_primary: 1, justification: 'Synthetic primary evidence.' },
+      { icd10_code: 'Z63.4', is_primary: 0, justification: 'Synthetic family context.' }
+    ];
+    api.get.mockImplementation(async url => ({ data: url === '/medical-billing/clients/2104/chart' ? { diagnoses } : {} }));
+    try {
+      await state.onDocumentationQueueSelect({ clinicalSessionId: 214, officeEventId: 40, agencyId: 7, clientId: 2104,
+        providerUserId: 501, clientName: 'Synthetic Client', serviceCode: '90834', dateOfService: '2026-12-02', noteStatus: 'none' });
+      await flushPromises();
+      const disclosure = wrapper.get('.na-progress-diagnoses');
+      expect(disclosure.get('summary').text()).toContain('F41.1');
+      expect(disclosure.findAll('dd').map(row => row.text())).toEqual(diagnoses.map(row => row.justification));
+      state.signedNoteViewerId = 109;
+      await flushPromises();
+      expect(wrapper.find('.na-progress-diagnoses').exists()).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
+
   it('stores a progress note adjustment event month in the signed chart fields',async()=>{
     const {wrapper,state}=await workspace();
     try {

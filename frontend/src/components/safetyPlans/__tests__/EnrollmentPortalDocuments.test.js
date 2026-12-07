@@ -42,7 +42,7 @@ it('opens medical record history first and guards clinical answers when leaving 
  wrapper=shallowMount(ClientMedicalRecordsTab,{props:{clientId:41,agencyId:2},global:{stubs:{EnrollmentPortalDocuments:{template:'<div class="portal-editor" />',methods:{prepareToLeave}},SafetyPlansPanel:{template:'<div class="clinical-editor" />',methods:{confirmDiscard}}}}});
  await flushPromises();const tabs=wrapper.findAll('.medical-document-tabs button');
  expect(tabs[0].text()).toBe('Record history');expect(wrapper.find('.portal-editor').exists()).toBe(false);
- await tabs[1].trigger('click');expect(wrapper.find('.clinical-editor').exists()).toBe(true);
+ await tabs.find(tab=>tab.text()==='Clinical forms').trigger('click');expect(wrapper.find('.clinical-editor').exists()).toBe(true);
  const paperTab=tabs.find(tab=>tab.text()==='Full paper enrollment');
  await paperTab.trigger('click');expect(confirmDiscard).toHaveBeenCalled();expect(wrapper.find('.clinical-editor').exists()).toBe(true);
  confirmDiscard.mockReturnValue(true);await paperTab.trigger('click');expect(wrapper.find('.clinical-editor').exists()).toBe(false);expect(wrapper.find('.paper-enrollment-upload').exists()).toBe(true);
