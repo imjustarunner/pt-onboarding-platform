@@ -1,3 +1,5 @@
+import { documentedServiceLocation } from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
+import { withBookedServiceLocation } from '../services/bookedClinicalLocation.service.js';
 import {clinicalNoteDiagnosisCodes} from '../services/clinicalNoteDiagnosisSnapshot.js';
 import {loadCurrentClinicalDiagnoses} from '../services/currentClinicalDiagnoses.service.js';
 import { requireClientServiceKind } from '../services/clientServiceContext.service.js';
@@ -376,6 +378,12 @@ export const createSessionNote = async (req, res, next) => {
       if (fullProgressNoteRequiresSession({ toolId: metadata.toolId, serviceCode: selectedService, noteKind: noteTypeRaw })) {
         assertActualProgressSessionSnapshot(currentSession, { providerUserId: req.user.id });
         metadata.dateOfService = progressNoteServiceDate(currentSession, metadata, sourceDraft?.date_of_service);
+      }
+      if (selectedService && !reviewOnly && !metadata.nonBillable) {
+        const booked = await withBookedServiceLocation(currentSession, metadata);
+        const location = documentedServiceLocation(metadata, booked);
+        if (location.locationLabel) metadata.structuredChart = { ...metadata.structuredChart,
+          locationLabel: location.locationLabel, placeOfService: location.placeOfService || null };
       }
       metadata=await protectNarrivaPreflightMetadata({metadata,draft:sourceDraft,session,authorUserId:req.user.id,notePayload:notePayloadRaw});
       clinicalNoteDiagnosisCodes({metadata_json:metadata});

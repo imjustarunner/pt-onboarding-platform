@@ -1,7 +1,7 @@
 name: AuricWell clinical integrity candidate
 on:
   push:
-    branches: [codex/auricwell-clinical-integrity-coordinated-rc-20261207, codex/auricwell-clinical-integrity-03-04-20261207, codex/auricwell-clinical-integrity-05-integrated-20261207, codex/auricwell-plan-diagnosis-followup]
+    branches: [codex/auricwell-clinical-integrity-coordinated-rc-20261207, codex/auricwell-clinical-integrity-03-04-20261207, codex/auricwell-clinical-integrity-05-integrated-20261207, codex/auricwell-plan-diagnosis-followup, codex/auricwell-clinical-integrity-06-20261207, codex/auricwell-quick-sign-coordinated-20261207]
   workflow_dispatch:
 permissions:
   contents: read

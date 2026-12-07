@@ -1,3 +1,5 @@
+import { documentedServiceLocation } from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
+import { withBookedServiceLocation } from '../services/bookedClinicalLocation.service.js';
 import { readClientClinicalContext } from '../services/clientClinicalContext.service.js';
 import {loadEncounterTreatmentPlanEligibility} from '../services/treatmentPlanEncounterEligibility.service.js';
 import {isProgressNoteToolId} from '../config/clinicalNotePlanOutput.js';
@@ -186,7 +188,10 @@ export const getMobileClinicalContext=async(req,res,next)=>{
   const serviceLocationId=Object.hasOwn(savedLocation,'serviceLocationId')?positiveId(savedLocation.serviceLocationId):positiveId(session?.service_location_id);
   const billingOfficeLocationId=Object.hasOwn(savedLocation,'billingOfficeLocationId')?positiveId(savedLocation.billingOfficeLocationId):positiveId(session?.billing_office_location_id)||positiveId(office?.office_location_id);
   const placeOfService=String(Object.hasOwn(savedLocation,'placeOfService')?savedLocation.placeOfService || '':session?.place_of_service || '');
-  const savedLocationLabel=String(meta.sessionContext?.locationLabel||meta.locationLabel||session?.location_label||'').trim();
+  const version = noteSource?.source?.clinical_version_encounter_context;
+  const frozen = !!noteSource?.source?.provider_signed_at;
+  const savedSite = documentedServiceLocation(meta, session || {}, version || {});
+  const savedLocationLabel = savedSite.locationLabel;
   const [[risk]] = await pool.execute(`SELECT MAX(risk_assessment_required) AS required FROM narriva_reviews WHERE agency_id=? AND ((draft_id IS NOT NULL AND draft_id=?) OR (clinical_note_id IS NOT NULL AND clinical_note_id=?) OR (clinical_session_id IS NOT NULL AND clinical_session_id=?))`,[agencyId,draftId,noteId,sessionId]);
   const riskAssessmentRequired=Number(risk?.required)===1;
   const capabilities=await narrivaWriterCapabilities(userId,agencyId);
@@ -196,8 +201,12 @@ export const getMobileClinicalContext=async(req,res,next)=>{
   let locationChoices=[],locationChoicesUnavailable=false;
   try{const data=await invokeMobileClinicalController(listServiceLocations,req,{query:{agencyId,forNoteAid:'1',includeInactive:'0'}});locationChoices=data.choices||[];}
   catch{locationChoicesUnavailable=true;}
-  const assignedLocation=locationChoices.find(choice=>serviceLocationId?Number(choice.serviceLocationId)===serviceLocationId:billingOfficeLocationId&&Number(choice.billingOfficeLocationId)===billingOfficeLocationId&&choice.placeOfService===placeOfService);
-  const locationLabel=savedLocationLabel||assignedLocation?.name||({'02':'Telehealth','10':'Telehealth','03':'School','11':'Office','12':'Home'})[placeOfService]||(office?'Office':'');
+  const assignedLocation=serviceLocationId && locationChoices.find(choice=>Number(choice.serviceLocationId)===serviceLocationId);
+  let locationLabel = savedLocationLabel || '';
+  if (!locationLabel && !frozen && !meta.sessionContext?.locationCleared) {
+    const booked = assignedLocation ? null : await withBookedServiceLocation(session, meta);
+    locationLabel = assignedLocation?.name || booked?.location_label || (Number(session?.is_telehealth) === 1 ? 'Telehealth' : '');
+  }
   const preferredMode=preference?.default_mode||'manual';
   const defaultMode=preferredMode==='manual'&&capabilities.manualAllowed===false?'narriva':preferredMode;
   const signedContext=noteSource?await noteReviewContext(req,noteSource):null;

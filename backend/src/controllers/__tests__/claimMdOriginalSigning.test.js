@@ -74,7 +74,7 @@ it('rejects nonclinical actors before opening a signing transaction',async()=>{
 it('signs a progress note with the acknowledged plan and appends the event date to the chart in the signing transaction',async()=>{
  const session={id:10,appointment_id:84,agency_id:450,client_id:2297,provider_user_id:7,service_code:'90837',
    source_timezone:'America/Denver',scheduled_start_at:new Date('2026-11-04T03:30:00Z')};
- const metadata={serviceCode:'90837',dateOfService:'2026-11-03',selectedTreatmentPlanId:91,draftId:321,
+ const metadata={serviceCode:'90837',locationLabel:'Booked clinic',dateOfService:'2026-11-03',selectedTreatmentPlanId:91,draftId:321,
    structuredChart:{diagnoses:[{icd10_code:'F43.22',justification:'Documented impairment',stressorEventMonth:'2026-10'}]}};
  Object.assign(note,{clinical_session_id:10,note_type:'PROGRESS_NOTE',is_billable:1,metadata_json:metadata});
  const original=db.execute.getMockImplementation();
@@ -102,7 +102,7 @@ function datedProgressNote(documentedDate, sessionFields = {}) {
   const session = {
     id: 10, appointment_id: 84, agency_id: 450, client_id: 2297, provider_user_id: 7,
     service_code: '90837', source_timezone: 'America/Denver',
-    scheduled_start_at: new Date('2026-11-04T03:30:00Z'), ...sessionFields
+    scheduled_start_at: new Date('2026-11-04T03:30:00Z'), metadata_json: {locationLabel:'Booked office'}, ...sessionFields
   };
   Object.assign(note, {
     clinical_session_id: session.id, note_type: 'PROGRESS_NOTE', is_billable: 1,
@@ -133,7 +133,7 @@ it('rolls back a new signature for a conflicting note date even with a current s
 });
 
 it('freezes the encounter-local service day in the new signed version when an older note omits it', async () => {
-  const req = datedProgressNote(undefined, { metadata_json: { serviceDate: '2026-11-04' } });
+  const req = datedProgressNote(undefined, { metadata_json: { serviceDate: '2026-11-04', locationLabel:'Booked office' } });
   const next = vi.fn();
   await signClinicalNote(req, response(), next);
   expect(next).not.toHaveBeenCalled();
@@ -164,4 +164,15 @@ it('preserves an unchanged, verified H0002 source through the real signing handl
  expect(next).not.toHaveBeenCalled();expect(m.screenSource).toHaveBeenCalledOnce();expect(m.screenSignature).toHaveBeenCalledOnce();
  expect(events.indexOf('source_verified')).toBeLessThan(events.indexOf('provider_signature'));
  expect(db.commit).toHaveBeenCalledOnce();
+});
+
+it('rejects a billing code without a documented service site before writing any signature', async () => {
+  const req = datedProgressNote('2026-11-03', {metadata_json:{},place_of_service:'11'});
+  req.body.locationLabel = 'Location supplied only on the signature request';
+  const next = vi.fn();
+  await signClinicalNote(req, response(), next);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({status:409,code:'location'}));
+  expect(db.rollback).toHaveBeenCalledOnce();
+  expect(m.original).not.toHaveBeenCalled();
+  expect(db.execute.mock.calls.some(([sql]) => /^(UPDATE|INSERT|DELETE)/.test(sql))).toBe(false);
 });

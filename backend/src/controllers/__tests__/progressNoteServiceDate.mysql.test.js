@@ -78,8 +78,8 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
       for (const statement of splitSqlStatements(stripSqlLineComments(sql))) await testDb.pool.query(statement);
     }
     await testDb.pool.execute(`INSERT INTO clinical_sessions
-      (id,agency_id,client_id,provider_user_id,appointment_id,service_code,source_timezone,scheduled_start_at)
-      VALUES (20,2,3,7,80,'90834','America/Denver','2026-11-04 03:30:00')`);
+      (id,agency_id,client_id,provider_user_id,appointment_id,service_code,source_timezone,scheduled_start_at,metadata_json,place_of_service)
+      VALUES (20,2,3,7,80,'90834','America/Denver','2026-11-04 03:30:00',JSON_OBJECT('locationLabel','Booked synthetic school'),'03')`);
     await testDb.pool.query('CREATE TABLE synthetic_draft (date_of_service DATE NOT NULL)');
     await testDb.pool.execute("INSERT INTO synthetic_draft VALUES ('2026-11-03')");
 
@@ -160,7 +160,16 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
     const effective = await getEffectiveNote({ note: signed }, testDb.pool);
     expect(effective.clinical_version_id).toBe(receipt.revisionId);
     expect(effective.clinical_version_content_hash).toBe(receipt.revisionContentHash);
-    expect(effective.clinical_version_encounter_context.dateOfService).toBe('2026-11-03');
+    expect(effective.clinical_version_encounter_context).toMatchObject({
+      dateOfService:'2026-11-03', locationLabel:'Booked synthetic school', placeOfService:'03'
+    });
+    await testDb.pool.execute("UPDATE clinical_sessions SET metadata_json=JSON_OBJECT('locationLabel','Later schedule label') WHERE id=20");
+    try {
+      const reloaded = await getEffectiveNote({note:await noteRow(note.id)}, testDb.pool);
+      expect(reloaded.clinical_version_encounter_context.locationLabel).toBe('Booked synthetic school');
+    } finally {
+      await testDb.pool.execute("UPDATE clinical_sessions SET metadata_json=JSON_OBJECT('locationLabel','Booked synthetic school') WHERE id=20");
+    }
     expect(effective.clinical_version_signatures).toEqual([expect.objectContaining({ action: 'initial_author_sign', actorUserId: 7 })]);
     const retry = await sign(note);
     expect(retry.status).toBe(200);

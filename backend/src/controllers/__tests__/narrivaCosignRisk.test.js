@@ -1,5 +1,5 @@
 import {beforeEach,expect,it,vi} from 'vitest';
-const m=vi.hoisted(()=>({clinical:vi.fn(),main:vi.fn(),getConnection:vi.fn(),load:vi.fn(),original:vi.fn(),approved:vi.fn(),append:vi.fn(),policy:vi.fn(),sync:vi.fn()}));
+const m=vi.hoisted(()=>({quick:vi.fn(),clinical:vi.fn(),main:vi.fn(),getConnection:vi.fn(),load:vi.fn(),original:vi.fn(),approved:vi.fn(),append:vi.fn(),policy:vi.fn(),sync:vi.fn()}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:m.clinical,getConnection:m.getConnection}}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.main},onTableWrite:vi.fn()}));
 vi.mock('../../services/clinicalEligibility.service.js',()=>({default:{ensureAgencyAccess:vi.fn()}}));
@@ -9,6 +9,7 @@ vi.mock('../../services/clinicalNoteVersionBilling.service.js',async original=>(
 vi.mock('../../services/supervisedBillingPolicy.service.js',async original=>({...await original(),resolveNoteDocumentationPolicy:m.policy}));
 vi.mock('../../services/clinicalSupervisorReview.service.js',async original=>({...await original(),reviewSnapshotToken:()=> 'current-snapshot',synchronizeSupervisorQueue:m.sync}));
 vi.mock('../../services/assistantClinicalSourceChange.service.js',()=>({queueCommittedClinicalSourceChange:vi.fn()}));
+vi.mock('../../services/narrivaReview.service.js',()=>({assertNarrivaQuickSign:m.quick}));
 import {cosignClinicalNote} from '../medicalBilling.controller.js';
 let note,db;
 const response=()=>({json:vi.fn(),status:vi.fn().mockReturnThis()});
@@ -42,4 +43,16 @@ it('returns an already-recorded supervisor receipt without creating a new signat
  note.supervisor_cosigned_at='2026-11-17T20:30:00Z';note.supervisor_cosigned_by_user_id=5102;
  const next=vi.fn(),res=response();await cosignClinicalNote(request(),res,next);
  expect(next).not.toHaveBeenCalled();expect(m.append).not.toHaveBeenCalled();expect(res.json).toHaveBeenCalledWith(expect.objectContaining({cosignedAt:'2026-11-17T20:30:00Z'}));
+});
+
+it('binds the real Quick Sign review and original revision in the committed supervisor receipt', async () => {
+ note.metadata_json={narrivaContext:{riskAssessmentIncluded:true,riskAssessmentCompleted:true},structuredChart:{riskAssessment:{patientDeniesAll:true}}};
+ m.quick.mockResolvedValue({id:82,rulesVersion:'test-version',sourceHash:'verified-hash'});
+ const req=request();Object.assign(req.body,{quickSign:true,narrivaReviewId:82,sourceHash:'ignored-client-hash'});
+ const next=vi.fn();await cosignClinicalNote(req,response(),next);
+ expect(next).not.toHaveBeenCalled();
+ expect(note.metadata_json.supervisorCosign).toMatchObject({signatureMethod:'narriva_quick_sign',narrivaReview:{
+  reviewId:82,rulesVersion:'test-version',sourceHash:'verified-hash',revisionId:9401,contentHash:'reviewed-version'
+ }});
+ expect(m.append).toHaveBeenCalledOnce();
 });

@@ -21,11 +21,12 @@ agencies.setCurrentAgency(agency);
 agencies.userAgencies = [agency];
 const components = {
   draft: () => import('../../src/views/admin/ClinicalNoteGeneratorView.vue'),
+  'booked-location': () => import('../../src/views/admin/ClinicalNoteGeneratorView.vue'),
   supervisor: () => import('../../src/components/clinical/ClinicalNoteSupervisorReview.vue'),
   screening: () => import('../../src/components/clinical/H0002ScreeningReview.vue')
 };
 const component = (await (components[scenario] || components.screening)()).default;
-const props = scenario === 'supervisor' ? { noteId: 71, agencyId: 7, providerId: 71 } : scenario === 'draft' ? {} : { sessionId, agencyId: 7 };
+const props = scenario === 'supervisor' ? { noteId: 71, agencyId: 7, providerId: 71 } : ['draft','booked-location'].includes(scenario) ? {} : { sessionId, agencyId: 7 };
 let view;
 const app = createApp({ render: () => h(component, { ...props, ref: el => { view = el; } }) });
 app.use(pinia).use(router).mount('#app');
@@ -43,5 +44,18 @@ if (scenario === 'draft') {
   button.textContent = 'Select synthetic queued draft B';
   button.onclick = () => state.onLibrarySidebarSelect({ source: 'draft', raw: draftRow(612) });
   document.body.prepend(button);
+}
+if (scenario === 'booked-location') {
+  await nextTick();
+  const state = view.$.setupState;
+  const draft = draftRow(701);
+  draft.service_code = 'H0004';
+  draft.client_id = 22;
+  draft.output_json = {sections:{Narrative:'Synthetic service.'},meta:{aidId:'h0004_note',writerMode:'manual'}};
+  await state.loadDraftIntoWorkspace(draft);
+  state.selectedAidId = 'h0004_note';
+  state.selectedServiceCode = 'H0004';
+  state.showAidPicker = false;
+  await state.loadNarrivaEncounterService();
 }
 document.body.dataset.ready = scenario;

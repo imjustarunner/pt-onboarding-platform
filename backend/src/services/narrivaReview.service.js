@@ -1,7 +1,8 @@
+import { hasBlockingSupervisorChanges } from './billingClinicalApproval.service.js';
 import { progressEvidenceEnabled, reviewProgressEvidence } from './narrivaProgressEvidence.service.js';
 import { intakeDocumentationStatement, intakeObjectiveFirst } from '../../../frontend/src/utils/clinicalNoteRecordSections.js';
 import { clinicalServiceRequirements } from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
-import { narrivaQualityCriteria } from './narrivaReviewPolicy.service.js';
+import { NARRIVA_CHECKS, narrivaQualityCriteria } from './narrivaReviewPolicy.service.js';
 import { parseNoteSections } from './clinicalNoteSections.service.js';
 import { buildClinicalIntakeSourceContext } from './noteAidIntakeSources.service.js';
 import { encounterConsentStatement } from '../../../frontend/src/utils/narrivaProgressContext.js';
@@ -578,6 +579,31 @@ export async function readNarrivaReview(user,id,agencyId,{clinicalDb,poll=false}
  const source=await loadNarrivaSource(user,review,{clinicalDb});
  return evaluateStoredReview(user,review,source);
 }
+async function latestSigningReviewId(agencyId, noteId, authorId, supervisorId) {
+ const [[row]] = await pool.execute(
+  'SELECT id FROM narriva_reviews WHERE agency_id=? AND clinical_note_id=? AND actor_user_id IN (?,?) ORDER BY id DESC LIMIT 1',
+  [agencyId, noteId, authorId, supervisorId]
+ );
+ return row?.id;
+}
+
+function quickSignBlocker(review, source, features, policy, user) {
+ const note = source.source;
+ if (!features.compliance || !features.quickSign) return 'Quick Sign is disabled for this organization.';
+ if (!source.noteId || review.phase !== 'output' || !note.provider_signed_at) return 'The provider must sign the note before supervisor Quick Sign.';
+ if (note.supervisor_cosigned_at) return 'The supervisor signature is already recorded.';
+ if (Number(policy?.supervisorUserId) !== Number(user.id) || Number(note.created_by_user_id) === Number(user.id)) return 'Only the assigned reviewing supervisor can use Quick Sign.';
+ if (!positiveId(note.clinical_version_id) || Number(note.clinical_version_number) !== 1 || note.clinical_version_pending_id) return 'Open version history to review and sign the current version.';
+ if (/treatment.?plan/i.test(String(source.meta.noteType || note.note_type || ''))) return 'Use the treatment plan approval workflow.';
+ if (hasBlockingSupervisorChanges(source.meta.reviewRequests)) return 'Review the outstanding correction request with the author.';
+ if (review.status === 'stale' || review.status === 'unavailable') return 'Run Narriva Compliance again on the current note and guidance.';
+ if (review.earlierAuthorDecision || review.manualEdited || review.qualityBypass || review.priorDecisions?.length || source.meta.narrivaPreflight?.keptAsIs || source.meta.narrivaSupervisorFlags?.length) return 'Review the retained provider decisions using standard supervisor review.';
+ if (review.checks?.some(check => check.advisories?.some(advisory => advisory.category === 'risk'))) return 'Review the safety advisory using standard supervisor review.';
+ const passed = new Set((review.checks || []).filter(check => check.status === 'passed' && !check.findings?.length).map(check => check.id));
+ if (review.status !== 'passed' || review.scoring?.passed !== true || review.checks?.length !== NARRIVA_CHECKS.length || !NARRIVA_CHECKS.every(([id]) => passed.has(id))) return 'Complete all five required checks and the documentation quality review.';
+ return null;
+}
+
 async function evaluateStoredReview(user,review,source,writerGuidance){
  // Applying the original signature adds a revision and signature metadata.
  // Reuse the author's completed review only while that original clinical evidence
@@ -604,7 +630,12 @@ async function evaluateStoredReview(user,review,source,writerGuidance){
  }
  const features=await narrivaFeatures(review.agencyId);
  const policy=source.noteId?await resolveNoteDocumentationPolicy(source.source):null;
- review.quickSignEligible=!!(features.compliance && features.quickSign && !review.earlierAuthorDecision && review.phase!=='pre_generation' && !review.priorDecisions?.length && !source.meta.narrivaPreflight?.keptAsIs && !source.meta.narrivaSupervisorFlags?.length && !/treatment.?plan/i.test(String(source.meta.noteType || source.source.note_type || '')) && review.status==='passed' && review.scoring?.passed===true && review.checks.length===5 && review.checks.every(c=>c.status==='passed' && !c.findings?.length && !c.advisories?.some(advisory=>advisory.category==='risk')) && source.source.provider_signed_at && !source.source.supervisor_cosigned_at && !source.source.clinical_version_pending_id && Number(policy?.supervisorUserId)===Number(user.id) && Number(source.source.created_by_user_id)!==Number(user.id));
+ review.quickSignReason = quickSignBlocker(review, source, features, policy, user);
+ if (!review.quickSignReason) {
+  const latest = await latestSigningReviewId(source.agencyId, source.noteId, source.source.created_by_user_id, user.id);
+  if (Number(latest) !== Number(review.id)) review.quickSignReason = 'Open the latest review for this note before using Quick Sign.';
+ }
+ review.quickSignEligible = !review.quickSignReason;
  if(review.phase==='pre_generation' && Number(review.actorUserId)===Number(user.id) && ['running','action_required','passed','bypassed','stale','unavailable'].includes(review.status) && review.workingDraft){
    review.draftPreview=review.workingDraft;
    review.draftPreviewSections=parseNoteSections(review.workingDraft,{intake:['90791','H0031'].includes(source.service.documentationCode || source.service.code) && source.service.assessmentKind!=='additional',skipMse:source.encounter.clientPresent===false || /^H/.test(source.service.documentationCode || source.service.code || '')});
@@ -651,7 +682,8 @@ export async function resolveNarrivaFinding(req) {
 export async function assertNarrivaQuickSign({user,noteId,agencyId,reviewId,clinicalDb}) {
  if(!positiveId(reviewId))throw narrivaError(409,'Run Narriva Compliance on the current note before Quick Sign.');
  const review=await readNarrivaReview(user,reviewId,agencyId,{clinicalDb});
- if(Number(review.noteId)!==Number(noteId) || !review.quickSignEligible)throw narrivaError(409,'Quick Sign requires five passed checks, at least 70% quality evidence on this exact note, and your current supervisor authority.');
+ if (Number(review.noteId) !== Number(noteId)) throw narrivaError(409,'Open the review for this note before using Quick Sign.');
+ if (!review.quickSignEligible) throw narrivaError(409,review.quickSignReason || 'Run Narriva Compliance on the current note before Quick Sign.');
  return review;
 }
 export async function latestDraftReview(user, agencyId, draftId, sessionId) {
@@ -696,10 +728,14 @@ async function canRecheckSubmission(user,source) {
 export async function currentNarrivaNoteStatus(user,{agencyId,noteId}) {
  const source=await loadNarrivaSource(user,{agencyId,noteId});
  const captured=await recordedSubmissionReview(source);
- const review=captured
-  ? await evaluateStoredReview(user,await readStoredReview(captured.id),source)
-  : await latestNarrivaStatus(user,agencyId,noteId,{actorUserId:Number(source.source.created_by_user_id)});
  const canRecheck=await canRecheckSubmission(user,source);
+ const currentId = canRecheck
+  ? await latestSigningReviewId(agencyId, noteId, source.source.created_by_user_id, user.id)
+  : null;
+ const reviewId = currentId || captured?.id;
+ const review = reviewId
+  ? await evaluateStoredReview(user, await readStoredReview(reviewId), source)
+  : await latestNarrivaStatus(user,agencyId,noteId,{actorUserId:Number(source.source.created_by_user_id)});
  return {review,canRecheck};
 }
 

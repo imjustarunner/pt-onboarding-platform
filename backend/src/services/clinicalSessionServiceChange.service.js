@@ -1,3 +1,4 @@
+import { withBookedServiceLocation } from './bookedClinicalLocation.service.js';
 import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import { editableUnsignedClaims, retireUnsignedClaims } from './unsignedClinicalClaim.service.js';
 import {hasReviewedExtendedPsychotherapy, resolveExtendedEncounter90837} from '../utils/noteAidBillingAddons.js';
@@ -30,7 +31,7 @@ export function clinicalServiceChangeSummary(session) {
   const meta=parse(session?.metadata_json),duration=Number(meta.actualTreatmentTime?.durationMinutes||session?.actual_duration_minutes||session?.duration_minutes)||Math.round((utc(session?.scheduled_end_at)-utc(session?.scheduled_start_at))/60000);
   const explicit=String(meta.narrivaContext?.modality||meta.sessionContext?.modality||meta.modality||'').toLowerCase();
   const placeOfService = String(session.place_of_service || '');
-  const locationLabel = session.location_label || meta.sessionContext?.locationLabel || meta.locationLabel || '';
+  const locationLabel = meta.sessionContext?.locationLabel || meta.locationLabel || meta.locationSnapshot?.name || session.location_label || '';
   const remote = Number(session.is_telehealth) === 1 || ['02', '10'].includes(placeOfService)
     || /^(?:telehealth|online|virtual|audio only)(?:$|[ (—-])/i.test(locationLabel);
   const modality = ['in_person', 'phone', 'video'].includes(explicit) ? explicit
@@ -95,7 +96,7 @@ function assertOperationDraft(operation,input) {
 const draftReceipt=draft=>draft?{draftId:Number(draft.id),draftRevision:clinicalDraftRevision(draft)}:{};
 export async function getClinicalSessionService(user,input,overrides={}) {
   const d=dependencies(overrides),scoped=checkedInput(input),session=await authorizedSession(d.clinicalDb,user,scoped,d);
-  const summary=clinicalServiceChangeSummary(session);
+  const summary=clinicalServiceChangeSummary(await withBookedServiceLocation(session, {}, d.mainDb));
   const pending=parse(session.metadata_json).serviceCodeChangePending;
   let pendingConfirmation=null;
   if(pending&&Number(pending.actorUserId)===Number(user.id)){
