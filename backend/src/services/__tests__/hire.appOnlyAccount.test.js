@@ -1,4 +1,4 @@
-import {beforeEach,describe,it,expect,vi} from 'vitest';
+import {beforeAll,beforeEach,describe,it,expect,vi} from 'vitest';
 const m=vi.hoisted(()=>({execute:vi.fn(),connection:vi.fn(),ready:vi.fn(),strength:vi.fn(),hash:vi.fn(),notice:vi.fn(),lifecycle:vi.fn(),submitted:vi.fn(),enroll:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.execute,getConnection:m.connection},onTableWrite:vi.fn()}));
 vi.mock('../hirePortalWorkflow.service.js',()=>({assertOnboardingPasswordReady:m.ready}));
@@ -10,6 +10,14 @@ vi.mock('../hireJourney.service.js',async original=>({...await original(),requir
 vi.mock('../futureHirePay.service.js',()=>({enrollCompletedFutureHire:m.enroll}));
 import {appOnlyHireDomain,checkAppHireEmail,suggestAppHireEmails,finalizeAppHirePassword,assertAppHireStaffAccess,assertAppHireActivationReady,assertAppHirePasswordEntry,recordAppHireJourney} from '../hireAppAccount.service.js';
 import User from '../../models/User.model.js';
+let userController;
+beforeAll(async()=>{
+ const started=Date.now();
+ // Transforming the full controller graph is fixture setup, separate from
+ // the unchanged five-second security and no-mutation assertions below.
+ userController=await import('../../controllers/user.controller.js');
+ console.log(JSON.stringify({fixture:'app-only-user-controller',phase:'ready',elapsedMs:Date.now()-started}));
+},30000);
 const agency=(id=453)=>({id,slug:id===454?'nlu-qa-learning':'nlu-qa-demo',is_active:1,is_archived:0,feature_flags:{hireAccountMode:'app_only',workspaceEmailDomain:'example.com',qaSandbox:{syntheticOnly:true,program:'tutoring',sourceAgencyId:6}}});
 let current,organization,journey,db,collision,alias,recoveryCollision,hasHiringHistory;
 beforeEach(()=>{
@@ -115,7 +123,7 @@ describe('normal app-only password preparation and activation',()=>{
  });
  it.each(['markUserActive','movePendingToActive'])('rejects the legacy %s control before credential or username writes',async handler=>{
   current.status='ready_for_review';const find=vi.spyOn(User,'findById').mockResolvedValue(current);
-  const { [handler]:activate }=await import('../../controllers/user.controller.js');
+  const { [handler]:activate }=userController;
   const res={status:vi.fn().mockReturnThis(),json:vi.fn()},next=vi.fn();
   try{await activate({params:{id:String(current.id)},body:{workEmail:current.work_email},user:{id:1435,role:'admin'}},res,next);}
   finally{find.mockRestore();}
@@ -124,7 +132,7 @@ describe('normal app-only password preparation and activation',()=>{
  });
  it('rejects the current-employee completion shortcut before rotating a pending hire portal token',async()=>{
   current.status='PENDING_SETUP';const find=vi.spyOn(User,'findById').mockResolvedValue(current);
-  const {markUserComplete}=await import('../../controllers/user.controller.js');
+  const {markUserComplete}=userController;
   const token=vi.spyOn(User,'generatePasswordlessToken').mockResolvedValue({token:'unused'});
   const res={status:vi.fn().mockReturnThis(),json:vi.fn()},next=vi.fn();
   try{await markUserComplete({params:{id:String(current.id)},body:{},user:{id:1435,role:'admin'}},res,next);}
