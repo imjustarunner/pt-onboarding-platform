@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { isolatedWorkflowMysql, recoveryMysqlEnabled } from './fixtures/isolatedWorkflowMysql.js';
 import { beginGuardianSmsTracking, finishGuardianSmsTracking, assertGuardianFailureEmailEnvelope } from '../guardianSmsFailureTracking.service.js';
 import { guardianFailureMessage, lookupGuardianSmsOutcome, processGuardianSmsFailures } from '../guardianSmsFailureNotice.service.js';
+import { acceptNotifyreDelivery } from '../notifyreDeliveryReconciliation.service.js';
 import { sendNotifyreSms } from '../notifyre.service.js';
 import { enrollmentMailBrand, renderPortalEmail } from '../portalEmailBranding.service.js';
 import { setGuardianFailureEmail } from '../guardianNotificationSetup.service.js';
@@ -50,13 +51,13 @@ describe.skipIf(!recoveryMysqlEnabled)('guardian failure reports and email claim
   const preference = enabled => setGuardianFailureEmail({clientId:3,agencyId:2,userId:4,input:{enabled}});
   beforeAll(async () => {
     fixture = await isolatedWorkflowMysql('guardian_sms_notice'); app.db=db=fixture.db;
-    for (const migration of ['1945_notifyre_delivery_reconciliation','1948_guardian_sms_failure_emails']) {
-      const sql = await readFile(new URL('../../../../database/migrations/'+migration+'.sql',import.meta.url),'utf8');
-      for (const stmt of sql.replace(/^--.*$/gm,'').split(';').map(v=>v.trim()).filter(Boolean)) await db.query(stmt);
-    }
     await db.query(`CREATE TABLE message_logs (id INT PRIMARY KEY AUTO_INCREMENT, agency_id INT, number_id INT,
       direction VARCHAR(10), from_number VARCHAR(20), to_number VARCHAR(20), twilio_message_sid VARCHAR(64),
       delivery_status VARCHAR(32), metadata JSON, INDEX(twilio_message_sid))`);
+    for (const migration of ['1642_notifyre_webhook_receipts','1945_notifyre_delivery_reconciliation','1948_guardian_sms_failure_emails']) {
+      const sql = await readFile(new URL('../../../../database/migrations/'+migration+'.sql',import.meta.url),'utf8');
+      for (const stmt of sql.replace(/^--.*$/gm,'').split(';').map(v=>v.trim()).filter(Boolean)) await db.query(stmt);
+    }
     await db.query('CREATE TABLE users (id INT PRIMARY KEY,email VARCHAR(254),is_active BOOLEAN,is_archived BOOLEAN,terminated_at DATETIME,phone_number VARCHAR(20),personal_phone VARCHAR(20),work_phone VARCHAR(20))');
     await db.query('CREATE TABLE client_guardians (client_id INT,guardian_user_id INT,relationship_type VARCHAR(16),access_enabled BOOLEAN)');
     await db.query('CREATE TABLE sms_recipient_permissions (scope_key VARCHAR(32),phone VARCHAR(24),purpose VARCHAR(32),status VARCHAR(16),expires_at DATETIME)');
@@ -140,6 +141,39 @@ describe.skipIf(!recoveryMysqlEnabled)('guardian failure reports and email claim
     expect((await db.execute('SELECT delivery_status FROM message_logs'))[0][0].delivery_status).toBe('failed');
     const row=await state(id);
     expect(await lookupGuardianSmsOutcome({...row,phone_hash:createHash('sha256').update('wrong').digest()},{token:'synthetic',fetchImpl:request})).toBeNull();
+  });
+  it.each(['webhook', 'provider_lookup'])('emails once for a delayed failure via %s followed by duplicate callbacks', async source => {
+    const id = await begin();
+    await bind(id);
+    const sender = { agency_id: 2, id: 5 };
+    const callback = status => acceptNotifyreDelivery({ id: 'notifyre:report-1', from, to: phone, status }, sender, db);
+    await db.execute(`INSERT INTO message_logs (agency_id,number_id,direction,from_number,to_number,twilio_message_sid,delivery_status)
+      VALUES (2,5,'OUTBOUND',?,?,'notifyre:report-1','sent')`, [from, phone]);
+    await tick();
+    expect(send).not.toHaveBeenCalled();
+
+    // Make the next normal poll due without sleeping or changing production retry timing.
+    await db.execute(`UPDATE guardian_sms_failure_notices
+      SET created_at=UTC_TIMESTAMP()-INTERVAL 3 MINUTE,next_check_at=UTC_TIMESTAMP() WHERE id=?`, [id]);
+    const failure = 'failed - invalid number';
+    if (source === 'webhook') {
+      await callback('sent');
+      await callback(failure);
+      expect(await callback(failure)).toMatchObject({ duplicate: true });
+    } else {
+      const fetchReport = vi.fn(async () => ({ ok: true, json: async () => ({
+        success: true, payload: { id: 'report-1', recipients: [{ fromNumber: from, toNumber: phone, deliveryStatus: failure }] }
+      }) }));
+      lookup.mockImplementation(row => lookupGuardianSmsOutcome(row, { token: 'synthetic', fetchImpl: fetchReport }));
+    }
+    await Promise.all([tick(), tick()]);
+    await callback(failure);
+    expect(await callback(failure)).toMatchObject({ duplicate: true });
+    await tick();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({ to: email, agencyId: 2, clientId: 3, userId: 4 });
+    expect(send.mock.calls[0][0].text).not.toContain('START');
+    expect(await state(id)).toMatchObject({ state: 'accepted', sms_status: 'failed', status_source: source, communication_id: 23 });
   });
   it('records the failure even if the guardian had no email at send time', async () => {
     await db.execute('UPDATE users SET email=NULL WHERE id=4');
