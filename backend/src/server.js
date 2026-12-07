@@ -45,6 +45,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import config from './config/config.js';
 import requestLoggingMiddleware from './middleware/requestLogging.middleware.js';
+import { installPerfOutboundNetworkGuard } from './utils/perfIsolation.js';
+import { createPerfInstrumentationMiddleware, isPerfInstrumentationEnabled, perfCollector } from './middleware/perfInstrumentation.js';
+installPerfOutboundNetworkGuard();
 import {openMobileMainApp} from './services/mobile/mainHandoff.service.js';
 import securityEvidenceMiddleware from './middleware/securityEvidence.middleware.js';
 import { requireSecurityReadiness } from './services/securityEvidence.service.js';
@@ -473,6 +476,13 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Audit metadata before public clinical entry points; never record request bodies.
+if (isPerfInstrumentationEnabled()) {
+  const [{ default: mainPool }, { default: clinPool }] = await Promise.all([
+    import('./config/database.js'),
+    import('./config/clinicalDatabase.js')
+  ]);
+  app.use(createPerfInstrumentationMiddleware({ pool: mainPool, clinicalPool: clinPool }));
+}
 app.use(securityEvidenceMiddleware);
 app.use('/api/employment-notice', employmentNoticeRoutes);
 app.use('/api/codex-assistant/mail', codexAssistantMailRoutes);
@@ -878,6 +888,23 @@ const healthHandler = (_req, res) => {
 app.get('/health', healthHandler);
 app.get('/healthz', healthHandler);
 app.get('/readyz', healthHandler);
+if (isPerfInstrumentationEnabled()) {
+  const [{ default: mainPool }, { default: clinPool }] = await Promise.all([
+    import('./config/database.js'),
+    import('./config/clinicalDatabase.js')
+  ]);
+  app.get('/api/perf/metrics', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      ...perfCollector.snapshot(mainPool, clinPool),
+      workerLeader: getGlobalWorkerLeaderSnapshot()
+    });
+  });
+  app.post('/api/perf/reset', (_req, res) => {
+    perfCollector.reset();
+    res.json({ reset: true, at: new Date().toISOString() });
+  });
+}
 app.get('/api/app-version', async (_req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json({ buildId: String(process.env.APP_BUILD_ID || 'dev').trim(), revision: process.env.K_REVISION || null, ready: true,
@@ -1368,7 +1395,17 @@ app.use((req, res) => {
   res.status(404).json({ error: { message: 'Route not found' } });
 });
 
-import { shouldStartServerBackgroundJobs, canRunServerBackgroundTick } from './services/serverBackgroundJobsPolicy.js';
+import {
+  shouldStartServerBackgroundJobs,
+  shouldUseWorkerLeaderLease,
+  canRunServerBackgroundTick
+} from './services/serverBackgroundJobsPolicy.js';
+import {
+  createWorkerLeaderCoordinator,
+  registerGlobalWorkerCoordinator,
+  releaseGlobalWorkerLeaderLease,
+  getGlobalWorkerLeaderSnapshot
+} from './services/workerLeaderLease.service.js';
 
 // Export app for bootstrap.js (Cloud Run). When run directly (dev), listen here.
 let schoolScheduleTrainingRunning = false;
@@ -1383,10 +1420,6 @@ const schoolScheduleTrainingTick = async () => {
     if (error.code !== 'ER_NO_SUCH_TABLE') console.warn('[school-schedule-training]', error.code || 'tick_failed');
   } finally { schoolScheduleTrainingRunning = false; }
 };
-if (shouldStartServerBackgroundJobs()) {
-  setTimeout(schoolScheduleTrainingTick, 30_000).unref();
-  setInterval(schoolScheduleTrainingTick, 5 * 60_000).unref();
-}
 
 export { app };
 const PORT_RAW = process.env.PORT ?? config.port ?? 8080;
@@ -1402,7 +1435,10 @@ if (!isBootstrap) {
 }
 
 // Local API startup does not schedule shared-database maintenance or deliveries.
-if (shouldStartServerBackgroundJobs()) {
+function registerManagedBackgroundWorkers({ setInterval, setTimeout }) {
+  setTimeout(schoolScheduleTrainingTick, 30_000).unref();
+  setInterval(schoolScheduleTrainingTick, 5 * 60_000).unref();
+
   // Run pending schema migrations on startup (safe/idempotent column additions)
   (async () => {
     try {
@@ -3556,3 +3592,72 @@ const guardianPlanDeliveryTick=async()=>{
 setTimeout(guardianPlanDeliveryTick,60000).unref();
 setInterval(guardianPlanDeliveryTick,5*60000).unref();
 } // Managed background jobs; local API routes/listener remain available.
+
+if (shouldStartServerBackgroundJobs()) {
+  const managedWorkerTimers = new Set();
+  let workersStarted = false;
+  let leaderActive = !shouldUseWorkerLeaderLease();
+  let shuttingDown = false;
+  let coordinator = null;
+
+  const guardedSetInterval = (fn, delay, ...args) => {
+    const wrapped = (...cbArgs) => {
+      if (shuttingDown || !leaderActive) return;
+      return fn(...cbArgs);
+    };
+    const handle = globalThis.setInterval(wrapped, delay, ...args);
+    managedWorkerTimers.add(handle);
+    return handle;
+  };
+
+  const guardedSetTimeout = (fn, delay, ...args) => {
+    let handle = null;
+    const wrapped = (...cbArgs) => {
+      if (handle) managedWorkerTimers.delete(handle);
+      if (shuttingDown || !leaderActive) return;
+      return fn(...cbArgs);
+    };
+    handle = globalThis.setTimeout(wrapped, delay, ...args);
+    managedWorkerTimers.add(handle);
+    return handle;
+  };
+
+  const ensureWorkersStarted = () => {
+    if (workersStarted || shuttingDown) return;
+    workersStarted = true;
+    registerManagedBackgroundWorkers({
+      setInterval: guardedSetInterval,
+      setTimeout: guardedSetTimeout
+    });
+    coordinator?.setRegisteredTimerCount(managedWorkerTimers.size);
+  };
+
+  if (shouldUseWorkerLeaderLease()) {
+    coordinator = registerGlobalWorkerCoordinator(createWorkerLeaderCoordinator({
+      onAcquire: () => {
+        leaderActive = true;
+        ensureWorkersStarted();
+      },
+      onLose: () => {
+        leaderActive = false;
+      }
+    }));
+    void coordinator.start();
+  } else {
+    ensureWorkersStarted();
+  }
+
+  if (!isBootstrap) {
+    process.once('SIGTERM', async () => {
+      shuttingDown = true;
+      leaderActive = false;
+      for (const handle of managedWorkerTimers) {
+        globalThis.clearInterval(handle);
+        globalThis.clearTimeout(handle);
+      }
+      managedWorkerTimers.clear();
+      await releaseGlobalWorkerLeaderLease().catch(() => {});
+      process.exit(0);
+    });
+  }
+}

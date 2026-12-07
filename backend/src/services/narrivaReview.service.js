@@ -662,6 +662,77 @@ export async function latestNarrivaStatus(user,agencyId,noteId,{actorUserId}={})
  return readNarrivaReview(user,row.id,agencyId);
 }
 
+export async function latestNarrivaStatusBatch(user, items = [], { concurrency = 6 } = {}) {
+ const results = new Map();
+ const normalized = [];
+ const seen = new Set();
+ for (const item of items || []) {
+  const agencyId = positiveId(item?.agencyId);
+  const noteId = positiveId(item?.noteId);
+  if (!agencyId || !noteId) continue;
+  const key = `${agencyId}:${noteId}`;
+  if (seen.has(key)) continue;
+  seen.add(key);
+  normalized.push({ key, agencyId, noteId });
+ }
+ if (!normalized.length) return results;
+
+ const tupleSql = normalized.map(() => '(?,?)').join(',');
+ const tupleParams = normalized.flatMap((n) => [n.agencyId, n.noteId]);
+ const [latestRows] = await pool.execute(
+  `SELECT agency_id, clinical_note_id, MAX(id) AS id
+   FROM narriva_reviews
+   WHERE (agency_id, clinical_note_id) IN (${tupleSql})
+   GROUP BY agency_id, clinical_note_id`,
+  tupleParams
+ );
+ const latestByKey = new Map();
+ for (const r of latestRows || []) {
+  latestByKey.set(`${Number(r.agency_id)}:${Number(r.clinical_note_id)}`, Number(r.id));
+ }
+
+ const missingAgencyIds = [...new Set(normalized.filter((n) => !latestByKey.has(n.key)).map((n) => n.agencyId))];
+ const agencyErrorByAgencyId = new Map();
+ await Promise.all(
+  missingAgencyIds.map(async (aid) => {
+   try {
+    await requireNarrivaAgency(user, aid);
+   } catch (err) {
+    agencyErrorByAgencyId.set(aid, err);
+   }
+  })
+ );
+
+ const toRead = [];
+ for (const item of normalized) {
+  const reviewId = latestByKey.get(item.key);
+  if (reviewId) {
+   toRead.push({ ...item, reviewId });
+  } else {
+   const err = agencyErrorByAgencyId.get(item.agencyId);
+   results.set(item.key, err ? { error: err } : { review: null });
+  }
+ }
+
+ const workerCount = Math.max(1, Math.min(concurrency, toRead.length));
+ let cursor = 0;
+ await Promise.all(
+  Array.from({ length: workerCount }, async () => {
+   while (cursor < toRead.length) {
+    const idx = cursor++;
+    const entry = toRead[idx];
+    try {
+     const review = await readNarrivaReview(user, entry.reviewId, entry.agencyId);
+     results.set(entry.key, { review });
+    } catch (err) {
+     results.set(entry.key, { error: err });
+    }
+   }
+  })
+ );
+ return results;
+}
+
 // Read the captured submission after the caller has loaded the authorized note.
 // This snapshot is informational; live Quick Sign always validates current evidence.
 export async function recordedSubmissionReview(source) {

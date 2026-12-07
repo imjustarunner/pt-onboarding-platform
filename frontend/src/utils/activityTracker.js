@@ -27,6 +27,7 @@ let trackedUserId = null;
 let lastActivityTime = Date.now();
 let refreshPromise = null;
 let refreshGeneration = null;
+let lastConfigFetchedAt = 0;
 let verificationRetry = null;
 let generation = 0;
 let inactivitySuspendCount = 0;
@@ -167,6 +168,7 @@ async function refresh({ broadcast = true } = {}) {
   const currentGeneration = generation;
   refreshGeneration = currentGeneration;
   const request = api.get('/auth/session-lock-config', REQUEST_OPTIONS).then(response => {
+    lastConfigFetchedAt = Date.now();
     if (currentGeneration !== generation || !isTracking) return;
     if (!localSessionState(response.data?.session)) throw new Error('Session verification is unavailable.');
     applyServer({ policy: response.data, session: response.data.session }, { broadcast });
@@ -278,6 +280,7 @@ export async function startActivityTracking({ force = false, bootstrap = null } 
   scheduler = setInterval(tick, 1000);
   try {
     if (bootstrap && bootstrap.userId === userId && bootstrap.sessionId === sessionId && bootstrap.policy && localSessionState(bootstrap.session)) {
+      lastConfigFetchedAt = Date.now();
       applyServer(bootstrap);
     } else {
       await refresh();
@@ -326,6 +329,7 @@ export async function handleTimeout() {
   await auth.logout('timeout', { skipStatusPrompt: true, redirectTo: `/session-ended?tenant=${encodeURIComponent(tenantKey)}&login=${encodeURIComponent(loginUrl)}` });
 }
 export const refetchSessionLockConfig = refresh;
+export const getLastActivityConfigFetchedAt = () => lastConfigFetchedAt;
 export const getLastActivityTime = () => lastActivityTime;
 export const resetActivityTimer = markActivity;
 export const reportTimedownDismissed = () => sendHeartbeats(true);

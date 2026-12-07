@@ -4,6 +4,7 @@ import { prepareSmsDelivery } from './smsCompliance.service.js';
 import { verifyCarrierSmsDelivery } from './vonage10dlc.service.js';
 import { recordStaffSmsDisclosure } from './staffSmsDisclosure.service.js';
 import { tagSmsSubmissionError, classifyVonageSubmission } from './clinicalSmsAttempt.service.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 class VonageService {
   static getClient() {
@@ -29,6 +30,10 @@ class VonageService {
   }
 
   static async sendSms(options) {
+    if (isPerfIsolationEnabled()) {
+      const res = perfSyntheticBlockedResult('vonage_sms', options?.to);
+      return { sid: res.id, status: 'isolated_no_external_send', to: options?.to || null, perfIsolationBlocked: true };
+    }
     let delivery, transport, vonage;
     try {
       delivery = await prepareSmsDelivery(options);

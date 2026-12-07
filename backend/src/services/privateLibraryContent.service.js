@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import { isPerfIsolationEnabled } from '../utils/perfIsolation.js';
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 export function unpackPrivateLibrary(bytes,manifest) {
   if(digest(bytes)!==manifest.sha256)throw new Error('Private library bundle checksum does not match this release.');
@@ -16,6 +17,7 @@ export function unpackPrivateLibrary(bytes,manifest) {
   });
 }
 export async function ensurePrivateLibraryContent() {
+  if (isPerfIsolationEnabled()) return { restored: false, skippedPerfIsolation: true, files: 0 };
   const manifest=JSON.parse(await readFile(new URL('../privateLibraryManifest.json',import.meta.url),'utf8'));
   const root=fileURLToPath(new URL('../content/',import.meta.url));
   const present=await Promise.all(Object.entries(manifest.files).map(async([name,hash])=>{try{return digest(await readFile(path.join(root,name)))===hash;}catch{return false;}}));

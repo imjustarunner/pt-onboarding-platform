@@ -45,16 +45,21 @@ export async function readAgencyAccess(userId, agencyId, db = pool, cached = {})
   if (!id(userId) || !id(agencyId)) return null;
   try {
     if (!await accessProfileSchemaReady(db)) return null;
-    const [base, defaults] = await Promise.all([baseline(userId, agencyId, db),
-      Object.hasOwn(cached,'defaults') ? Promise.resolve(cached.defaults) : platformAccessDefaults(userId, db)]);
+    const savedFromCache = cached.profiles ? { hit: true, row: cached.profiles.get(Number(agencyId)) } : { hit: false };
+    const [base, defaults, managedList, savedRows] = await Promise.all([
+      baseline(userId, agencyId, db),
+      Object.hasOwn(cached, 'defaults') ? Promise.resolve(cached.defaults) : platformAccessDefaults(userId, db),
+      cached.managed ? Promise.resolve(cached.managed) : managedBillingAgencies(userId, db),
+      savedFromCache.hit
+        ? Promise.resolve(null)
+        : db.execute('SELECT * FROM user_agency_access_profiles WHERE user_id=? AND agency_id=? LIMIT 1', [userId, agencyId]).then(([rows]) => rows)
+    ]);
     if (!base || !accessEnabled(base.agency_active) || accessEnabled(base.agency_archived)) return null;
     const company = COMPANY_TYPES.includes(String(base.organization_type || '').toLowerCase());
     const inherited = company && defaults?.enabled ? defaults : null;
     const activeMember = base.membership_user_id && base.membership_active !== 0;
-    const managed = company ? (cached.managed || await managedBillingAgencies(userId, db)).some(a => Number(a.id) === Number(agencyId)) : false;
-    let saved;
-    if (cached.profiles) saved=cached.profiles.get(Number(agencyId));
-    else [[saved]] = await db.execute('SELECT * FROM user_agency_access_profiles WHERE user_id=? AND agency_id=? LIMIT 1', [userId, agencyId]);
+    const managed = company ? (managedList || []).some(a => Number(a.id) === Number(agencyId)) : false;
+    let saved = savedFromCache.hit ? savedFromCache.row : savedRows?.[0];
     const legacy = saved?.access_origin === 'legacy_tenant_grant';
     // Platform access is separate from an employment/clinical affiliation.
     if (!activeMember && !inherited && !managed && !legacy) return null;
@@ -102,14 +107,38 @@ export async function readAgencyAccess(userId, agencyId, db = pool, cached = {})
   }
 }
 
+let _schemaReadyCache = null; // { value: boolean, expiresAt: number }
+let _schemaReadyPending = null;
+const SCHEMA_READY_TTL_MS = process.env.NODE_ENV === 'test' ? 0 : 30000;
+
+export function invalidateAccessProfileSchemaCache() {
+  _schemaReadyCache = null;
+}
+
 export async function accessProfileSchemaReady(db = pool) {
-  const [[row]] = await db.execute(`SELECT COUNT(*) AS count FROM information_schema.TABLES
-    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='user_agency_access_profiles'`);
-  if (Number(row?.count)!==1) return false;
-  try {
-    const [[rollout]]=await db.execute('SELECT enabled FROM user_agency_access_rollout WHERE id=1');
-    return accessEnabled(rollout?.enabled);
-  } catch(error) { if(knownSchemaError(error))return false;throw error; }
+  if (db === pool && SCHEMA_READY_TTL_MS > 0 && _schemaReadyCache && _schemaReadyCache.expiresAt > Date.now()) {
+    return _schemaReadyCache.value;
+  }
+  const probe = async () => {
+    const [[row]] = await db.execute(`SELECT COUNT(*) AS count FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='user_agency_access_profiles'`);
+    if (Number(row?.count) !== 1) return false;
+    try {
+      const [[rollout]] = await db.execute('SELECT enabled FROM user_agency_access_rollout WHERE id=1');
+      return accessEnabled(rollout?.enabled);
+    } catch (error) {
+      if (knownSchemaError(error)) return false;
+      throw error;
+    }
+  };
+  if (db !== pool || SCHEMA_READY_TTL_MS <= 0) return probe();
+  if (!_schemaReadyPending) {
+    _schemaReadyPending = probe().then((value) => {
+      _schemaReadyCache = { value, expiresAt: Date.now() + SCHEMA_READY_TTL_MS };
+      return value;
+    }).finally(() => { _schemaReadyPending = null; });
+  }
+  return _schemaReadyPending;
 }
 
 export async function listPlatformAccessAgencies(userId, db = pool) {

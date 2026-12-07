@@ -1,0 +1,28 @@
+{
+  "currency": "USD",
+  "hardLimitUsd": 50.0,
+  "softWarningUsd": 25.0,
+  "autoStopThresholdUsd": 40.0,
+  "maxCampaignHours": 12,
+  "region": "us-west3",
+  "zone": "us-west3-b",
+  "rates": {
+    "cloudSql_db_custom_2_8192_perHour": 0.22,
+    "cloudSql_pd_ssd_perGbHour": 0.00028,
+    "cloudSql_publicIp_perHour": 0.01,
+    "cloudRun_vcpu_perHour": 0.0864,
+    "cloudRun_gib_perHour": 0.009,
+    "cloudRun_requests_perMillion": 0.40,
+    "cloudBuild_perMinOverFreeTier": 0.003,
+    "artifactRegistry_perGbMonth": 0.10,
+    "cloudLogging_perGbOver50": 0.50
+  },
+  "progressiveStages": [
+    { "name": "stage-1-smoke", "vus": 1, "duration": "45s", "maxErrorRate": 0.02, "max5xxRate": 0.005, "maxP95Ms": 10000 },
+    { "name": "stage-2-light", "vus": 3, "duration": "60s", "maxErrorRate": 0.03, "max5xxRate": 0.01, "maxP95Ms": 12000 },
+    { "name": "stage-3-small", "vus": 5, "duration": "60s", "maxErrorRate": 0.04, "max5xxRate": 0.015, "maxP95Ms": 15000 },
+    { "name": "stage-4-moderate", "vus": 10, "duration": "90s", "maxErrorRate": 0.05, "max5xxRate": 0.02, "maxP95Ms": 20000 },
+    { "name": "stage-5-elevated", "vus": 25, "duration": "90s", "maxErrorRate": 0.08, "max5xxRate": 0.03, "maxP95Ms": 25000 },
+    { "name": "stage-6-peak", "vus": 50, "duration": "90s", "maxErrorRate": 0.12, "max5xxRate": 0.05, "maxP95Ms": 30000 }
+  ]
+}

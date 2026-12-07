@@ -4,7 +4,19 @@ import api from './api';
 // that are still running; subsequent visits/mutations always get a fresh response.
 const sharedPaths = new Set([
   '/communications/center-summary',
-  '/availability/admin/skill-builders/options'
+  '/communications/unread-summary',
+  '/communications/attention-summary',
+  '/availability/admin/skill-builders/options',
+  '/provider-year-update/me/status',
+  '/auth/session-lock-config',
+  '/tutoring-workspace/context',
+  '/childcare/context',
+  '/childcare/active-clocks',
+  '/notifications/counts',
+  '/support-tickets/count',
+  '/payroll/pending-submissions-summary',
+  '/skill-builders/me/assigned-program-orgs',
+  '/supervision/my-history-status'
 ]);
 const pending = new Map();
 const supportedOptions = new Set(['params', 'timeout', 'skipGlobalLoading', 'skipAuthRedirect']);

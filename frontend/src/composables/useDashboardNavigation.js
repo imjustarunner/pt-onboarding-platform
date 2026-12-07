@@ -55,16 +55,19 @@ export function useDashboardNavigation({ user, agency, organizations, brandingSt
 
   // Cold entry to Schedule/Profile still needs the selected tenant's service
   // context. Menu visibility never substitutes for server authorization.
-  let workspaceGeneration=0;
+  let workspaceGeneration=0,lastResolvedWorkspaceKey='';
   watch([()=>unref(user),()=>unref(user)?.status,()=>unref(agency)?.id,()=>!!unref(enabled)],async()=>{
     const run=++workspaceGeneration,person=unref(user),agencyId=Number(unref(agency)?.id);
     if(!person?.id||!agencyId||!unref(enabled)||['client','client_guardian','guardian','school_staff'].includes(person.role))return;
+    const workspaceKey=`${person.id}:${agencyId}:${person.status || ''}:${flag(parse(unref(agency)?.feature_flags ?? unref(agency)?.featureFlags).childcareEnabled)?1:0}`;
+    if(Number(person.workspaceServiceContext?.agencyId)===agencyId && lastResolvedWorkspaceKey===workspaceKey)return;
     if(Number(person.workspaceServiceContext?.agencyId)!==agencyId)person.workspaceServiceContext=null;
     const results=await Promise.allSettled([
       api.get('/tutoring-workspace/context',{params:{agencyId},skipGlobalLoading:true}),
       flag(parse(unref(agency)?.feature_flags ?? unref(agency)?.featureFlags).childcareEnabled) ? api.get('/childcare/context',{params:{agencyId},skipGlobalLoading:true}) : Promise.resolve({data:{enabled:false}})
     ]);
     if(run!==workspaceGeneration||unref(user)!==person||Number(unref(agency)?.id)!==agencyId)return;
+    lastResolvedWorkspaceKey=workspaceKey;
     const learning=results[0].status==='fulfilled'?results[0].value.data:{};
     const care=results[1].status==='fulfilled'?results[1].value.data:{};
     if(Number(learning.agencyId)!==agencyId&&Number(care.agencyId)!==agencyId)return;
@@ -74,16 +77,37 @@ export function useDashboardNavigation({ user, agency, organizations, brandingSt
 
   // Only menu-specific metadata is needed off the dashboard. Discard late replies
   // after a user/tenant change or after the dashboard supplies its live rail.
+  const accessKey = computed(() => JSON.stringify(access.value));
+  const metadataFetchKey = computed(() => {
+    const person = unref(user);
+    const org = unref(agency);
+    const agencyId = Number(org?.id || 0);
+    const supervisionEligible = Boolean(!club.value && canLoadClinicalSupervision(person, org) && !isSupervisor(person));
+    return JSON.stringify([person?.id || null, agencyId, role.value, club.value, complete.value, accessKey.value, supervisionEligible]);
+  });
   let generation = 0;
-  watch([contextKey, hasRegisteredItems, () => !!unref(enabled), access, complete], async (_, __, onCleanup) => {
+  let lastMetadataState = { fetchKey: '', extra: null, savedOrder: null, at: 0 };
+  watch([contextKey, hasRegisteredItems, () => !!unref(enabled), metadataFetchKey], async (_, __, onCleanup) => {
     const run = ++generation;
     onCleanup(() => { generation++; });
-    extra.value = {};
-    savedOrder.value = [];
+    const fetchKey = metadataFetchKey.value;
     metadataContext.value = contextKey.value;
     const person = unref(user);
-    if (!person?.id) { clearDashboardMobileNavItems(); return; }
+    if (!person?.id) {
+      lastMetadataState = { fetchKey: '', extra: null, savedOrder: null, at: 0 };
+      extra.value = {};
+      savedOrder.value = [];
+      clearDashboardMobileNavItems();
+      return;
+    }
     if (!unref(enabled) || hasRegisteredItems.value) return;
+    if (lastMetadataState.fetchKey === fetchKey && lastMetadataState.extra && (Date.now() - lastMetadataState.at) < 30000) {
+      extra.value = lastMetadataState.extra;
+      savedOrder.value = lastMetadataState.savedOrder || [];
+      return;
+    }
+    extra.value = {};
+    savedOrder.value = [];
     try { savedOrder.value = orderIds(localStorage.getItem(`dashboard.railOrder.v1:${person.id}`)); } catch { /* optional cache */ }
     const agencyId = Number(unref(agency)?.id || 0);
     const load = async (key, url, options, transform = data => data) => {
@@ -107,6 +131,9 @@ export function useDashboardNavigation({ user, agency, organizations, brandingSt
         Array.isArray(data?.organizations) ? data.organizations : []));
     }
     await Promise.all(requests);
+    if (run === generation) {
+      lastMetadataState = { fetchKey, extra: extra.value, savedOrder: savedOrder.value, at: Date.now() };
+    }
   }, { immediate: true, flush: 'post' });
   onScopeDispose(() => { generation++; });
 

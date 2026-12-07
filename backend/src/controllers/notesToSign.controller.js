@@ -12,7 +12,7 @@ import pool from '../config/database.js';
 import SupervisorAssignment from '../models/SupervisorAssignment.model.js';
 import OrganizationAffiliation from '../models/OrganizationAffiliation.model.js';
 import User from '../models/User.model.js';
-import { latestNarrivaStatus } from '../services/narrivaReview.service.js';
+import { latestNarrivaStatusBatch } from '../services/narrivaReview.service.js';
 
 /**
  * GET /api/me/notes-to-sign
@@ -73,14 +73,29 @@ export const listNotesToSign = async (req, res, next) => {
       }
     }
     if (!req.notesCountOnly) {
-      if(req.notesIncludeAll!==true)rows=rows.slice(0,50);
-      for(const row of rows) {
-        row.narriva={status:'pending',quickSignEligible:false,reviewId:null};
-        if(row.clinical_revision_id)continue;
-        try {
-          const review=await latestNarrivaStatus(req.user,row.agency_id,row.clinical_note_id);
-          if(review)row.narriva={status:review.status,quickSignEligible:review.quickSignEligible,reviewId:review.id};
-        } catch { row.narriva.status='unavailable'; }
+      if (req.notesIncludeAll !== true) rows = rows.slice(0, 50);
+      const nonRevisionRows = rows.filter((row) => !row.clinical_revision_id);
+      const batchMap = nonRevisionRows.length
+        ? await latestNarrivaStatusBatch(
+            req.user,
+            nonRevisionRows.map((r) => ({ agencyId: r.agency_id, noteId: r.clinical_note_id }))
+          )
+        : new Map();
+      for (const row of rows) {
+        row.narriva = { status: 'pending', quickSignEligible: false, reviewId: null };
+        if (row.clinical_revision_id) continue;
+        const entry = batchMap.get(`${Number(row.agency_id)}:${Number(row.clinical_note_id)}`);
+        if (!entry || entry.error) {
+          if (entry?.error) row.narriva.status = 'unavailable';
+          continue;
+        }
+        if (entry.review) {
+          row.narriva = {
+            status: entry.review.status,
+            quickSignEligible: entry.review.quickSignEligible,
+            reviewId: entry.review.id
+          };
+        }
       }
     }
 

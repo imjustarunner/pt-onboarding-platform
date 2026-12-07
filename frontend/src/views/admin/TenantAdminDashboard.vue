@@ -223,7 +223,10 @@
           </div>
         </div>
 
-        <AuricwellBillingSummary :agency-id="currentAgencyId" />
+        <AuricwellBillingSummary
+          :agency-id="currentAgencyId"
+          :billing-enabled="agencyStore.currentAgency ? isMedicalBillingEnabled(agencyStore.currentAgency.feature_flags ?? agencyStore.currentAgency.featureFlags) : null"
+        />
 
         <FrequentPagesBar v-if="!isSupport" :limit="6" class="fpb-dashboard" />
 
@@ -505,7 +508,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAgencyStore } from '../../store/agency';
 import { useAuthStore } from '../../store/auth';
-import { canAccessMedicalBilling } from '../../config/medicalBillingAccess.js';
+import { canAccessMedicalBilling, isMedicalBillingEnabled } from '../../config/medicalBillingAccess.js';
 import { useNotificationStore } from '../../store/notifications';
 import { useBrandingStore } from '../../store/branding';
 import {

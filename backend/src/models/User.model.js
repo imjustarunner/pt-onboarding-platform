@@ -30,6 +30,48 @@ const USER_AGENCIES_CACHE_TTL_MS =
   parseInt(process.env.DB_USER_AGENCIES_CACHE_TTL_MS, 10) || 5000;
 const _userAgenciesCache = new Map(); // userId -> { expiresAt, promise }
 
+// Cached users schema columns per default pool (avoids INFORMATION_SCHEMA scan on every findById)
+let _userSchemaColumns = null;
+let _userSchemaColumnsPromise = null;
+const USER_OPTIONAL_COLUMNS = [
+  'pending_completed_at', 'pending_auto_complete_at', 'pending_identity_verified', 'pending_access_locked',
+  'pending_completion_notified', 'work_email', 'personal_email', 'preferred_name', 'username',
+  'has_supervisor_privileges', 'has_provider_access', 'has_staff_access', 'has_hiring_access',
+  'has_outreach_access', 'has_platform_gear_access', 'has_platform_support', 'has_medical_records_release_access',
+  'has_games_access', 'provider_accepting_new_clients', 'sees_clients', 'in_office_available',
+  'provider_school_info_blurb', 'psychology_today_url', 'personal_phone', 'work_phone',
+  'work_phone_extension', 'system_phone_number', 'home_street_address', 'home_address_line2',
+  'home_city', 'home_state', 'home_postal_code', 'medcancel_enabled', 'medcancel_rate_schedule',
+  'company_card_enabled', 'company_car_submit_access', 'company_car_manage_access',
+  'profile_photo_path', 'email_signature_path', 'email_signature_enabled', 'password_changed_at',
+  'title', 'department', 'work_location', 'service_focus', 'languages_spoken', 'credential',
+  'skill_builder_eligible', 'group_supervision_eligible', 'has_skill_builder_coordinator_access',
+  'skill_builder_confirm_required_next_login', 'is_hourly_worker', 'hourly_dual_rate_enabled',
+  'employee_id', 'sso_password_override', 'login_is_group_email', 'provider_start_date',
+  'work_role', 'employment_type', 'benefits_notes', 'benefits_eligibility_overrides_json',
+  'benefits_enrollment_json', 'is_demo', 'timezone', 'passwordless_token_purpose'
+];
+
+async function getUserSchemaColumns(db = pool) {
+  const canCache = db === pool && process.env.NODE_ENV !== 'test';
+  if (canCache && _userSchemaColumns) return _userSchemaColumns;
+  const loader = async () => {
+    const dbName = process.env.DB_NAME || 'onboarding_stage';
+    const [columns] = await db.execute(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users' AND COLUMN_NAME IN (${USER_OPTIONAL_COLUMNS.map(() => '?').join(', ')})`,
+      [dbName, ...USER_OPTIONAL_COLUMNS]
+    );
+    const set = new Set((columns || []).map((c) => c.COLUMN_NAME));
+    if (canCache) _userSchemaColumns = set;
+    return set;
+  };
+  if (!canCache) return loader();
+  if (!_userSchemaColumnsPromise) {
+    _userSchemaColumnsPromise = loader().finally(() => { _userSchemaColumnsPromise = null; });
+  }
+  return _userSchemaColumnsPromise;
+}
+
 export function invalidateUserAgenciesCache(userId = null) {
   if (userId === null || userId === undefined) {
     _userAgenciesCache.clear();
@@ -45,7 +87,14 @@ export function invalidateUserAgenciesCache(userId = null) {
 // rather than relying on each one to invalidate, drop the cache whenever the
 // underlying tables are written to.
 if (USER_AGENCIES_CACHE_ENABLED) {
-  for (const table of ['user_agencies', 'organization_affiliations', 'agency_schools']) {
+  for (const table of [
+    'user_agencies',
+    'organization_affiliations',
+    'agency_schools',
+    'user_platform_access_defaults',
+    'user_agency_access_profiles',
+    'agency_billing_management'
+  ]) {
     onTableWrite(table, () => _userAgenciesCache.clear());
   }
 }
@@ -461,12 +510,8 @@ class User {
     
     // Try to include pending fields if they exist (will be added by migrations)
     try {
-      const dbName = process.env.DB_NAME || 'onboarding_stage';
-      const [columns] = await db.execute(
-        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users' AND COLUMN_NAME IN ('pending_completed_at', 'pending_auto_complete_at', 'pending_identity_verified', 'pending_access_locked', 'pending_completion_notified', 'work_email', 'personal_email', 'preferred_name', 'username', 'has_supervisor_privileges', 'has_provider_access', 'has_staff_access', 'has_hiring_access', 'has_outreach_access', 'has_platform_gear_access', 'has_platform_support', 'has_medical_records_release_access', 'has_games_access', 'provider_accepting_new_clients', 'sees_clients', 'in_office_available', 'provider_school_info_blurb', 'psychology_today_url', 'personal_phone', 'work_phone', 'work_phone_extension', 'system_phone_number', 'home_street_address', 'home_address_line2', 'home_city', 'home_state', 'home_postal_code', 'medcancel_enabled', 'medcancel_rate_schedule', 'company_card_enabled', 'company_car_submit_access', 'company_car_manage_access', 'profile_photo_path', 'email_signature_path', 'email_signature_enabled', 'password_changed_at', 'title', 'department', 'work_location', 'service_focus', 'languages_spoken', 'credential', 'skill_builder_eligible', 'group_supervision_eligible', 'has_skill_builder_coordinator_access', 'skill_builder_confirm_required_next_login', 'is_hourly_worker', 'hourly_dual_rate_enabled', 'employee_id', 'sso_password_override', 'login_is_group_email', 'provider_start_date', 'work_role', 'employment_type', 'benefits_notes', 'benefits_eligibility_overrides_json', 'benefits_enrollment_json', 'is_demo', 'timezone', 'passwordless_token_purpose')",
-        [dbName]
-      );
-      const existingColumns = columns.map(c => c.COLUMN_NAME);
+      const existingColumnsSet = await getUserSchemaColumns(db);
+      const existingColumns = { includes: (col) => existingColumnsSet.has(col) };
       if (existingColumns.includes('passwordless_token_purpose')) query += ', passwordless_token_purpose';
       if (existingColumns.includes('pending_completed_at')) query += ', pending_completed_at';
       if (existingColumns.includes('pending_auto_complete_at')) query += ', pending_auto_complete_at';
@@ -1994,9 +2039,12 @@ class User {
 
     const now = Date.now();
     const hit = _userAgenciesCache.get(key);
-    if (hit && hit.expiresAt > now) return User._withPlatformAccess(userId, await hit.promise, includeInactive);
+    if (hit && hit.expiresAt > now) return hit.promise;
 
-    const promise = User._getAgenciesUncached(userId, { includeInactive }).catch((err) => {
+    const promise = (async () => {
+      const base = await User._getAgenciesUncached(userId, { includeInactive });
+      return User._withPlatformAccess(userId, base, includeInactive);
+    })().catch((err) => {
       _userAgenciesCache.delete(key);
       throw err;
     });
@@ -2008,7 +2056,7 @@ class User {
       }
     }
 
-    return User._withPlatformAccess(userId, await promise, includeInactive);
+    return promise;
   }
 
   static async _withPlatformAccess(userId, agencies, includeInactive) {

@@ -28,8 +28,9 @@ export async function rejectGlobalAgencyAccessWrites(req, res, next) {
 
 export async function scopeAgencyRequest(req) {
   if (!req.user?.id || req.user.demoMode || req.assistantIdentity) return;
+  if (!await accessProfileSchemaReady()) return;
   const user = await User.findById(req.user.id, { raw: true });
-  if (!isStaffAccount(user) || !await accessProfileSchemaReady()) return;
+  if (!isStaffAccount(user)) return;
   // NoteWorthy uses explicit owner/employee mappings at each endpoint. An
   // employee's stable payroll identity can differ from their existing login.
   // Ignore ambient UI agency selection here; it must neither deny their own

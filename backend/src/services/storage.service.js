@@ -29,6 +29,7 @@ import { protectStorageResource } from './activityProtection.service.js';
 
 import path from 'path';
 import crypto from 'crypto';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 // Cache for GCS storage instance
 let gcsStorage = null;
@@ -40,6 +41,10 @@ class StorageService {
    * @returns {Promise<Storage>}
    */
   static async getGCSStorage() {
+    if (isPerfIsolationEnabled()) {
+      perfSyntheticBlockedResult('gcs_storage', 'getGCSStorage');
+      throw Object.assign(new Error('PERF_ISOLATION_BLOCKED: GCS storage is disabled in isolated perf mode'), { status: 503, code: 'PERF_ISOLATION_BLOCKED' });
+    }
     if (gcsStorage) {
       return gcsStorage;
     }
