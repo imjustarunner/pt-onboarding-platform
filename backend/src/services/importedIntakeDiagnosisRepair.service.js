@@ -35,7 +35,7 @@ function administrativeOnly(entry,code,payerLabel) {
 // Operate on one recorded source list. Never combine suggestions with confirmations.
 export function proposeImportedIntakeRepair({ row, source, date, program, payerLabel, imported }) {
   if (!['confirmed','suggested'].includes(source) || !imported || ![row.id,row.client_id,row.agency_id].every(positive)) return hold('import_provenance');
-  if (!date || !diagnosisCatalogForDate(date)) return hold('service_date_or_catalog');
+  if (!Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date || !diagnosisCatalogForDate(date)) return hold('service_date_or_catalog');
   const raw = source === 'confirmed' ? row.confirmed_dx_json : row.suggested_dx_json;
   let data;
   try { data = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return hold('malformed_list'); }

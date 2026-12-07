@@ -1,10 +1,11 @@
 import {open,readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {Compute} from 'google-auth-library';
-import {isReviewedIntake,reviewedIntakeRoot} from '../services/reviewedIntakeScope.service.js';
+import {isReviewedIntake,reviewedIntakeRoot,reviewedIntakeLeaf} from '../services/reviewedIntakeScope.service.js';
 
-export function selectRecords({mode,agencyId,worklist,previous,check=isReviewedIntake}) {
+export function selectRecords({mode,agencyId,worklist,previous,leafHashes,check=isReviewedIntake}) {
   if (!['preview','validate','apply','verify'].includes(mode) || !Number.isSafeInteger(agencyId) || agencyId<=0
+    || !Array.isArray(leafHashes) || !leafHashes.length || leafHashes.some(v=>typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v)) || new Set(leafHashes).size!==leafHashes.length
     || !Array.isArray(worklist?.records)) throw Error('Invalid correction scope.');
   const selected=new Map();
   for (const row of worklist.records) {
@@ -12,9 +13,11 @@ export function selectRecords({mode,agencyId,worklist,previous,check=isReviewedI
     if (!match) throw Error('Invalid protected worklist entry.');
     if (Number(match[1])!==agencyId || match[3]!=='confirmed') continue;
     const clientId=Number(match[2]),draftId=Number(match[4]);
+    if (!leafHashes.includes(reviewedIntakeLeaf({agencyId,clientId,draftId,source:'confirmed'}))) continue;
     if (!check({agencyId,clientId,draftId,source:'confirmed',proof:row.proof}) || selected.has(draftId)) throw Error('Invalid or duplicate scope proof.');
     selected.set(draftId,{clientId,draftId,reviewProof:row.proof});
   }
+  if(selected.size!==leafHashes.length) throw Error('The protected worklist does not contain all granted records.');
   if(mode==='preview')return [...selected.values()];
   const allowed={validate:['preview'],apply:['validate'],verify:['validate','apply']};
   if(previous?.root!==reviewedIntakeRoot || previous.agencyId!==agencyId || !allowed[mode].includes(previous.mode)
@@ -40,7 +43,8 @@ async function main([mode,agency,worklistPath,outputPath,priorPath]) {
   if(target.protocol!=='https:' || target.username || target.password || target.search || target.hash
     || target.pathname!=='/api/codex-assistant/reviewed-intakes')throw Error('Invalid clinical correction audience.');
   const read=async path=>JSON.parse(await readFile(path,'utf8'));
-  const records=selectRecords({mode,agencyId,worklist:await read(worklistPath),previous:priorPath?await read(priorPath):null});
+  const leafHashes=JSON.parse(process.env.REVIEWED_INTAKE_AUTOMATION_LEAF_HASHES || '{}')[String(agencyId)];
+  const records=selectRecords({mode,agencyId,leafHashes,worklist:await read(worklistPath),previous:priorPath?await read(priorPath):null});
   const output=await open(outputPath,'wx',0o600);
   const receipt={mode,agencyId,root:reviewedIntakeRoot,startedAt:new Date().toISOString(),requested:records.length,results:[]};
   const workload=new Compute();
