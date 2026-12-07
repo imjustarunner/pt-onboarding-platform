@@ -21,6 +21,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import pool from '../backend/src/config/database.js';
 import { assertNoRetiredRoleMigrationReplay } from './roleMigrationSafety.mjs';
+import { isCoordinatorGatedMigration } from '../backend/src/utils/coordinatorMigrationPolicy.js';
 import {
   isIgnorableSchemaError,
   splitSqlStatements,
@@ -54,6 +55,7 @@ async function getMigrationFiles() {
     .filter(file => file.endsWith('.sql'))
     // Exclude consolidated/fresh snapshot files from normal migration flow.
     .filter(file => file !== '000_consolidated_fresh_database.sql')
+    .filter(file => !isCoordinatorGatedMigration(file))
     .sort((a, b) => {
       // Extract number from filename (e.g., "091_add_username_field.sql" -> 91)
       const numA = parseInt(a.match(/^(\d+)/)?.[1] || '0');
