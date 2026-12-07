@@ -16,5 +16,5 @@ it('retains the membership boundary on every ordinary payroll and clinical endpo
   for(const baseUrl of ['/api/payroll','/api/clients','/api/noteworthy-other']) {
     await expect(scopeAgencyRequest({user:{id:7,role:'provider'},headers:{'x-agency-id':'42'},baseUrl})).rejects.toMatchObject({code:'AGENCY_ACCESS_REQUIRED'});
   }
-  expect(f.read).toHaveBeenCalledWith(7,42);
+  expect(f.read).toHaveBeenCalledWith(7,42,expect.anything(),expect.objectContaining({onPolicyDenial:expect.any(Function)}));
 });
