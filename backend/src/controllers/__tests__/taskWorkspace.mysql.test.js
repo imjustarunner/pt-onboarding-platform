@@ -37,7 +37,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('Outlign real SQL, actor a
       CREATE TABLE task_projects(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,name VARCHAR(255),description TEXT,created_by_user_id INT,due_date DATE,status VARCHAR(32) DEFAULT 'active',is_starred BOOLEAN DEFAULT 0,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME DEFAULT CURRENT_TIMESTAMP);
       CREATE TABLE task_project_members(project_id INT,user_id INT,role VARCHAR(32),PRIMARY KEY(project_id,user_id));
       CREATE TABLE task_project_lists(project_id INT,task_list_id INT,PRIMARY KEY(project_id,task_list_id));
-      CREATE TABLE tasks(id INT PRIMARY KEY,title VARCHAR(255),task_type VARCHAR(50) DEFAULT 'assigned',status VARCHAR(32) DEFAULT 'pending',due_date DATE,assigned_to_agency_id INT,assigned_to_user_id INT,assigned_by_user_id INT,assigned_to_role VARCHAR(50),task_list_id INT,project_id INT,is_private BOOLEAN DEFAULT 0);
+      CREATE TABLE tasks(id INT PRIMARY KEY,title VARCHAR(255),task_type VARCHAR(50) DEFAULT 'assigned',source_ref_type VARCHAR(80) NULL,status VARCHAR(32) DEFAULT 'pending',due_date DATE,assigned_to_agency_id INT,assigned_to_user_id INT,assigned_by_user_id INT,assigned_to_role VARCHAR(50),task_list_id INT,project_id INT,is_private BOOLEAN DEFAULT 0);
       CREATE TABLE task_assignees(task_id INT,user_id INT);
       CREATE TABLE task_action_items(id INT PRIMARY KEY,title VARCHAR(255),project_id INT,task_list_id INT,agency_id INT,status VARCHAR(32),assignee_user_id INT,created_by_user_id INT);
       CREATE TABLE task_audit_log(id INT AUTO_INCREMENT PRIMARY KEY,task_id INT,action_type VARCHAR(32),actor_user_id INT,metadata JSON);
