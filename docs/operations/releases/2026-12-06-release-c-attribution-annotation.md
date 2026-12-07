@@ -1,0 +1,5 @@
+# Append-only Release C integration attribution correction
+
+Commit `94f93715189cf4d7e6da3b56db0c4c75e6d0f1df` was created by the Codex release coordinator, acting under the owner's standing release authorization. The shell inherited the repository's Git author/committer settings, which recorded `imjustarunner <michael@plottwistco.com>`. The human owner did not execute that merge. This annotation preserves the original commit and corrects the performer attribution without rewriting its history.
+
+Subsequent coordinator commits explicitly use `Codex Automation <codex-automation@users.noreply.github.com>`. Cloud read-only operational executions use the established authorized IAM login `michael@plottwistco.com`, with runtime service account `378990906760-compute@developer.gserviceaccount.com`; those are actual operational identities, not application impersonation. No application audit actor was set to the owner, no human/Superadmin application session was used, and no production business record was changed by this integration.

@@ -8,6 +8,7 @@ export default {
       ...combined.test.include,
       'src/routes/__tests__/enrollmentCompletion.notifyreWebhook.test.js',
       'src/services/__tests__/notifyreDeliveryReconciliation.mysql.test.js',
+      'src/services/__tests__/hubMessageQueue.protocol.mysql.test.js',
       'src/services/__tests__/clinicalSmsOutcome.mysql.test.js'
     ]
   }

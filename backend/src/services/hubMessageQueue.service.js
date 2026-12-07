@@ -43,6 +43,11 @@ export async function enqueueHubMessage({
     err.status = 400;
     throw err;
   }
+  // Current text-only submissions use an explicit empty list. Keep historical
+  // JSON-null rows held for owner review rather than releasing aged work.
+  if (channel === 'internal' && payload?.attachments === null) {
+    payload = { ...payload, attachments: [] };
+  }
   if (channel === 'internal' && Array.isArray(payload?.attachments)) {
     for (const attachment of payload.attachments) {
       assertInternalChatAttachmentPath(attachment?.filePath || attachment?.file_path, payload.threadId, userId);

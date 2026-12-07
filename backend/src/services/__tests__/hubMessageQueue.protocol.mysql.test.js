@@ -23,6 +23,33 @@ describe.skipIf(!recoveryMysqlEnabled)('secure Hub queue rolling-worker protocol
   });
   afterAll(async () => { try { if (fixture) await fixture.close(); } finally { vi.unstubAllEnvs(); } });
   beforeEach(async () => { state.beforeCancelUpdate = null; await db.query('TRUNCATE hub_message_queue'); });
+
+  it('dispatches text-only internal submissions with JSON-null attachments exactly once while retaining malformed attachment holds', async () => {
+    const accepted = [];
+    for (const payload of [{ threadId: 100, attachments: null }, { threadId: 100 }, { threadId: 100, attachments: [] }]) {
+      accepted.push(await enqueue({ channel: 'internal', personKey: 'user:2@450', payload }));
+    }
+    const held = [];
+    for (const attachments of [null, {}, 'invalid', [{ filePath: 'challenge_workouts/fixture.png' }]]) {
+      const [result] = await db.execute(`INSERT INTO hub_message_queue
+        (agency_id,user_id,person_key,channel,body,payload_json,scheduled_send_at)
+        VALUES(450,1,'user:2@450','internal','Retained synthetic evidence',?,NOW())`,
+        [JSON.stringify({ threadId: 100, attachments })]);
+      held.push(result.insertId);
+    }
+    await due();
+    expect((await listDueHubQueue()).map(row => row.id).sort()).toEqual(accepted.map(row => row.id).sort());
+    for (const item of accepted) {
+      expect((await Promise.all([claimHubQueueRow(item.id), claimHubQueueRow(item.id)])).filter(Boolean)).toHaveLength(1);
+      await markHubQueueSent(item.id);
+      expect(await claimHubQueueRow(item.id)).toBe(false);
+    }
+    expect(await listDueHubQueue()).toEqual([]);
+    for (const id of held) {
+      expect(await claimHubQueueRow(id)).toBe(false);
+      expect((await findHubQueueItem(id)).status).toBe('queued');
+    }
+  });
   const enqueue = (overrides = {}) => enqueueHubMessage({ agencyId: 450, userId: 1, personKey: 'client:10@450', channel: 'secure',
     body: 'Fictional protected queue body', subject: 'Fictional protected queue subject',
     payload: { clientId: 10, threadId: 100, recipientPersonKey: 'user:2@450', expectedRecipientUserIds: [2] },
