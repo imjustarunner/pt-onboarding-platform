@@ -1,0 +1,144 @@
+{
+  "serving": "f5abfd368b750e81167bab38fa0e5c244032936d",
+  "mainAtExport": "60b22f5d7868a71bfade08a8829efe444cf0966a",
+  "localReviewBase": "efffef41322d13e1488569d78e15db333a41fb70",
+  "sourceArchiveSha256": "08d4ebb58a8a121f093229547a2ac2c437ec91237b236c5def8595c26d5b141d",
+  "changedPaths": [
+    {
+      "path": "backend/src/controllers/chat.controller.js",
+      "upstreamGitBlob": "28144ea2beadb84f583e891ad0999e1b9cd63892",
+      "privacyTransformed": false,
+      "preimageSha256": "500c5fe0573900a44ce76a517064c0af3b7be501add58f763877850f2febb499",
+      "candidateSha256": "6a3431842b5a3aad087109655804e6b801159a485f78a891e1d2dd60090cf8af",
+      "pendingOverlaps": [],
+      "integratedBlob": "9e410b7eab5d45595d85310cd9bb796551d63168"
+    },
+    {
+      "path": "backend/src/controllers/conversaNativeDraft.controller.js",
+      "upstreamGitBlob": null,
+      "privacyTransformed": false,
+      "preimageSha256": null,
+      "candidateSha256": "0653eb1ad5f4e786f61c819fc8ee02cbfaed690d9a6bc2485a04774e7e2645d1",
+      "pendingOverlaps": [],
+      "integratedBlob": "a92bad6d88e42d97385bf48251e155136b11d640"
+    },
+    {
+      "path": "backend/src/routes/chat.routes.js",
+      "upstreamGitBlob": "3d0d15e138b6488a5905382eb5b8f83c53801f44",
+      "privacyTransformed": false,
+      "preimageSha256": "03d8747445eff061cf6c49f45a1b79f4643e27e8b93ed392006e924cde0a9b37",
+      "candidateSha256": "0d7ef37050fd189d002dd0175962a9a4fcb06a413ba5654d7048e4bbde7193af",
+      "pendingOverlaps": [],
+      "integratedBlob": "ed62baac64337e72549d733431e3a3962a4a1177"
+    },
+    {
+      "path": "backend/src/services/conversaNativeDraft.service.js",
+      "upstreamGitBlob": null,
+      "privacyTransformed": false,
+      "preimageSha256": null,
+      "candidateSha256": "f4cd26ab3a7e0044ae3f662c8df272ee6c8ca90980a6a6d7a3fcfa969a9fddb0",
+      "pendingOverlaps": [],
+      "integratedBlob": "7f39466de31a9ebbbc42a2e4a77833c1b61d85c5"
+    },
+    {
+      "path": "database/migrations/1949_conversa_native_thread_drafts.sql",
+      "upstreamGitBlob": null,
+      "privacyTransformed": false,
+      "preimageSha256": null,
+      "candidateSha256": "715e12c40bd6efc1686a77ccc39f9f651053dd4d49012a8fe5f60cccd235b2d6",
+      "pendingOverlaps": [],
+      "integratedBlob": "1df18a96edf3172e4becfeac59677744cb2bddf4"
+    },
+    {
+      "path": "docs/operations/releases/2026-12-08-conversa-09a/native-drafts.test.mjs",
+      "upstreamGitBlob": null,
+      "privacyTransformed": false,
+      "preimageSha256": null,
+      "candidateSha256": "25545e7622aba693be281395aa9bfe3fb06b4cf07bfb22439f3c38251d2611ca",
+      "pendingOverlaps": [],
+      "integratedBlob": "24408b4ebdf39a900c720f8f49ee2e9cd40c3329"
+    },
+    {
+      "path": "frontend/src/components/guardian/GuardianSecureConversations.vue",
+      "upstreamGitBlob": "71e06df96ea6f66bcdb5679dee30a8e2b7a2db29",
+      "privacyTransformed": true,
+      "preimageSha256": "ad08c0f7cb38c03cfa6e427d9207bac50fbef0b523eb93ee4c26ceecc543654a",
+      "candidateSha256": "83eb304ddf4da132241d7252db2c8eeb983bbb5e9699facb22b1b7bcb5cba815",
+      "pendingOverlaps": [],
+      "integratedBlob": "7e1a5a811905a1e91c8e6dfb9d1f4faeb3e11880"
+    },
+    {
+      "path": "frontend/src/components/guardian/__tests__/GuardianSecureConversations.test.js",
+      "upstreamGitBlob": "ed02e45d6af7724f1d15259a13c6e2b376d2c262",
+      "privacyTransformed": true,
+      "preimageSha256": "7960c18dc73c35eadd2aadef89202b7b0c8fbb46dbc85e84a542bc929a50ebbc",
+      "candidateSha256": "dc707c4ba31b6cb75e3837a10ed33e69a38246d2de17c86e55456a78dcc0a092",
+      "pendingOverlaps": [],
+      "integratedBlob": "6eca74eb923dde8c85072690fbb0e28a85e00464"
+    },
+    {
+      "path": "frontend/src/components/messages/MessagesHubShell.vue",
+      "upstreamGitBlob": "ce74f97ae1ca8184f15847bd49e8d0334e9e8820",
+      "privacyTransformed": true,
+      "preimageSha256": "f52281129f4b18da5aa496e8e705c7b4d0930e68a84d3a1952c878e44fd58232",
+      "candidateSha256": "eb21d63b046fcd3ecdb01f5c337370b586daba1cb341012620a49e3fe76f1ec8",
+      "pendingOverlaps": [
+        {
+          "ref": "codex/coordinator-reviewed-intake-serving-20261207",
+          "tip": "23782d8578927c7e929d6b4aa85aade5585941ca"
+        }
+      ],
+      "integratedBlob": "ad31a0759c3e0a1da462037aa68737ad2350ef96"
+    },
+    {
+      "path": "frontend/src/components/messages/MessagesWorkspace.vue",
+      "upstreamGitBlob": "b252c2b611716de0cbd74b40f06c1b2b38c3371d",
+      "privacyTransformed": true,
+      "preimageSha256": "895c77676519b1499502ae603a12ec51cf5e4664c77a1cb3da67bd5249521923",
+      "candidateSha256": "e43afc6c141478a4a5c646d52378077bb3cc88801274fac0fa0055aa1c8f1c7f",
+      "pendingOverlaps": [
+        {
+          "ref": "codex/coordinator-reviewed-intake-serving-20261207",
+          "tip": "23782d8578927c7e929d6b4aa85aade5585941ca"
+        }
+      ],
+      "integratedBlob": "6fe4256389059f21ea2eede466d9ff2ff152c498"
+    },
+    {
+      "path": "frontend/src/components/messages/__tests__/MessagesWorkspace.draftIsolation.test.js",
+      "upstreamGitBlob": "4f8c089bf3ee9d59e979d30e5b3341b558ba8f90",
+      "privacyTransformed": false,
+      "preimageSha256": "b60c70a3c5febd5197fd1fe625e112268d82f39da2f33b7fc93941fb8be7bf41",
+      "candidateSha256": "e699a5d9bc4db2969f96d8a87b8f60b1bed1f71f2b75ff5bb90d27e723cfc8bf",
+      "pendingOverlaps": [
+        {
+          "ref": "codex/coordinator-reviewed-intake-serving-20261207",
+          "tip": "23782d8578927c7e929d6b4aa85aade5585941ca"
+        }
+      ],
+      "integratedBlob": "4e219ed45db5a606cbc1160f090d9ca4cfb19f5a"
+    },
+    {
+      "path": "frontend/src/utils/conversaNativeDraftSync.js",
+      "upstreamGitBlob": null,
+      "privacyTransformed": false,
+      "preimageSha256": null,
+      "candidateSha256": "3bc1ca99b56f4bcecdfca7208ded28fdff9bd9df6672cac9d204bca0c1ac02a8",
+      "pendingOverlaps": [],
+      "integratedBlob": "4e18fcefb3f18d8487b6afe0efe3b202f2704bb7"
+    },
+    {
+      "path": "frontend/src/utils/conversaSendRecovery.js",
+      "upstreamGitBlob": null,
+      "privacyTransformed": false,
+      "preimageSha256": null,
+      "candidateSha256": "b2528a5bbb535d16abfcfe5fa796fa9e8fb9bfaccd47372b8846da441fcef165",
+      "pendingOverlaps": [],
+      "integratedBlob": "72c053326647ae4cdf764c1f2e436fc12727687d"
+    }
+  ],
+  "integrationBase": "60b22f5d7868a71bfade08a8829efe444cf0966a",
+  "applicationCommit": "c025fd06556c213f9d876ee1b6569ad208599cc7",
+  "packageSha256": "03810f9eb07d7c4b7d2af64bcb6a49454c2e381232bcaf9607c17c8f0ba10835",
+  "migrationSha256": "715e12c40bd6efc1686a77ccc39f9f651053dd4d49012a8fe5f60cccd235b2d6"
+}

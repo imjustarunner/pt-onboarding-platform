@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shallowMount, flushPromises } from '@vue/test-utils';
 import { reactive } from 'vue';
 
-const fixture = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), auth: null, agency: null }));
-vi.mock('../../../services/api', () => ({ default: { get: fixture.get, post: fixture.post } }));
+const fixture = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), auth: null, agency: null }));
+vi.mock('../../../services/api', () => ({ default: { get: fixture.get, put: fixture.put, post: fixture.post } }));
 vi.mock('../../../store/auth', () => ({ useAuthStore: () => fixture.auth }));
 vi.mock('../../../store/agency', () => ({ useAgencyStore: () => fixture.agency }));
 vi.mock('../../../store/presenceSession', () => ({ usePresenceSessionStore: () => ({}) }));
@@ -129,4 +129,75 @@ describe('authorized in-memory Team Chat drafts', () => {
     await open(11);
     expect(state.draft).toBe('synthetic typed while loading A');
   });
+});
+
+describe('Package 09A composer-owned send recovery',()=>{
+ it('does not dispatch an offline send, preserves text, and waits for explicit retry',async()=>{
+  await selectThread(11);state.draft='synthetic offline draft';const online=vi.spyOn(navigator,'onLine','get').mockReturnValue(false);await state.send();expect(fixture.post.mock.calls.filter(([url])=>url.endsWith('/messages'))).toHaveLength(0);expect(state.draft).toBe('synthetic offline draft');expect(state.sendStatus.kind).toBe('not_sent');online.mockReturnValue(true);await flushPromises();expect(fixture.post.mock.calls.filter(([url])=>url.endsWith('/messages'))).toHaveLength(0);fixture.post.mockResolvedValue({data:{id:901}});await state.send();expect(fixture.post.mock.calls.filter(([url])=>url.endsWith('/messages'))).toHaveLength(1);expect(state.draft).toBe('');
+ });
+ it('does not re-dispatch an ambiguous POST failure',async()=>{
+  await selectThread(11);state.draft='uncertain synthetic message';fixture.post.mockRejectedValueOnce(Error('response lost'));await state.send();expect(state.sendStatus.kind).toBe('review');expect(state.draft).toBe('uncertain synthetic message');await state.send();expect(fixture.post.mock.calls.filter(([url])=>url.endsWith('/messages'))).toHaveLength(1);
+ });
+});
+
+describe('paired native draft capability', () => {
+  const receipt = body => ({data:{body,revision:1,reviewRequired:false}});
+  function requests(draftRead) {
+    fixture.get.mockImplementation(async (url) => {
+      if (url.endsWith('/draft')) return draftRead(url);
+      if (url.endsWith('/messages')) return {data:[],headers:{'x-message-channel':'internal','x-conversa-native-drafts':'1'}};
+      return {data:[]};
+    });
+  }
+  async function open(id) {
+    await selectThread(id);
+    await state.loadMessages({markRead:false,scrollToBottom:false});
+    await flushPromises();
+  }
+  it('reads a deep-linked native draft without relying on a loaded sidebar and rechecks on A/B/A', async () => {
+    const delayed=deferred();let reads=0;
+    requests(url=>url.includes('/11/') ? (++reads===1 ? delayed.promise : receipt('latest authorized text')) : receipt('other thread'));
+    await open(11);await open(22);expect(state.draft).toBe('other thread');
+    await open(11);expect(state.draft).toBe('latest authorized text');
+    delayed.resolve(receipt('obsolete response'));await flushPromises();expect(state.draft).toBe('latest authorized text');
+    requests(()=>Promise.reject({response:{status:403}}));await open(22);await open(11);
+    expect(state.draft).toBe('');expect(state.nativeDraftState).toBe('error');
+    expect(fixture.put).not.toHaveBeenCalled();
+  });
+  it('preserves typing during the first read and makes a differing server draft an explicit conflict',async()=>{
+    const first=deferred(); requests(()=>first.promise);await open(11);state.draft='typed while loading';
+    first.resolve(receipt('previous writing'));await flushPromises();expect(state.draft).toBe('typed while loading');expect(state.nativeDraftState).toBe('conflict');
+    await state.send();expect(fixture.post.mock.calls.filter(([u])=>u.endsWith('/messages'))).toHaveLength(0);
+  });
+});
+
+it('keeps an enabled but unavailable draft service from bypassing persisted review',async()=>{
+  fixture.get.mockImplementation(async url=>{
+    if(url.endsWith('/draft'))throw {response:{status:503,data:{error:{code:'DRAFT_UNAVAILABLE'}}}};
+    return {data:[],headers:{'x-message-channel':'internal','x-conversa-native-drafts':'unavailable'}};
+  });
+  await selectThread(11);await state.loadMessages({markRead:false,scrollToBottom:false});await flushPromises();
+  state.draft='unverified prior send';await state.send();expect(state.nativeDraftState).toBe('error');
+  expect(fixture.post.mock.calls.filter(([url])=>url.endsWith('/messages'))).toHaveLength(0);
+});
+
+it('applies a delayed send receipt to the original thread after leaving and reopening',async()=>{
+  const storage=new Map();
+  const pending=deferred();
+  fixture.get.mockImplementation(async url=>url.endsWith('/draft')
+    ? {data:storage.get(url)||{body:'',revision:0,reviewRequired:false}}
+    : {data:[],headers:{'x-message-channel':'internal','x-conversa-native-drafts':'1'}});
+  fixture.put.mockImplementation(async (url,value)=>{
+    const row={body:value.body,revision:value.revision+1,reviewRequired:value.reviewRequired};
+    storage.set(url,row);return {data:row};
+  });
+  fixture.post.mockImplementation(async url=>url.endsWith('/messages')?pending.promise:{data:{}});
+  const open=async id=>{await selectThread(id);await state.loadMessages({markRead:false,scrollToBottom:false});await flushPromises();};
+  await open(11);state.draft='explicit A send';const sending=state.send();await flushPromises();
+  expect(storage.get('/chat/threads/11/draft').reviewRequired).toBe(true);
+  await open(22);state.draft='preserve thread B';await open(11);expect(state.nativeDraftState).toBe('review');
+  await state.send();pending.resolve({data:{id:1201}});await sending;await flushPromises();
+  expect(storage.get('/chat/threads/11/draft').body).toBe('');
+  await open(22);expect(state.draft).toBe('preserve thread B');
+  expect(fixture.post.mock.calls.filter(([url])=>url.endsWith('/messages'))).toHaveLength(1);
 });

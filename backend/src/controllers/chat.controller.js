@@ -1,3 +1,4 @@
+import { isStaffAccount as canUseStaffDrafts } from '../utils/staffEligibility.js';
 import { captureReadEpoch, withReadEpoch, markUnreadEpoch, requireBodyReceiptEpoch } from '../services/conversaReadEpoch.service.js';
 import { personalChatArchiveSql } from '../services/conversaChatArchive.service.js';
 import { assertCompanyEventConversationMember, pruneUserCompanyEventConversations } from '../services/companyEventConversation.service.js';
@@ -1484,6 +1485,13 @@ export const listMessages = async (req, res, next) => {
     const messageChannel = summaryOnly ? 'secure' : await recordSecureThreadOpen({ threadId, userId: req.user.id, messageIds:[...messageIds,...[...latestReplies.values()].map(r=>Number(r.id))], req });
     if (summaryOnly) await recordSecureMessageEvent({ agencyId: summaryThread.agency_id, threadId, userId: req.user.id, eventType: 'subject_list_viewed', req });
     res.set?.('X-Message-Channel', messageChannel);
+    // Advertise only after explicit rollout approval and key readiness. Older
+    // paired backends do not advertise this capability.
+    if (messageChannel === 'internal' && canUseStaffDrafts(req.user) && process.env.CONVERSA_NATIVE_DRAFTS_ENABLED === 'true' && !req.quickView && !req.guardianPreviewMode) {
+      // A temporarily missing key must not make an enabled service look like a
+      // legacy backend. The paired composer must still check the review fence.
+      res.set?.('X-Conversa-Native-Drafts', isChatEncryptionConfigured() ? '1' : 'unavailable');
+    }
     res.set?.('Cache-Control', 'no-store');
     const visible = ['client','client_guardian'].includes(req.user?.role)
       ? await (await import('../services/guardianContactSharing.service.js')).redactGuardianThreadAuthors(threadId,req.user.id,enriched)

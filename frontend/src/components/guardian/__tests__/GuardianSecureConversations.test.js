@@ -152,3 +152,18 @@ it('shows an unread indicator until that subject body is actually opened',async(
  const w=mount(Conversations,opts());await flushPromises();expect(w.get('.subject-unread').text()).toContain('Unread · 1');expect(opened).toBe(false);
  await w.get('.subject-row').trigger('click');await flushPromises();expect(opened).toBe(true);expect(w.find('.subject-unread').exists()).toBe(false);expect(w.text()).toContain('Conversation #100');w.unmount();
 });
+
+it('keeps an offline reply and requires an explicit retry after connectivity returns',async()=>{
+ const w=mount(Conversations,opts());await flushPromises();await w.get('.subject-row').trigger('click');await flushPromises();const online=vi.spyOn(navigator,'onLine','get').mockReturnValue(false);await w.get('textarea').setValue('Synthetic offline reply');await w.get('form').trigger('submit');await flushPromises();expect(w.get('textarea').element.value).toBe('Synthetic offline reply');expect(w.text()).toContain('Not sent');expect(api.post.mock.calls.filter(([url])=>url==='/guardian-portal/messages/5')).toHaveLength(0);online.mockReturnValue(true);await flushPromises();expect(api.post.mock.calls.filter(([url])=>url==='/guardian-portal/messages/5')).toHaveLength(0);await w.findAll('button').find(b=>b.text()==='Retry').trigger('click');await flushPromises();expect(api.post.mock.calls.filter(([url])=>url==='/guardian-portal/messages/5')).toHaveLength(1);w.unmount();
+});
+
+it('does not restore a new-subject draft into a changed authorized audience',async()=>{
+  let recipients=current.participants;
+  const fallback=api.get.getMockImplementation();
+  api.get.mockImplementation((url,config)=>url.endsWith('/care-access')?Promise.resolve({data:{participants:recipients}}):fallback(url,config));
+  const w=mount(Conversations,opts());await flushPromises();
+  const vm=w.vm.$.setupState;await vm.startSubject();await flushPromises();await w.get('textarea').setValue('only the original audience');
+  await vm.openTopic({...root,thread:history});recipients=[{id:88,role:'provider'},{id:10,role:'guardian'}];
+  await vm.startSubject();await flushPromises();expect(w.get('textarea').element.value).toBe('');
+  expect(api.post.mock.calls.filter(([url])=>/messages\/\d+$/.test(url))).toHaveLength(0);w.unmount();
+});

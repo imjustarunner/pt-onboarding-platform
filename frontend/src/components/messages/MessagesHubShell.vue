@@ -3220,22 +3220,30 @@ const activeDelaySeconds = computed(() => {
 });
 
 const privateDrafts = new Map();
+const lastSecureDraftTopics = new Map();
 let privateDraftOwner = null;
 function privateDraftScope(method = sendMethod.value) {
   if (!authStore.user?.id || !selected.value?.personKey || method === 'email') return null;
   const actorId = Number(authStore.user.id);
-  const scope = { actorId, role: authStore.user.role, scopedAgencyId: authStore.user.scopedAgencyId || null,
+  const scope = { actorId, role: authStore.user.role, visit:authStore.loginVisitId || null, scopedAgencyId: authStore.user.scopedAgencyId || null,
     agencyId: Number(selected.value.agencyId || agencyId.value),
     personKey: selected.value.personKey, method,
     clientId: clientMessaging.value?.clientId || selectedClientId.value || '',
     topic: method === 'secure' ? activeEmailThreadKey.value || 'new' : '' };
   return { ...scope, key: JSON.stringify(scope) };
 }
+watch(() => JSON.stringify([authStore.user?.id,authStore.loginVisitId,authStore.user?.role,authStore.user?.scopedAgencyId]),()=>{privateDrafts.clear();lastSecureDraftTopics.clear();privateDraftOwner=null;},{flush:'sync'});
 const privateDraftKey = method => privateDraftScope(method)?.key || '';
+function secureDraftContext(scope){if(!scope||scope.method!=='secure')return null;const {topic,key,...context}=scope;return JSON.stringify(context);}
+function rememberSecureDraftTopic(){
+  const scope=privateDraftScope();
+  if(scope?.method==='secure'&&scope.key===privateDraftOwner?.key&&loadedTimelineScope===personReadScope())lastSecureDraftTopics.set(secureDraftContext(scope),scope.topic);
+}
+
 function rememberPrivateDraft() {
   // The owner was captured before navigation; never derive the outgoing key
   // from a recipient, organization or account that has already changed.
-  if (privateDraftOwner?.actorId !== Number(authStore.user?.id)) return;
+  if (privateDraftOwner?.actorId !== Number(authStore.user?.id) || privateDraftOwner?.visit !== (authStore.loginVisitId || null) || privateDraftOwner?.role !== authStore.user?.role || privateDraftOwner?.scopedAgencyId !== (authStore.user?.scopedAgencyId || null)) return;
   privateDrafts.set(privateDraftOwner.key, { body: composeBody.value, subject: composeSubject.value,
     attachments: [...chatStagedAttachments.value] });
 }
@@ -3523,11 +3531,12 @@ function startNewEmailCompose() {
 function startNewSubjectCompose() {
   if (sendMethod.value === 'email') return composeEmail('new');
   rememberEmailDraft();
+  rememberPrivateDraft();
   activeEmailThreadKey.value = null;
   selectedConversation.value = null;
   emailComposeMode.value = 'new';
   forwardToEmails.value = '';
-  const draft = sendMethod.value === 'email' ? emailDrafts.get(`new:${selected.value?.personKey}`) : null;
+  const draft = sendMethod.value === 'email' ? emailDrafts.get(`new:${selected.value?.personKey}`) : privateDrafts.get(privateDraftKey(sendMethod.value));
   composeSubject.value = draft?.subject || '';
   composeBody.value = draft?.body || '';
   composeCc.value = draft?.cc || '';
@@ -3567,7 +3576,7 @@ async function openEmailSubjectThread(thread) {
       }).catch(() => {});
   }
   const sub = String(thread.subject || '').trim();
-  if (sub && sub !== '(No subject)') {
+  if (sub && sub !== '(No subject)' && (sendMethod.value!=='secure'||!composeSubject.value)) {
     const bare = sub.replace(/^(re|fw|fwd)\s*:\s*/gi, '').trim();
     composeSubject.value = bare.startsWith('Re:') ? bare : `Re: ${bare}`;
   }
@@ -4109,6 +4118,7 @@ const newSecureReviewed = ref(false);
 watch(() => [selected.value?.personKey, selectedClientId.value, activeEmailThreadKey.value, emailComposeMode.value, sendMethod.value], () => { newSecureReviewed.value = false; });
 const canSendCompose = computed(() => {
   if (sendMethod.value === 'email' && preparingEmailComposer.value) return false;
+  if(sendMethod.value==='secure' && loadingTimeline.value)return false;
   if (newSecureSubject.value && (!composeSubject.value.trim() || Array.from(composeSubject.value.trim()).length > 200 || /[\r\n]/.test(composeSubject.value) || familySecureCompose.value && !newSecureReviewed.value)) return false;
   if (familySecureCompose.value && !secureFamilyAudience.value?.canSend) return false;
   if (sendMethod.value === 'internal' || sendMethod.value === 'secure') {
@@ -5336,6 +5346,7 @@ watch(detailsCollapsed, collapsed => {
 });
 
 function closePerson({ keepFullscreen = false } = {}) {
+  rememberSecureDraftTopic();
   rememberEmailDraft();
   rememberPrivateDraft();
   privateDraftOwner = null;
@@ -5594,14 +5605,15 @@ async function refreshUnreadAfterOpen() {
 }
 
 async function pickPerson(person, opts = {}) {
+  rememberSecureDraftTopic();
   rememberPrivateDraft();
   privateDraftOwner = null;
   suppressDraftAutosave = true;
   uploadingChatAttach.value = false;
   const selection = ++personSelectionRequest;
   cancelPersonReads();
-  const actorId = authStore.user?.id;
-  const current = () => selection === personSelectionRequest && authStore.user?.id === actorId
+  const actorId = authStore.user?.id, visit = authStore.loginVisitId;
+  const current = () => selection === personSelectionRequest && authStore.user?.id === actorId && authStore.loginVisitId === visit
     && selected.value?.personKey === person.personKey && !inboxReadsSuspended.value;
   rememberEmailDraft();
   const fromConversation = opts?.fromConversation || null;
@@ -5649,7 +5661,7 @@ async function pickPerson(person, opts = {}) {
   composeFromAliasId.value = null;
   signaturePreview.value = null;
   sendError.value = '';
-  activatePrivateDraft();
+  if(sendMethod.value!=='secure')activatePrivateDraft();
   if (!people.value.some((p) => p.personKey === person.personKey)) {
     people.value = [person, ...people.value];
   }
@@ -5675,19 +5687,30 @@ async function pickPerson(person, opts = {}) {
   if (pickedClient && !opts.keepClientContext && talkingGuardian?.personKey && talkingGuardian.personKey !== selected.value?.personKey) {
     await onTalkingToChange();
   }
-  if (fromConversation) {
+  if (fromConversation && sendMethod.value==='email') {
     await hydrateComposeFromConversation(fromConversation);
+    if(current())suppressDraftAutosave=false;
   } else {
     await nextTick();
+    if (!current()) return;
     suppressDraftAutosave = false;
-    activatePrivateDraft();
+    if(sendMethod.value==='secure'){
+      const scope=privateDraftScope();
+      const remembered=lastSecureDraftTopics.get(secureDraftContext(scope));
+      const topic=remembered&&remembered!=='new'?secureSubjectThreads.value.find(t=>t.key===remembered):null;
+      // Reopen only a subject in the currently authorized timeline. A missing
+      // old subject must never be rebound to another child or new audience.
+      if(topic && !opts.keepClientContext && !fromConversation){await openEmailSubjectThread(topic);if(current())activatePrivateDraft();}
+      else activatePrivateDraft();
+      if(!current())return;
+    }else activatePrivateDraft();
   }
 
   // Inbox / conversation click: open the matching email thread (not blank "New email").
   const fromEmail =
-    fromConversation &&
+    fromConversation && sendMethod.value!=='secure' &&
     (String(fromConversation.channel || fromConversation.hubKind || '').toLowerCase() === 'email' ||
-      fromConversation.subject ||
+      (!fromConversation.channel && fromConversation.subject) ||
       fromConversation.conversationId ||
       fromConversation.primary_participant_email);
   if (fromEmail) {
@@ -5740,7 +5763,7 @@ async function loadOlderHistory() {
 }
 let personSelectionRequest = 0;
 const personReadScope = () => JSON.stringify([
-  authStore.user?.id, authStore.user?.role, authStore.user?.scopedAgencyId,
+  authStore.user?.id, authStore.loginVisitId, authStore.user?.role, authStore.user?.scopedAgencyId,
   agencyId.value, selected.value?.agencyId || agencyId.value, selected.value?.personKey,
   selectedClientId.value, sendMethod.value,
   selectedConversation.value?.conversationId || selectedConversation.value?.id,
@@ -6561,7 +6584,7 @@ watch([() => authStore.user?.id, agencyId, () => messageAgencyIds.value.join(','
   const switchedContext = viewer !== oldViewer || aid !== oldAgency;
   if (switchedContext) {
     closePerson();
-    if (viewer !== oldViewer) { privateDrafts.clear(); emailDrafts.clear(); }
+    if (viewer !== oldViewer) { privateDrafts.clear(); lastSecureDraftTopics.clear(); emailDrafts.clear(); }
     selectedConversation.value = null;
     conversationPreview.value = null;
     selectedGroupInboxId.value = null;

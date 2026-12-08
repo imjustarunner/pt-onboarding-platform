@@ -110,3 +110,14 @@ describe('private draft races and lifetime boundaries',()=>{
   await select(11);await writeDraft('unsent Hub draft');wrapper.unmount();wrapper=shallowMount(Hub,{props:{active:true},global:{stubs:{RouterLink:true,Teleport:false}}});state=wrapper.vm.$.setupState;await flushPromises();await select(12);expect(state.composeBody).toBe('');expect(state.chatStagedAttachments).toEqual([]);
  });
 });
+
+it('restores the last secure subject only from a fresh authorized person timeline',async()=>{
+  const subject={id:'secure-101',channel:'secure',createdAt:'2026-12-01T12:00:00Z',meta:{threadId:40,topicId:101,subject:'Synthetic subject'}};
+  let allowed=true;
+  api.get.mockImplementation(async url=>({data:url.endsWith('/timeline')?{items:allowed?[subject]:[]}:{}}));
+  const pick=async()=>{await state.pickPerson(direct(11),{method:'secure'});await flushPromises();};
+  await pick();expect(state.secureSubjectThreads).toHaveLength(1);
+  await state.openEmailSubjectThread(state.secureSubjectThreads[0]);await writeDraft('only original secure audience');
+  await select(12);await pick();expect(state.activeEmailThreadKey).toBe('topic:101');expect(state.composeBody).toBe('only original secure audience');
+  await select(12);allowed=false;await pick();expect(state.composeBody).toBe('');expect(state.activeEmailThreadKey).not.toBe('topic:101');
+});

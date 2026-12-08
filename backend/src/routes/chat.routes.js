@@ -1,3 +1,4 @@
+import { readNativeDraft, writeNativeDraft } from '../controllers/conversaNativeDraft.controller.js';
 import { getPersonalChatArchive, postPersonalChatArchive } from '../controllers/conversaChatArchive.controller.js';
 import { postSecureMessageRead } from '../controllers/conversaMessageRead.controller.js';
 import { familyMessageVisibilitySql } from '../services/familySecureMessageAccess.service.js';
@@ -73,6 +74,9 @@ const chatAttachmentUpload = multer({
 });
 
 router.use(authenticate);
+
+router.get('/threads/:threadId/draft', readNativeDraft);
+router.put('/threads/:threadId/draft', writeNativeDraft);
 
 router.get('/smart-groups', listSmartGroups);
 router.post('/smart-groups/office-available', openOfficeAvailable);
