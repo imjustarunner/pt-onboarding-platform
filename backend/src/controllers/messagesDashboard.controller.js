@@ -454,7 +454,7 @@ export const getCommunicationsCenterSummary = async (req, res, next) => {
              WHERE agency_id IN (${placeholders}) AND ${visSql}
                AND delivery_status IN ('pending', 'failed', 'bounced', 'undelivered', 'skipped')
                AND ${activeFailSql}
-             ORDER BY generated_at DESC
+             ORDER BY COALESCE(sent_at, generated_at) DESC
              LIMIT 8`,
             agencyIds
           ),
@@ -463,7 +463,7 @@ export const getCommunicationsCenterSummary = async (req, res, next) => {
              FROM user_communications
              WHERE agency_id IN (${placeholders}) AND ${visSql}
                AND delivery_status IN ('sent', 'delivered')
-             ORDER BY generated_at DESC
+             ORDER BY COALESCE(sent_at, generated_at) DESC
              LIMIT 8`,
             agencyIds
           )
@@ -492,21 +492,30 @@ export const getCommunicationsCenterSummary = async (req, res, next) => {
 
     const loadSms = async () => {
       try {
-        const [sRows] = await pool.query(
-          `SELECT
-             SUM(CASE WHEN direction = 'INBOUND' AND created_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS inbound_week,
-             SUM(CASE WHEN direction = 'OUTBOUND' AND created_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS outbound_week,
-             SUM(CASE WHEN direction = 'INBOUND' AND (assigned_user_id IS NULL OR assigned_user_id = 0) THEN 1 ELSE 0 END) AS unassigned
-           FROM message_logs
-           WHERE agency_id IN (${placeholders})
-             AND created_at > DATE_SUB(NOW(), INTERVAL 30 DAY)`,
-          agencyIds
-        );
-        const newInbound = Number(sRows?.[0]?.inbound_week || 0);
+        const [[weekRows], [unassignedRows]] = await Promise.all([
+          pool.query(
+            `SELECT
+               SUM(CASE WHEN direction = 'INBOUND' THEN 1 ELSE 0 END) AS inbound_week,
+               SUM(CASE WHEN direction = 'OUTBOUND' THEN 1 ELSE 0 END) AS outbound_week
+             FROM message_logs
+             WHERE agency_id IN (${placeholders})
+               AND created_at > DATE_SUB(NOW(), INTERVAL 7 DAY)`,
+            agencyIds
+          ),
+          pool.query(
+            `SELECT COUNT(*) AS unassigned
+             FROM message_logs
+             WHERE agency_id IN (${placeholders})
+               AND direction = 'INBOUND'
+               AND (assigned_user_id IS NULL OR assigned_user_id = 0)`,
+            agencyIds
+          )
+        ]);
+        const newInbound = Number(weekRows?.[0]?.inbound_week || 0);
         return {
           newInbound,
-          recentlySentSms: Number(sRows?.[0]?.outbound_week || 0),
-          smsUnassigned: Number(sRows?.[0]?.unassigned || 0),
+          recentlySentSms: Number(weekRows?.[0]?.outbound_week || 0),
+          smsUnassigned: Number(unassignedRows?.[0]?.unassigned || 0),
           smsUnread: newInbound
         };
       } catch {

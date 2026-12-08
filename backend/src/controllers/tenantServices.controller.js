@@ -84,6 +84,7 @@ export const putAgencyBusinessTypes = async (req, res, next) => {
       return res.status(403).json({ error: { message: 'Only admins can edit business types' } });
     }
     const rows = await AgencyBusinessType.setForAgency(agencyId, req.body?.businessTypes || req.body?.types || []);
+    bookingOptionsDefaultsSeededUntil.delete(agencyId);
     const enabled = rows.filter((t) => t.isEnabled);
     const suites = await ensureTenantServiceSuitesForAgency(agencyId, {
       businessTypes: enabled.map((t) => t.businessType)

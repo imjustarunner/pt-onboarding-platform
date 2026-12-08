@@ -188,7 +188,7 @@ export const getIconById = async (req, res, next) => {
       return res.status(404).json({ error: { message: 'Icon not found' } });
     }
 
-    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.set('Cache-Control', 'private, max-age=300');
     res.json({
       ...icon,
       url: Icon.getIconUrl(icon)
