@@ -64,7 +64,7 @@ it('allows an exact outstanding reschedule request to be documented with the ori
   const appointment=await deps.appointments.findById(104);
   deps.appointments.findById.mockResolvedValue({...appointment,status:'reschedule_requested'});
   await linkDraftAppointment(draft,166,true,deps);
-  expect(deps.drafts.updateForUser).toHaveBeenCalledWith({draftId:293,userId:1433,patch:{clinicalSessionId:166,officeEventId:null},expectedSnapshot:draft});
+  expect(deps.drafts.updateForUser).toHaveBeenCalledWith({draftId:293,userId:1433,patch:{clinicalSessionId:166,officeEventId:null},expectedSnapshot:draft,history:{actorUserId:1433,eventType:'appointment_linked'}});
 });
 it('refuses a target that became a synthetic note-only source after the choices loaded',async()=>{
   deps.sessions.findById.mockImplementation(async id=>Number(id)===166?{...target,appointment_id:null,office_event_id:null,billing_encounter_id:null}:{id:167});
