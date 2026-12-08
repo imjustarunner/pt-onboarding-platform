@@ -36,3 +36,15 @@ test('Notifyre malformed IDs and inconsistent invalid recipient lists are review
     await assert.rejects(sendNotifyreSms(delivery,{env,fetchImpl:async()=>({ok:true,json:async()=>({success:true,payload})})}),{smsSubmissionOutcome:'uncertain'});
   }
 });
+test('Notifyre sync or async tracking failure never prevents or turns accepted carrier delivery into a retry',async()=>{
+  const {sendNotifyreSms}=await loadSource('services/notifyre.service.js',{
+    './clinicalSmsAttempt.service.js':attempt,
+    '../utils/smsCarrierPolicy.js':{CLIENT_SMS_PURPOSES:[],assertSmsCarrierPurpose:()=> 'notifyre',assertNotifyreAgencyCampaign(){}},
+    '../utils/smsCompliancePolicy.js':{validateSmsRegistration:()=>[],smsPolicyError:(code,message)=>Object.assign(new Error(message),{code})},
+    './guardianSmsFailureTracking.service.js':{beginGuardianSmsTracking(){throw new Error('sync tracking error');},finishGuardianSmsTracking:async()=>{}}
+  });
+  const delivery={registration:{provider:'notifyre'},guardianFailureTarget:{clientId:1,guardianId:2,numberId:3}},env={NOTIFYRE_ENABLED:'true',NOTIFYRE_API_TOKEN:'fixture',NOTIFYRE_WEBHOOK_SECRET:'fixture',NOTIFYRE_BAA_REFERENCE:'fixture'};
+  const result=await sendNotifyreSms(delivery,{env,fetchImpl:async()=>({ok:true,json:async()=>({success:true,payload:{smsMessageID:'ok-123'}})})});
+  assert.equal(result.sid,'notifyre:ok-123');
+  assert.equal(result.status,'queued');
+});

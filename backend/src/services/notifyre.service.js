@@ -26,8 +26,10 @@ export async function sendNotifyreSms(delivery, { fetchImpl = fetch, env = proce
   } catch (error) { throw tagSmsSubmissionError(error, 'not_submitted', 'notifyre'); }
   // Failure to record a notification must never convert a carrier acceptance into a retry.
   const trackingWarning = () => console.warn('[guardian-sms] Failure notice tracking needs review.');
-  const notice = await beginGuardianSmsTracking(delivery).catch(trackingWarning);
-  const finishNotice = (state, sid) => finishGuardianSmsTracking(notice, state, sid).catch(trackingWarning);
+  const notice = delivery.guardianFailureTarget
+    ? await Promise.resolve().then(() => beginGuardianSmsTracking(delivery)).catch(trackingWarning)
+    : null;
+  const finishNotice = (state, sid) => (notice ? finishGuardianSmsTracking(notice, state, sid).catch(trackingWarning) : Promise.resolve());
   let response, data;
   try {
     response = await fetchImpl('https://api.notifyre.com/sms/send', {
