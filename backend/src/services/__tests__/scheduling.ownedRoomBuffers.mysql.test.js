@@ -92,6 +92,9 @@ describe.skipIf(!socketPath)('owned room buffers on a private MySQL socket', () 
       catch(error){ await conn.rollback(); throw error; } finally { conn.release(); }
     }};
     expect(await removeCancelledAppointmentOfficeCopies(options)).toBe(0);
+    expect(await removeCancelledAppointmentOfficeCopies(options)).toBe(0);
+    expect(google.deleteEvent).toHaveBeenCalledTimes(1);
+    await state.db.execute("UPDATE office_events SET session_context_json=JSON_SET(session_context_json,'$.cancelledAppointmentGoogleRetryAfter',0) WHERE id=501");
     expect(await removeCancelledAppointmentOfficeCopies(options)).toBe(1);
     expect(await removeCancelledAppointmentOfficeCopies(options)).toBe(0);
     expect(google.deleteEvent.mock.calls.map(([payload])=>payload)).toEqual(Array(2).fill({
