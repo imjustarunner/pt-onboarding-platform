@@ -1,4 +1,4 @@
--- Migration 1951: Round 2 performance composite indexes for communications & support tickets
+-- Migration 1952: Round 2 performance composite indexes for communications & support tickets
 -- Online DDL: no table copy and concurrent DML allowed. Metadata lock acquisition
 -- is bounded; retry during a quiet window if an existing transaction blocks it.
 SET @perf_r2_previous_lock_wait = @@SESSION.lock_wait_timeout;
