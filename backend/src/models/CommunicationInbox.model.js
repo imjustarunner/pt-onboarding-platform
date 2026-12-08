@@ -81,6 +81,21 @@ class CommunicationInbox {
     return rows || [];
   }
 
+  static async listSharedForGroupScopeBatch({ agencyIds = [] } = {}) {
+    const ids = [...new Set((agencyIds || []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))];
+    if (!ids.length) return [];
+    const [rows] = await pool.execute(
+      `SELECT i.id, i.agency_id, i.kind, i.identity_key, i.display_name, i.from_email, i.owner_user_id
+       FROM communication_inboxes i
+       WHERE i.is_active = 1 AND i.kind = 'shared' AND i.owner_user_id IS NULL
+         AND (i.agency_id IN (${ids.map(() => '?').join(',')}) OR i.agency_id IS NULL)
+         AND NOT (${individualMailboxSql('i')})
+       ORDER BY i.display_name ASC`,
+      ids
+    );
+    return rows || [];
+  }
+
   static async findPersonalForUser(agencyId, userId) {
     const [rows] = await pool.execute(
       `SELECT i.*, esi.signature_image_url, esi.reply_to

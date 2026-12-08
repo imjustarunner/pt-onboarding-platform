@@ -106,26 +106,39 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
   }
   const spamSqlFor=userId=>`(COALESCE(c.is_spam,0)=1 OR EXISTS(SELECT 1 FROM user_communication_contacts blocked WHERE blocked.owner_user_id=${Number(userId)} AND blocked.agency_id=c.agency_id AND blocked.trust_status='blocked' AND CONVERT(LOWER(TRIM(blocked.email)) USING utf8mb4) COLLATE utf8mb4_unicode_ci=CONVERT(LOWER(TRIM(${senderAddress})) USING utf8mb4) COLLATE utf8mb4_unicode_ci))`;
   async function emailScope(userId,includeArchived,agencyId=null) {
-    let access=MOBILE_EMAIL_ACCESS_SQL,params=Array(6).fill(userId),groupIds=[],schoolGroupIds=[],agencyBrands=new Map();
+    let access=MOBILE_EMAIL_ACCESS_SQL,params=Array(6).fill(userId),groupIds=[],schoolGroupIds=[],agencyBrands=new Map(),scopedAgencyIds=agencyId?[Number(agencyId)]:null;
     if(db===pool || listAgencies){
-      const {default:User}=await import('../../models/User.model.js');const {listMobileAgencies}=await import('./agencyScope.service.js');const {groupKeyForIdentity,listUserDepartmentalGroupKeys}=await import('../departmentalGroupAccess.service.js');
-      const user=listAgencies?{id:userId}:await User.findById(userId,{raw:true}),{agencies}=await (listAgencies || listMobileAgencies)(user);
+      const {default:User}=await import('../../models/User.model.js');const {listMobileAgencies}=await import('./agencyScope.service.js');const {groupKeyForIdentity,listUserDepartmentalGroupKeys,listUserDepartmentalGroupKeysBatch}=await import('../departmentalGroupAccess.service.js');
+      const user=listAgencies?{id:userId}:await User.findById(userId,{raw:true}),{agencies,accessByAgency}=await (listAgencies || listMobileAgencies)(user);
       for(const agency of agencies)agencyBrands.set(Number(agency.id),{agencyName:agency.name,agencyLogoUrl:mobileAgencyIcon(agency)});
       const ids=agencies.map(a=>Number(a.id)).filter(id=>!agencyId || id===Number(agencyId));
-      if(!ids.length)return {where:'1=0',params:[],groupIds,agencyBrands};
+      scopedAgencyIds=ids;
+      if(!ids.length)return {where:'1=0',params:[],groupIds,schoolGroupIds,agencyBrands,agencyIds:[]};
       const [boxes]=await db.execute(`SELECT * FROM communication_inboxes WHERE agency_id IN(${ids.map(()=>'?').join(',')}) AND kind<>'personal'`,ids);
       const [managed]=await db.execute(`SELECT g.* FROM managed_workspace_groups g JOIN chat_thread_participants p ON p.thread_id=g.chat_thread_id AND p.user_id=? WHERE g.agency_id IN(${ids.map(()=>'?').join(',')})`,[userId,...ids]);
-      // One fresh role/profile lookup per agency in this request, rather than
-      // repeating that same lookup for every departmental mailbox and counter.
-      const denied=[],keysByAgency=new Map();
-      async function permitted(box,key){if(groupAccess)return groupAccess({agencyId:box.agency_id,userId,groupKey:key,db});const id=Number(box.agency_id);if(!keysByAgency.has(id))keysByAgency.set(id,(groupKeys || listUserDepartmentalGroupKeys)({agencyId:id,userId,db}));return (await keysByAgency.get(id)).includes(key);}
-      for(let offset=0;offset<boxes.length;offset+=4){const decisions=await Promise.all(boxes.slice(offset,offset+4).map(async box=>{const identity=groupEmailIdentity(box,managed),key=groupKeyForIdentity(box);return !identity?null:{id:Number(box.id),allowed:!key || await permitted(box,key)};}));for(const decision of decisions)if(decision)(decision.allowed?groupIds:denied).push(decision.id);}
+      // Batch departmental group key resolution across all scoped agencies
+      // when using the default production resolver; keep per-agency hooks for tests.
+      const denied=[];
+      if(!groupAccess && !groupKeys){
+        const agencyIdsNeedingKeys=[...new Set(boxes.filter(box=>groupEmailIdentity(box,managed) && groupKeyForIdentity(box)).map(box=>Number(box.agency_id)))];
+        const keysByAgency=agencyIdsNeedingKeys.length?await listUserDepartmentalGroupKeysBatch({agencyIds:agencyIdsNeedingKeys,userId,db,accessByAgency}):new Map();
+        for(const box of boxes){
+          const identity=groupEmailIdentity(box,managed),key=groupKeyForIdentity(box);
+          if(!identity)continue;
+          const allowed=!key || (keysByAgency.get(Number(box.agency_id)) || []).includes(key);
+          (allowed?groupIds:denied).push(Number(box.id));
+        }
+      }else{
+        const keysByAgency=new Map();
+        async function permitted(box,key){if(groupAccess)return groupAccess({agencyId:box.agency_id,userId,groupKey:key,db});const id=Number(box.agency_id);if(!keysByAgency.has(id))keysByAgency.set(id,(groupKeys || listUserDepartmentalGroupKeys)({agencyId:id,userId,db}));return (await keysByAgency.get(id)).includes(key);}
+        for(let offset=0;offset<boxes.length;offset+=4){const decisions=await Promise.all(boxes.slice(offset,offset+4).map(async box=>{const identity=groupEmailIdentity(box,managed),key=groupKeyForIdentity(box);return !identity?null:{id:Number(box.id),allowed:!key || await permitted(box,key)};}));for(const decision of decisions)if(decision)(decision.allowed?groupIds:denied).push(decision.id);}
+      }
       schoolGroupIds=boxes.filter(box=>groupIds.includes(Number(box.id)) && ['schoolreply','school_reply'].includes(box.identity_key)).map(box=>Number(box.id));
       const personal=MOBILE_EMAIL_ACCESS_SQL.slice(MOBILE_EMAIL_ACCESS_SQL.indexOf('AND (')+4);
       access=`c.agency_id IN(${ids.map(()=>'?').join(',')}) AND (${personal}${groupIds.length?` OR c.inbox_id IN(${groupIds.map(()=>'?').join(',')})`:''})${denied.length?` AND (c.inbox_id IS NULL OR c.inbox_id NOT IN(${denied.map(()=>'?').join(',')}))`:''}`;
       params=[...ids,...Array(5).fill(userId),...groupIds,...denied];
     }
-    return {where:`c.channel IN('email','sms') AND ${mobileCommunicationReviewVisibilitySql} AND NOT ${supportReminderSmsConversationSql} AND ${access} ${includeArchived?'':`AND ((c.archived_at IS NULL AND archive.archived_at IS NULL) OR ${spamSqlFor(userId)})`} ${agencyId?'AND c.agency_id=?':''}`,params:[...params,...(agencyId?[agencyId]:[])],groupIds,schoolGroupIds,agencyBrands};
+    return {where:`c.channel IN('email','sms') AND ${mobileCommunicationReviewVisibilitySql} AND NOT ${supportReminderSmsConversationSql} AND ${access} ${includeArchived?'':`AND ((c.archived_at IS NULL AND archive.archived_at IS NULL) OR ${spamSqlFor(userId)})`} ${agencyId?'AND c.agency_id=?':''}`,params:[...params,...(agencyId?[agencyId]:[])],groupIds,schoolGroupIds,agencyBrands,agencyIds:scopedAgencyIds};
   }
   function groupSql(scope){return scope.groupIds.length?`(COALESCE(c.inbox_id,0) IN(${scope.groupIds.join(',')}))`:'0';}
   const sentSql=userId=>`(${sentSmsConversationSql.replace('?', String(Number(userId)))} OR (c.channel='email' AND EXISTS(SELECT 1 FROM communication_messages outbound WHERE outbound.conversation_id=c.id AND outbound.direction='outbound' AND COALESCE(outbound.is_internal_note,0)=0 AND COALESCE(outbound.send_status,'sent')='sent' AND outbound.author_user_id=${Number(userId)})))`;
@@ -161,17 +174,20 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
   }
   async function emails(userId,{includeArchived=false,beforeAt=null,beforeKey=null,suite='all',filter='all',agencyId=null}={},resolvedScope=null,withCounts=false) {
     const scope=resolvedScope || await emailScope(userId,includeArchived,agencyId),unknownSql=effectiveUnknown(scope,userId);
+    if(Array.isArray(scope.agencyIds) && !scope.agencyIds.length)return withCounts?{items:[],counts:[]}:[];
     const policy=messageInboxPolicySql({userId,schoolGroupInboxIds:scope.schoolGroupIds,materializedEvidence:true});
     const effectiveRead=suite==='notices'?noticeUnread:effectiveUnread(policy,userId);
     const classification=suite==='notices'?noticePredicate(policy):policy.correspondence;
-    const common=`WITH ${mailboxAccessCteSql({agencyId,includeGlobal:false})}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')}`;
+    const mailboxScope=agencyId?{agencyId,includeGlobal:false}:Array.isArray(scope.agencyIds)?{agencyIds:scope.agencyIds,includeGlobal:false}:{agencyId:null,includeGlobal:false};
+    const common=`WITH ${mailboxAccessCteSql(mailboxScope)}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')}`;
     const columns=`c.id,c.agency_id,c.inbox_id,${spamSqlFor(userId)} AS mobile_spam,${groupSql(scope)} AS is_group,c.channel,c.subject,c.status,c.external_thread_id,${groupNameSql} AS group_name,i.from_email AS destination_account,c.last_message_preview,COALESCE(c.last_message_at,c.created_at) AS sort_at,
       COALESCE(c.mobile_archive_at,c.archived_at) AS archived_at,${effectiveRead} AS is_unread,${sentSql(userId)} AS has_sent,${unknownSql} AS is_unknown_sender,
       (SELECT p.display_name FROM communication_participants p WHERE p.conversation_id=c.id ORDER BY p.is_primary DESC,p.id LIMIT 1) AS sender_name,
       ${senderAddress} AS sender_email,
       (SELECT m.auto_reply_kind FROM communication_messages m WHERE m.conversation_id=c.id AND COALESCE(m.is_internal_note,0)=0 AND m.auto_reply_kind='school_group_notification' LIMIT 1) AS latest_kind,
       (SELECT m.from_json FROM communication_messages m WHERE m.conversation_id=c.id AND COALESCE(m.is_internal_note,0)=0 AND COALESCE(m.send_status,'sent') NOT IN('cancelled','preparing') ORDER BY m.id DESC LIMIT 1) AS latest_from`;
-    const joins=`LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id LEFT JOIN communication_inboxes i ON i.id=c.inbox_id LEFT JOIN communication_conversation_reads r ON r.conversation_id=c.id AND r.user_id=?`;
+    const pageJoins=`LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id LEFT JOIN communication_conversation_reads r ON r.conversation_id=c.id AND r.user_id=?`;
+    const joins=`${pageJoins} LEFT JOIN communication_inboxes i ON i.id=c.inbox_id`;
     const where=`(${classification}) AND ${spamSqlFor(userId)}=${suite==='spam'?1:0} ${suite==='groups'?`AND ${groupSql(scope)} AND NOT ${unknownSql}`:['email','sms'].includes(suite)?`AND c.channel='${suite}' AND NOT ${unknownSql} AND NOT ${groupSql(scope)}`:suite==='unknown'?`AND ${unknownSql}`:suite==='all'?`AND NOT ${unknownSql}`:''} ${filter==='unread'?`AND ${effectiveRead}`:filter==='needs'?"AND c.status IN('new','needs_reply')":filter==='sent'?`AND ${sentSql(userId)}`:''} ${beforeAt?(beforeKey?"AND (COALESCE(c.last_message_at,c.created_at)<? OR (COALESCE(c.last_message_at,c.created_at)=? AND CONCAT(c.channel,':',LPAD(c.id,20,'0'))<?))":'AND COALESCE(c.last_message_at,c.created_at)<=?'):''}`;
     const order='COALESCE(c.last_message_at,c.created_at) DESC,c.channel DESC,c.id DESC';
     const scopeParams=[userId,...scope.params];
@@ -179,7 +195,7 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
     // Lists and badges share one authorized statement snapshot in emailInbox.
     // Keep standalone emails/emailCounts available for callers and comparison.
     const sql=withCounts ? `${common}, ${mobileCountCtes(scope,userId,policy)},
-      mobile_page AS (SELECT c.id FROM visible c ${joins} WHERE ${where} ORDER BY ${order} LIMIT 101),
+      mobile_page AS (SELECT c.id FROM visible c ${pageJoins} WHERE ${where} ORDER BY ${order} LIMIT 101),
       count_payload AS (SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT(
         'channel',channel,'mobile_spam',mobile_spam,'is_group',is_group,'effective_unknown',effective_unknown,
         'is_notice',is_notice,'total',total,'unread',unread,'needs',needs,'sent',sent)),JSON_ARRAY()) AS counter_json FROM folder_counts)
@@ -207,9 +223,11 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
   }
   async function emailCounts(userId,includeArchived=false,agencyId=null,resolvedScope=null) {
     const scope=resolvedScope || await emailScope(userId,includeArchived,agencyId);
+    if(Array.isArray(scope.agencyIds) && !scope.agencyIds.length)return [];
     const policy=messageInboxPolicySql({userId,schoolGroupInboxIds:scope.schoolGroupIds,materializedEvidence:true});
     const reviewCategories=INBOX_REVIEW_CATEGORIES.map(category=>`'${category}'`).join(',');
-    const [rows]=await communicationReadQuery(db,`WITH ${mailboxAccessCteSql({agencyId,includeGlobal:false})}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')},
+    const mailboxScope=agencyId?{agencyId,includeGlobal:false}:Array.isArray(scope.agencyIds)?{agencyIds:scope.agencyIds,includeGlobal:false}:{agencyId:null,includeGlobal:false};
+    const [rows]=await communicationReadQuery(db,`WITH ${mailboxAccessCteSql(mailboxScope)}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')},
       classified AS (
         SELECT c.channel,${spamSqlFor(userId)} AS mobile_spam,${groupSql(scope)} AS is_group,
           ${effectiveUnknown(scope,userId)} AS effective_unknown,${policy.category} AS category,

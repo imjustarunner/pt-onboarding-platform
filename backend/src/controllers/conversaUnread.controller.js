@@ -1,6 +1,7 @@
 import { conversaAgencyMemberships } from '../services/conversaAgencyReads.service.js';
 import { withCurrentCommunicationAgency } from '../services/communicationCollectionAccess.service.js';
-import { getAttentionSummary } from '../services/unifiedInbox.service.js';
+import { resolveCommunicationResourcePrincipalsBatch } from '../services/communicationResourcePrincipal.service.js';
+import { getAttentionSummary, getAttentionSummaryBatch } from '../services/unifiedInbox.service.js';
 import { countHubChatUnreadThreads } from '../services/messagesHub.service.js';
 import { isPersonalMailboxEligibleRole } from '../services/personalMailbox.service.js';
 import { createConversaUnreadSnapshot } from '../services/conversaUnreadSnapshot.js';
@@ -16,6 +17,36 @@ const readSnapshot = createConversaUnreadSnapshot({
     });
     return summary.unreadByChannel;
   }, { previewAgencyId }),
+  readEmailBatch: async (user, agencyIds, includeGlobal, previewAgencyId) => {
+    const uid = Number(user?.id);
+    if (!Number.isSafeInteger(uid) || uid < 1) throw denied();
+    const scopedIds = (agencyIds || [])
+      .map(Number)
+      .filter(aid => Number.isSafeInteger(aid) && aid > 0 && (previewAgencyId == null || Number(previewAgencyId) === aid));
+    if (!scopedIds.length) return {};
+    const { resolved, rawAccessByAgency } = await resolveCommunicationResourcePrincipalsBatch(user, scopedIds);
+    const authorizedIds = [];
+    const viewerByAgency = new Map();
+    for (const aid of scopedIds) {
+      const entry = resolved.get(aid);
+      if (!entry) continue;
+      if (Number(entry.principal?.id) !== uid || Number(entry.principal?.scopedAgencyId) !== aid) continue;
+      if (!isPersonalMailboxEligibleRole(entry.principal.role)) continue;
+      authorizedIds.push(aid);
+      viewerByAgency.set(aid, entry.principal);
+    }
+    if (!authorizedIds.length) return {};
+    const summary = await getAttentionSummaryBatch({
+      agencyIds: authorizedIds,
+      userId: uid,
+      viewerByAgency,
+      accessByAgency: rawAccessByAgency,
+      scopeToUserId: uid,
+      hideSupportReminderSms: true,
+      includeGlobal: previewAgencyId == null && includeGlobal
+    });
+    return summary.unreadByChannel;
+  },
   readChat: (user, previewAgencyId) => countHubChatUnreadThreads({
     userId: user.id, byChannel: true,
     ...(previewAgencyId == null ? {} : { agencyId: previewAgencyId, strictAgencyId: previewAgencyId, includeGlobal: false })

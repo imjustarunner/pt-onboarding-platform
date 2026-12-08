@@ -249,11 +249,7 @@ class CommunicationConversation {
         ${groupSql.personalScopeExtension}
         OR ${assignedSmsConversationSql}
         ${includeSentSms ? `OR ${sentSmsConversationSql}` : ''}
-        OR EXISTS (
-          SELECT 1 FROM mailbox_access pi
-          WHERE pi.id = c.inbox_id
-            AND COALESCE(pi.owner_user_id,pi.inferred_owner_user_id) = ?
-        )
+        OR (i.id IS NOT NULL AND COALESCE(i.owner_user_id,i.inferred_owner_user_id) = ?)
       )`);
       where.push(`(c.inbox_id IS NULL OR NOT EXISTS (SELECT 1 FROM communication_inboxes private_box WHERE private_box.id=c.inbox_id AND private_box.kind='personal' AND private_box.owner_user_id <> ?))`);
       params.push(scopeToUserId, scopeToUserId, scopeToUserId, scopeToUserId);
@@ -441,6 +437,7 @@ class CommunicationConversation {
     const accessWhere = where.filter(condition => condition !== categoryPredicate);
     // Authorize, classify and paginate before hydrating sender/preview subqueries.
     // The statement snapshot and returned conversation fields remain unchanged.
+    const pageNeedsContextJoins = reviewCategory === 'enrollment_packets' && !reviewBefore;
     const [rows] = await communicationReadQuery(pool,
       `WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })},
        authorized_conversations AS (SELECT c.id,c.agency_id,c.inbox_id,c.channel,c.subject,
@@ -452,8 +449,7 @@ class CommunicationConversation {
          LIMIT 18446744073709551615), ${messageInboxPolicyCteSql()}, page_conversations AS (
          SELECT c.id FROM authorized_conversations c
          LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
-         LEFT JOIN mailbox_access i ON i.id=c.inbox_id
-         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}
+         ${pageNeedsContextJoins ? `LEFT JOIN mailbox_access i ON i.id=c.inbox_id LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}` : ''}
          WHERE ${categoryPredicate}
          ORDER BY ${activitySql} ${sort === 'oldest' ? 'ASC' : 'DESC'}, c.id ${sort === 'oldest' ? 'ASC' : 'DESC'}
          LIMIT ${lim} OFFSET ${off}
@@ -631,7 +627,7 @@ class CommunicationConversation {
     if (scopeToUserId) {
       where.push(`((CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)=?
         ${groupSql.personalScopeExtension} OR ${assignedSmsConversationSql}
-        OR EXISTS (SELECT 1 FROM mailbox_access pi WHERE pi.id=c.inbox_id AND COALESCE(pi.owner_user_id,pi.inferred_owner_user_id)=?))`);
+        OR (i.id IS NOT NULL AND COALESCE(i.owner_user_id,i.inferred_owner_user_id)=?))`);
       where.push(`(c.inbox_id IS NULL OR NOT EXISTS (SELECT 1 FROM communication_inboxes private_box WHERE private_box.id=c.inbox_id AND private_box.kind='personal' AND private_box.owner_user_id<>?))`);
       params.push(scopeToUserId,scopeToUserId,scopeToUserId,scopeToUserId,scopeToUserId,scopeToUserId);
     }
@@ -657,7 +653,6 @@ class CommunicationConversation {
     const classification = `WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}, classified_conversations AS (
         SELECT c.*,${policy.category} AS inbox_read_category
         FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
-        LEFT JOIN mailbox_access i ON i.id=c.inbox_id LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}
         LIMIT 18446744073709551615
       )`;
     if (unreadOnly) {
@@ -732,6 +727,75 @@ class CommunicationConversation {
     summary.unreadViews.all=summary.unread;
     summary.unreadViews.unread=summary.unread;
     return summary;
+  }
+
+  /** Batched multi-organization unread correspondence summary.
+   * Executes mailboxAccessCteSql and messageInboxPolicyCteSql once across all
+   * authorized organizations while preserving per-organization reviewer roles,
+   * group-inbox scopes, personal-mailbox privacy, and single global partition. */
+  static async attentionSummaryBatch({
+    agencyIds = [],
+    canReviewUnknownAgencyIds = [],
+    userId,
+    scopeToUserId = null,
+    groupInboxIds = [],
+    allowedGroupInboxIds = [],
+    schoolGroupInboxIds = [],
+    includeGlobal = true,
+    hideSupportReminderSms = false
+  } = {}) {
+    const ids = [...new Set((agencyIds || []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))].sort((a, b) => a - b);
+    if (!ids.length) return { unread: 0, unreadByChannel: {} };
+    const reviewerIds = [...new Set((canReviewUnknownAgencyIds || []).map(Number).filter(n => ids.includes(n)))].sort((a, b) => a - b);
+    const groupSql = groupEmailConversationSql({ groupInboxIds, allowedGroupInboxIds, userId });
+    const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds, materializedEvidence: true });
+    const where = [
+      'c.archived_at IS NULL',
+      'COALESCE(c.is_spam,0)=0',
+      'COALESCE(c.is_unknown_sender,0)=0',
+      groupSql.access,
+      resolvedMailboxVisibilitySql(userId, 'i')
+    ];
+    if (reviewerIds.length === 0) {
+      where.push('NOT EXISTS (SELECT 1 FROM communication_routing_assignments routing_hold WHERE routing_hold.conversation_id=c.id AND routing_hold.agency_id=c.agency_id AND routing_hold.needs_review=1)');
+    } else if (reviewerIds.length < ids.length) {
+      where.push(`(c.agency_id IN (${reviewerIds.join(',')}) OR NOT EXISTS (SELECT 1 FROM communication_routing_assignments routing_hold WHERE routing_hold.conversation_id=c.id AND routing_hold.agency_id=c.agency_id AND routing_hold.needs_review=1))`);
+    }
+    if (hideSupportReminderSms) where.push(`NOT ${supportReminderSmsConversationSql}`);
+    const params = [];
+    const placeholders = ids.map(() => '?').join(',');
+    where.push(includeGlobal ? `(c.agency_id IN (${placeholders}) OR c.agency_id IS NULL)` : `c.agency_id IN (${placeholders})`);
+    params.push(...ids);
+    if (scopeToUserId) {
+      where.push(`((CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)=?
+        ${groupSql.personalScopeExtension} OR ${assignedSmsConversationSql}
+        OR (i.id IS NOT NULL AND COALESCE(i.owner_user_id,i.inferred_owner_user_id)=?))`);
+      where.push(`(c.inbox_id IS NULL OR NOT EXISTS (SELECT 1 FROM communication_inboxes private_box WHERE private_box.id=c.inbox_id AND private_box.kind='personal' AND private_box.owner_user_id<>?))`);
+      params.push(scopeToUserId, scopeToUserId, scopeToUserId, scopeToUserId, scopeToUserId, scopeToUserId);
+    }
+    where.push(
+      '(c.snoozed_until IS NULL OR c.snoozed_until<=NOW())',
+      personalConversationUnreadSql(userId),
+      `NOT (${policy.schoolAutoRead})`
+    );
+    const accessible = `(SELECT c.id,c.agency_id,c.inbox_id,c.channel,${canonicalEmailStatusSql} AS status,c.starred,c.snoozed_until,c.is_unknown_sender,c.owner_user_id,c.support_ticket_id,c.due_at,c.last_message_at,c.created_at,c.external_thread_id,c.subject FROM communication_conversations c
+      LEFT JOIN mailbox_access i ON i.id=c.inbox_id
+      LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}
+      WHERE ${where.join(' AND ')} LIMIT 18446744073709551615)`;
+    const classification = `WITH ${mailboxAccessCteSql({ agencyIds: ids, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}, classified_conversations AS (
+        SELECT c.*,${policy.category} AS inbox_read_category
+        FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
+        LIMIT 18446744073709551615
+      )`;
+    const [rows] = await communicationReadQuery(pool, `${classification}
+      SELECT /*+ MAX_EXECUTION_TIME(12000) */
+        CASE WHEN ${groupSql.isGroup} THEN 'group' ELSE c.channel END AS channel,
+        COUNT(*) AS unread_count
+      FROM classified_conversations c
+      WHERE c.inbox_read_category='correspondence'
+      GROUP BY CASE WHEN ${groupSql.isGroup} THEN 'group' ELSE c.channel END`, params);
+    const unreadByChannel = Object.fromEntries(rows.map(row => [row.channel, Number(row.unread_count)]));
+    return { unread: Object.values(unreadByChannel).reduce((total, count) => total + count, 0), unreadByChannel };
   }
 
   static async markSmsReadThrough(conversationId, userId, messageLogId, { observedReadEpoch } = {}, database = pool) {

@@ -1,6 +1,6 @@
 import User from '../../models/User.model.js';
 import pool from '../../config/database.js';
-import {readAgencyAccess} from '../agencyAccessProfiles.service.js';
+import {readAgencyAccessBatch} from '../agencyAccessProfiles.service.js';
 import {mobileQaScope} from './qaScope.service.js';
 
 // Enumerate explicit memberships and existing platform/legacy grants, without the
@@ -10,10 +10,8 @@ export async function listMobileAgencies(user,{db=pool}={}) {
   WHERE ua.user_id=? AND COALESCE(ua.is_active,1)=1 AND a.is_active=1 AND COALESCE(a.is_archived,0)=0 ORDER BY a.name`,[user.id]);
  const candidates=db===pool?await User._withPlatformAccess(user.id,memberships,false):memberships;
  const scoped=mobileQaScope(user,candidates);
- const agencies=[];
- for(const agency of scoped.agencies){
-  if(db===pool && !await readAgencyAccess(user.id,Number(agency.id)))continue;
-  agencies.push(agency);
- }
- return {...scoped,agencies};
+ if(db!==pool || !scoped.agencies.length)return scoped;
+ const accessByAgency=await readAgencyAccessBatch(user.id,scoped.agencies.map(a=>Number(a.id)));
+ const agencies=scoped.agencies.filter(agency=>!!accessByAgency.get(Number(agency.id)));
+ return {...scoped,agencies,accessByAgency};
 }

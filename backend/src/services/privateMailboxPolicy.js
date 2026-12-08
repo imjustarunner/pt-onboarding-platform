@@ -29,17 +29,30 @@ export function privateMailboxVisibilitySql(userId, alias = 'i') {
 // Resolve historical personal mailbox ownership once per mailbox, rather than
 // scanning every agency member again for each conversation and badge predicate.
 // DISTINCT owners preserves the existing rule that ambiguous matches stay private.
-export function mailboxAccessCteSql({ agencyId = null, includeGlobal = true } = {}) {
+export function mailboxAccessCteSql({ agencyId = null, agencyIds = null, includeGlobal = true } = {}) {
   const aid = Number(agencyId);
   if (agencyId != null && (!Number.isSafeInteger(aid) || aid < 1)) throw new Error('Invalid mailbox agency');
-  const agency = alias => agencyId == null ? '1=1' : `(${alias}.agency_id=${aid}${includeGlobal ? ` OR ${alias}.agency_id IS NULL` : ''})`;
+  let idList = null;
+  if (agencyIds != null) {
+    if (!Array.isArray(agencyIds)) throw new Error('Invalid mailbox agency');
+    const normalized = agencyIds.map(Number);
+    if (normalized.some(value => !Number.isSafeInteger(value) || value < 1)) throw new Error('Invalid mailbox agency');
+    idList = [...new Set(normalized)].sort((a, b) => a - b);
+  }
+  const agency = (alias, allowGlobal = includeGlobal) => {
+    if (idList != null) {
+      if (!idList.length) return allowGlobal ? `${alias}.agency_id IS NULL` : '1=0';
+      return `(${alias}.agency_id IN (${idList.join(',')})${allowGlobal ? ` OR ${alias}.agency_id IS NULL` : ''})`;
+    }
+    return agencyId == null ? '1=1' : `(${alias}.agency_id=${aid}${allowGlobal ? ` OR ${alias}.agency_id IS NULL` : ''})`;
+  };
   const sharedKeys = communal.map(key => `'${key}'`).join(',');
   const addresses = ['email', 'work_email', 'username'].map(column => `
     SELECT po.id AS candidate_user_id,poa.agency_id,
       LOWER(po.${column}) COLLATE utf8mb4_unicode_ci AS address
     FROM users po JOIN user_agencies poa ON poa.user_id=po.id
     WHERE po.role NOT IN ('school_staff','client_guardian','guardian','client','athlete','assistant')
-      AND po.${column} IS NOT NULL AND ${agency('poa')}`).join(' UNION ALL ');
+      AND po.${column} IS NOT NULL AND ${agency('poa', false)}`).join(' UNION ALL ');
   return `mailbox_owner_addresses AS (${addresses}),
     mailbox_owner_matches AS (
       SELECT pi.id,MIN(oa.candidate_user_id) AS candidate_user_id,

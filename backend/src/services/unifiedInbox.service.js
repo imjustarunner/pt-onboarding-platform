@@ -35,7 +35,7 @@ import { DEFAULT_SCHEDULE_TZ } from '../utils/zonedWallTime.util.js';
 import { sendSupportTicketEmailReply } from './supportTicketEmail.service.js';
 import { encryptSupportEmailText } from './supportEmailEncryption.js';
 import { supportEmailError } from './supportTicketEmailPolicy.js';
-import { groupKeyForIdentity, listUserDepartmentalGroupKeys } from './departmentalGroupAccess.service.js';
+import { groupKeyForIdentity, listUserDepartmentalGroupKeys, listUserDepartmentalGroupKeysBatch } from './departmentalGroupAccess.service.js';
 import { INBOX_REVIEW_CATEGORIES } from './messageInboxPolicy.js';
 import { markSupportTicketReadOrdered } from './supportTicketRead.service.js';
 import { resolveConversationEmailTicket } from './conversationTicketAssociation.service.js';
@@ -66,6 +66,65 @@ export async function loadGroupEmailInboxScope({ agencyId, userId, viewer = null
   const groups = inboxes.filter(inbox=>groupEmailIdentity(inbox,managedGroups));
   return { groups, managedGroups, schoolGroupInboxIds: groups.filter(i => ['schools','school_groups'].includes(groupKeyForIdentity(i)) || groupEmailIdentity(i,managedGroups)?.groupKey === 'school_groups').map(i => Number(i.id)), groupInboxIds: groups.map((i) => Number(i.id)),
     allowedGroupInboxIds: groups.filter(i=>{const key=groupKeyForIdentity(i);return key?permittedKeys.includes(key):!!groupEmailIdentity(i,memberGroups);}).map(i=>Number(i.id)) };
+}
+
+export async function loadGroupEmailInboxScopeBatch({ agencyIds = [], userId, viewerByAgency = new Map(), accessByAgency = null, includeGlobal = true } = {}) {
+  const ids = [...new Set((agencyIds || []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))].sort((a, b) => a - b);
+  if (!ids.length) return { groupInboxIds: [], allowedGroupInboxIds: [], schoolGroupInboxIds: [] };
+  const placeholders = ids.map(() => '?').join(',');
+  const [inboxes, keysByAgency, [managedGroups], [memberGroups]] = await Promise.all([
+    CommunicationInbox.listSharedForGroupScopeBatch({ agencyIds: ids }),
+    listUserDepartmentalGroupKeysBatch({ agencyIds: ids, userId, accessByAgency }),
+    pool.execute(`SELECT * FROM managed_workspace_groups WHERE agency_id IN (${placeholders})`, ids),
+    pool.execute(`SELECT g.* FROM managed_workspace_groups g JOIN chat_thread_participants p ON p.thread_id=g.chat_thread_id AND p.user_id=? WHERE g.agency_id IN (${placeholders})`, [userId, ...ids])
+  ]);
+  const managedByAgency = new Map();
+  for (const row of managedGroups || []) {
+    const aid = Number(row.agency_id);
+    if (!managedByAgency.has(aid)) managedByAgency.set(aid, []);
+    managedByAgency.get(aid).push(row);
+  }
+  const memberByAgency = new Map();
+  for (const row of memberGroups || []) {
+    const aid = Number(row.agency_id);
+    if (!memberByAgency.has(aid)) memberByAgency.set(aid, []);
+    memberByAgency.get(aid).push(row);
+  }
+  const firstAgencyId = ids[0];
+  const groupInboxIds = new Set();
+  const allowedGroupInboxIds = new Set();
+  const schoolGroupInboxIds = new Set();
+  for (const aid of ids) {
+    const agencyManaged = managedByAgency.get(aid) || [];
+    const agencyMember = memberByAgency.get(aid) || [];
+    const viewer = viewerByAgency instanceof Map ? viewerByAgency.get(aid) : null;
+    const keys = keysByAgency.get(aid) || [];
+    const permittedKeys = viewer?.demoMode === true
+      ? keys.filter(key => departmentalGroupKeysForUser({
+          ...viewer, agency_role: viewer.role, is_active: 1, is_archived: 0, is_demo: 0,
+          is_assistant_account: 0, membership_active: 1, status: 'ACTIVE'
+        }).includes(key))
+      : keys;
+    const agencyInboxes = inboxes.filter(inbox => inbox.agency_id == null ? (includeGlobal && aid === firstAgencyId) : Number(inbox.agency_id) === aid);
+    for (const inbox of agencyInboxes) {
+      const identity = groupEmailIdentity(inbox, agencyManaged);
+      if (!identity) continue;
+      const inboxId = Number(inbox.id);
+      groupInboxIds.add(inboxId);
+      const key = groupKeyForIdentity(inbox);
+      if (['schools', 'school_groups'].includes(key) || identity?.groupKey === 'school_groups') {
+        schoolGroupInboxIds.add(inboxId);
+      }
+      if (key ? permittedKeys.includes(key) : !!groupEmailIdentity(inbox, agencyMember)) {
+        allowedGroupInboxIds.add(inboxId);
+      }
+    }
+  }
+  return {
+    groupInboxIds: [...groupInboxIds],
+    allowedGroupInboxIds: [...allowedGroupInboxIds],
+    schoolGroupInboxIds: [...schoolGroupInboxIds]
+  };
 }
 
 export function withGroupEmailMetadata(conversation, userId, managedGroups=[]) {
@@ -333,6 +392,53 @@ export async function getAttentionSummary({ agencyId, userId, scopeToUserId = nu
   });
   const responseTime = includeResponseTime ? await computeResponseTimeMetrics({ agencyId, days: 7 }).catch(() => null) : null;
   return {...summary,responseTime,canReviewUnknown:isCommunicationReviewerRole(viewer?.role)};
+}
+
+export async function getAttentionSummaryBatch({
+  agencyIds = [],
+  userId,
+  scopeToUserId = null,
+  viewerByAgency = new Map(),
+  accessByAgency = null,
+  includeGlobal = true,
+  hideSupportReminderSms = false
+} = {}) {
+  const ids = [...new Set((agencyIds || []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))].sort((a, b) => a - b);
+  if (!ids.length) return { unread: 0, unreadByChannel: {} };
+  const placeholders = ids.map(() => '?').join(',');
+  const scopeWhere = includeGlobal ? `(agency_id IN (${placeholders}) OR agency_id IS NULL)` : `agency_id IN (${placeholders})`;
+  const [activeRows] = await pool.execute(
+    `SELECT DISTINCT agency_id FROM communication_conversations
+     WHERE archived_at IS NULL
+       AND COALESCE(is_spam, 0) = 0
+       AND COALESCE(is_unknown_sender, 0) = 0
+       AND (snoozed_until IS NULL OR snoozed_until <= NOW())
+       AND ${scopeWhere}`,
+    ids
+  );
+  if (!activeRows?.length) return { unread: 0, unreadByChannel: {} };
+  const hasGlobal = includeGlobal && activeRows.some(row => row.agency_id == null);
+  const activeAgencyIds = activeRows.map(row => Number(row.agency_id)).filter(n => Number.isSafeInteger(n) && n > 0).sort((a, b) => a - b);
+  // If only global (agency_id IS NULL) conversations exist, evaluate global
+  // group-inbox visibility against the first surviving authorized organization.
+  const targetAgencyIds = activeAgencyIds.length ? activeAgencyIds : [ids[0]];
+  const scope = await loadGroupEmailInboxScopeBatch({
+    agencyIds: targetAgencyIds,
+    userId,
+    viewerByAgency,
+    accessByAgency,
+    includeGlobal: hasGlobal
+  });
+  const canReviewUnknownAgencyIds = targetAgencyIds.filter(aid => isCommunicationReviewerRole(viewerByAgency.get(aid)?.role));
+  return CommunicationConversation.attentionSummaryBatch({
+    agencyIds: targetAgencyIds,
+    canReviewUnknownAgencyIds,
+    userId,
+    scopeToUserId,
+    ...scope,
+    includeGlobal: hasGlobal,
+    hideSupportReminderSms
+  });
 }
 
 export async function getConversationDetail(conversationId, { userId, markRead = true } = {}) {

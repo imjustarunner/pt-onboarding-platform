@@ -25,13 +25,7 @@ export async function platformAccessDefaults(userId, db = pool) {
   return row ? { ...row, enabled: accessEnabled(row.enabled), permissions_json: jsonAccess(row.permissions_json) } : null;
 }
 
-async function baseline(userId, agencyId, db) {
-  const columns = AGENCY_ACCESS_FIELDS.map(({ key }) => `${membershipFields.has(key) ? 'ua' : 'u'}.${key}`).join(',');
-  const [[row]] = await db.execute(`SELECT u.role AS platform_role,u.status,u.is_active,u.is_archived,
-    ua.user_id AS membership_user_id,ua.is_active AS membership_active,ua.agency_role,
-    a.id AS agency_id,a.organization_type,a.account_owner_user_id,a.is_active AS agency_active,a.is_archived AS agency_archived,${columns}
-    FROM users u JOIN agencies a ON a.id=?
-    LEFT JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=a.id WHERE u.id=? LIMIT 1`, [agencyId, userId]);
+function normalizeBaselineRow(row) {
   if (!row) return null;
   const permissions = Object.fromEntries(AGENCY_ACCESS_FIELDS.map(({ key }) => [key, row.membership_user_id ? accessEnabled(row[key]) : false]));
   if (row.membership_user_id) {
@@ -40,6 +34,57 @@ async function baseline(userId, agencyId, db) {
   }
   return { ...row, role_baseline: row.membership_user_id ? row.agency_role || row.platform_role : 'provider',
     permissions_baseline: permissions, permissions_overrides: {}, revision: 0 };
+}
+
+async function baseline(userId, agencyId, db) {
+  const columns = AGENCY_ACCESS_FIELDS.map(({ key }) => `${membershipFields.has(key) ? 'ua' : 'u'}.${key}`).join(',');
+  const [[row]] = await db.execute(`SELECT u.role AS platform_role,u.status,u.is_active,u.is_archived,
+    ua.user_id AS membership_user_id,ua.is_active AS membership_active,ua.agency_role,
+    a.id AS agency_id,a.organization_type,a.account_owner_user_id,a.is_active AS agency_active,a.is_archived AS agency_archived,${columns}
+    FROM users u JOIN agencies a ON a.id=?
+    LEFT JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=a.id WHERE u.id=? LIMIT 1`, [agencyId, userId]);
+  return normalizeBaselineRow(row);
+}
+
+async function baselineBatch(userId, agencyIds, db) {
+  const columns = AGENCY_ACCESS_FIELDS.map(({ key }) => `${membershipFields.has(key) ? 'ua' : 'u'}.${key}`).join(',');
+  const [rows] = await db.execute(`SELECT u.role AS platform_role,u.status,u.is_active,u.is_archived,
+    ua.user_id AS membership_user_id,ua.is_active AS membership_active,ua.agency_role,
+    a.id AS agency_id,a.organization_type,a.account_owner_user_id,a.is_active AS agency_active,a.is_archived AS agency_archived,${columns}
+    FROM users u JOIN agencies a ON a.id IN (${agencyIds.map(() => '?').join(',')})
+    LEFT JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=a.id WHERE u.id=?`, [...agencyIds, userId]);
+  return new Map(rows.map(row => [Number(row.agency_id), normalizeBaselineRow(row)]));
+}
+
+export async function readAgencyAccessBatch(userId, agencyIds, db = pool, options = {}) {
+  const uid = id(userId);
+  const ids = [...new Set((agencyIds || []).map(id).filter(Boolean))];
+  const result = new Map();
+  if (!uid || !ids.length) return result;
+  if (!await accessProfileSchemaReady(db)) return result;
+  let managedSchemaMissing = false;
+  const [bases, defaults, managed, [profileRows]] = await Promise.all([
+    baselineBatch(uid, ids, db),
+    Object.hasOwn(options, 'defaults') ? Promise.resolve(options.defaults) : platformAccessDefaults(uid, db),
+    options.managed ? Promise.resolve(options.managed) : managedBillingAgencies(uid, db, () => { managedSchemaMissing = true; }),
+    options.profiles
+      ? Promise.resolve([null])
+      : db.execute(`SELECT * FROM user_agency_access_profiles WHERE user_id=? AND agency_id IN (${ids.map(() => '?').join(',')})`, [uid, ...ids])
+  ]);
+  const profiles = options.profiles || new Map((profileRows || []).map(row => [Number(row.agency_id), row]));
+  const entries = await Promise.all(ids.map(async agencyId => [
+    agencyId,
+    await readAgencyAccess(uid, agencyId, db, {
+      ...options,
+      base: bases.get(agencyId) || null,
+      defaults,
+      managed,
+      managedSchemaMissing,
+      profiles
+    })
+  ]));
+  for (const [agencyId, access] of entries) result.set(agencyId, access);
+  return result;
 }
 
 export async function readAgencyAccess(userId, agencyId, db = pool, options = {}) {
@@ -57,7 +102,7 @@ export async function readAgencyAccess(userId, agencyId, db = pool, options = {}
     // result, error and missing-schema signal is used only where the sequential
     // policy reads it, so denial reasons and failure reporting are unchanged.
     // The direct-alternative retry stays sequential and adds no lookups.
-    let managedSchemaMissing = false;
+    let managedSchemaMissing = !!options.managedSchemaMissing;
     const managedLookup = () => options.managed ? Promise.resolve(options.managed)
       : managedBillingAgencies(userId, db, () => { managedSchemaMissing = true; });
     const savedLookup = () => options.profiles ? Promise.resolve(options.profiles.get(Number(agencyId)))
@@ -69,8 +114,10 @@ export async function readAgencyAccess(userId, agencyId, db = pool, options = {}
       return value;
     };
     const early = options.requireDirectMembership ? {} : { managed: settle(managedLookup), saved: settle(savedLookup) };
-    const [base, defaults] = await Promise.all([baseline(userId, agencyId, db),
-      Object.hasOwn(options,'defaults') ? Promise.resolve(options.defaults) : platformAccessDefaults(userId, db)]);
+    const [base, defaults] = await Promise.all([
+      Object.hasOwn(options, 'base') ? Promise.resolve(options.base) : baseline(userId, agencyId, db),
+      Object.hasOwn(options,'defaults') ? Promise.resolve(options.defaults) : platformAccessDefaults(userId, db)
+    ]);
     if (!base) return deny('account_or_company_missing');
     if (!accessEnabled(base.agency_active) || accessEnabled(base.agency_archived)) return deny('company_inactive');
     const company = isAccessProfileCompany(base.organization_type);
