@@ -49,6 +49,7 @@ import config from './config/config.js';
 import requestLoggingMiddleware from './middleware/requestLogging.middleware.js';
 import { installPerfOutboundNetworkGuard } from './utils/perfIsolation.js';
 import { createPerfInstrumentationMiddleware, isPerfInstrumentationEnabled, perfCollector } from './middleware/perfInstrumentation.js';
+import { createRequestPerfMiddleware } from './utils/requestPerf.js';
 installPerfOutboundNetworkGuard();
 import {openMobileMainApp} from './services/mobile/mainHandoff.service.js';
 import securityEvidenceMiddleware from './middleware/securityEvidence.middleware.js';
@@ -478,6 +479,7 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Audit metadata before public clinical entry points; never record request bodies.
+app.use(createRequestPerfMiddleware());
 if (isPerfInstrumentationEnabled()) {
   const [{ default: mainPool }, { default: clinPool }] = await Promise.all([
     import('./config/database.js'),

@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { databasePoolLimits } from './databasePoolLimits.js';
 import { assertPerfEnvironmentIsolation } from '../utils/perfIsolation.js';
+import { wrapPoolForRequestPerf } from '../utils/requestPerf.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -74,5 +75,7 @@ clinicalPool.on('connection', (connection) => {
 clinicalPool.on('error', (err) => {
   console.error('[clinicalDatabase] Pool error:', err?.message || err);
 });
+
+wrapPoolForRequestPerf(clinicalPool, { clinical: true });
 
 export default clinicalPool;

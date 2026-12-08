@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { databasePoolLimits } from './databasePoolLimits.js';
 import { assertPerfEnvironmentIsolation } from '../utils/perfIsolation.js';
+import { wrapPoolForRequestPerf } from '../utils/requestPerf.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -212,6 +213,8 @@ for (const method of ['execute', 'query']) {
     return promise.then(cloneResult);
   };
 }
+
+wrapPoolForRequestPerf(pool, { clinical: false });
 
 // Track connection readiness
 let isConnectionReady = false;

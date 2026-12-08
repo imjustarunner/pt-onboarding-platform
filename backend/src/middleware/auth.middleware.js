@@ -24,6 +24,7 @@ import { isIndependentPracticeOwner } from '../utils/independentPracticeOwner.js
 import {assertNonclinicalWorkspaceBoundary} from './nonclinicalWorkspace.middleware.js';
 import plotlineCompanyPolicy from '../services/plotlineCompanyPolicy.service.js';
 import { isPerfInstrumentationEnabled, perfCollector } from './perfInstrumentation.js';
+import { beginAuthPerfPhase } from '../utils/requestPerf.js';
 
 const PROVIDER_LIKE_ROLES_MIDDLEWARE = new Set([
   'provider', 'provider_plus', 'intern', 'intern_plus', 'clinical_practice_assistant'
@@ -129,14 +130,16 @@ export const requireBackofficeAdminOrClubManager = (req, res, next) => {
 
 export const authenticate = async (req, res, next) => {
   const perfAuth0 = isPerfInstrumentationEnabled() ? performance.now() : 0;
-  const doneNext = perfAuth0
-    ? (err) => {
-        const dt = performance.now() - perfAuth0;
-        perfCollector.recordPhase('authMiddlewareMs', dt);
-        if (req.__perfTiming) req.__perfTiming.authMs += dt;
-        return next(err);
-      }
-    : next;
+  let endAuthPerf = () => {};
+  const doneNext = (err) => {
+    endAuthPerf();
+    if (perfAuth0) {
+      const dt = performance.now() - perfAuth0;
+      perfCollector.recordPhase('authMiddlewareMs', dt);
+      if (req.__perfTiming) req.__perfTiming.authMs += dt;
+    }
+    return next(err);
+  };
   try {
     // Public endpoints (no auth) - never block these with session auth.
     // Note: Some environments may inadvertently wrap `/api/public/*` with `authenticate`.
@@ -272,6 +275,7 @@ export const authenticate = async (req, res, next) => {
 
     // Prefer Authorization Bearer when present (Capacitor + window-scoped demo launches).
     // Cookie alone still works for normal browser sessions without a stored token.
+    endAuthPerf = beginAuthPerfPhase();
     const bearer = req.headers.authorization?.startsWith('Bearer ')
       ? req.headers.authorization.substring(7)
       : null;
@@ -359,6 +363,7 @@ export const authenticate = async (req, res, next) => {
     await req.auditIdentify?.(req.user);
     return finishAuthentication(req, res, doneNext);
   } catch (error) {
+    endAuthPerf();
     if (['ACCOUNT_DISABLED', 'ACCOUNT_UNAVAILABLE'].includes(error.code)) return res.status(error.status).json({ error: { code: error.code, message: error.message } });
     if (error.code === 'HIRE_ACTIVATION_REQUIRED') return res.status(403).json({ error: { code: error.code, message: error.message, usePortalLink: true } });
     if (error.code?.startsWith('SESSION_')) return res.status(error.status || 503).json({ error: { code: error.code, message: error.message } });
