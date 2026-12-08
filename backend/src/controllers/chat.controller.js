@@ -1659,29 +1659,23 @@ export const sendMessage = async (req, res, next) => {
       columns.push('body_ciphertext', 'body_iv', 'body_auth_tag', 'encryption_key_id');
       values.push(bodyCipher, bodyIv, bodyTag, bodyKeyId);
     }
-    // A bound send must reserve its exact saved revision before inserting a
-    // native message. The queue worker never forwards the client ticket.
-    if (req.body?.nativeDraftDispatch != null) {
-      const { claimNativeDraftDispatch } = await import('./conversaNativeDraft.controller.js');
-      try { await claimNativeDraftDispatch(req,{threadId,agencyId,body,isRoot:!rootParentId&&!topicId&&!isSecureMessage}); }
-      catch(error){
-        if(['DRAFT_ACCESS_DENIED','DRAFT_REVISION_CONFLICT','DRAFT_INVALID','DRAFT_NOT_SUPPORTED'].includes(error?.code))return res.status(error.status).json({error:{code:error.code,message:error.message}});
-        throw error;
-      }
+    // V3 bound native sends commit the reservation, message, attachment
+    // links and an exact revision receipt in one transaction. No notification
+    // or network work is inside that transaction. Queue sends retain V2.
+    const bound = req.body?.nativeDraftDispatch != null;
+    const draftController = bound ? await import('./conversaNativeDraft.controller.js') : null;
+    const atomicNative = bound && draftController.nativeDraftReceiptsEnabled();
+    const rootNative = !rootParentId && !topicId && !isSecureMessage;
+    if (atomicNative && (!rootNative || (body && !bodyCipher))) {
+      return res.status(503).json({error:{code:'DRAFT_UNAVAILABLE',message:'The saved draft cannot be recorded safely. Review before sending.'}});
     }
-    let insertedMessageId;
-    const messageDb = isSecureMessage ? await pool.getConnection() : pool;
-    try {
-      if (isSecureMessage) await messageDb.beginTransaction();
-      if(isSecureMessage){
-        const {familySharedConversations,assertReviewedFamilyRecipients}=await import('../services/familySharedConversations.service.js');
-        const shared=await familySharedConversations.requireAccess(req.user.id,threadId,{forSend:true,db:messageDb});
-        const {privateThreadAccess}=await import('../services/dependentPrivateConversation.service.js');
-        if(!shared)await privateThreadAccess(req.user.id,threadId,{forSend:true,db:messageDb});
-        if(shared){assertReviewedFamilyRecipients({shared,userId:req.user.id,expectedRecipientUserIds:req.body?.expectedRecipientUserIds});const {requireSharedFamilyAck}=await import('../services/sharedFamilyNotice.service.js');await requireSharedFamilyAck({userId:req.user.id,agencyId:shared.agencyId},messageDb);}
-      }
+    const atomicAttachmentTable = atomicNative && incomingAttachments.length ? await hasChatMessageAttachmentsTable() : false;
+    if (atomicNative && incomingAttachments.length && !atomicAttachmentTable) {
+      return res.status(503).json({error:{code:'DRAFT_UNAVAILABLE',message:'Message attachments cannot be recorded safely.'}});
+    }
+    async function persistNativeOrSecureMessage(messageDb) {
       const [ins] = await messageDb.execute(`INSERT INTO chat_messages (${columns.join(', ')}) VALUES (${values.map(() => '?').join(', ')})`, values);
-      insertedMessageId = Number(ins.insertId);
+      const insertedMessageId = Number(ins.insertId);
       const subjectRaw = isSecureMessage ? '' : String(req.body?.subject || '').trim();
       if (subjectRaw) {
         try {
@@ -1690,12 +1684,12 @@ export const sendMessage = async (req, res, next) => {
             insertedMessageId
           ]);
         } catch (e) {
-          if (isSecureMessage) throw e;
+          if (isSecureMessage || atomicNative) throw e;
           /* column may not exist until migration 1391 */
         }
       }
 
-      if (incomingAttachments.length && (await hasChatMessageAttachmentsTable())) {
+      if (incomingAttachments.length && (atomicNative ? atomicAttachmentTable : await hasChatMessageAttachmentsTable())) {
         const values = incomingAttachments.map(() => '(?, ?, ?, ?, ?, ?, ?, ?)').join(',');
         const params = [];
         for (const a of incomingAttachments) {
@@ -1717,17 +1711,43 @@ export const sendMessage = async (req, res, next) => {
           params
         );
       }
-      if (isSecureMessage) {
-        await recordSecureMessageEvent({ agencyId, threadId, messageId: insertedMessageId, userId: req.user.id, eventType: 'message_sent', req, executor: messageDb });
-        await recordSecureMessageInChart({ agencyId, clientId: recordClientId, threadId, messageId: insertedMessageId, senderUserId: req.user.id, executor: messageDb });
-        if(req.mobileSecureDelivery?.id)await messageDb.execute("UPDATE mobile_secure_deliveries SET message_id=?,delivery_status='unknown' WHERE id=? AND sender_user_id=? AND message_id IS NULL",[insertedMessageId,req.mobileSecureDelivery.id,req.user.id]);
-        await messageDb.commit();
+      return insertedMessageId;
+    }
+    let insertedMessageId;
+    if (bound) {
+      try {
+        const result = await draftController.claimNativeDraftDispatch(req,{threadId,agencyId,body,isRoot:rootNative,
+          ...(atomicNative?{persistMessage:persistNativeOrSecureMessage}:{})});
+        if (atomicNative) insertedMessageId = result.messageId;
+      } catch(error) {
+        if(['DRAFT_ACCESS_DENIED','DRAFT_REVISION_CONFLICT','DRAFT_INVALID','DRAFT_NOT_SUPPORTED','DRAFT_UNAVAILABLE'].includes(error?.code))return res.status(error.status).json({error:{code:error.code,message:error.message}});
+        throw error;
       }
-    } catch (e) {
-      if (isSecureMessage) await messageDb.rollback();
-      throw e;
-    } finally {
-      if (isSecureMessage) messageDb.release();
+    }
+    if (!atomicNative) {
+      const messageDb = isSecureMessage ? await pool.getConnection() : pool;
+      try {
+        if (isSecureMessage) await messageDb.beginTransaction();
+        if(isSecureMessage){
+          const {familySharedConversations,assertReviewedFamilyRecipients}=await import('../services/familySharedConversations.service.js');
+          const shared=await familySharedConversations.requireAccess(req.user.id,threadId,{forSend:true,db:messageDb});
+          const {privateThreadAccess}=await import('../services/dependentPrivateConversation.service.js');
+          if(!shared)await privateThreadAccess(req.user.id,threadId,{forSend:true,db:messageDb});
+          if(shared){assertReviewedFamilyRecipients({shared,userId:req.user.id,expectedRecipientUserIds:req.body?.expectedRecipientUserIds});const {requireSharedFamilyAck}=await import('../services/sharedFamilyNotice.service.js');await requireSharedFamilyAck({userId:req.user.id,agencyId:shared.agencyId},messageDb);}
+        }
+        insertedMessageId = await persistNativeOrSecureMessage(messageDb);
+        if (isSecureMessage) {
+          await recordSecureMessageEvent({ agencyId, threadId, messageId: insertedMessageId, userId: req.user.id, eventType: 'message_sent', req, executor: messageDb });
+          await recordSecureMessageInChart({ agencyId, clientId: recordClientId, threadId, messageId: insertedMessageId, senderUserId: req.user.id, executor: messageDb });
+          if(req.mobileSecureDelivery?.id)await messageDb.execute("UPDATE mobile_secure_deliveries SET message_id=?,delivery_status='unknown' WHERE id=? AND sender_user_id=? AND message_id IS NULL",[insertedMessageId,req.mobileSecureDelivery.id,req.user.id]);
+          await messageDb.commit();
+        }
+      } catch (e) {
+        if (isSecureMessage) await messageDb.rollback();
+        throw e;
+      } finally {
+        if (isSecureMessage) messageDb.release();
+      }
     }
     try { const {syncSecureParentContact}=await import('../services/parentContact.service.js'); await syncSecureParentContact(insertedMessageId); }
     catch(e) { console.warn('[parent contact secure]', insertedMessageId, e.code || 'sync_failed'); }

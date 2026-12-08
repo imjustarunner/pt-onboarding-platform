@@ -1124,7 +1124,7 @@
                 <span v-else-if="hubDraftState==='target_changed'">The saved draft destination changed or is unavailable. Do not send this writing from another thread; reopen the original conversation or contact Support.</span>
                 <span v-else-if="hubDraftState==='error'">Saved draft unavailable. Keep this page open. <button type="button" :disabled="sending" @click="retryHubDraft">Retry save / check</button></span>
                 <span v-else-if="hubDraftState==='conflict'">Saved draft changed. <button type="button" :disabled="sending" @click="resolveHubDraft('local')">Keep my writing</button> <button type="button" :disabled="sending" @click="resolveHubDraft('remote')">Use saved draft</button></span>
-                <span v-else-if="hubDraftState==='review'">Previous send requires review. <button type="button" :disabled="sending" @click="loadTimeline(selected.personKey,{markRead:false})">Check conversation</button> <button type="button" :disabled="sending" @click="resolveHubDraft('remote')">Use saved text</button> <button type="button" :disabled="sending" @click="resolveHubSendReview(false)">I checked — not sent</button> <button type="button" :disabled="sending" @click="resolveHubSendReview(true)">I checked — discard draft</button></span>
+                <span v-else-if="hubDraftState==='review'">Previous send requires review. <button v-if="hubDraftReceipt?.available" type="button" :disabled="sending || hubDraftReceipt.evidence?.kind==='checking'" @click="hubDraftSync.checkReviewEvidence()">Check recorded send</button> <span v-if="hubDraftReceipt?.evidence?.kind==='recorded'">Recorded as message #{{ hubDraftReceipt.evidence.messageId }}. Do not resend. This does not confirm delivery or reading.</span><span v-else-if="hubDraftReceipt?.evidence?.kind==='unknown'">No matching receipt. The outcome is still uncertain; do not infer that it was not sent.</span><span v-else-if="hubDraftReceipt?.evidence?.kind==='changed'">Saved revision changed; reload the saved draft before reviewing.</span><span v-else-if="hubDraftReceipt?.evidence?.kind==='unavailable'">Receipt unavailable. Do not infer that it was not sent.</span><span v-else-if="hubDraftReceipt?.evidence?.kind==='checking'">Checking receipt…</span> <button type="button" :disabled="sending" @click="loadTimeline(selected.personKey,{markRead:false})">Check conversation</button> <button type="button" :disabled="sending" @click="resolveHubDraft('remote')">Use saved text</button> <button type="button" :disabled="sending || hubDraftReceipt?.evidence?.kind==='recorded'" @click="resolveHubSendReview(false)">I checked — not sent</button> <button type="button" :disabled="sending" @click="resolveHubSendReview(true)">I checked — discard draft</button></span>
                 <span v-if="hubDraftTarget && chatStagedAttachments.length"> Attachments are not saved across reload.</span>
               </div>
               <div v-if="hubSendStatus" role="alert" class="msg-hub-error inline">{{ hubSendStatus.message }}
@@ -3254,6 +3254,8 @@ function privateDraftScope(method = sendMethod.value) {
 const hubDraftTarget = ref(null);
 const nativeHubOwners = new Map();
 const hubDraftState = ref(null);
+const hubDraftReceipt = ref(null);
+watch(hubDraftState, value=>{if(value!=='review')hubDraftReceipt.value=null;},{flush:'sync'});
 const hubDraftLookupPending = ref(false);
 const hubSendRecovery = createConversaSendRecovery();
 const hubSendStatus = ref(null);
@@ -3264,6 +3266,7 @@ const hubDraftSync = createConversaNativeDraftSync({ api,
   onChange: state => {
     if (!hubDraftTarget.value || hubDraftTarget.value.ownerKey!==privateDraftScope()?.key) return;
     hubDraftState.value=state.state;
+    hubDraftReceipt.value=state.state==='review'?{available:state.receiptCheck,evidence:state.sendEvidence}:null;
     restoringHubDraft=true;
     composeBody.value=state.body;
     restoringHubDraft=false;

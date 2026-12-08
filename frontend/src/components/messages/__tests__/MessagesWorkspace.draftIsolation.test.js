@@ -201,3 +201,17 @@ it('applies a delayed send receipt to the original thread after leaving and reop
   await open(22);expect(state.draft).toBe('preserve thread B');
   expect(fixture.post.mock.calls.filter(([url])=>url.endsWith('/messages'))).toHaveLength(1);
 });
+
+
+it('reads exact recorded-send evidence in Team Chat only on request and does not unlock the recorded draft',async()=>{
+  fixture.get.mockImplementation(async (url,c)=>url.endsWith('/draft')
+    ? {data:{body:'recorded synthetic text',revision:2,reviewRequired:true,dispatchFence:true,receiptCheck:true,
+      ...(c?.params?.reviewEvidence==='1'?{sendEvidence:{kind:'recorded',revision:2,messageId:501}}:{})}}
+    : {data:[],headers:{'x-message-channel':'internal','x-conversa-native-drafts':'1'}});
+  await selectThread(11);await state.loadMessages({markRead:false,scrollToBottom:false});await flushPromises();
+  expect(state.nativeDraftState).toBe('review');expect(state.nativeDraftReceipt.available).toBe(true);
+  expect(fixture.get.mock.calls.filter(([url,c])=>url.endsWith('/draft')&&c?.params?.reviewEvidence==='1')).toHaveLength(0);
+  expect(await state.nativeDraftSync.checkReviewEvidence()).toBe(true);expect(state.nativeDraftReceipt.evidence.kind).toBe('recorded');
+  expect(await state.nativeDraftSync.resolveReview(false)).toBe(false);await state.send();expect(fixture.post.mock.calls.filter(([u])=>u.endsWith('/messages'))).toHaveLength(0);
+  expect(state.draft).toBe('recorded synthetic text');expect(fixture.put).not.toHaveBeenCalled();
+});

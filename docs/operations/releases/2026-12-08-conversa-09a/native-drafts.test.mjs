@@ -9,14 +9,16 @@ import { beforeConversaDispatch, conversaDispatchFailure, createConversaSendReco
 // native MySQL locking, DDL, HTTP middleware, or a mounted Vue component.
 process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64 = randomBytes(32).toString('base64');
 function fixture(){
-  const rows=new Map(),calls=[];
-  const f={rows,calls,allowed:true,postAllowed:true,family:false,thread:{id:11,agency_id:10,message_channel:'internal',thread_type:'direct',client_id:null,company_event_id:null}};
+  const rows=new Map(),receipts=new Map(),calls=[];
+  const f={rows,receipts,calls,allowed:true,postAllowed:true,family:false,thread:{id:11,agency_id:10,message_channel:'internal',thread_type:'direct',client_id:null,company_event_id:null}};
   const key=(a,b)=>`${a}:${b}`;
   f.db={async execute(sql,p){
     calls.push({sql,p});
     if(sql.includes('FROM chat_threads WHERE'))return [[f.thread?.id===p[0]?f.thread:undefined]];
     if(sql.includes('FROM chat_thread_participants'))return [[f.family?{yes:1}:undefined]];
     if(sql.startsWith('SELECT revision')){const r=rows.get(key(p[0],p[1]));return [[r?.agency_id===p[2]?{...r}:undefined]];}
+    if(sql.startsWith('SELECT message_id FROM conversa_native_draft_receipts')){return [[receipts.get(p.join(':'))]];}
+    if(sql.startsWith('INSERT INTO conversa_native_draft_receipts')){const k=p.slice(0,4).join(':');if(receipts.has(k))throw Error('duplicate receipt');receipts.set(k,{message_id:p[4]});return [{affectedRows:1}];}
     if(sql.startsWith('INSERT')){const [u,t,a,revision,review_required,ciphertext,iv,auth_tag,key_id]=p;const k=key(u,t);if(rows.has(k))throw Object.assign(Error('duplicate'),{code:'ER_DUP_ENTRY'});rows.set(k,{agency_id:a,revision,review_required,ciphertext,iv,auth_tag,key_id});return [{affectedRows:1}];}
     if(sql.startsWith('UPDATE conversa_native_thread_drafts SET dispatch_revision')){const [claimed,u,t,a,rev,previous]=p;const r=rows.get(key(u,t));if(!r||r.agency_id!==a||r.revision!==rev||!r.review_required||r.dispatch_revision===previous)return [{affectedRows:0}];r.dispatch_revision=claimed;return [{affectedRows:1}];}
     if(sql.startsWith('UPDATE')){const [revision,review_required,ciphertext,iv,auth_tag,key_id,u,t,a,old,resolve]=p;const k=key(u,t),r=rows.get(k);if(!r||r.agency_id!==a||r.revision!==old||(r.review_required&&!resolve))return [{affectedRows:0}];rows.set(k,{...r,agency_id:a,revision,review_required,ciphertext,iv,auth_tag,key_id});return [{affectedRows:1}];}
@@ -114,4 +116,62 @@ test('09B: late completion cannot clear a newer reviewed revision even when text
 });
 test('09B: revocation on save removes cached draft text and does not authorize sending',async()=>{
   const x=syncFixture(),a=x.make();await a.open(x.scope);a.edit('private draft');x.f.allowed=false;assert.equal(await a.flush(),false);assert.equal(x.snapshot().body,'');assert.equal(await a.prepareSend(),false);a.reset();
+});
+
+// 09B-3A: explicit exact-revision evidence, no speculative delivery claims.
+test('receipt query only on explicit review, not normal reads or unarmed drafts',async()=>{
+  const f=fixture();await f.write('synthetic text',0);await f.service.read({...f.input,reviewEvidence:true});assert.equal(f.calls.filter(c=>c.sql.startsWith('SELECT message_id')).length,0);
+  await f.write('synthetic text',1,true);await f.read();assert.equal(f.calls.filter(c=>c.sql.startsWith('SELECT message_id')).length,0);
+  const read=await f.service.read({...f.input,reviewEvidence:true});assert.deepEqual(read.sendEvidence,{kind:'unknown',revision:2});
+});
+test('atomic persistence callback records only the exact actor, agency, thread and revision',async()=>{
+  const f=fixture();await f.write('synthetic text',0);await f.write('synthetic text',1,true);
+  let calls=0;const commit=()=>f.service.claimDispatch({...f.input,body:'synthetic text',revision:2},async db=>{assert.equal(db,f.db);calls++;return 501;});
+  assert.deepEqual(await commit(),{revision:2,messageId:501});await assert.rejects(commit(),code('DRAFT_REVISION_CONFLICT'));assert.equal(calls,1);
+  assert.deepEqual((await f.service.read({...f.input,reviewEvidence:true})).sendEvidence,{kind:'recorded',revision:2,messageId:501});
+  assert.deepEqual(await f.service.read({...f.input,actor:{id:2,role:'provider'},expectedActorId:2,reviewEvidence:true}),{revision:0,body:'',reviewRequired:false});
+  await assert.rejects(f.service.read({...f.input,agencyId:20,reviewEvidence:true}),code('DRAFT_ACCESS_DENIED'));
+  f.allowed=false;await assert.rejects(f.service.read({...f.input,reviewEvidence:true}),e=>e.status===403);
+});
+test('recorded receipt blocks manual nonempty review unlock, permits discard, does not taint later revision',async()=>{
+  const f=fixture();await f.write('same text',0);await f.write('same text',1,true);
+  await f.service.claimDispatch({...f.input,body:'same text',revision:2},async()=>501);
+  await assert.rejects(f.write('same text',2,false,{resolveReview:true,protectReceipts:true}),code('DRAFT_ALREADY_RECORDED'));
+  assert.equal((await f.read()).reviewRequired,true);await f.write('',2,false,{resolveReview:true,protectReceipts:true});
+  await f.write('same text',3);await f.write('same text',4,true);
+  assert.deepEqual((await f.service.read({...f.input,reviewEvidence:true})).sendEvidence,{kind:'unknown',revision:5});assert.equal(f.receipts.size,1);
+});
+test('legacy queue reservation remains unknown rather than falsely declaring not sent',async()=>{
+  const f=fixture();await f.write('queued text',0);await f.write('queued text',1,true);await f.claim('queued text',2);
+  assert.deepEqual((await f.service.read({...f.input,reviewEvidence:true})).sendEvidence,{kind:'unknown',revision:2});assert.equal(f.receipts.size,0);
+});
+function receiptSyncFixture(){
+  const x=syncFixture();const get=x.api.get;x.api.get=async(path,c)=>({data:{...(c.params.reviewEvidence==='1'?await x.f.service.read({...x.f.input,reviewEvidence:true}):(await get(path,c)).data),receiptCheck:true,dispatchFence:true}});
+  return x;
+}
+test('lost response can be reconciled after reload without resending or clearing automatically',async()=>{
+  const x=receiptSyncFixture(),a=x.make();await a.open(x.scope);a.edit('text to send');const ticket=await a.prepareSend();
+  await x.f.service.claimDispatch({...x.f.input,body:ticket.body,revision:ticket.revision},async()=>501);a.reset();
+  const b=x.make();await b.open(x.scope);assert.equal(x.snapshot().sendEvidence,null);assert.equal(x.snapshot().state,'review');
+  assert.equal(await b.checkReviewEvidence(),true);assert.deepEqual(x.snapshot().sendEvidence,{kind:'recorded',revision:2,messageId:501});
+  assert.equal(await b.resolveReview(false),false);assert.equal((await x.f.read()).reviewRequired,true);assert.equal(await b.prepareSend(),false);
+  assert.equal(await b.resolveReview(true),true);assert.equal((await x.f.read()).body,'');b.reset();
+});
+test('absent receipt leaves review latch intact and does not dispatch',async()=>{
+  const x=receiptSyncFixture(),a=x.make();await a.open(x.scope);a.edit('unknown');await a.prepareSend();assert.equal(await a.checkReviewEvidence(),false);assert.equal(x.snapshot().sendEvidence.kind,'unknown');assert.equal(await a.prepareSend(),false);assert.equal((await x.f.read()).reviewRequired,true);a.reset();
+});
+test('stale evidence response cannot populate another account or activation',async()=>{
+  const x=receiptSyncFixture(),a=x.make();await a.open(x.scope);a.edit('text');await a.prepareSend();let finish;const get=x.api.get;x.api.get=(...args)=>new Promise(r=>{finish=async()=>r(await get(...args));});
+  const pending=a.checkReviewEvidence();a.reset();x.invalidate();await finish();assert.equal(await pending,false);assert.notEqual(x.snapshot().sendEvidence.kind,'recorded');
+});
+test('changed server revision is reported without overwriting local reviewed writing',async()=>{
+  const x=receiptSyncFixture(),a=x.make();await a.open(x.scope);a.edit('old');const ticket=await a.prepareSend();await x.f.write('',ticket.revision,false,{resolveReview:true});
+  assert.equal(await a.checkReviewEvidence(),false);assert.equal(x.snapshot().sendEvidence.kind,'changed');assert.equal(x.snapshot().body,'old');a.reset();
+});
+test('revoked receipt read purges visible private draft and fails closed',async()=>{
+  const x=receiptSyncFixture(),a=x.make();await a.open(x.scope);a.edit('private');await a.prepareSend();x.api.get=async()=>{throw {response:{status:403}};};assert.equal(await a.checkReviewEvidence(),false);assert.equal(x.snapshot().body,'');assert.equal(x.snapshot().state,'error');assert.equal(await a.prepareSend(),false);a.reset();
+});
+test('a review action cannot unlock a newer revision even if the same text is present',async()=>{
+  const x=receiptSyncFixture(),a=x.make();await a.open(x.scope);a.edit('same text');const old=await a.prepareSend();await x.f.write('same text',old.revision,false,{resolveReview:true});await x.f.write('same text',old.revision+1,true);
+  assert.equal(await a.resolveReview(false),false);assert.equal(x.snapshot().sendEvidence.kind,'changed');assert.equal((await x.f.read()).reviewRequired,true);a.reset();
 });

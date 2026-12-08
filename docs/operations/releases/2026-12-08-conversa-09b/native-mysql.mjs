@@ -18,10 +18,11 @@ try{
  await db.query(`CREATE TABLE users(id INT PRIMARY KEY,role VARCHAR(50)) ENGINE=InnoDB;
  CREATE TABLE chat_threads(id INT PRIMARY KEY,agency_id INT,organization_id INT NULL,message_channel VARCHAR(40),thread_type VARCHAR(40),client_id INT NULL,company_event_id INT NULL) ENGINE=InnoDB;
  CREATE TABLE chat_thread_participants(thread_id INT,user_id INT,PRIMARY KEY(thread_id,user_id)) ENGINE=InnoDB;
+ CREATE TABLE synthetic_native_messages(id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,thread_id INT NOT NULL,sender_user_id INT NOT NULL) ENGINE=InnoDB;
  INSERT INTO users VALUES(1,'provider'),(2,'support'),(3,'provider');
  INSERT INTO chat_threads VALUES(11,10,NULL,'internal','direct',NULL,NULL),(12,20,NULL,'internal','direct',NULL,NULL);
  INSERT INTO chat_thread_participants VALUES(11,1),(11,2),(12,1),(12,2);`);
- for(const name of ['1949_conversa_native_thread_drafts.sql','1950_conversa_native_draft_dispatch_revision.sql'])await db.query(await readFile(new URL('../../../../database/migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['1949_conversa_native_thread_drafts.sql','1950_conversa_native_draft_dispatch_revision.sql','1951_conversa_native_draft_receipts.sql'])await db.query(await readFile(new URL('../../../../database/migrations/'+name,import.meta.url),'utf8'));
  const authorize=async(uid,tid,conn=db)=>{const [[r]]=await conn.execute('SELECT 1 AS allowed FROM chat_thread_participants WHERE thread_id=? AND user_id=?',[tid,uid]);if(!r)throw Object.assign(Error('denied'),{status:403});};
  const transaction=async action=>{const c=await db.getConnection();try{await c.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');await c.beginTransaction();const value=await action(c);await c.commit();return value;}catch(e){await c.rollback();throw e;}finally{c.release();}};
  const svc=createConversaNativeDraftService({db,authorizeThread:authorize,authorizePost:(tid,uid)=>authorize(uid,tid),confirmAccess:([uid,tid],c)=>authorize(uid,tid,c),withWriteTransaction:transaction});
@@ -37,7 +38,28 @@ try{
  const [[stored]]=await db.execute('SELECT ciphertext,dispatch_revision,review_required FROM conversa_native_thread_drafts WHERE user_id=1 AND thread_id=11');
  assert.ok(stored.ciphertext&&!stored.ciphertext.includes('synthetic confidential draft'));assert.equal(Number(stored.dispatch_revision),2);assert.equal(Number(stored.review_required),1);
  await save('',2,false,true);await save('new synthetic text',3,false);await save('new synthetic text',4,true);await assert.rejects(claim('synthetic confidential draft',2),e=>e.code==='DRAFT_REVISION_CONFLICT');
- await claim('new synthetic text',5);await db.execute('DELETE FROM chat_thread_participants WHERE thread_id=11 AND user_id=1');await assert.rejects(svc.read(input),e=>e.status===403);
+ await claim('new synthetic text',5);
+ assert.deepEqual((await svc.read({...input,reviewEvidence:true})).sendEvidence,{kind:'unknown',revision:5});
+ await save('',5,false,true);await save('receipt test',6,false);await save('receipt test',7,true);
+ const persist=async c=>{const [r]=await c.execute('INSERT INTO synthetic_native_messages(thread_id,sender_user_id) VALUES(11,1)');return Number(r.insertId);};
+ const atomic=callback=>svc.claimDispatch({...input,body:'receipt test',revision:8},callback);
+ // Inject a failure AFTER the message insert, before the receipt insert.
+ await assert.rejects(atomic(async c=>{await persist(c);throw Error('synthetic transaction failure');}),/synthetic transaction failure/);
+ const [[rolledBack]]=await db.execute('SELECT COUNT(*) AS n FROM synthetic_native_messages');assert.equal(Number(rolledBack.n),0);
+ const [[rolledDraft]]=await db.execute('SELECT dispatch_revision,review_required FROM conversa_native_thread_drafts WHERE user_id=1 AND thread_id=11');assert.equal(Number(rolledDraft.dispatch_revision),5);assert.equal(Number(rolledDraft.review_required),1);
+ assert.deepEqual((await svc.read({...input,reviewEvidence:true})).sendEvidence,{kind:'unknown',revision:8});
+ const atomicResults=await Promise.allSettled(Array.from({length:6},()=>atomic(persist)));
+ assert.equal(atomicResults.filter(r=>r.status==='fulfilled').length,1);assert.ok(atomicResults.filter(r=>r.status==='rejected').every(r=>r.reason.code==='DRAFT_REVISION_CONFLICT'));
+ const messageId=atomicResults.find(r=>r.status==='fulfilled').value.messageId;
+ const [[written]]=await db.execute('SELECT COUNT(*) AS n FROM synthetic_native_messages');assert.equal(Number(written.n),1);
+ const [[receiptCount]]=await db.execute('SELECT COUNT(*) AS n FROM conversa_native_draft_receipts');assert.equal(Number(receiptCount.n),1);
+ assert.deepEqual((await svc.read({...input,reviewEvidence:true})).sendEvidence,{kind:'recorded',revision:8,messageId});
+ await assert.rejects(svc.write({...input,body:'receipt test',revision:8,reviewRequired:false,resolveReview:true,protectReceipts:true}),e=>e.code==='DRAFT_ALREADY_RECORDED');
+ await svc.write({...input,body:'',revision:8,reviewRequired:false,resolveReview:true,protectReceipts:true});
+ await save('receipt test',9,false);await save('receipt test',10,true);
+ assert.deepEqual((await svc.read({...input,reviewEvidence:true})).sendEvidence,{kind:'unknown',revision:11});
+ assert.deepEqual(await svc.read({...input,actor:{id:2,role:'support'},expectedActorId:2,reviewEvidence:true}),{revision:0,body:'',reviewRequired:false});
+ await db.execute('DELETE FROM chat_thread_participants WHERE thread_id=11 AND user_id=1');await assert.rejects(svc.read({...input,reviewEvidence:true}),e=>e.status===403);
  assert.equal(await target(),null);
- const [[v]]=await db.query('SELECT VERSION() AS version');console.log(JSON.stringify({passed:true,version:v.version,concurrentAttempts:6,successfulReservations:1,syntheticOnly:true,checks:['unique exact target','wrong body refusal','concurrent single-use reservation','encrypted row','review latch','stale ticket refusal','later revision','revocation']},null,2));
+ const [[v]]=await db.query('SELECT VERSION() AS version');console.log(JSON.stringify({passed:true,version:v.version,concurrentAttempts:6,successfulReservations:1,syntheticOnly:true,checks:['unique exact target','wrong body refusal','concurrent single-use reservation','encrypted row','review latch','stale ticket refusal','later revision','revocation','legacy unknown','message rollback','reservation rollback','atomic six-way single commit','exact receipt readback','recorded unlock refusal','receipt revision isolation','receipt actor isolation']},null,2));
 }finally{if(db)await db.end();try{await root.query(`DROP DATABASE IF EXISTS \`${dbName}\``);}finally{await root.end();}}

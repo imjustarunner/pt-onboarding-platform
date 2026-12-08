@@ -43,7 +43,7 @@ function input(req) {
   return { actor: req.user, expectedActorId: req.query.expectedActorId, agencyId: req.query.agencyId, threadId: req.params.threadId };
 }
 function respondError(res, next, error) {
-  if (['DRAFT_ACCESS_DENIED','DRAFT_REVISION_CONFLICT','DRAFT_INVALID','DRAFT_UNAVAILABLE','DRAFT_NOT_SUPPORTED'].includes(error?.code)) {
+  if (['DRAFT_ACCESS_DENIED','DRAFT_REVISION_CONFLICT','DRAFT_INVALID','DRAFT_UNAVAILABLE','DRAFT_NOT_SUPPORTED','DRAFT_ALREADY_RECORDED'].includes(error?.code)) {
     return res.status(error.status).json({ error:{ code:error.code, message:error.message } });
   }
   // Keep DB errors operational but never leak SQL parameters, ciphertext, or text.
@@ -55,14 +55,20 @@ function respondError(res, next, error) {
 export function nativeDraftDispatchEnabled() {
   return process.env.CONVERSA_NATIVE_DRAFTS_ENABLED === 'true' && process.env.CONVERSA_NATIVE_DRAFTS_V2_ENABLED === 'true';
 }
-export async function claimNativeDraftDispatch(req, { threadId, agencyId, body, isRoot = true }) {
+// Keep receipt reads and protection available if V2 dispatch is paused.
+// Default off; activate only after migration 1951 and staged acceptance.
+export function nativeDraftReceiptsEnabled() {
+  return process.env.CONVERSA_NATIVE_DRAFTS_ENABLED === 'true' && process.env.CONVERSA_NATIVE_DRAFT_RECEIPTS_ENABLED === 'true';
+}
+export async function claimNativeDraftDispatch(req, { threadId, agencyId, body, isRoot = true, persistMessage = null }) {
   const ticket = req.body?.nativeDraftDispatch;
   if (ticket == null) return false; // older clients / unsupported contexts
   if (!nativeDraftDispatchEnabled() || !isChatEncryptionConfigured()) throw Object.assign(new Error('Draft dispatch is temporarily unavailable. Review the saved draft before sending.'),{status:503,code:'DRAFT_UNAVAILABLE'});
   if (!isRoot || req.quickView || req.guardianPreviewMode || !ticket || typeof ticket !== 'object' || Number(ticket.threadId) !== Number(threadId) || Number(ticket.agencyId) !== Number(agencyId)) throw Object.assign(new Error('The saved draft does not match this conversation.'),{status:409,code:'DRAFT_REVISION_CONFLICT'});
   try {
-    await drafts.claimDispatch({ actor:req.user, expectedActorId:ticket.expectedActorId, agencyId, threadId, revision:ticket.revision, body });
-    return true;
+    if (persistMessage && !nativeDraftReceiptsEnabled()) throw Object.assign(new Error('Native draft receipts are unavailable'),{status:503,code:'DRAFT_UNAVAILABLE'});
+    const result = await drafts.claimDispatch({ actor:req.user, expectedActorId:ticket.expectedActorId, agencyId, threadId, revision:ticket.revision, body }, persistMessage);
+    return persistMessage ? result : true;
   } catch (e) {
     if (['DRAFT_ACCESS_DENIED','DRAFT_REVISION_CONFLICT','DRAFT_INVALID','DRAFT_UNAVAILABLE','DRAFT_NOT_SUPPORTED'].includes(e?.code)) throw e;
     if (Number(e?.status)>=400&&Number(e?.status)<500)throw Object.assign(new Error('This draft is not available to your account.'),{status:403,code:'DRAFT_ACCESS_DENIED'});
@@ -72,9 +78,13 @@ export async function claimNativeDraftDispatch(req, { threadId, agencyId, body, 
 }
 export async function readNativeDraft(req,res,next) {
   res.set('Cache-Control','private, no-store');
-  try { const data = await drafts.read(input(req)); res.json(nativeDraftDispatchEnabled() ? {...data,dispatchFence:true} : data); } catch(e) { respondError(res,next,e); }
+  try {
+    const receiptCheck = nativeDraftReceiptsEnabled();
+    const data = await drafts.read({...input(req),reviewEvidence:receiptCheck && req.query?.reviewEvidence === '1'});
+    res.json({...data,...(nativeDraftDispatchEnabled()?{dispatchFence:true}:{}),...(receiptCheck?{receiptCheck:true}:{})});
+  } catch(e) { respondError(res,next,e); }
 }
 export async function writeNativeDraft(req,res,next) {
   res.set('Cache-Control','private, no-store');
-  try { res.json(await drafts.write({...input(req),body:req.body?.body,revision:req.body?.revision,reviewRequired:req.body?.reviewRequired,resolveReview:req.body?.resolveReview})); } catch(e) { respondError(res,next,e); }
+  try { res.json(await drafts.write({...input(req),body:req.body?.body,revision:req.body?.revision,reviewRequired:req.body?.reviewRequired,resolveReview:req.body?.resolveReview,protectReceipts:nativeDraftReceiptsEnabled()})); } catch(e) { respondError(res,next,e); }
 }

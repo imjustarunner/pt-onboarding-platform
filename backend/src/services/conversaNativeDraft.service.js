@@ -59,13 +59,27 @@ export function createConversaNativeDraftService({ db, authorizeThread, authoriz
       const [[row]] = await db.execute(`SELECT revision,review_required,ciphertext,iv,auth_tag,key_id FROM conversa_native_thread_drafts
         WHERE user_id=? AND thread_id=? AND agency_id=?`, ids);
       if (row && confirmAccess) await confirmAccess(ids, db);
-      return decode(row, ids);
+      const saved = decode(row, ids);
+      // Only an explicit review reads the indexed receipt table. No extra
+      // lookup on ordinary draft loads, conversation lists or bootstrap.
+      if (input.reviewEvidence === true && saved.reviewRequired) {
+        const [[receipt]] = await db.execute(`SELECT message_id FROM conversa_native_draft_receipts
+          WHERE user_id=? AND thread_id=? AND agency_id=? AND revision=?`, [...ids,saved.revision]);
+        saved.sendEvidence = receipt && positive(receipt.message_id)
+          ? {kind:'recorded',revision:saved.revision,messageId:Number(receipt.message_id)}
+          : {kind:'unknown',revision:saved.revision};
+      }
+      if (saved.sendEvidence && confirmAccess) await confirmAccess(ids, db);
+      return saved;
     },
     // A reservation is single-use for a specific persisted review revision.
     // Losing its acknowledgement is never permission to dispatch again.
     // It does not certify delivery; the native message/queue receipt remains
     // authoritative. The review latch survives a crash or uncertain outcome.
-    async claimDispatch(input) {
+    // The optional persistence callback is server-owned, never request input.
+    // For native sends it must use this same connection for the message and
+    // attachments. A transaction abort rolls back reservation AND message.
+    async claimDispatch(input, persistMessage = null) {
       const ids = await scope(input);
       const { revision, body } = input;
       if (!Number.isSafeInteger(revision) || revision < 1 || typeof body !== 'string') throw failure(400, 'DRAFT_INVALID', 'A valid saved draft revision is required.');
@@ -79,6 +93,13 @@ export function createConversaNativeDraftService({ db, authorizeThread, authoriz
           WHERE user_id=? AND thread_id=? AND agency_id=? AND revision=? AND review_required=1
           AND (dispatch_revision IS NULL OR dispatch_revision<>?)`, [revision,...ids,revision,revision]);
         if (Number(result?.affectedRows) !== 1) throw conflict();
+        if (persistMessage) {
+          const messageId = await persistMessage(connection);
+          if (!positive(messageId)) throw failure(503,'DRAFT_UNAVAILABLE','Native message receipt could not be recorded.');
+          await connection.execute(`INSERT INTO conversa_native_draft_receipts(user_id,thread_id,agency_id,revision,message_id)
+            VALUES(?,?,?,?,?)`, [...ids,revision,Number(messageId)]);
+          return { revision, messageId:Number(messageId) };
+        }
         return { revision };
       });
     },
@@ -101,6 +122,17 @@ export function createConversaNativeDraftService({ db, authorizeThread, authoriz
             VALUES(?,?,?,?,?,?,?,?,?)`, [...ids,next,reviewRequired?1:0,...values]); }
           catch (e) { if(e?.code === 'ER_DUP_ENTRY') throw conflict(); throw e; }
         } else {
+          // Lock the exact draft first, in the same order as claimDispatch.
+          // A concurrent native commit cannot race a manual "not sent"
+          // resolution. Known accepted writing may only be discarded.
+          if (input.protectReceipts === true && resolveReview && body !== '') {
+            const [[locked]] = await connection.execute(`SELECT revision,review_required,ciphertext,iv,auth_tag,key_id FROM conversa_native_thread_drafts
+              WHERE user_id=? AND thread_id=? AND agency_id=? FOR UPDATE`, ids);
+            if (Number(locked?.revision) !== revision) throw conflict();
+            const [[receipt]] = await connection.execute(`SELECT message_id FROM conversa_native_draft_receipts
+              WHERE user_id=? AND thread_id=? AND agency_id=? AND revision=?`, [...ids,revision]);
+            if (receipt) throw failure(409,'DRAFT_ALREADY_RECORDED','The original message was recorded. Discard the reviewed draft rather than sending it again.');
+          }
           const [result] = await connection.execute(`UPDATE conversa_native_thread_drafts SET revision=?,review_required=?,ciphertext=?,iv=?,auth_tag=?,key_id=?
             WHERE user_id=? AND thread_id=? AND agency_id=? AND revision=? AND (review_required=0 OR ?=1)`, [next,reviewRequired?1:0,...values,...ids,revision,resolveReview?1:0]);
           if (Number(result?.affectedRows) !== 1) throw conflict();

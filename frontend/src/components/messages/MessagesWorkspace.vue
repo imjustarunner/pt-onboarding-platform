@@ -1067,7 +1067,7 @@
                 <div v-if="nativeDraftState" class="composer-destination" role="status">
                   <span v-if="nativeDraftState==='saved' && draft">Draft saved privately</span>
                   <span v-else-if="nativeDraftState==='saving'||nativeDraftState==='dirty'||nativeDraftState==='loading'">{{ nativeDraftState==='loading'?'Checking saved draft…':'Saving draft…' }}</span>
-                  <span v-else-if="nativeDraftState==='review'">A previous send requires review. <button type="button" @click="loadMessages({markRead:false,scrollToBottom:false})">Check conversation</button> <button type="button" :disabled="sending" @click="resolveNativeDraft('remote')">Use saved text</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending'" @click="resolveNativeSendReview(false)">I checked — not sent</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending'" @click="resolveNativeSendReview(true)">I checked — discard draft</button></span>
+                  <span v-else-if="nativeDraftState==='review'">A previous send requires review. <button v-if="nativeDraftReceipt?.available" type="button" :disabled="sending || nativeDraftReceipt.evidence?.kind==='checking'" @click="nativeDraftSync.checkReviewEvidence()">Check recorded send</button> <span v-if="nativeDraftReceipt?.evidence?.kind==='recorded'">Recorded as message #{{ nativeDraftReceipt.evidence.messageId }}. Do not resend. This does not confirm delivery or reading.</span><span v-else-if="nativeDraftReceipt?.evidence?.kind==='unknown'">No matching receipt. The outcome is still uncertain; do not infer that it was not sent.</span><span v-else-if="nativeDraftReceipt?.evidence?.kind==='changed'">Saved revision changed; reload the saved draft before reviewing.</span><span v-else-if="nativeDraftReceipt?.evidence?.kind==='unavailable'">Receipt unavailable. Do not infer that it was not sent.</span><span v-else-if="nativeDraftReceipt?.evidence?.kind==='checking'">Checking receipt…</span> <button type="button" @click="loadMessages({markRead:false,scrollToBottom:false})">Check conversation</button> <button type="button" :disabled="sending" @click="resolveNativeDraft('remote')">Use saved text</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending' || nativeDraftReceipt?.evidence?.kind==='recorded'" @click="resolveNativeSendReview(false)">I checked — not sent</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending'" @click="resolveNativeSendReview(true)">I checked — discard draft</button></span>
                   <span v-else-if="nativeDraftState==='error'">Draft not saved. Keep this page open. <button type="button" @click="nativeDraftSync.retry()">Retry save</button></span>
                   <span v-else-if="nativeDraftState==='unsupported'">Drafts for this conversation are not saved across reload.</span>
                   <span v-else-if="nativeDraftState==='conflict'">Saved draft changed. <button type="button" @click="resolveNativeDraft('local')">Keep my writing</button> <button type="button" @click="resolveNativeDraft('remote')">Use saved draft</button></span>
@@ -1824,12 +1824,14 @@ let editingDraftAuthorized = false;
 let nativeDraftCapableThread = null;
 let restoringNativeDraft = false;
 const nativeDraftState = ref(null);
+const nativeDraftReceipt = ref(null);
+watch(nativeDraftState, value=>{if(value!=='review')nativeDraftReceipt.value=null;},{flush:'sync'});
 const nativeDraftIdentity = sessionDraftScope;
 const nativeDraftScope = () => nativeDraftCapableThread === draftThreadScope() && authorizedDraftThread === draftThreadScope()
   && activeMessageChannel.value === 'internal' && !replyRoot.value && isAuthenticated.value
   ? { actorId:Number(meId.value), agencyId:Number(activeThreadAgencyId.value), threadId:Number(activeThreadId.value), identity:nativeDraftIdentity() } : null;
 const nativeDraftSync = createConversaNativeDraftSync({api,canUse:scope=>scope.identity===nativeDraftIdentity() && isAuthenticated.value,
-  onChange:state=>{nativeDraftState.value=state.state;restoringNativeDraft=true;draft.value=state.body;restoringNativeDraft=false;}});
+  onChange:state=>{nativeDraftState.value=state.state;nativeDraftReceipt.value=state.state==='review'?{available:state.receiptCheck,evidence:state.sendEvidence}:null;restoringNativeDraft=true;draft.value=state.body;restoringNativeDraft=false;}});
 function activateNativeDraft(){const scope=nativeDraftScope();if(scope)void nativeDraftSync.open(scope,draft.value);}
 function warnUnsavedNativeDraft(event){if(nativeDraftSync.hasUnsaved()){event.preventDefault();event.returnValue='';}}
 watch(draft,body=>{if(!restoringNativeDraft&&nativeDraftScope())nativeDraftSync.edit(body);},{flush:'sync'});

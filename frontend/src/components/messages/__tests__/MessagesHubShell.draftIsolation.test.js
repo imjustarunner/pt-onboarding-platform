@@ -125,14 +125,14 @@ it('restores the last secure subject only from a fresh authorized person timelin
 // 09B-1 actual mounted component contract; synthetic API only. Native MySQL,
 // authenticated HTTP and browser acceptance are separate mandatory gates.
 describe('09B existing-direct-thread persistent draft and bound send',()=>{
- function draftApi({wrongRecipient=false}={}){
-  let row={revision:0,body:'',reviewRequired:false,dispatchFence:true};
+ function draftApi({wrongRecipient=false,recorded=false}={}){
+  let row=recorded?{revision:2,body:'previous recorded message',reviewRequired:true,dispatchFence:true}:{revision:0,body:'',reviewRequired:false,dispatchFence:true};
   const oldGet=api.get.getMockImplementation();
   api.get.mockImplementation(async(url,options)=>{
    if(url.includes('/timeline')&&options?.params?.nativeDraftTarget==='1'&&decodeURIComponent(url).includes('user:11@2')){
     const personKey='user:11@2';return {data:{items:[],nativeDraftTarget:{actorId:5,agencyId:2,threadId:111,personKey,recipientId:wrongRecipient?12:11}}};
    }
-   if(url==='/chat/threads/111/draft')return {data:{...row}};
+   if(url==='/chat/threads/111/draft')return {data:{...row,...(recorded?{receiptCheck:true,...(options?.params?.reviewEvidence==='1'?{sendEvidence:{kind:'recorded',revision:row.revision,messageId:501}}:{})}:{})}};
    return oldGet(url,options);
   });
   api.put.mockImplementation(async(url,payload)=>{
@@ -159,5 +159,13 @@ describe('09B existing-direct-thread persistent draft and bound send',()=>{
   const row=draftApi();await select(11);await writeDraft('uncertain queued text');await state.hubDraftSync.flush();
   const oldPost=api.post.getMockImplementation() || (async()=>({data:{}}));api.post.mockImplementation(async(url,payload,config)=>{if(url==='/messages/hub/send')throw Error('response lost');return oldPost(url,payload,config);});
   await state.executeSend();await state.executeSend();expect(api.post.mock.calls.filter(([url])=>url==='/messages/hub/send')).toHaveLength(1);expect(row().body).toBe('uncertain queued text');expect(row().reviewRequired).toBe(true);expect(state.hubSendStatus.kind).toBe('review');
+ });
+ it('checks a recorded send only on explicit request, prevents resend and clears receipt on recipient change',async()=>{
+  const row=draftApi({recorded:true});await select(11);expect(state.hubDraftState).toBe('review');expect(state.hubDraftReceipt.available).toBe(true);
+  expect(api.get.mock.calls.filter(([url,c])=>url==='/chat/threads/111/draft'&&c?.params?.reviewEvidence==='1')).toHaveLength(0);
+  expect(await state.hubDraftSync.checkReviewEvidence()).toBe(true);expect(state.hubDraftReceipt.evidence).toEqual({kind:'recorded',revision:2,messageId:501});
+  expect(await state.hubDraftSync.resolveReview(false)).toBe(false);expect(row().reviewRequired).toBe(true);
+  await state.executeSend();expect(api.post.mock.calls.filter(([url])=>url==='/messages/hub/send')).toHaveLength(0);
+  await select(12);expect(state.hubDraftReceipt).toBeNull();expect(state.composeBody).not.toBe('previous recorded message');
  });
 });
