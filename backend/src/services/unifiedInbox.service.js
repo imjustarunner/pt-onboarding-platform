@@ -1,3 +1,4 @@
+import { planUnreadBatchScope } from './conversaUnreadBatchScope.js';
 import { visibleSmsReadPosition } from './conversaSmsReadState.service.js';
 import { captureReadEpoch } from './conversaReadEpoch.service.js';
 import { visibleCommunicationReadPosition } from './conversaReadState.service.js';
@@ -406,22 +407,25 @@ export async function getAttentionSummaryBatch({
   const ids = [...new Set((agencyIds || []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))].sort((a, b) => a - b);
   if (!ids.length) return { unread: 0, unreadByChannel: {} };
   const placeholders = ids.map(() => '?').join(',');
-  const scopeWhere = includeGlobal ? `(agency_id IN (${placeholders}) OR agency_id IS NULL)` : `agency_id IN (${placeholders})`;
+  const scopeWhere = includeGlobal ? `(c.agency_id IN (${placeholders}) OR c.agency_id IS NULL)` : `c.agency_id IN (${placeholders})`;
   const [activeRows] = await pool.execute(
-    `SELECT DISTINCT agency_id FROM communication_conversations
-     WHERE archived_at IS NULL
-       AND COALESCE(is_spam, 0) = 0
-       AND COALESCE(is_unknown_sender, 0) = 0
-       AND (snoozed_until IS NULL OR snoozed_until <= NOW())
-       AND ${scopeWhere}`,
+    `SELECT c.agency_id,
+       MAX(CASE WHEN box.id IS NOT NULL AND box.agency_id IS NOT NULL AND c.agency_id IS NOT NULL
+         AND box.agency_id<>c.agency_id THEN 1 ELSE 0 END) AS cross_tenant_mailbox,
+       MAX(CASE WHEN box.id IS NOT NULL AND ((box.agency_id IS NULL AND c.agency_id IS NOT NULL)
+         OR (box.agency_id IS NOT NULL AND c.agency_id IS NULL)) THEN 1 ELSE 0 END) AS cross_global_mailbox
+     FROM communication_conversations c
+     LEFT JOIN communication_inboxes box ON box.id=c.inbox_id
+     WHERE c.archived_at IS NULL
+       AND COALESCE(c.is_spam, 0) = 0
+       AND COALESCE(c.is_unknown_sender, 0) = 0
+       AND (c.snoozed_until IS NULL OR c.snoozed_until <= NOW())
+       AND ${scopeWhere}
+     GROUP BY c.agency_id`,
     ids
   );
-  if (!activeRows?.length) return { unread: 0, unreadByChannel: {} };
-  const hasGlobal = includeGlobal && activeRows.some(row => row.agency_id == null);
-  const activeAgencyIds = activeRows.map(row => Number(row.agency_id)).filter(n => Number.isSafeInteger(n) && n > 0).sort((a, b) => a - b);
-  // If only global (agency_id IS NULL) conversations exist, evaluate global
-  // group-inbox visibility against the first surviving authorized organization.
-  const targetAgencyIds = activeAgencyIds.length ? activeAgencyIds : [ids[0]];
+  const { agencyIds: targetAgencyIds, includeGlobal: hasGlobal } = planUnreadBatchScope(ids, activeRows || [], includeGlobal);
+  if (!targetAgencyIds.length) return { unread: 0, unreadByChannel: {} };
   const scope = await loadGroupEmailInboxScopeBatch({
     agencyIds: targetAgencyIds,
     userId,

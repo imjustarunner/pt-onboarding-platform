@@ -178,7 +178,10 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
     const policy=messageInboxPolicySql({userId,schoolGroupInboxIds:scope.schoolGroupIds,materializedEvidence:true});
     const effectiveRead=suite==='notices'?noticeUnread:effectiveUnread(policy,userId);
     const classification=suite==='notices'?noticePredicate(policy):policy.correspondence;
-    const mailboxScope=agencyId?{agencyId,includeGlobal:false}:Array.isArray(scope.agencyIds)?{agencyIds:scope.agencyIds,includeGlobal:false}:{agencyId:null,includeGlobal:false};
+    // Keep the pre-Round-3 mailbox coverage. A narrowed CTE can treat a real
+    // private mailbox outside its scope as missing; nonempty native inbox
+    // equivalence is required before reintroducing this optimization.
+    const mailboxScope={agencyId,includeGlobal:false};
     const common=`WITH ${mailboxAccessCteSql(mailboxScope)}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')}`;
     const columns=`c.id,c.agency_id,c.inbox_id,${spamSqlFor(userId)} AS mobile_spam,${groupSql(scope)} AS is_group,c.channel,c.subject,c.status,c.external_thread_id,${groupNameSql} AS group_name,i.from_email AS destination_account,c.last_message_preview,COALESCE(c.last_message_at,c.created_at) AS sort_at,
       COALESCE(c.mobile_archive_at,c.archived_at) AS archived_at,${effectiveRead} AS is_unread,${sentSql(userId)} AS has_sent,${unknownSql} AS is_unknown_sender,
@@ -226,7 +229,10 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
     if(Array.isArray(scope.agencyIds) && !scope.agencyIds.length)return [];
     const policy=messageInboxPolicySql({userId,schoolGroupInboxIds:scope.schoolGroupIds,materializedEvidence:true});
     const reviewCategories=INBOX_REVIEW_CATEGORIES.map(category=>`'${category}'`).join(',');
-    const mailboxScope=agencyId?{agencyId,includeGlobal:false}:Array.isArray(scope.agencyIds)?{agencyIds:scope.agencyIds,includeGlobal:false}:{agencyId:null,includeGlobal:false};
+    // Keep the pre-Round-3 mailbox coverage. A narrowed CTE can treat a real
+    // private mailbox outside its scope as missing; nonempty native inbox
+    // equivalence is required before reintroducing this optimization.
+    const mailboxScope={agencyId,includeGlobal:false};
     const [rows]=await communicationReadQuery(db,`WITH ${mailboxAccessCteSql(mailboxScope)}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')},
       classified AS (
         SELECT c.channel,${spamSqlFor(userId)} AS mobile_spam,${groupSql(scope)} AS is_group,
