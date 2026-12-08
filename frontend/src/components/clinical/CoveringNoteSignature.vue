@@ -12,9 +12,9 @@
     <label>Basis for personally attesting to this encounter<textarea v-model="basis" maxlength="2000" required rows="3" :disabled="busy" /></label>
     <label><input v-model="accurate" type="checkbox" required /> I attest that this encounter occurred, reviewed the complete note for accuracy and accept clinical responsibility for this signature.</label>
     <label><input v-model="necessary" type="checkbox" required /> {{ note.isBillable ? 'I attest to the medical necessity of the documented service.' : 'I reviewed the clinical content of this document.' }}</label>
-    <label v-if="planWarning"><input v-model="planAccepted" type="checkbox" /> {{ planWarning }}</label>
+    <label v-if="planWarning"><input v-model="planAccepted" type="checkbox" required /> {{ planWarning }}</label>
     <p v-if="error" role="alert">{{error}}</p><p v-if="signed" role="status">Signature recorded.</p>
-    <button type="submit" :disabled="busy || signed || !basis.trim() || !accurate || !necessary">Sign this note</button>
+    <button type="submit" :disabled="busy || signed || !basis.trim() || !accurate || !necessary || (!!planWarning && !planAccepted)">Sign this note</button>
    </form>
   </details>
  </section>
@@ -24,13 +24,15 @@ import {ref,watch,onBeforeUnmount} from 'vue';
 import api from '../../services/api.js';
 const props=defineProps({note:{type:Object,required:true}});
 const emit=defineEmits(['signed']);
-const basis=ref(''),accurate=ref(false),necessary=ref(false),planAccepted=ref(false),planWarning=ref(''),busy=ref(false),error=ref(''),signed=ref(false);
+const PLAN_EXCEPTION_LABEL='I acknowledge the documented treatment-plan exception for this note.';
+const initialPlanWarning=()=>props.note.coveringAuthority?.requiresPlanException ? PLAN_EXCEPTION_LABEL : '';
+const basis=ref(''),accurate=ref(false),necessary=ref(false),planAccepted=ref(false),planWarning=ref(initialPlanWarning()),busy=ref(false),error=ref(''),signed=ref(false);
 let generation=0;
-watch(()=>[props.note.id,props.note.agencyId,props.note.signingToken],()=>{generation++;basis.value='';error.value='';planWarning.value='';accurate.value=false;necessary.value=false;planAccepted.value=false;busy.value=false;signed.value=false;});
+watch(()=>[props.note.id,props.note.agencyId,props.note.signingToken,props.note.coveringAuthority?.requiresPlanException],()=>{generation++;basis.value='';error.value='';planWarning.value=initialPlanWarning();accurate.value=false;necessary.value=false;planAccepted.value=false;busy.value=false;signed.value=false;});
 onBeforeUnmount(()=>generation++);
 async function sign(){
  const note=props.note,own=generation;
- if(!note.coveringAuthority || !note.signingToken || busy.value || signed.value || !basis.value.trim() || !accurate.value || !necessary.value)return;
+ if(!note.coveringAuthority || !note.signingToken || busy.value || signed.value || !basis.value.trim() || !accurate.value || !necessary.value || (planWarning.value && !planAccepted.value))return;
  busy.value=true;error.value='';
  try{
   const {data}=await api.post(`/medical-billing/notes/${note.id}/sign`,{agencyId:note.agencyId,signingToken:note.signingToken,

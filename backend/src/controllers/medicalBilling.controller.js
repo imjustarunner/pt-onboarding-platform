@@ -50,7 +50,7 @@ import { prepareClaimReview } from './claimMdWorkflow.controller.js';
 import { assertOriginalTransmissionAllowed } from '../services/claimServiceChanges.service.js';
 import { recordClaimEvent, syncClaimMdResponses, asList } from '../services/claimMdWorkflow.service.js';
 import { loadRenewalPolicy, renewalStatus, treatmentPlanImportVideoUrl } from '../services/treatmentPlanRenewal.service.js';
-import { assertEncounterTreatmentPlanEligibility } from '../services/treatmentPlanEncounterEligibility.service.js';
+import { assertEncounterTreatmentPlanEligibility, loadEncounterTreatmentPlanEligibility } from '../services/treatmentPlanEncounterEligibility.service.js';
 import { reviseTreatmentPlanForReview } from '../services/treatmentPlanRevisionReview.service.js';
 import { queueSignedObjectiveAchievements } from '../services/treatmentPlanAchievement.service.js';
 import { hasSchedulingBillingAccess, schedulingResponseForUser } from '../services/schedulingBillingAccess.service.js';
@@ -1958,7 +1958,19 @@ export const getClinicalNoteById = async (req, res, next) => {
       try {
         const {coveringNoteAuthority,coveringReviewToken}=await import('../services/coveringNoteAttestation.service.js');
         const authority=await coveringNoteAuthority(req.user,note,originalSession);
-        coveringAuthority={...authority,reviewToken:coveringReviewToken(note,authority,signingToken)};
+        let requiresPlanException = false;
+        if (!isNonBillableDocument(note)) {
+          try {
+            const planState = await loadEncounterTreatmentPlanEligibility({
+              agencyId: note.agency_id,
+              clientId: note.client_id,
+              providerUserId: authority.renderingUserId,
+              dateOfService: metadata.dateOfService || null
+            });
+            requiresPlanException = !planState?.eligible && planState?.exceptionAllowed === true;
+          } catch { /* Fail open on preflight hint; sign endpoint still enforces plan eligibility. */ }
+        }
+        coveringAuthority={...authority,reviewToken:coveringReviewToken(note,authority,signingToken),requiresPlanException};
       }
       catch (failure) { if (![403,404,409].includes(failure.status)) console.warn('[clinical-note] Could not verify covering authority'); }
     }
