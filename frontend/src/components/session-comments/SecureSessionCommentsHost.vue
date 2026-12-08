@@ -7,7 +7,7 @@ import { trapDialogKey } from './dialogFocus';
 const props = defineProps({ userId: [Number, String], enabled: { type: Boolean, default: true }, family: Boolean, schedulePath: String, scopeKey: [String, Number], scheduleQuery: { type: Object, default: () => ({}) } });
 const api = inject('secureSessionCommentsApi', commentApi), route = useRoute(), router = useRouter();
 const today = ref(null), now = ref(Date.now()), mode = ref(''), error = ref(''), busy = ref(false), dialog = ref(null);
-let generation = 0, timer, priorFocus, openedFor = '', scheduledWake;
+let generation = 0, timer, priorFocus, openedFor = '', scheduledWake, lastFetchedAt = 0, forbiddenForScope = false;
 const rows = computed(() => activeTodayAppointments(today.value, now.value));
 const attentionAvailable = computed(() => rows.value.length && !today.value?.dismissed && !(+new Date(today.value?.snoozedUntil) > now.value));
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Denver';
@@ -28,16 +28,21 @@ async function showList() {
 }
 async function focus() { priorFocus ||= document.activeElement; await nextTick(); dialog.value?.focus(); }
 async function load(automatic = true) {
+  if (automatic && (forbiddenForScope || document.visibilityState === 'hidden')) return;
   const own = ++generation;
   if (!props.enabled || !props.userId) { today.value = null; mode.value = ''; return; }
   try {
     const { data } = await api.get(`${commentRoot}/today`, { params: { timeZone: browserZone() }, skipGlobalLoading: true });
+    lastFetchedAt = Date.now();
     if (own !== generation) return;
     today.value = data; now.value = Date.now();
     const key = `${props.userId}:${data.dayKey}:${data.attentionToken || data.watermark || 0}`;
     if (automatic && data.showSplash && attentionAvailable.value && !secureCommentState.selected && openedFor !== key) { mode.value = 'splash'; openedFor = key; focus(); }
     if (!rows.value.length && mode.value === 'splash') mode.value = '';
-  } catch { /* Nonblocking: the session button exposes errors on explicit open. */ }
+  } catch (e) {
+    if (own === generation && Number(e?.response?.status) === 403) forbiddenForScope = true;
+    /* Nonblocking: the session button exposes errors on explicit open. */
+  }
 }
 async function attention(action) {
   if (busy.value) return;
@@ -73,12 +78,12 @@ async function consumeLink() {
   if (id > 0) { mode.value = ''; openSecureSessionComment(id, Number(route.query.secureCommentClientId) || null); }
   else if (route.query.secureSessionComments === 'today') { const scope = secureCommentState.scopeKey; await load(false); if (scope === secureCommentState.scopeKey && props.enabled) { mode.value = 'list'; focus(); } }
 }
-watch(() => [props.userId, props.enabled, props.scopeKey], () => { generation++; today.value = null; mode.value = ''; openedFor = ''; busy.value = false; error.value = ''; setSecureCommentsScope(`${props.userId || 0}:${props.scopeKey || ''}:${props.enabled}`, !!props.enabled && !!props.userId); if (props.enabled && props.userId) { load(); consumeLink(); } }, { immediate: true });
+watch(() => [props.userId, props.enabled, props.scopeKey], () => { generation++; forbiddenForScope = false; lastFetchedAt = 0; today.value = null; mode.value = ''; openedFor = ''; busy.value = false; error.value = ''; setSecureCommentsScope(`${props.userId || 0}:${props.scopeKey || ''}:${props.enabled}`, !!props.enabled && !!props.userId); if (props.enabled && props.userId) { load(); consumeLink(); } }, { immediate: true });
 watch(() => [route.query.secureSessionComments, route.query.secureCommentAppointmentId, route.query.secureCommentClientId], consumeLink);
 watch(() => secureCommentState.revision, () => load(false));
 watch(rows, () => { if (!rows.value.length && mode.value === 'splash') mode.value = ''; });
-const onFocus = () => { now.value = Date.now(); load(); };
-onMounted(() => { window.addEventListener('focus', onFocus); timer = setInterval(() => { now.value = Date.now(); load(); }, 60000); });
+const onFocus = () => { now.value = Date.now(); if (!lastFetchedAt || Date.now() - lastFetchedAt >= 30000) load(); };
+onMounted(() => { window.addEventListener('focus', onFocus); timer = setInterval(() => { now.value = Date.now(); load(); }, 120000); });
 onBeforeUnmount(() => { generation++; clearInterval(timer); clearTimeout(scheduledWake); window.removeEventListener('focus', onFocus); setSecureCommentsScope('', false); });
 </script>
 <template>

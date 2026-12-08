@@ -48,15 +48,17 @@ const visible = computed(() => prompts.value.filter(meeting => {
 }));
 let timer;
 let inFlight = false;
-let mounted = true,generation=0;
-async function refresh() {
+let mounted = true,generation=0,lastFetchedAt=0;
+async function refresh(force=false) {
   now.value = Date.now();
   meetingElsewhere.value = hasLiveMeeting();
-  if (inFlight || !eligible.value || !mounted) return;
+  if (inFlight || !eligible.value || !mounted || document.visibilityState === 'hidden') return;
+  if (!force && lastFetchedAt && Date.now() - lastFetchedAt < 15000) return;
   const key=scopeKey.value,request=generation,current=()=>mounted&&eligible.value&&key===scopeKey.value&&request===generation;
   inFlight = true;
   try {
     const { data } = await api.get('/meeting-invitations/active', { skipGlobalLoading: true, skipAuthRedirect: true });
+    lastFetchedAt = Date.now();
     if(current()){prompts.value=Array.isArray(data?.prompts)?data.prompts:[];pollError.value='';}
   }catch{if(current())pollError.value='Meeting invitations could not be checked. Your existing invitations have been kept.';}
   finally{if(request===generation)inFlight=false;}
@@ -70,10 +72,12 @@ function dismiss(key) {
   try { localStorage.setItem(storageKey(), JSON.stringify(dismissed.value)); } catch { /* storage optional */ }
 }
 function join(meeting) { if(!eligible.value)return; navigateToJoinLink(router,meeting.joinUrl); }
-watch(()=>[scopeKey.value,sessionBlocked.value],()=>{generation++;inFlight=false;prompts.value=[];pollError.value='';dismissed.value=savedDismissals();if(eligible.value)void refresh();});
-watch(() => route.path, () => { if (!inMeeting.value) void refresh(); });
-onMounted(() => { void refresh(); timer=setInterval(refresh,15000); window.addEventListener('focus',refresh); });
-onUnmounted(() => { mounted=false;generation++; clearInterval(timer); window.removeEventListener('focus',refresh); });
+function onFocus() { void refresh(true); }
+function onVisible() { void refresh(false); }
+watch(()=>[scopeKey.value,sessionBlocked.value],()=>{generation++;inFlight=false;lastFetchedAt=0;prompts.value=[];pollError.value='';dismissed.value=savedDismissals();if(eligible.value)void refresh(true);});
+watch(() => route.path, () => { if (!inMeeting.value) void refresh(false); });
+onMounted(() => { void refresh(true); timer=setInterval(()=>refresh(true),15000); window.addEventListener('focus',onFocus); document.addEventListener('visibilitychange',onVisible); });
+onUnmounted(() => { mounted=false;generation++; clearInterval(timer); window.removeEventListener('focus',onFocus); document.removeEventListener('visibilitychange',onVisible); });
 </script>
 <style scoped>
 .active-meeting-error{margin:0;padding:12px;border:1px solid #6ee7b7;border-radius:12px;background:#123d34;color:white;font:13px/1.5 system-ui,sans-serif}

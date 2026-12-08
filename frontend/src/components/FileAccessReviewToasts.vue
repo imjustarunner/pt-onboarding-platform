@@ -25,7 +25,7 @@ import api from '../services/api';
 import SoleReviewerFileRecovery from './SoleReviewerFileRecovery.vue';
 const props = defineProps({ userId: { type: [Number, String], required: true } });
 const tickets = ref([]), error = ref(''), busy = ref(false), selfRecoveryAllowed = ref(false);
-let disposed = false, loading = false, timer;
+let disposed = false, loading = false, timer, lastFetchedAt = 0;
 const reviewedIds = new Set();
 const hiddenStorageKey = userId => `file-review-notices:hidden:v1:${userId}`;
 function readHidden(userId) {
@@ -43,18 +43,19 @@ function hideNotice(id) {
  catch { /* Keep hiding locally when this browser blocks session storage. */ }
 }
 watch(() => props.userId, () => {
- tickets.value = []; error.value = ''; reviewedIds.clear(); hiddenIds.value = readHidden(props.userId); load();
+ tickets.value = []; error.value = ''; lastFetchedAt = 0; reviewedIds.clear(); hiddenIds.value = readHidden(props.userId); load(true);
 });
 const auditLink = (ticket, source) => ({ path: '/admin/audit-center', query: { userId: String(ticket.user_id), source, view: 'table' } });
-async function load() {
+async function load(force = true) {
  if (loading || disposed || document.visibilityState === 'hidden') return;
+ if (!force && lastFetchedAt && Date.now() - lastFetchedAt < 30000) return;
  loading = true;
  const viewerId = props.userId;
  try {
   const { data } = await api.get('/privacy-review/requests', { skipGlobalLoading: true });
-  if (!disposed && viewerId === props.userId) { tickets.value = Array.isArray(data?.tickets) ? data.tickets.filter(ticket => !reviewedIds.has(ticket.id)) : []; selfRecoveryAllowed.value=data?.selfRecoveryAllowed===true; error.value = ''; }
+  if (!disposed && viewerId === props.userId) { lastFetchedAt = Date.now(); tickets.value = Array.isArray(data?.tickets) ? data.tickets.filter(ticket => !reviewedIds.has(ticket.id)) : []; selfRecoveryAllowed.value=data?.selfRecoveryAllowed===true; error.value = ''; }
  } catch { if (!disposed && viewerId === props.userId) error.value = 'File-access review requests could not be refreshed.'; }
- finally { loading = false; if (!disposed && viewerId !== props.userId) load(); }
+ finally { loading = false; if (!disposed && viewerId !== props.userId) load(true); }
 }
 async function decide(ticket, decision) {
  if (busy.value) return;
@@ -68,8 +69,10 @@ async function decide(ticket, decision) {
  finally { busy.value = false; }
 }
 function resolved(id) { reviewedIds.add(id); tickets.value=tickets.value.filter(ticket=>ticket.id!==id); }
-onMounted(() => { load(); timer = setInterval(load, 30000); window.addEventListener('focus', load); document.addEventListener('visibilitychange', load); });
-onBeforeUnmount(() => { disposed = true; clearInterval(timer); window.removeEventListener('focus', load); document.removeEventListener('visibilitychange', load); });
+function onVisible() { load(false); }
+function onFocus() { load(true); }
+onMounted(() => { load(true); timer = setInterval(() => load(true), 90000); window.addEventListener('focus', onFocus); document.addEventListener('visibilitychange', onVisible); });
+onBeforeUnmount(() => { disposed = true; clearInterval(timer); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onVisible); });
 </script>
 <style scoped>
 .file-review-toasts{position:fixed;right:1rem;bottom:1rem;z-index:2100;width:min(440px,calc(100vw - 2rem));max-height:70vh;overflow:auto;display:grid;gap:.8rem}

@@ -93,6 +93,9 @@ export function createIndexedDBRecoveryStore({ indexedDB = globalThis.indexedDB,
   };
 }
 
+const deploymentUnavailableUntil = new WeakMap();
+const UNAVAILABLE_COOLDOWN_MS = 10 * 60 * 1000;
+
 export function createClinicalDraftRecovery({ api, crypto = globalThis.crypto, indexedDB = globalThis.indexedDB, store, now = () => Date.now() } = {}) {
   const storage = store || createIndexedDBRecoveryStore({ indexedDB });
   const prepared = new Map(), preparing = new Map(), sequences = new Map();
@@ -127,11 +130,27 @@ export function createClinicalDraftRecovery({ api, crypto = globalThis.crypto, i
       if (prepared.has(scopeKey)) return ready;
       if (preparing.has(scopeKey)) return preparing.get(scopeKey);
       if (!api?.post) throw recoveryError('CLINICAL_RECOVERY_UNAVAILABLE', 'Device recovery is unavailable. Keep the note open until the server confirms it is saved.', 503);
+      if ((deploymentUnavailableUntil.get(api) || 0) > now()) {
+        throw recoveryError('CLINICAL_RECOVERY_UNAVAILABLE', 'Device recovery has not been enabled for this application.', 503);
+      }
       subtle();
       const pending = (async () => {
-        const response = data(await api.post('/clinical-notes/recovery/key', { agencyId: scope.agencyId, scope }));
+        let response;
+        try {
+          response = data(await api.post('/clinical-notes/recovery/key', { agencyId: scope.agencyId, scope }));
+        } catch (error) {
+          const code = error?.response?.data?.error?.code || error?.code;
+          const status = Number(error?.response?.status || error?.status || 0);
+          if (status === 503 && code === 'CLINICAL_RECOVERY_UNAVAILABLE') {
+            deploymentUnavailableUntil.set(api, now() + UNAVAILABLE_COOLDOWN_MS);
+          }
+          throw error;
+        }
         check(scope, token);
-        if (!response?.enabled || !response.key?.keyId || !response.key?.jwk) throw recoveryError('CLINICAL_RECOVERY_UNAVAILABLE', 'Device recovery has not been enabled for this application.', 503);
+        if (!response?.enabled || !response.key?.keyId || !response.key?.jwk) {
+          deploymentUnavailableUntil.set(api, now() + UNAVAILABLE_COOLDOWN_MS);
+          throw recoveryError('CLINICAL_RECOVERY_UNAVAILABLE', 'Device recovery has not been enabled for this application.', 503);
+        }
         const key = await subtle().importKey('jwk', response.key.jwk, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
         check(scope, token);
         prepared.set(scopeKey, { key, keyId: response.key.keyId });

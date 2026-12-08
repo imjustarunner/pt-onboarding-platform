@@ -34,22 +34,24 @@ const props=defineProps({userId:[Number,String]});
 const collapsed=ref(false);
 watch(()=>props.userId,id=>{try{collapsed.value=Boolean(id)&&localStorage.getItem(`pt.availabilityNotice.collapsed:${id}`)==='1';}catch{collapsed.value=false;}},{immediate:true});
 function toggleCollapsed(){collapsed.value=!collapsed.value;try{if(props.userId)localStorage.setItem(`pt.availabilityNotice.collapsed:${props.userId}`,collapsed.value?'1':'0');}catch{/* This view still collapses. */}}
-const reminders=ref([]),busy=ref(false),error=ref(''),detailsOpen=ref(false);let timer,active=true,pending;
+const reminders=ref([]),busy=ref(false),error=ref(''),detailsOpen=ref(false);let timer,initialTimer,active=true,pending,lastFetchedAt=0;
 const groups=computed(()=>{
  const byAgency=new Map();
  for(const r of reminders.value){if(!byAgency.has(r.agencyId))byAgency.set(r.agencyId,{agencyId:r.agencyId,agencyName:r.agencyName,reminders:[]});byAgency.get(r.agencyId).reminders.push(r);}
  return [...byAgency.values()].map(group=>({...group,formats:group.reminders.map(r=>r.format==='IN_PERSON'?'in-person':'virtual').join(' and ')}));
 });
-function load(){
- if (!canPollWorkspace()) return;
+function load(force=true){
+ if (!canPollWorkspace() || document.visibilityState === 'hidden') return;
+ if (!force && lastFetchedAt && Date.now() - lastFetchedAt < 60000) return;
  if(pending)return pending;
- pending=(async()=>{try{const{data}=await api.get('/availability/me/opening-reminders',{skipGlobalLoading:true,skipAuthRedirect:true});if(active)reminders.value=data.reminders||[];}catch{if(active)reminders.value=[];}finally{pending=null;}})();
+ pending=(async()=>{try{const{data}=await api.get('/availability/me/opening-reminders',{skipGlobalLoading:true,skipAuthRedirect:true});lastFetchedAt=Date.now();if(active)reminders.value=data.reminders||[];}catch{if(active)reminders.value=[];}finally{pending=null;}})();
  return pending;
 }
-async function enableWaitlist(r){busy.value=true;error.value='';try{await api.post(`/availability/providers/${r.providerId}/public-settings/waitlist`,{agencyId:r.agencyId,format:r.format},{skipGlobalLoading:true});await load();}catch(e){error.value=e.response?.data?.error?.message||'Could not enable the waitlist. Please try again.';}finally{busy.value=false;}}
-async function snooze(r){busy.value=true;error.value='';try{await api.post(`/availability/providers/${r.providerId}/public-settings/snooze`,{agencyId:r.agencyId,format:r.format},{skipGlobalLoading:true});await load();}catch{error.value='Could not snooze this reminder. Please try again.';}finally{busy.value=false;}}
-useSessionPolling(load);
-onMounted(()=>{load();timer=setInterval(load,60000);window.addEventListener('focus',load);});onUnmounted(()=>{active=false;clearInterval(timer);window.removeEventListener('focus',load);});
+function onFocus(){load(true);}
+async function enableWaitlist(r){busy.value=true;error.value='';try{await api.post(`/availability/providers/${r.providerId}/public-settings/waitlist`,{agencyId:r.agencyId,format:r.format},{skipGlobalLoading:true});await load(true);}catch(e){error.value=e.response?.data?.error?.message||'Could not enable the waitlist. Please try again.';}finally{busy.value=false;}}
+async function snooze(r){busy.value=true;error.value='';try{await api.post(`/availability/providers/${r.providerId}/public-settings/snooze`,{agencyId:r.agencyId,format:r.format},{skipGlobalLoading:true});await load(true);}catch{error.value='Could not snooze this reminder. Please try again.';}finally{busy.value=false;}}
+useSessionPolling(()=>load(true));
+onMounted(()=>{load(true);timer=setInterval(()=>load(true),180000);window.addEventListener('focus',onFocus);});onUnmounted(()=>{active=false;clearInterval(timer);window.removeEventListener('focus',onFocus);});
 </script>
 <style scoped>
 .opening-heading{display:flex;align-items:center;justify-content:space-between;gap:14px}.opening-notice{padding:18px 20px;margin:12px 20px 18px;border:1px solid #c89934;background:#fff7df;color:#563c12;border-radius:12px;font:inherit;line-height:1.6}

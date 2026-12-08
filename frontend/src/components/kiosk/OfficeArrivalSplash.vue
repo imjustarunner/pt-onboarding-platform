@@ -74,11 +74,12 @@ async function loadResponses(){const id=arrival.value?.feedback?.submissionId;if
 function toggleAnswers(){expanded.value=!expanded.value;if(expanded.value)loadResponses();else{responseVersion++;responses.value=null;}}
 watch(()=>arrival.value?.feedback?.completed,()=>{if(expanded.value)loadResponses();});
 let version=0;
-let timer,disposed=false,fetching=false,previousFocus;
-async function load(){
+let timer,disposed=false,fetching=false,previousFocus,lastFetchedAt=0;
+async function load(force=true){
   if(fetching||saving.value||disposed||!eligible.value||document.visibilityState==='hidden')return;
+  if(!force && lastFetchedAt && Date.now()-lastFetchedAt < 5000)return;
   fetching=true;const request=version,key=scopeKey.value,current=()=>!disposed&&eligible.value&&request===version&&key===scopeKey.value;
-  try{const {data}=await api.get('/notifications/office-arrivals',{skipGlobalLoading:true});if(current()){arrivals.value=data.arrivals||[];pollError.value='';}}
+  try{const {data}=await api.get('/notifications/office-arrivals',{skipGlobalLoading:true});lastFetchedAt=Date.now();if(current()){arrivals.value=data.arrivals||[];pollError.value='';}}
   catch{if(current())pollError.value='Arrival notifications could not be checked. Your existing alerts have been kept.';}
   finally{if(request===version)fetching=false;}
 }
@@ -106,13 +107,15 @@ watch(()=>arrival.value?.id,async(id,old)=>{
   if(id){if(!old)previousFocus=document.activeElement;await nextTick();if(eligible.value&&arrival.value?.id===id)panel.value?.focus();}
   else if(!sessionBlocked.value)previousFocus?.focus?.();
 });
+function onFocus(){load(true);}
+function onVisible(){load(false);}
 onMounted(()=>{
   try { chimeEnabled.value = localStorage.getItem(chimeKey) === 'true'; } catch { /* device storage is optional */ }
-  load();timer=setInterval(load,10_000);window.addEventListener('focus',load);document.addEventListener('visibilitychange',load);
+  load(true);timer=setInterval(()=>load(true),10_000);window.addEventListener('focus',onFocus);document.addEventListener('visibilitychange',onVisible);
   window.addEventListener('pointerdown',unlockChime);
   window.addEventListener('keydown',unlockChime);
 });
-onUnmounted(()=>{disposed=true;responseVersion++;responses.value=null;clearInterval(timer);window.removeEventListener('focus',load);document.removeEventListener('visibilitychange',load);window.removeEventListener('pointerdown',unlockChime);window.removeEventListener('keydown',unlockChime);chime.dispose();if(!sessionBlocked.value)previousFocus?.focus?.();});
+onUnmounted(()=>{disposed=true;responseVersion++;responses.value=null;clearInterval(timer);window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onVisible);window.removeEventListener('pointerdown',unlockChime);window.removeEventListener('keydown',unlockChime);chime.dispose();if(!sessionBlocked.value)previousFocus?.focus?.();});
 </script>
 <style scoped>
 .arrival-poll-error{position:fixed;bottom:16px;right:16px;z-index:18000;max-width:380px;padding:14px;border:1px solid #bdcdbd;border-radius:12px;background:#f7f8f0;color:#24443d;font:13px/1.5 system-ui,sans-serif}

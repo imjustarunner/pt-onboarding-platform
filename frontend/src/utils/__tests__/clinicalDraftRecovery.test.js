@@ -142,4 +142,25 @@ describe('encrypted device recovery helper', () => {
     expect(() => normalizeRecoverySnapshot({ ...source(), sections: { value: { signature: true } } })).toThrow();
     expect(() => normalizeRecoverySnapshot({ ...source(), smartNotes: JSON.parse('{"__proto__":{"admin":true}}') })).toThrow();
   });
+  it('backs off repeated recovery key requests when deployment reports CLINICAL_RECOVERY_UNAVAILABLE', async () => {
+    let clock = 1000;
+    const api = {
+      post: vi.fn(async () => {
+        const err = new Error('Unavailable');
+        err.response = { status: 503, data: { error: { code: 'CLINICAL_RECOVERY_UNAVAILABLE' } } };
+        throw err;
+      })
+    };
+    const helper = createClinicalDraftRecovery({ api, crypto: webcrypto, now: () => clock });
+    await expect(helper.prepare(scope)).rejects.toThrow();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    // Subsequent prepare attempts during cooldown do not hammer the server with 503s.
+    await expect(helper.prepare(scope)).rejects.toMatchObject({ code: 'CLINICAL_RECOVERY_UNAVAILABLE' });
+    await expect(helper.prepare({ ...scope, clientId: 999 })).rejects.toMatchObject({ code: 'CLINICAL_RECOVERY_UNAVAILABLE' });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    // After cooldown expires, it retries cleanly.
+    clock += 11 * 60 * 1000;
+    await expect(helper.prepare(scope)).rejects.toThrow();
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
 });
