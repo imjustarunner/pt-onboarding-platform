@@ -3,13 +3,36 @@ import { performance } from 'node:perf_hooks';
 
 const requestPerfStorage = new AsyncLocalStorage();
 
+// Never log request paths or parameter values. Route families and exact hot
+// endpoints are static labels, not raw URLs, router mount paths or IDs.
+const measuredRoutes = new Set([
+  '/api/users/me', '/api/auth/session-activity', '/api/auth/session-lock-config',
+  '/api/auth/platform-session/heartbeat', '/api/auth/google/callback',
+  '/api/communications/center-summary', '/api/communications/unread-summary',
+  '/api/office-schedule/booking-metadata', '/api/availability/me/opening-reminders',
+  '/api/chat/threads', '/api/family-billing/insurance-cards/review-queue',
+  '/api/clients/caseload-session-dates', '/api/me/notes-to-sign',
+  '/api/company-events/announcements/mine', '/api/clinical-notes/recovery/key'
+]);
+const measuredFamilies = [
+  'auth', 'users', 'communications', 'messages', 'chat', 'clients',
+  'clinical-notes', 'office-schedule', 'tenant-booking', 'availability',
+  'family-billing', 'company-events', 'icons', 'me', 'agencies',
+  'support-tickets', 'claim-md', 'guardian', 'client-portal'
+];
+const methodLabels = new Set(['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS']);
+
 function sanitizeRoutePath(req) {
-  const fromRoute = req.route?.path ? `${req.baseUrl || ''}${req.route.path}` : '';
-  const orig = String(req.originalUrl || req.path || '/').split('?')[0];
-  const raw = fromRoute && (!req.baseUrl && orig.startsWith('/api/') && !orig.startsWith(fromRoute))
-    ? orig
-    : (fromRoute || orig);
-  return raw.replace(/\/\d{1,12}(?=\/|$)/g, '/:id').slice(0, 120);
+  const path = String(req.originalUrl || req.path || '').split('?')[0];
+  if (measuredRoutes.has(path)) return path;
+  if (/^\/api\/tenant-booking\/agencies\/\d+\/booking-options$/.test(path)) {
+    return '/api/tenant-booking/agencies/:id/booking-options';
+  }
+  for (const family of measuredFamilies) {
+    const prefix = `/api/${family}`;
+    if (path === prefix || path.startsWith(`${prefix}/`)) return `${prefix}/:route`;
+  }
+  return '/api/:unclassified';
 }
 
 export function getRequestPerfStore() {
@@ -138,7 +161,7 @@ export function createRequestPerfMiddleware(env = process.env) {
           if (totalMs >= slowMs) {
             console.warn(JSON.stringify({
               event: 'slow_request',
-              method: req.method,
+              method: methodLabels.has(req.method) ? req.method : 'OTHER',
               route: sanitizeRoutePath(req),
               status: res.statusCode,
               totalMs: +totalMs.toFixed(1),

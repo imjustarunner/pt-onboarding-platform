@@ -188,7 +188,9 @@ export const getIconById = async (req, res, next) => {
       return res.status(404).json({ error: { message: 'Icon not found' } });
     }
 
-    res.set('Cache-Control', 'private, max-age=300');
+    // This is an authenticated URL shared across browser account sessions.
+    // Do not let a fresh browser-cache hit bypass the live authentication gate.
+    res.set('Cache-Control', 'private, no-store');
     res.json({
       ...icon,
       url: Icon.getIconUrl(icon)

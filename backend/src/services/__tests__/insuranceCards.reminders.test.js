@@ -111,3 +111,22 @@ it('stops scanning early when dueOnly=1 and limit=1 for the splash widget',async
  // Must not evaluate all 40 profiles when only 1 due row was requested.
  expect(deps.context.mock.calls.length).toBeLessThanOrEqual(8);
 });
+
+it('does not skip due tasks after a limited parallel page, even with out-of-order results',async()=>{
+ const manyProfiles=Array.from({length:9},(_,i)=>({id:i+1,agency_id:1}));
+ const origExecute=deps.db.execute;
+ deps.db={...deps.db,execute:vi.fn(async(sql,params)=>{
+  if(String(sql).includes('FROM guardian_insurance_profiles'))return [manyProfiles.filter(p=>p.id>Number(params[1]))];
+  return origExecute(sql,params);
+ })};
+ const context=await deps.context();
+ deps.context.mockImplementation(async({profileId})=>{
+  if(profileId===1)await new Promise(resolve=>setTimeout(resolve,15));
+  return {...context,profile:{...context.profile,id:profileId}};
+ });
+ const a=await listStaffCardTasks(user,{dueOnly:'1',limit:'1'},deps);
+ expect(a.rows.map(r=>r.profileId)).toEqual([1]);expect(a.nextAfter).toBe(1);
+ const b=await listStaffCardTasks(user,{dueOnly:'1',limit:'1',after:a.nextAfter},deps);
+ expect(b.rows.map(r=>r.profileId)).toEqual([2]);expect(b.nextAfter).toBe(2);
+ expect(deps.send).not.toHaveBeenCalled();
+});

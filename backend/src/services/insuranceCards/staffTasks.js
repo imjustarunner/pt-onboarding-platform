@@ -13,6 +13,7 @@ import { billingError, positiveId, auditBilling } from '../familyBillingPolicy.s
 import { isActiveBillingAgency } from '../managedBillingAccess.service.js';
 import { cardContext, refreshCardFollowup } from './service.js';
 import { reminderOrdinal } from './policy.js';
+import { scanOrderedReviewPage } from './orderedReviewPage.js';
 import { guardianReminderPreferences } from '../guardianAppointments.service.js';
 import { requireReadySender } from '../familyLedger/senders.js';
 
@@ -66,7 +67,6 @@ export async function listStaffCardTasks(user, query = {}, overrides = {}) {
     WHERE p.agency_id IN (${ids.map(() => '?').join(',')}) AND p.id>?
     ${clientId ? 'AND (p.client_id=? OR EXISTS(SELECT 1 FROM guardian_insurance_clients g WHERE g.profile_id=p.id AND g.agency_id=p.agency_id AND g.client_id=?))' : ''}
     ORDER BY p.id LIMIT 101`, [...ids, after, ...(clientId ? [clientId, clientId] : [])]);
-  const batch = profiles.slice(0, 100);
   const evaluateProfile = async (profile) => {
     try {
       const context = await deps.context({ agencyId: profile.agency_id, profileId: profile.id, staff: true }, deps.db);
@@ -81,16 +81,20 @@ export async function listStaffCardTasks(user, query = {}, overrides = {}) {
       const email = emailTaskStatus(p, deliveries, deps.now);
       if (!activeEmail(context.profile)) email.blocked = 'An active portal account with an email address is required.';
       if (!email.blocked && context.clients.length) {
-        const clientChecks = await Promise.all(context.clients.map(async (client) => {
+        // Bound nested work as well as the number of profiles in flight. A
+        // large family must not enqueue hundreds of concurrent DB requests.
+        for (const client of context.clients) {
           const [preferences, choice] = await Promise.all([
             deps.preferences({ userId: context.profile.guardian_user_id, clientId: client.id }),
             deps.choices(client.id, profile.agency_id)
           ]);
-          return insuranceEmailAllowed(choice, context.profile.guardian_user_id)
-            && preferences.channels?.email !== false
-            && preferences.optionalRemindersEnabled !== false;
-        }));
-        if (clientChecks.some(ok => !ok)) email.blocked = 'The account holder’s communication preferences do not allow this email.';
+          if (!insuranceEmailAllowed(choice, context.profile.guardian_user_id)
+              || preferences.channels?.email === false
+              || preferences.optionalRemindersEnabled === false) {
+            email.blocked = 'The account holder’s communication preferences do not allow this email.';
+            break;
+          }
+        }
       }
       const snoozed = personal?.snoozed_until && new Date(personal.snoozed_until) > deps.now;
       const reminderDue = !email.blocked && !snoozed;
@@ -103,30 +107,9 @@ export async function listStaffCardTasks(user, query = {}, overrides = {}) {
     } catch (e) { if (e.status !== 404) throw e; return null; }
   };
 
-  const results = new Array(batch.length);
-  let matchedCount = 0;
-  let lastScannedIdx = -1;
-  let cursor = 0;
-  const workerCount = maxRows === 1 ? Math.min(4, batch.length) : Math.min(6, batch.length);
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (cursor < batch.length) {
-      if (maxRows && matchedCount >= maxRows) break;
-      const idx = cursor++;
-      const row = await evaluateProfile(batch[idx]);
-      if (idx > lastScannedIdx) lastScannedIdx = idx;
-      if (row) {
-        results[idx] = row;
-        matchedCount += 1;
-      }
-    }
-  }));
-  const rows = results.filter(Boolean);
-  const trimmed = maxRows ? rows.slice(0, maxRows) : rows;
-  const scannedAll = cursor >= batch.length;
-  const nextAfter = !scannedAll
-    ? batch[Math.max(0, lastScannedIdx)]?.id ?? null
-    : (profiles.length > 100 ? profiles[99].id : null);
-  return { rows: trimmed, nextAfter };
+  return scanOrderedReviewPage(profiles, evaluateProfile, {
+    limit: maxRows, concurrency: maxRows === 1 ? 4 : 6
+  });
 }
 
 async function emailPreview(input, deps, db, { locked = false } = {}) {
