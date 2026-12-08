@@ -1,20 +1,27 @@
 <template>
  <section class="training-panel" aria-label="Training details">
+  <h3 v-if="!state && initialTitle">{{ initialTitle }}</h3>
   <p v-if="error" role="alert">{{error}}</p>
+  <p v-if="!state && !error" role="status">Loading training details…</p>
+  <button v-if="error" type="button" @click="reloadAfterChange">Retry training details</button>
   <template v-if="state">
+   <header class="training-heading">
+    <div><h3>{{state.event.title}}</h3><p v-if="trainingTime">{{trainingTime}}</p></div>
+    <RouterLink v-if="showJoin && !live && canJoin" :to="`/join/team-meeting/${eventId}`" class="btn btn-primary">Join training</RouterLink>
+   </header>
    <nav v-if="!live" class="training-tabs" aria-label="Training record sections"><button v-for="tab in tabs" :key="tab" type="button" :aria-pressed="activeTab===tab" @click="activeTab=tab">{{tab}}</button></nav>
-   <div v-show="live || activeTab==='Overview'">
-   <div v-if="!live && rsvpEnabled" class="training-response-summary"><button v-for="status in responseStatuses" :key="status" class="rsvp-status" :class="`rsvp-status--${status}`" type="button" @click="activeTab='RSVP'">{{status==='accepted'?'Attending':status==='declined'?'Not attending':'Pending'}}: {{state.participants.filter(p=>(p.rsvp || 'pending')===status).length}}</button></div>
-   <h3>{{state.event.title}}</h3><p v-if="state.event.startAt">{{trainingTime}}</p><p>Trainers: {{proctors.map(p=>p.name).join(', ')}}</p><p>{{state.event.topic}}</p>
-   <p v-if="rsvpEnabled && state.registrationClosesAt">RSVP closes {{ formatDeadline(state.registrationClosesAt) }}</p>
-   <p v-if="state.invited">{{myInvitation?.is_required ? 'Mandatory attendance' : 'Optional attendance'}} · Training in the app</p>
-   <div v-if="!live && rsvpEnabled && (state.invited || state.canRegister)" class="training-rsvp">
+   <div v-if="live || activeTab==='Overview' || activeTab==='RSVP'">
+   <p v-if="rsvpEnabled && cutoff">{{Date.parse(cutoff) <= Date.now() ? 'RSVP closed' : 'RSVP closes'}} {{ formatTime(cutoff) }}</p>
+   <p v-if="sessionOnly && !rsvpEnabled">RSVP is turned off for this session.</p>
+   <p v-if="showJoin && !canJoin && !(rsvpEnabled && canRespond)">Contact a trainer for access to this session.</p>
+   <div v-if="!live && rsvpEnabled && canRespond" class="training-rsvp">
+    <p v-if="showJoin && !canJoin && (!cutoff || Date.parse(cutoff) > Date.now())">Choose <strong>I’m attending</strong> to get the join link.</p>
     <p class="my-rsvp" role="status">Your response: <strong :class="`rsvp-status--${myInvitation?.rsvp || 'pending'}`">{{myResponseLabel}}</strong></p>
-    <p>This applies to all remaining dates of this training.</p>
+    <p>{{ sessionOnly ? 'Your response applies to this session only.' : 'This applies to all remaining dates of this training.' }}</p>
     <p v-if="myInvitation?.rsvp_decline_reason" class="saved-reason">Reason: {{myInvitation.rsvp_decline_reason}}</p>
     <div v-if="!declining" class="rsvp-actions">
-     <button type="button" :disabled="rsvpSaving || (state.registrationClosesAt && Date.parse(state.registrationClosesAt) <= Date.now())" @click="rsvp('accepted')">I’m attending</button>
-     <button type="button" :disabled="rsvpSaving" @click="startDecline">{{Number(myInvitation?.is_required) ? 'Decline' : 'Decline and stop reminders'}}</button>
+     <button type="button" :disabled="rsvpSaving || (cutoff && Date.parse(cutoff) <= Date.now())" @click="rsvp('accepted')">I’m attending</button>
+     <button type="button" :disabled="rsvpSaving || (state.trainingRsvpLeadMinutes === 30 && cutoff && Date.parse(cutoff) <= Date.now())" @click="startDecline">{{Number(myInvitation?.is_required) ? 'Decline' : 'Decline and stop reminders'}}</button>
     </div>
     <form v-else class="training-decline-form" @submit.prevent="rsvp('declined')">
      <label :for="`training-decline-${eventId}`">Reason for not attending{{Number(myInvitation?.is_required) ? ' (required)' : ' (optional)'}}</label>
@@ -28,6 +35,12 @@
     <p>{{state.reminderDescription || 'Accepting stops registration reminders. Confirmed attendees receive one 24-hour reminder and the join link 5 minutes before each date.'}}</p>
    </div>
    </div>
+   <div v-show="live || activeTab==='Overview'">
+    <div v-if="!live && rsvpEnabled" class="training-response-summary"><button v-for="status in responseStatuses" :key="status" class="rsvp-status" :class="`rsvp-status--${status}`" type="button" @click="activeTab='RSVP'">{{status==='accepted'?'Attending':status==='declined'?'Not attending':'Pending'}}: {{state.participants.filter(p=>(p.rsvp || 'pending')===status).length}}</button></div>
+    <p>Trainers: {{proctors.map(p=>p.name).join(', ')}}</p><p>{{state.event.topic}}</p>
+    <p v-if="state.invited">{{myInvitation?.is_required ? 'Mandatory attendance' : 'Optional attendance'}} · Training in the app</p>
+    <TrainingSessionActions v-if="sessionOnly && !live" :key="eventId" :state="state" @changed="sessionChanged" @cancelled="$emit('cancelled')" />
+   </div>
    <div v-if="!live && activeTab==='RSVP'"><h4>{{ state.canSeeDeclined ? 'RSVP responses' : 'Attending' }}</h4><p v-if="!visibleResponses.length">No confirmed attendees yet.</p><ul><li v-for="person in visibleResponses" :key="person.id"><strong>{{person.name}}</strong> <span class="rsvp-status" :class="`rsvp-status--${person.rsvp || 'pending'}`">{{person.rsvp==='declined'?'Not attending':person.rsvp==='accepted'?'Attending':'Pending'}}</span><span v-if="person.rsvp_decline_reason"> · Reason: {{person.rsvp_decline_reason}}</span></li></ul></div>
    <p v-if="state.proctor && (live || activeTab==='Overview')">You are a proctor / trainer.</p>
    <div v-if="state.proctor && (live || activeTab==='Overview')" class="training-controls">
@@ -35,8 +48,8 @@
     <label><input type="checkbox" :checked="state.event.videoDefaultOn" :disabled="saving || !state.event.videoAllowed" @change="change({videoDefaultOn:$event.target.checked})" /> Attendee video on by default</label>
     <label><input type="checkbox" :checked="state.event.agencyVisible" @change="change({agencyVisible:$event.target.checked})" /> Show on agency schedule</label>
     <button v-if="live" type="button" @click="change({muteAll:true})">Mute all attendees</button><button v-if="live && state.event.muteAll" type="button" @click="change({muteAll:false})">Allow attendees to unmute</button>
-    <label v-if="!live"><input type="checkbox" :checked="rsvpEnabled" :disabled="saving" @change="change({rsvpEnabled:$event.target.checked})" /> Allow participants to RSVP</label>
-    <template v-if="rsvpEnabled">
+    <label v-if="!live && !sessionOnly"><input type="checkbox" :checked="rsvpEnabled" :disabled="saving" @change="change({rsvpEnabled:$event.target.checked})" /> Allow participants to RSVP</label>
+    <template v-if="rsvpEnabled && !sessionOnly">
       <label>RSVP deadline (your local time)<input v-model="registrationDeadline" type="datetime-local" /></label><button type="button" :disabled="!registrationDeadline" @click="change({registrationClosesAt: new Date(registrationDeadline).toISOString()})">Save RSVP deadline</button>
     </template>
     <label>Topic<textarea v-model="topic" maxlength="4000" /></label><button type="button" @click="change({topic})">Save topic</button>
@@ -58,14 +71,18 @@
 </template>
 <script setup>
 import {ref,computed,watch,onUnmounted,nextTick} from 'vue';
+import {RouterLink} from 'vue-router';
 import api from '../../services/api';
+import TrainingSessionActions from './TrainingSessionActions.vue';
+import {parseScheduleUtcInstant} from '../../utils/scheduleEventInstants';
+import {formatTrainingTime} from '../../utils/scheduledTraining';
 import {createMeetingRefresh} from '../../utils/meetingRefresh';
 import {useAuthStore} from '../../store/auth';
 import MeetingAgendaPanel from './MeetingAgendaPanel.vue';
 import MeetingAttendancePanel from './MeetingAttendancePanel.vue';
 import MeetingNotesPanel from './MeetingNotesPanel.vue';
 import MeetingGoalsActionsPanel from './MeetingGoalsActionsPanel.vue';
-const props=defineProps({eventId:{type:[Number,String],required:true},live:Boolean});const emit=defineEmits(['state','private-chat','rsvp-saved']);
+const props=defineProps({eventId:{type:[Number,String],required:true},live:Boolean,sessionOnly:Boolean,showJoin:Boolean,initialTitle:String});const emit=defineEmits(['state','private-chat','rsvp-saved','changed','cancelled']);
 const auth=useAuthStore(),state=ref(null),error=ref(''),busy=ref(false),topic=ref('');let timer=null;
 let refresh=createMeetingRefresh();
 let stateVersion=0;
@@ -73,7 +90,14 @@ let lastLoadedAt = 0;
 const saving=ref(false);
 const activeTab=ref('Overview');
 const registrationDeadline=ref('');
-const formatDeadline=value=>new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'short',timeZone:state.value?.event.timeZone || 'America/Denver'}).format(new Date(value));
+const canJoin=computed(()=>state.value?.canJoin ?? state.value?.invited);
+const cutoff=computed(()=>props.sessionOnly ? state.value?.sessionRegistrationClosesAt : state.value?.registrationClosesAt);
+const canRespond=computed(()=>props.sessionOnly
+  ? state.value?.sessionUpcoming && (state.value.invited || state.value.canRegisterForSession)
+  : state.value?.invited || state.value?.canRegister);
+function formatTime(value) {
+ return formatTrainingTime(value, state.value.event.timeZone);
+}
 const responseStatuses=computed(()=>state.value?.canSeeDeclined?['accepted','pending','declined']:['accepted']);
 const rsvpEnabled=computed(()=>(state.value?.event.rsvpEnabled ?? state.value?.rsvpEnabled) !== false);
 const tabs=computed(()=>['Overview',...(rsvpEnabled.value ? ['RSVP'] : []),'Agenda','Attendance','Notes','Documents']);
@@ -87,25 +111,25 @@ const visibleResponses=computed(()=>state.value?.participants.filter(p=>state.va
 const myHand=computed(()=>state.value?.hands.find(p=>Number(p.user_id)===Number(state.value?.viewerUserId || auth.user?.id)));
 const raisedHands=computed(()=>state.value?.hands.filter(p=>p.status==='raised') || []);
 const proctors=computed(()=>state.value?.participants.filter(p=>p.isHost || Number(p.is_cohost)) || []);
-const trainingTime=computed(()=>{const format=new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'short',timeZone:state.value?.event.timeZone || 'America/Denver'});const date=v=>new Date(/(?:Z|[+-]\d\d:\d\d)$/.test(v)?v:`${String(v).replace(' ','T')}Z`);return `${format.format(date(state.value.event.startAt))} – ${format.format(date(state.value.event.endAt))} (${state.value.event.timeZone})`;});
+const trainingTime=computed(()=>state.value?.event.startAt ? `${formatTime(state.value.event.startAt)} – ${formatTime(state.value.event.endAt)} (${state.value.event.timeZone || 'America/Denver'})` : '');
 const base=computed(()=>`/team-meetings/${props.eventId}/training`);
 async function readTraining(){
  const path=base.value,version=stateVersion;
  const {data}=await api.get(path,{skipGlobalLoading:true,timeout:10000});
  if(path!==base.value || version!==stateVersion)return;
- if(!state.value){topic.value=data.event.topic || '';if(data.registrationClosesAt){const d=new Date(data.registrationClosesAt);registrationDeadline.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}}
+ if(!state.value){topic.value=data.event.topic || '';if(parseScheduleUtcInstant(data.registrationClosesAt)){const d=parseScheduleUtcInstant(data.registrationClosesAt);registrationDeadline.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}}
  lastLoadedAt = Date.now();
  state.value=data;error.value='';emit('state',data);
 }
 async function load() {
  try { await refresh.run(readTraining); }
- catch (e) { error.value = e.response?.data?.error?.message || 'Training controls are temporarily unavailable. Retrying…'; }
+ catch (e) { error.value = e.response?.data?.error?.message || 'Training controls are temporarily unavailable. Please retry.'; }
 }
 async function reloadAfterChange() {
  try { await refresh.afterChange(readTraining); }
- catch (e) { error.value = e.response?.data?.error?.message || 'Training controls are temporarily unavailable. Retrying…'; }
+ catch (e) { error.value = e.response?.data?.error?.message || 'Training controls are temporarily unavailable. Please retry.'; }
 }
-watch(()=>props.eventId,()=>{state.value=null;refresh=createMeetingRefresh();void load();},{immediate:true});
+watch(()=>props.eventId,()=>{state.value=null;error.value='';registrationDeadline.value='';activeTab.value='Overview';declining.value=false;declineReason.value='';refresh=createMeetingRefresh();void load();},{immediate:true});
 // Moderation signals refresh immediately. Poll less often once permissions are
 // known, while still retrying promptly if the initial room setup failed.
 watch(() => props.live, live => {
@@ -115,14 +139,19 @@ watch(() => props.live, live => {
  }, 10000);
 }, {immediate:true});
 onUnmounted(()=>clearInterval(timer));
+async function sessionChanged() {
+ stateVersion++;
+ emit('changed');
+ await reloadAfterChange();
+}
 async function rsvp(response){
  if(!rsvpEnabled.value || rsvpSaving.value || (response==='declined' && !state.value?.event?.transitionSequence && Number(myInvitation.value?.is_required) && !declineReason.value.trim()))return;
  rsvpSaving.value=true;error.value='';
  try{
   const reason=response==='declined'?declineReason.value.trim():'';
-  await api.post(`${base.value}/rsvp`,{response,reason});
+  await api.post(`${base.value}/rsvp`,{response,reason,...(props.sessionOnly ? {scope:'single'} : {})});
   state.value.viewerInvitation={...myInvitation.value,rsvp:response,rsvp_decline_reason:reason};
-  declining.value=false;declineReason.value='';await load();emit('rsvp-saved');window.dispatchEvent(new CustomEvent('meeting-rsvp-changed'));
+  declining.value=false;declineReason.value='';stateVersion++;await reloadAfterChange();emit('rsvp-saved');window.dispatchEvent(new CustomEvent('meeting-rsvp-changed'));
  }catch(e){error.value=e.response?.data?.error?.message || 'Could not save RSVP.';}
  finally{rsvpSaving.value=false;}
 }
@@ -147,6 +176,8 @@ async function remove(asset){try{await api.delete(`${base.value}/assets/${asset.
 defineExpose({hand,load,reloadAfterChange});
 </script>
 <style scoped>
+.training-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
+.training-heading h3, .training-heading p { margin:0; }
 .training-rsvp { margin:16px 0; }
 .my-rsvp strong { display:inline-block; padding:3px 9px; border-radius:6px; }
 .saved-reason { white-space:pre-wrap; overflow-wrap:anywhere; }

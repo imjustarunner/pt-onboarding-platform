@@ -17,6 +17,10 @@
       </div><button type="button" @click="sessions.push({date:'',start:'17:00',end:'19:00'})">Add training day</button></fieldset>
       <label class="check"><input v-model="form.agencyVisible" type="checkbox" /> Show on the entire agency’s schedule</label>
       <label class="check"><input v-model="form.rsvpEnabled" type="checkbox" /> Allow participants to RSVP</label>
+      <template v-if="form.rsvpEnabled">
+        <label class="check"><input v-model="form.closeEarly" type="checkbox" @change="!form.closeEarly && (form.autoCancelEmptyTraining=false)" /> Close RSVP 30 minutes before each session</label>
+        <label v-if="form.closeEarly" class="check"><input v-model="form.autoCancelEmptyTraining" type="checkbox" /> Automatically cancel dates with no attending participants at that cutoff. Trainers do not count.</label>
+      </template>
       <p v-if="!form.rsvpEnabled && form.agencyVisible">Agency staff can join without registering.</p>
       <label class="check"><input v-model="form.notifyParticipants" type="checkbox" /> Send training notifications</label>
       <fieldset><legend>Participants</legend><button type="button" @click="inviteAll">Invite all staff</button><button type="button" @click="participants={}">Clear invitees</button>
@@ -49,7 +53,7 @@ const emit=defineEmits(['close','saved']);
 const people=ref([]),loading=ref(true),saving=ref(false),error=ref(''),createdId=ref(null),uploadStatus=ref(''),search=ref(''),files=ref([]);
 const form=reactive({
   title:props.initial.title || '',topic:props.initial.topic || '',proctorId:0,coproctorIds:[],
-  timeZone:props.initial.timeZone || 'America/Denver',agencyVisible:false,notifyParticipants:true,rsvpEnabled:true,
+  timeZone:props.initial.timeZone || 'America/Denver',agencyVisible:false,notifyParticipants:true,rsvpEnabled:true,closeEarly:true,autoCancelEmptyTraining:false,
   videoAllowed:false,videoDefaultOn:false,muteAll:true
 });
 const deliverySettings=ref({});
@@ -61,7 +65,7 @@ onMounted(async()=>{try{people.value=(await api.get('/team-meetings/training-ros
 async function save(){
  if(saving.value||createdId.value)return;saving.value=true;error.value='';
  try{
-  const payload={...form,agencyId:props.agencyId,sessions:sessions.value.map(s=>({startAt:trainingWallInstant(s.date,s.start,form.timeZone),endAt:trainingWallInstant(s.date,s.end,form.timeZone)})),participants:Object.entries(participants.value).filter(([,v])=>v).map(([id,v])=>({userId:Number(id),required:v==='mandatory'})),agenda:agenda.value.split('\n').filter(Boolean),goals:goals.value.split('\n').filter(Boolean),meetingSettings:{...deliverySettings.value,transcription:transcription.value,reminders:reminders.value,rsvpEnabled:form.rsvpEnabled}};
+  const payload={...form,trainingRsvpLeadMinutes:form.closeEarly?30:0,autoCancelEmptyTraining:form.rsvpEnabled && form.closeEarly && form.autoCancelEmptyTraining,agencyId:props.agencyId,sessions:sessions.value.map(s=>({startAt:trainingWallInstant(s.date,s.start,form.timeZone),endAt:trainingWallInstant(s.date,s.end,form.timeZone)})),participants:Object.entries(participants.value).filter(([,v])=>v).map(([id,v])=>({userId:Number(id),required:v==='mandatory'})),agenda:agenda.value.split('\n').filter(Boolean),goals:goals.value.split('\n').filter(Boolean),meetingSettings:{...deliverySettings.value,transcription:transcription.value,reminders:reminders.value,rsvpEnabled:form.rsvpEnabled}};
   const {data}=await api.post('/team-meetings/training',payload);createdId.value=data.events[0].id;
   const failed=[];for(const file of files.value){try{const body=new FormData();body.append('file',file);await api.post(`/team-meetings/${createdId.value}/training/assets`,body);}catch{failed.push(file.name);}}
   if(data.delivery?.failed) error.value=`Training is scheduled, but ${data.delivery.failed} invitations could not be queued. Contact an administrator to retry delivery.`;

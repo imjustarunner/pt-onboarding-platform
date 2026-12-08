@@ -25,7 +25,7 @@ describe.skipIf(!socket)('series dates, metadata transaction and released calend
   const tables=[
    'CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,provider_user_id INT,tenant_service_id INT,service_location_id INT,provider_schedule_event_id INT,office_event_id INT,office_location_id INT,source VARCHAR(80),status VARCHAR(32),start_at DATETIME,end_at DATETIME,source_timezone VARCHAR(64),modality VARCHAR(20),audio_only INT,video_room_mode VARCHAR(32),created_by_user_id INT,updated_at DATETIME)',
    'CREATE TABLE appointment_participants(appointment_id INT,client_id INT,role VARCHAR(20))',
-   'CREATE TABLE provider_schedule_events(id INT PRIMARY KEY,agency_id INT,provider_id INT,client_id INT,recurrence_series_id VARCHAR(64),recurrence_frequency VARCHAR(32),status VARCHAR(20),start_at DATETIME,end_at DATETIME,kind VARCHAR(30),reason_code VARCHAR(30),all_day INT,start_date DATE,end_date DATE,event_timezone VARCHAR(64),updated_by_user_id INT)',
+   'CREATE TABLE provider_schedule_events(id INT PRIMARY KEY,agency_id INT,provider_id INT,client_id INT,recurrence_series_id VARCHAR(64),recurrence_frequency VARCHAR(32),status VARCHAR(20),google_event_id VARCHAR(128),recurrence_calendar_pending INT DEFAULT 0,start_at DATETIME,end_at DATETIME,kind VARCHAR(30),reason_code VARCHAR(30),all_day INT,start_date DATE,end_date DATE,event_timezone VARCHAR(64),updated_by_user_id INT)',
    'CREATE TABLE provider_schedule_event_attendees(event_id INT,user_id INT)',
    'CREATE TABLE office_events(id INT,client_id INT,booked_provider_id INT,assigned_provider_id INT,booking_plan_id INT,standing_assignment_id INT,session_context_json JSON,status VARCHAR(32),start_at DATETIME,end_at DATETIME,updated_at DATETIME)',
    'CREATE TABLE office_booking_requests(id INT PRIMARY KEY,requested_provider_id INT,client_id INT,recurrence VARCHAR(32))',
@@ -78,11 +78,13 @@ describe.skipIf(!socket)('series dates, metadata transaction and released calend
  });
  it('releases actual appointment and calendar conflicts, then permits a different client in that time',async()=>{
   await expect(assertAppointmentWindowAvailable(db,window)).rejects.toMatchObject({code:'PROVIDER_TIME_CONFLICT'});
+  await db.execute("UPDATE provider_schedule_events SET google_event_id=CONCAT('synthetic-',id)");
   const result=await shorten();expect(removed).toEqual([3]);
   // The production queue delegates each date to the existing signed cancellation
   // workflow. Exercise its real calendar-release primitive and occupancy queries.
   for(const id of removed){const appointment=await access(user,id);await db.execute("UPDATE appointments SET status='canceled_by_provider' WHERE id=?",[id]);await releaseAppointmentCalendar(appointment,user.id);await db.execute("UPDATE appointment_reminders SET status='canceled' WHERE appointment_id=?",[id]);}
   await db.execute("UPDATE guardian_service_cancellations SET status='completed',completed_count=1 WHERE id=?",[result.operation.id]);
+  expect((await db.execute('SELECT id FROM provider_schedule_events WHERE recurrence_calendar_pending=1'))[0]).toEqual([{id:103}]);
   expect(await readProviderCalendarBusy(db,{providerId:7,startAt:window.startAt,endAt:window.endAt})).toEqual([]);
   await expect(assertAppointmentWindowAvailable(db,window)).resolves.toBeUndefined();
   await db.execute("INSERT INTO appointments(id,agency_id,provider_user_id,status,start_at,end_at) VALUES(99,2,7,'scheduled',?,?)",[window.startAt,window.endAt]);

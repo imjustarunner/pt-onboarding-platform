@@ -5,7 +5,7 @@ const mount=(component,options)=>rawMount(component,{...options,global:{stubs:{T
 const mocks = vi.hoisted(() => ({ get:vi.fn(), post:vi.fn(), push:vi.fn() }));
 vi.mock('../../../services/api', () => ({default:mocks}));
 vi.mock('vue-router', () => ({useRoute:() => ({params:{organizationSlug:'itsco'}}),useRouter:() => ({push:mocks.push})}));
-vi.mock('../ScheduledTrainingPanel.vue', () => ({default:{props:['eventId'],template:'<div>Training details {{eventId}}</div>'}}));
+vi.mock('../ScheduledTrainingPanel.vue', () => ({default:{name:'ScheduledTrainingPanel',props:{eventId:Number,showJoin:Boolean},template:'<div>Training details {{eventId}}</div>'}}));
 const training = {key:'training:1',id:1,type:'training',title:'Crisis skills',startAt:'2026-10-20T22:00:00Z',required:false};
 const supervision = {key:'supervision:2',id:2,type:'supervision',title:'Supervision',startAt:'2026-10-20T22:00:00Z',required:true};
 beforeEach(() => {vi.useFakeTimers();vi.setSystemTime(new Date('2026-10-19T22:00:00Z'));vi.clearAllMocks();mocks.get.mockResolvedValue({data:{prompts:[training,supervision]}});mocks.post.mockResolvedValue({data:{ok:true}});});
@@ -45,6 +45,22 @@ describe('dashboard invitation responses', () => {
     await w.findAll('button').find(b=>b.text().startsWith('Show all')).trigger('click');
     await w.findAll('button').filter(b=>b.text()==='More info')[1].trigger('click');
     expect(mocks.push).toHaveBeenCalledWith({path:'/itsco/my-schedule',query:{eventId:2,eventKind:'SUPERVISION',weekStart:'2026-10-20'}});w.unmount();
+  });
+  it('keeps room access visible when a response clears the last invitation', async () => {
+    mocks.get.mockResolvedValueOnce({data:{prompts:[training]}});
+    const w=mount(DashboardInvitationToasts,{props:{userId:7}});
+    await flushPromises();
+    await w.findAll('button').find(b=>b.text()==='More info').trigger('click');
+    const panel=w.getComponent({name:'ScheduledTrainingPanel'});
+    expect(panel.props()).toMatchObject({eventId:1,showJoin:true});
+    mocks.get.mockResolvedValue({data:{prompts:[]}});
+    panel.vm.$emit('rsvp-saved');
+    await flushPromises();
+    expect(w.find('article').exists()).toBe(false);
+    expect(w.get('[role="dialog"]').text()).toContain('Training details 1');
+    await w.get('[aria-label="Close training details"]').trigger('click');
+    expect(w.find('.dashboard-invitations').exists()).toBe(false);
+    w.unmount();
   });
 });
 

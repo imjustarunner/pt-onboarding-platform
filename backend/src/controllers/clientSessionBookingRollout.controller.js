@@ -27,6 +27,14 @@ export async function getClientSessionBookingAccess(req, res, next) {
       const offerings = await readProviderServices(providerUserId, agencyId);
       access.serviceOfferings = offerings.services.filter(service => service.offered).map(service => service.serviceType);
       access.enabledPublicationServices = offerings.services.map(service => service.serviceType);
+      if (!access.serviceOfferings.length) {
+        const care = offerings.careEligibility;
+        if (!offerings.services.length) access.publicationAccessReason = 'Enable a service in this organization’s public booking settings.';
+        else if (!care.canProvideCare && !care.canProvideTutoring && care.reason) access.publicationAccessReason = care.reason;
+        else if (access.enabledPublicationServices.length === 1 && access.enabledPublicationServices[0] === 'counseling' && care.credentialTier === 'unknown') {
+          access.publicationAccessReason = 'Review the provider’s clinical qualifications before enabling counseling for this organization.';
+        } else access.publicationAccessReason = 'Select a service in the provider’s service offerings for this organization.';
+      }
     }
     res.json(access);
   } catch (error) { next(error); }

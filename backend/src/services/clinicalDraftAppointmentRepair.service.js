@@ -63,7 +63,7 @@ export async function linkDraftAppointment(draft, targetId, confirmed, deps={}) 
     const participants=appointment?await appointments.listParticipants(target.appointmentId):[];
     if(!appointment || Number(appointment.agencyId)!==Number(draft.agency_id) || Number(appointment.providerUserId)!==Number(draft.user_id)
       || !participants.some(p=>Number(p.clientId)===Number(draft.client_id))
-      || !['draft','scheduled','confirmed','client_confirmed','checked_in','completed'].includes(appointment.status)
+      || !['draft','scheduled','confirmed','client_confirmed','reschedule_requested','checked_in','completed'].includes(appointment.status)
       || String(appointment.serviceCode).toUpperCase()!==String(draft.service_code).toUpperCase()
       || +parseUtcDate(appointment.startAt)!==+parseUtcDate(target.startAt)){
       throw fail('The appointment changed. Open it from the schedule to review its current client, provider, status, time and service before linking.');

@@ -3044,6 +3044,8 @@ function registerManagedBackgroundWorkers({ setInterval, setTimeout }) {
     meetingInvitationsInFlight = true;
     try {
       const { sendDueMeetingInvitations } = await import('./services/meetingInvitations.service.js');
+      try { await (await import('./services/emptyTrainingCancellation.service.js')).cancelEmptyTrainingSessions(); }
+      catch (error) { console.warn('[Training auto-cancellation]',error.code || 'worker_failed'); }
       await sendDueMeetingInvitations();
       try{await (await import('./services/transitionMeetingSequenceLive.service.js')).processTransitionSequence();}
       catch(error){if(error.code!=='ER_NO_SUCH_TABLE')console.warn('[Transition sequence] Review needed',error.code||error.status||'dispatch_failed');}

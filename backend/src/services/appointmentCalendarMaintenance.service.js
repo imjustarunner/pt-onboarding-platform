@@ -27,8 +27,9 @@ export async function refreshAppointmentCalendar(appointment, actorUserId, { det
 
 export async function releaseAppointmentCalendar(appointment, actorUserId,{preserveProviderReservation=false,officeDisposition=null}={}) {
   // Use SQL for the calendar facet to avoid calling its appointment-cancellation hook recursively.
-  if (appointment.providerScheduleEventId) await pool.execute("UPDATE provider_schedule_events SET status = 'CANCELLED', updated_by_user_id = ? WHERE id = ?",
-    [actorUserId, appointment.providerScheduleEventId]);
+  if (appointment.providerScheduleEventId) await pool.execute(`UPDATE provider_schedule_events SET status='CANCELLED',
+    recurrence_calendar_pending=IF(google_event_id IS NULL,recurrence_calendar_pending,1),updated_by_user_id=?
+    WHERE id=? AND provider_id=? AND agency_id=?`, [actorUserId, appointment.providerScheduleEventId, appointment.providerUserId, appointment.agencyId]);
   if (officeDisposition) return (await import('./appointmentOfficeDisposition.service.js')).appointmentOfficeDisposition.apply(appointment,actorUserId,officeDisposition);
   if (!appointment.officeEventId) return;
   const event = await OfficeEvent.findById(appointment.officeEventId);
@@ -41,5 +42,5 @@ export async function releaseAppointmentCalendar(appointment, actorUserId,{prese
       await OfficeBookingPlan.addSkippedDate(event.booking_plan_id, utcDateToZonedYmd(asDate(event.start_at), office?.timezone || appointment.sourceTimezone || 'America/Denver'));
     }
   }
-  await OfficeEvent.cancelOccurrence({ eventId: event.id });
+  await OfficeEvent.cancelOccurrence({ eventId: event.id, removeAppointmentGoogleCopy: true });
 }

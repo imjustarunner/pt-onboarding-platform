@@ -1,3 +1,4 @@
+import { removeCancelledAppointmentOfficeCopies } from './appointmentGoogleCancellation.service.js';
 import pool from '../config/database.js';
 import GoogleCalendarService from './googleCalendar.service.js';
 import OfficeScheduleMaterializer from './officeScheduleMaterializer.service.js';
@@ -270,6 +271,7 @@ export async function retryFailedProviderAssignmentGoogleSync({ horizonDays = 28
     if (e?.code !== 'ER_BAD_FIELD_ERROR' && e?.code !== 'ER_NO_SUCH_TABLE') throw e;
   }
 
+  const removedOfficeCopies = await removeCancelledAppointmentOfficeCopies();
   let synced = 0;
   let failed = 0;
 
@@ -301,6 +303,7 @@ export async function retryFailedProviderAssignmentGoogleSync({ horizonDays = 28
   return {
     ok: true,
     horizonDays: Number(horizonDays || 28),
+    removedOfficeCopies,
     candidates: officeIds.length + companyIds.length + skillBuilderIds.length,
     officeCandidates: officeIds.length,
     companyCandidates: companyIds.length,

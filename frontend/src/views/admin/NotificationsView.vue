@@ -555,6 +555,7 @@ const purgeAllNotifications = async () => {
 };
 
 const getNotificationNavigationPath = async (notification) => {
+  if (notification.type === 'kiosk_feedback_ready') return notificationDestination(notification,{organizationSlug:route.params.organizationSlug || getAgencySlug(notification.agency_id)});
   // Determine where to navigate based on notification type and related entity
   if (notification.type === 'task_overdue' && notification.related_entity_type === 'task' && notification.related_entity_id) {
     // For overdue tasks, navigate to user's documents tab with task ID

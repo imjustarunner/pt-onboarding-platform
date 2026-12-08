@@ -1,7 +1,7 @@
 import { meetingNotificationChannelOptions, getMeetingNotificationCenter, putMeetingNotificationCenter, getMeetingEmailRecord, searchMeetingCommunications } from '../controllers/meetingCommunications.controller.js';
 import { listPendingInPersonMeetings, getInPersonFinalization, previewInPersonFinalization, saveInPersonFinalization } from '../controllers/scheduledMeetingFinalization.controller.js';
 import { meetingDialInController } from '../controllers/meetingDialIn.controller.js';
-import { trainingRsvp,trainingCalendar,getTrainingRoster,createTraining,getTraining,updateTraining,trainingHand,uploadTrainingAsset,downloadTrainingAsset,deleteTrainingAsset,trainingLogs } from '../controllers/scheduledTraining.controller.js';
+import { trainingRsvp,trainingCalendar,getTrainingRoster,createTraining,getTraining,updateTraining,updateSessionRegistration,updateTrainingSeriesPolicy,trainingHand,uploadTrainingAsset,downloadTrainingAsset,deleteTrainingAsset,trainingLogs } from '../controllers/scheduledTraining.controller.js';
 import { getManualMeetingOptions, previewManualMeetingLog, createManualMeetingLog, resolveManualMeetingLog } from '../controllers/manualMeetingLog.controller.js';
 import { listMyMeetings, getMyMeeting, saveMyMeetingNote, retryMyMeetingSummary, getMyMeetingActivity } from '../controllers/myMeetings.controller.js';
 import {calendarHostList,calendarHostAdmit} from './meetingCalendar.routes.js';
@@ -83,6 +83,8 @@ router.post('/training',createTraining);
 router.get('/training-logs',trainingLogs);
 router.get('/:eventId/training',getTraining);
 router.patch('/:eventId/training',updateTraining);
+router.patch('/:eventId/training/series-policy',updateTrainingSeriesPolicy);
+router.patch('/:eventId/training/registration',updateSessionRegistration);
 router.post('/:eventId/training/hand',trainingHand);
 router.post('/:eventId/training/rsvp',trainingRsvp);
 router.post('/:eventId/training/assets',multer({storage:multer.memoryStorage(),limits:{fileSize:25*1024*1024,files:1}}).single('file'),uploadTrainingAsset);

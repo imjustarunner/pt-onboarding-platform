@@ -199,7 +199,7 @@ function rowValuesFromItem(userId, item = {}) {
   };
 }
 
-const documentableAppointmentStatuses = new Set(['scheduled', 'confirmed', 'client_confirmed', 'checked_in', 'completed']);
+const documentableAppointmentStatuses = new Set(['scheduled', 'confirmed', 'client_confirmed', 'reschedule_requested', 'checked_in', 'completed']);
 
 export function projectWorkQueueSchedule(row, item, now = Date.now()) {
   const officeOnly = !row.live_appointment_id && String(row.client_key || '').startsWith('booked_session_');

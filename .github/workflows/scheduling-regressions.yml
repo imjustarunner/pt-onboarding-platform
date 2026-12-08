@@ -494,6 +494,7 @@ jobs:
           node frontend/node_modules/vitest/vitest.mjs run
           --config backend/vitest.scheduling.config.js
           backend/src/services/__tests__/scheduling.providerOffboarding.mysql.test.js
+          backend/src/services/__tests__/scheduling.ownedRoomBuffers.mysql.test.js
           backend/src/services/__tests__/scheduling.mysql.test.js
           backend/src/services/__tests__/scheduling.officeReconciliation.mysql.test.js
           backend/src/services/__tests__/scheduling.officeChoices.mysql.test.js

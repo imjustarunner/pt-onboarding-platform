@@ -7,7 +7,7 @@ import { moveOfficeSessionOccurrence } from './officeSessionMove.service.js';
 
 export async function assertAppointmentCanMove(appointment) {
   if (!appointment) return;
-  if (!['scheduled', 'confirmed', 'client_confirmed', 'checked_in', 'completed'].includes(String(appointment.status))) {
+  if (!['scheduled', 'confirmed', 'client_confirmed', 'reschedule_requested', 'checked_in', 'completed'].includes(String(appointment.status))) {
     throw Object.assign(new Error('This appointment cannot be moved in its current status. Preserve canceled and missed appointment records.'), { status: 409 });
   }
   const {attendanceStatus}=await resolveAppointmentPresentation(appointment);

@@ -24,11 +24,10 @@ it('uses the original calendar-month anchor through February and changing weekda
  expect(officeSessionPlanDates(plan,assignment)).toEqual(['2027-01-31','2027-02-28','2027-03-31','2027-04-30']);
  expect(officeSessionPlanDates({...plan,skipped_dates_json:['2027-02-28']},assignment)).toEqual(['2027-01-31','2027-03-31','2027-04-30']);
 });
-it('allows the six-week start boundary in office local time and rejects the next date',()=>{
- expect(()=>assertRoomBookingStart('2026-11-20','America/Denver',now)).not.toThrow();
- expect(()=>assertRoomBookingStart('2026-11-21','America/Denver',now)).toThrow('six weeks');
- expect(()=>assertRoomBookingStart('2026-11-21 06:30:00','America/Denver',now)).not.toThrow();
- expect(()=>assertRoomBookingStart('2026-11-21 07:00:00','America/Denver',now)).toThrow('six weeks');
+it('accepts January starts beyond six weeks and enforces the shared office-local year boundary',()=>{
+ expect(()=>assertRoomBookingStart('2027-01-21','America/Denver',now)).not.toThrow();
+ expect(()=>assertRoomBookingStart('2027-10-09 05:59:00','America/Denver',now)).not.toThrow();
+ expect(()=>assertRoomBookingStart('2027-10-09 06:00:00','America/Denver',now)).toThrow('next year');
 });
 it('caps both one-time and recurring meetings at the calendar-year boundary',()=>{
  for(const recurrenceSeriesId of [null,'series']) {

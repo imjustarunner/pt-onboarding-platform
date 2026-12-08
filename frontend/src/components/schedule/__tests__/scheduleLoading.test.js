@@ -1052,3 +1052,51 @@ it('sends the edited minutes to billing preview without replacing the providerâ€
  expect(m.post).toHaveBeenCalledWith('/medical-billing/service-codes/preview-units',{agencyId:450,serviceCode:'90834',minutes:45},expect.anything());
  expect(state.bookingServiceCode).toBe('90834');expect(state.bookingUnitPreview).toContain('45 min');
 });
+
+it('opens the particular training date from a calendar tile and from the overlapping event picker',async()=>{
+  const state=await mount();
+  const second={eventId:42,meetingSubtype:'training',eventKind:'TEAM_MEETING',label:'Second session',providerId:7};
+  const third={...second,eventId:43,label:'Third session'};
+  await state.openAppointmentEditInScheduleModal({item:second,items:[second,third],focusEventId:42});
+  await flushPromises();
+  let panel=wrapper.findComponent({name:'ScheduledTrainingPanel'});
+  expect(panel.props()).toMatchObject({eventId:42,sessionOnly:true,showJoin:true,initialTitle:'Second session'});
+  await state.pickScheduleEventForEdit(third);
+  await flushPromises();
+  panel=wrapper.findComponent({name:'ScheduledTrainingPanel'});
+  expect(panel.props()).toMatchObject({eventId:43,sessionOnly:true,showJoin:true,initialTitle:'Third session'});
+  panel.vm.$emit('cancelled');
+  await flushPromises();
+  expect(state.selectedTrainingEventId).toBeNull();
+});
+it('keeps verified publication services when the separate agency-wide booking check fails',async()=>{
+  m.role='admin';
+  const original=m.get.getMockImplementation();
+  m.get.mockImplementation(async(url,options)=>{
+    if(url!=='/appointments/booking-access')return original(url,options);
+    if(options.params.scope==='agency')throw {response:{status:503}};
+    return {data:{enabled:false,serviceOfferings:['counseling'],enabledPublicationServices:['counseling','tutoring']}};
+  });
+  const state=await mount();
+  await wrapper.setProps({agencyId:2});
+  await flushPromises();
+  expect(state.editorServiceChoices).toEqual([{value:'counseling',label:'Counseling'}]);
+  expect(state.clientSessionBookingEnabled).toBe(false);
+});
+
+it('lets the assigned provider prepare documentation after a reschedule request and distinguishes each visit end', async () => {
+  const state = await mount();
+  state.requestType = 'edit_schedule_event';
+  state.scheduleEventEditId = 80;
+  state.stackDetailsItems = [{ eventId:80,eventKind:'PERSONAL_EVENT',appointmentId:20,clientId:5,canEdit:true }];
+  state.scheduleEventEditForm = { clientId:5 };
+  state.editorAppointmentId = 20;
+  state.editorStatusBaseline = 'reschedule_requested';
+  state.editorAppointmentBaseline = { id:20, providerUserId:7, endAt:new Date(Date.now()-3600000).toISOString() };
+  expect(state.editorCanPrepareClinicalSession).toBe(true);
+  expect(state.editorPendingVisitEnded).toBe(true);
+  state.editorAppointmentBaseline = { ...state.editorAppointmentBaseline, endAt:new Date(Date.now()+3600000).toISOString() };
+  expect(state.editorPendingVisitEnded).toBe(false);
+  state.editorStatusBaseline = 'rescheduled';
+  expect(state.editorCanPrepareClinicalSession).toBe(false);
+});

@@ -3,6 +3,8 @@ import {it,expect,vi,afterEach} from 'vitest';import {mount,flushPromises} from 
 const m=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),patch:vi.fn()}));
 vi.mock('../../../services/api',()=>({default:m}));vi.mock('../../../store/auth',()=>({useAuthStore:()=>({user:{id:4}})}));
 import Panel from '../ScheduledTrainingPanel.vue';
+import TrainingLog from '../../schedule/ScheduledTrainingLog.vue';
+import {createRouter,createMemoryHistory} from 'vue-router';
 afterEach(()=>{vi.clearAllMocks();});
 const data=proctor=>({event:{id:7,title:'Crisis Training',videoAllowed:false,videoDefaultOn:false,muteAll:true},proctor,assets:[],participants:[{id:1,name:'Trainer',isHost:true},{id:4,name:'Student',is_required:1}],hands:[{user_id:4,status:proctor?'raised':'denied',name:'Student'}],approvedIds:[]});
 it('offers private chat to the trainer after a denied hand without exposing proctor controls',async()=>{m.get.mockResolvedValue({data:data(false)});const w=mount(Panel,{props:{eventId:7,live:true}});await flushPromises();expect(w.text()).toContain('Please use private chat');expect(w.text()).not.toContain('Mute all attendees');await w.findAll('button').find(b=>b.text()==='Message Trainer').trigger('click');expect(w.emitted('private-chat')).toEqual([[1]]);w.unmount();});
@@ -33,7 +35,7 @@ it('shows confirmed attendees to everyone and uses separate own response after a
 it('shows colored RSVP totals and authorized decline reasons in the event record',async()=>{
  const value={...data(true),invited:true,canSeeDeclined:true,participants:[{id:1,name:'Trainer',isHost:true,rsvp:'accepted'},{id:4,name:'Student',rsvp:'declined',rsvp_decline_reason:'Attended in spring'},{id:5,name:'Pending',rsvp:'pending'}]};m.get.mockResolvedValue({data:value});
  const w=mount(Panel,{props:{eventId:7},global:{stubs:{MeetingAgendaPanel:true,MeetingGoalsActionsPanel:true,MeetingAttendancePanel:true,MeetingNotesPanel:true}}});await flushPromises();
- expect(w.get('.rsvp-status--declined').text()).toContain('1');await w.findAll('button').find(b=>b.text()==='RSVP').trigger('click');expect(w.text()).toContain('Attended in spring');expect(w.find('.rsvp-status--pending').exists()).toBe(true);w.unmount();
+ expect(w.get('.training-response-summary .rsvp-status--declined').text()).toContain('1');await w.findAll('button').find(b=>b.text()==='RSVP').trigger('click');expect(w.text()).toContain('Attended in spring');expect(w.find('.rsvp-status--pending').exists()).toBe(true);w.unmount();
 });
 
 it('keeps the decline form and reason on a failed save, then displays the saved decline',async()=>{
@@ -99,4 +101,144 @@ it('refreshes a quiet training at 30 seconds and a moderation signal immediately
    await panel.vm.reloadAfterChange();
    expect(panel.emitted('state').at(-1)[0].approvedIds).toEqual([4]);
  } finally { panel.unmount(); vi.useRealTimers(); }
+});
+
+const calendarDetail = () => ({
+  ...data(false), invited:true, sessionUpcoming:true, canManageSchedule:true, canManageSessionRsvp:true,
+  sessionRegistrationClosesAt:'2099-05-02T17:30:00Z',
+  event:{id:7,providerId:2,title:'Training two',timeZone:'America/Denver',startAt:'2099-05-02T18:00:00Z',endAt:'2099-05-02T19:00:00Z',rsvpEnabled:true,notifyParticipants:false}
+});
+const button = (wrapper,label) => wrapper.findAll('button').find(b=>b.text()===label);
+it('lets a staff member RSVP on the RSVP tab and enter the selected date from My Meetings',async()=>{
+  const entries = [
+    {id:7,title:'First session',start_at:'2099-05-01 18:00:00',canJoin:true},
+    {id:42,title:'Second session',start_at:'2099-05-02 18:00:00',event_timezone:'Legacy zone',canJoin:false}
+  ];
+  const details = {...calendarDetail(),invited:false,canJoin:false,canRegisterForSession:true,canManageSchedule:false,canManageSessionRsvp:false};
+  details.event = {...details.event,id:42,title:'Second session'};
+  m.get.mockImplementation(async path=>{
+    if(path==='/team-meetings/training-calendar') return {data:{events:entries}};
+    if(path==='/team-meetings/training-logs') return {data:{logs:[]}};
+    if(path==='/team-meetings/42/training') return {data:{...details}};
+    throw new Error('Unexpected path '+path);
+  });
+  m.post.mockImplementationOnce(async()=>{
+    details.canJoin=true;
+    details.invited=true;
+    details.viewerInvitation={id:4,rsvp:'accepted'};
+    entries[1].canJoin=true;
+    return {data:{ok:true}};
+  });
+  const router=createRouter({history:createMemoryHistory(),routes:[
+    {path:'/',component:{template:'<div />'}},
+    {path:'/join/team-meeting/:id',component:{template:'<div />'}}
+  ]});
+  await router.push('/');
+  const list=mount(TrainingLog,{props:{agencyId:2,expanded:true},global:{plugins:[router]}});
+  try {
+    await flushPromises();
+    const [first,second]=list.findAll('li');
+    expect(first.get('a').attributes('href')).toBe('/join/team-meeting/7');
+    expect(second.find('a').exists()).toBe(false);
+    await second.get('button').trigger('click');
+    await flushPromises();
+    await button(second,'RSVP').trigger('click');
+    expect(second.text()).toContain('to get the join link');
+    expect(button(second,'I’m attending').isVisible()).toBe(true);
+    await button(second,'I’m attending').trigger('click');
+    await flushPromises();
+    expect(m.post).toHaveBeenCalledWith('/team-meetings/42/training/rsvp',{response:'accepted',reason:'',scope:'single'});
+    expect(second.text()).toContain('Your response: Attending');
+    expect(second.findAll('a')).toHaveLength(1);
+    const join=second.get('a');
+    expect(join.text()).toBe('Join training');
+    expect(join.attributes('href')).toBe('/join/team-meeting/42');
+    await join.trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.params.id).toBe('42');
+  } finally { list.unmount(); }
+});
+it('shows room access independently of RSVP and keeps a second join link out of the lobby',async()=>{
+  const value={...calendarDetail(),invited:false,canJoin:true};
+  value.event.rsvpEnabled=false;
+  m.get.mockResolvedValue({data:value});
+  const panel=mount(Panel,{props:{eventId:7,sessionOnly:true,showJoin:true},global:{stubs:{RouterLink:true}}});
+  try {
+    await flushPromises();
+    expect(panel.getComponent({name:'RouterLink'}).props('to')).toBe('/join/team-meeting/7');
+    expect(button(panel,'I’m attending')).toBeUndefined();
+    await panel.setProps({showJoin:false});
+    expect(panel.findComponent({name:'RouterLink'}).exists()).toBe(false);
+    await panel.setProps({showJoin:true});
+    m.get.mockResolvedValue({data:{...value,canJoin:false,invited:true}});
+    await panel.vm.reloadAfterChange();
+    expect(panel.findComponent({name:'RouterLink'}).exists()).toBe(false);
+  } finally { panel.unmount(); }
+});
+it('shows a loading state, recovers from a failed read, and keeps details visible with a legacy timezone',async()=>{
+  let fail;
+  m.get.mockImplementationOnce(()=>new Promise((_,reject)=>{fail=reject;}));
+  const panel=mount(Panel,{props:{eventId:7,sessionOnly:true}});
+  expect(panel.text()).toContain('Loading training details');
+  await flushPromises();
+  fail(Error('offline'));
+  await flushPromises();
+  const value=calendarDetail();
+  value.event.timeZone='Old time zone';
+  m.get.mockResolvedValueOnce({data:value});
+  await button(panel,'Retry training details').trigger('click');
+  await flushPromises();
+  expect(panel.text()).toContain('Training two');
+  expect(panel.text()).toContain('2099-05-02T18:00:00.000Z');
+  expect(button(panel,'Edit this session')).toBeDefined();
+  panel.unmount();
+});
+it('uses the displayed date and the trainer calendar for time edits and confirmed cancellation',async()=>{
+  const value=calendarDetail();
+  m.get.mockResolvedValue({data:value});
+  m.patch.mockResolvedValue({data:{ok:true}});
+  m.delete=vi.fn().mockResolvedValue({data:{cancelledCount:1}});
+  const panel=mount(Panel,{props:{eventId:7,sessionOnly:true}});
+  await flushPromises();
+  await button(panel,'Edit this session').trigger('click');
+  const [start,end]=panel.findAll('input[type=datetime-local]');
+  expect(start.element.value).toBe('2099-05-02T12:00');
+  await start.setValue('2099-05-03T13:00');
+  await end.setValue('2099-05-03T14:00');
+  await panel.get('form').trigger('submit');
+  await flushPromises();
+  expect(m.patch).toHaveBeenCalledWith('/users/2/schedule-events/7',{scope:'single',title:'Training two',timeZone:'America/Denver',startAt:'2099-05-03T19:00:00.000Z',endAt:'2099-05-03T20:00:00.000Z'});
+  expect(panel.emitted('changed')).toHaveLength(1);
+  await button(panel,'Cancel this session').trigger('click');
+  expect(m.delete).not.toHaveBeenCalled();
+  await panel.get('form textarea').setValue('Schedule changed');
+  await panel.get('form').trigger('submit');
+  await flushPromises();
+  expect(m.delete).toHaveBeenCalledWith('/users/2/schedule-events/7',{params:{scope:'single',notifyParticipants:false},data:{cancelReason:'Schedule changed'}});
+  expect(panel.emitted('cancelled')).toHaveLength(1);
+  panel.unmount();
+});
+it('lets the organizer enable registration and an attendee RSVP to only the selected date',async()=>{
+  const value=calendarDetail();
+  value.event.rsvpEnabled=false;
+  m.get.mockResolvedValue({data:value});
+  const panel=mount(Panel,{props:{eventId:7,sessionOnly:true}});
+  await flushPromises();
+  expect(panel.text()).toContain('RSVP is turned off');
+  await button(panel,'RSVP settings').trigger('click');
+  await panel.get('form input[type=checkbox]').setValue(true);
+  m.patch.mockImplementationOnce(async()=>{value.event.rsvpEnabled=true;return {data:{ok:true}};});
+  await panel.get('form').trigger('submit');
+  await flushPromises();
+  expect(m.patch).toHaveBeenCalledWith('/team-meetings/7/training/registration',{rsvpEnabled:true,registrationClosesAt:'2099-05-02T17:30:00.000Z'});
+  m.get.mockResolvedValue({data:{...value,canManageSessionRsvp:false,canManageSchedule:false}});
+  m.post.mockResolvedValue({data:{ok:true}});
+  await panel.vm.reloadAfterChange();
+  expect(button(panel,'RSVP settings')).toBeUndefined();
+  expect(button(panel,'Cancel this session')).toBeUndefined();
+  expect(panel.text()).toContain('Your response applies to this session only.');
+  await button(panel,'I’m attending').trigger('click');
+  await flushPromises();
+  expect(m.post).toHaveBeenCalledWith('/team-meetings/7/training/rsvp',{response:'accepted',reason:'',scope:'single'});
+  panel.unmount();
 });

@@ -1,6 +1,7 @@
 <template>
   <div class="osorb" data-testid="open-slot-office-request-body">
-    <label v-if="serviceOptions.length" class="osorb-service">This opening is for
+    <p v-if="serviceOptions.length === 1 && (!preserveService || serviceType === serviceOptions[0].value)" class="osorb-service">{{ serviceOptions[0].label }}</p>
+    <label v-else-if="serviceOptions.length" class="osorb-service">This opening is for
       <select :value="serviceType" :disabled="disabled" required @change="emit('update:serviceType',$event.target.value)">
         <option value="">Choose a service</option><option v-for="service in serviceOptions" :key="service.value" :value="service.value">{{service.label}}</option>
       </select>
@@ -11,7 +12,7 @@
       Publish availability for this provider. Link an existing office reservation to offer virtual visits, in-person visits, or both at that office.
     </p>
 
-    <fieldset v-if="serviceType==='counseling' || (!serviceType && !serviceOptions.length && !['life_coach','consultant'].includes(practitionerType))" class="osorb-panel"><legend>Counseling appointment types</legend><label v-for="type in ['INDIVIDUAL','COUPLES','FAMILY']" :key="type" class="osorb-check"><input type="checkbox" :checked="careTypes.includes(type)" @change="emit('update:careTypes',$event.target.checked?[...careTypes,type]:careTypes.filter(t=>t!==type))"/> {{type}}</label><p class="osorb-help muted">Select the counseling appointment types offered in this opening.</p></fieldset>
+    <fieldset v-if="serviceType==='counseling' && serviceOptions.some(service => service.value === 'counseling')" class="osorb-panel"><legend>Counseling appointment types</legend><label v-for="type in ['INDIVIDUAL','COUPLES','FAMILY']" :key="type" class="osorb-check"><input type="checkbox" :checked="careTypes.includes(type)" @change="emit('update:careTypes',$event.target.checked?[...careTypes,type]:careTypes.filter(t=>t!==type))"/> {{type}}</label><p class="osorb-help muted">Select the counseling appointment types offered in this opening.</p></fieldset>
     <fieldset class="osorb-panel" data-testid="appointment-format">
       <legend>Appointment format</legend>
       <p v-if="canLinkOffice &amp;&amp; frequency!=='ONCE'" class="osorb-help muted">For office-linked recurring openings, we publish matching existing room reservations through the selected end date, or up to a year when no end date is set. Dates with client appointments are skipped; future unreserved rooms are not published.</p>
@@ -89,12 +90,13 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { openSlotAvailabilityLabels } from '../../utils/openSlotAvailabilityLabels.js';
 
 const props = defineProps({
   serviceType:{type:String,default:''},
   serviceOptions:{type:Array,default:()=>[]},
+  preserveService:Boolean,
   careTypes:{type:Array,default:()=>['INDIVIDUAL','COUPLES','FAMILY']},
   frequency:{type:String,default:'WEEKLY'},
   purpose:{type:String,default:'INTAKE'},
@@ -120,6 +122,12 @@ const emit = defineEmits(['update:serviceType','open-childcare','update:careType
   'update:attachOfficeRequest',
   'update:requestNotes'
 ]);
+
+watch([() => props.serviceOptions, () => props.serviceType], ([options, selected]) => {
+  if ((props.preserveService && selected) || !options.length || options.some(service => service.value === selected)) return;
+  const resolved = options.length === 1 ? options[0].value : '';
+  if (selected !== resolved) emit('update:serviceType', resolved);
+}, { immediate:true });
 
 const labels = computed(() => openSlotAvailabilityLabels(props.serviceType || props.practitionerType));
 const intakeLabel = computed(() => labels.value.intake);

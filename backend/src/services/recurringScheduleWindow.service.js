@@ -254,7 +254,7 @@ export async function syncRecurringCalendars() {
             result = {ok:true};
             for (const eventId of ids) {
               const deleted = await Google.deleteEvent({subjectEmail:row.google_host_email || row.host_email,eventId,sendUpdates:'none'});
-              if (!deleted?.ok && !deleted?.skipped) result=deleted;
+              if (!deleted?.ok && (!deleted?.skipped || row.google_event_id)) result = { ok: false };
             }
           } else {
             const isBlock = row.kind === 'SCHEDULE_HOLD';

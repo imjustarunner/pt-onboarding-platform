@@ -438,6 +438,7 @@ const formatNotificationLine = (notification) => [
 ].filter(Boolean).join(' • ');
 
 const primaryLabel = (notification) => {
+  if (notification.type === 'kiosk_feedback_ready' && notificationDestination(notification)) return 'View this visit’s responses';
   if (notification.related_entity_type === 'chat_thread' && notificationDestination(notification)) return 'Open conversation';
   if (notification.type === 'hiring_reference_received') return 'Open reference';
   if (notification.type === 'user_activity_digest') return 'View activity';

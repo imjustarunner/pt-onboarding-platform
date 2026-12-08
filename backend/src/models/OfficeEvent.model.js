@@ -1,3 +1,4 @@
+import { markOfficeCopyForRemoval } from '../utils/officeGoogleCancellation.js';
 import { officeOccupancy } from '../utils/officeRoomOccupancy.js';
 import { officeSessionGapSql } from '../utils/officeSessionGap.js';
 import { isAvailableOfficeRelease } from '../utils/officeClientCancellation.js';
@@ -763,10 +764,11 @@ class OfficeEvent {
     return visibleClinicalWork(rows || [], { db: pool, kind: 'office_event' });
   }
 
-  static async cancelOccurrence({ eventId }) {
+  static async cancelOccurrence({ eventId, removeAppointmentGoogleCopy = false }) {
     await pool.execute(
       `UPDATE office_events
        SET status = 'CANCELLED',
+           ${removeAppointmentGoogleCopy ? markOfficeCopyForRemoval + ',' : ''}
            slot_state = NULL,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,

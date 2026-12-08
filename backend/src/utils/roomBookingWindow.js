@@ -1,5 +1,5 @@
 import { utcToZonedMysqlWall } from './officeEventDateTime.util.js';
-import { addDaysYmd } from './scheduleRecurrence.js';
+import { withinOfficeRecordWindow } from './officeRecordWindow.js';
 
 export function assertOfficeRequestNotExpired({startDate, recurrence, endHour, timeZone = 'America/Denver'}, now = new Date()) {
   if (String(recurrence).toUpperCase() !== 'ONCE') return;
@@ -11,10 +11,8 @@ export function assertOfficeRequestNotExpired({startDate, recurrence, endHour, t
   }
 }
 
-// This limits the first date of a new request/series, not its recurring tail.
 export function assertRoomBookingStart(start, timeZone = 'America/Denver', now = new Date()) {
   const text = String(start || '');
   const day = /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : utcToZonedMysqlWall(start, timeZone)?.slice(0,10);
-  const lastDay = addDaysYmd(utcToZonedMysqlWall(now,timeZone).slice(0,10),42);
-  if (!day || day > lastDay) throw Object.assign(new Error('New room bookings must start within the next six weeks. Recurring bookings can continue through the next year.'), {status:400,code:'ROOM_BOOKING_START_TOO_FAR'});
+  if (!day || !withinOfficeRecordWindow(day, timeZone, now)) throw Object.assign(new Error('Choose a room booking start within the next year.'), {status:400,code:'ROOM_BOOKING_START_TOO_FAR'});
 }

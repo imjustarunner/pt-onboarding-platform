@@ -1,3 +1,4 @@
+import { markOfficeCopyForRemoval } from '../utils/officeGoogleCancellation.js';
 import { settleOfficeSessionContinuation } from './officeReservationSegments.service.js';
 import pool from '../config/database.js';
 import OfficeEvent from '../models/OfficeEvent.model.js';
@@ -58,7 +59,9 @@ export function createAppointmentOfficeDisposition({ db=pool, roomLock=(input,wo
         await conn.execute("UPDATE office_events SET session_context_json=JSON_SET(COALESCE(session_context_json,JSON_OBJECT()),'$.officeCancellationDisposition','keep','$.detachedAppointmentId',?) WHERE id=?",[appointment.id,event.id]);
       }else{
       // Keep the original clinical event and its client links in cancellation history.
-      await conn.execute("UPDATE office_events SET status='CANCELLED',slot_state=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",[event.id]);
+      const removeCopy = event.google_provider_event_id && Number(appointment.officeEventId) === Number(event.id);
+      await conn.execute(`UPDATE office_events SET status='CANCELLED',slot_state=NULL,
+        ${removeCopy ? markOfficeCopyForRemoval + ',' : ''} updated_at=CURRENT_TIMESTAMP WHERE id=?`,[event.id]);
       if (choice==='keep' || event.standing_assignment_id) {
         const [[plan]]=event.booking_plan_id?await conn.execute('SELECT session_context_json FROM office_booking_plans WHERE id=?',[event.booking_plan_id]):[[]];
         const context=parse(plan?.session_context_json);

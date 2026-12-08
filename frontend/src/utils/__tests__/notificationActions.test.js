@@ -130,3 +130,18 @@ it('does not fall back to a person when a messaging destination is invalid', () 
   for(const id of [0,-2,'garbage',Number.MAX_SAFE_INTEGER+1]) expect(notificationDestination({type:'chat_message',related_entity_type:'chat_thread',related_entity_id:id,user_id:9},{role:'support'})).toBeNull();
   expect(notificationDestination({type:'chat_message',related_entity_type:'user',related_entity_id:9,user_id:9},{role:'admin'})).toBeNull();
 });
+
+it('takes a provider directly to the specific check-in feedback, including an existing notification', () => {
+  const notice={type:'kiosk_feedback_ready',related_entity_type:'office_checkin_submission',related_entity_id:42};
+  expect(notificationDestination(notice,{organizationSlug:'nlu'})).toBe('/nlu/office-checkin-responses/42');
+  expect(notificationDestination(notice)).toBe('/office-checkin-responses/42');
+  expect(notificationDestination({...notice,related_entity_id:'bad'})).toBeNull();
+});
+
+it('opens a provider reply on the exact agency appointment', () => {
+  const notice = {type:'client_appointment_reply', related_entity_type:'appointment', related_entity_id:12, agency_id:6};
+  expect(notificationDestination(notice,{organizationSlug:'example'})).toEqual({path:'/example/my-schedule',query:{
+    scheduleAction:'appointment',scheduleAppointmentId:'12',scheduleAgencyId:'6',scheduleMode:'self'
+  }});
+  expect(notificationDestination({...notice,related_entity_id:0})).toBeNull();
+});

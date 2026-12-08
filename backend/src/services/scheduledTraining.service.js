@@ -36,13 +36,17 @@ export async function trainingAccess(eventId, actor, { edit = false, visible = f
     EXISTS(SELECT 1 FROM meeting_participant_preferences p JOIN provider_schedule_event_attendees a ON a.event_id=p.event_id AND a.user_id=p.user_id WHERE p.event_id=e.id AND p.user_id=? AND p.is_cohost=1) actor_coproctor
     FROM provider_schedule_events e JOIN scheduled_trainings t ON t.event_id=e.id WHERE e.id=?`, [actor.id,actor.id,eventId]);
   const event = rows[0];
-  if (!event || (!await hasActiveMeetingMembership(event.agency_id,actor.id)&&!await canJoinTeamMeeting(event,actor.id))) throw trainingError(404, 'Training not found.');
+  if (!event) throw trainingError(404, 'Training not found.');
+  const activeMember = await hasActiveMeetingMembership(event.agency_id,actor.id);
+  if (!activeMember && !await canJoinTeamMeeting(event,actor.id)) throw trainingError(404, 'Training not found.');
   const proctor = Number(event.provider_id)===Number(actor.id) || !!event.actor_coproctor;
+  const organizer = activeMember && canScheduleTraining(actor) && Number(event.created_by_user_id) === Number(actor.id);
+  const canManageSchedule = activeMember && canScheduleTraining(actor) && (organizer || proctor);
   const visibleStaff = !['client','client_guardian','guardian','parent','family_member','school_staff','school_support','school_admin','school','kiosk','prehire','candidate'].includes(String(actor.role || '').toLowerCase());
   const openAttendance = !proctor && !event.actor_invited && !meetingRsvpEnabled(event) && !!event.agency_visible
     && await canJoinAgencyTrainingWithoutRsvp(event,actor.id);
-  if (edit ? !proctor : !proctor && !event.actor_invited && !openAttendance && !(visible && event.agency_visible && visibleStaff)) throw trainingError(403, edit ? 'Only the proctor or coproctors may change this training.' : 'You are not invited to this training.');
-  return { event, proctor, openAttendance };
+  if (edit ? !proctor : !proctor && !event.actor_invited && !openAttendance && !(visible && (organizer || (event.agency_visible && visibleStaff)))) throw trainingError(403, edit ? 'Only the proctor or coproctors may change this training.' : 'You are not invited to this training.');
+  return { event, proctor, openAttendance, canManageSchedule };
 }
 export async function createScheduledTraining(input, actor) {
   const {default:TeamArtifact}=await import('../models/ProviderScheduleEventArtifact.model.js');
@@ -72,9 +76,15 @@ export async function createScheduledTraining(input, actor) {
   if (input.agenda && (!Array.isArray(input.agenda) || input.agenda.length>50)) throw trainingError(400,'Choose up to 50 agenda items.');
   if (input.goals && (!Array.isArray(input.goals) || input.goals.length>50)) throw trainingError(400,'Choose up to 50 goals.');
   const settings = normalizeMeetingSettings(input.meetingSettings, defaultMeetingSettings('training'));
+  if (input.trainingRsvpLeadMinutes !== undefined && ![0,30].includes(input.trainingRsvpLeadMinutes)) throw trainingError(400,'Choose a supported RSVP cutoff.');
+  if (input.autoCancelEmptyTraining !== undefined && typeof input.autoCancelEmptyTraining !== 'boolean') throw trainingError(400,'Choose whether to cancel empty sessions.');
+  settings.trainingRsvpLeadMinutes = input.trainingRsvpLeadMinutes ?? 30;
+  settings.autoCancelEmptyTraining = input.autoCancelEmptyTraining === true;
+  if (settings.autoCancelEmptyTraining && (!settings.rsvpEnabled || settings.trainingRsvpLeadMinutes !== 30)) throw trainingError(400,'Automatic cancellation requires RSVP with a 30-minute cutoff.');
   const firstStart = Math.min(...value.sessions.map(session => parseUtcDate(session.startAt).getTime()));
   if (settings.registrationClosesAt && Date.parse(settings.registrationClosesAt) > firstStart) throw trainingError(400, 'Registration must close by the first training date.');
-  settings.registrationClosesAt ||= new Date(firstStart).toISOString();
+  // With no explicit cutoff, series invitations close at the first date and
+  // an individual calendar session closes at its own start.
   settings.attendance = true; settings.compensation = true;
   const seriesKey = randomUUID();
   const db = await pool.getConnection(); const events = [];
