@@ -57,6 +57,25 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET && !process.env.AURICWELL_
   await fixture.db.query('DELETE FROM clinical_diagnosis_sets');await fixture.db.query('DELETE FROM clinical_client_context');await fixture.db.query('DELETE FROM clinical_diagnoses');
  });
  const input=async (sections,target=scope)=>({sourceHash:(await getIntakeSectionAmendments(user,target)).sourceHash,reason:'Correct the recorded source',attested:true,sections});
+ it('restarts only the compared private draft and keeps stale writes invalid across the restart', async () => {
+  const {openReview,writeReview}=await import('../diagnosisReview.service.js');
+  const key='2:7:intake_confirmed:21';
+  const source=await openReview(user,2,key);
+  const request={revision:source.revision,sourceHash:source.sourceHash};
+  const old=await writeReview(user,2,key,{...request,action:'draft',entries:source.entries,draftVersion:0});
+  const other=source.entries.map(r=>({...r,justification:'Fictional second-tab wording'}));
+  const newer=await writeReview(user,2,key,{...request,action:'draft',entries:other,...old});
+  await expect(writeReview(user,2,key,{...request,action:'restart',...old})).rejects.toMatchObject({status:409});
+  expect((await openReview(user,2,key)).draft.after).toEqual(other);
+  const reset=await writeReview(user,2,key,{...request,action:'restart',...newer});
+  expect(reset.draftVersion).toBeGreaterThan(newer.draftVersion);
+  await expect(writeReview(user,2,key,{...request,action:'draft',entries:other,...old})).rejects.toMatchObject({status:409});
+  const reopened=await openReview(user,2,key);
+  expect(reopened.draft.after).toEqual(source.entries);
+  expect(reopened.canonical).toEqual(source.canonical);
+  expect(reopened.revision).toBe(source.revision);
+  expect(reopened.status).toBe('open');
+ });
  it('updates current context atomically and rejects a stale simultaneous editor',async()=>{
   expect(await readClientClinicalContext(scope)).toMatchObject({revision:0,presentingProblem:null,diagnoses:[]});
   const data={revision:0,presentingProblem:'Current concern',diagnoses:[{icd10Code:'F41.9',description:'Synthetic anxiety',justification:'Observed impact',isPrimary:true}]};

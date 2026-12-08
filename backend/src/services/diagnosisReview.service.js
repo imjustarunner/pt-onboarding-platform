@@ -268,6 +268,15 @@ async function applyChart(scope, source, entries, user, db) {
   );
 }
 
+async function persistDraft(db, args, reviewer, version, draft) {
+  await db.execute(
+    'INSERT INTO clinical_diagnosis_review_drafts (agency_id,client_id,source_kind,source_id,reviewer_id,version,draft_enc) VALUES (?,?,?,?,?,1,?) ON DUPLICATE KEY UPDATE version=version+1,draft_enc=VALUES(draft_enc)',
+    [...args, reviewer, encode(draft)],
+  );
+  await db.commit();
+  return { draftVersion: version + 1 };
+}
+
 async function mutateReview(user, scope, input) {
   const args = keys(scope),
     db = await clinicalPool.getConnection();
@@ -298,12 +307,15 @@ async function mutateReview(user, scope, input) {
         input.revision !== r.revision
       )
         throw reviewError(409, 'The committed list or draft changed again.');
-      await db.execute(`DELETE FROM clinical_diagnosis_review_drafts WHERE ${where} AND reviewer_id=?`, [
-        ...args,
-        user.id,
-      ]);
-      await db.commit();
-      return { draftVersion: 0 };
+      // Replacing in place keeps the version increasing. An earlier tab must
+      // never match a recycled version after the reviewer starts over.
+      return await persistDraft(db, args, user.id, r.draftVersion, {
+        before: r.entries,
+        sources: r.sources,
+        after: r.entries,
+        revision: r.revision,
+        sourceHash: r.source.hash,
+      });
     }
     if (input.draftVersion !== r.draftVersion)
       throw reviewError(409, 'This reviewer’s draft changed in another session.');
@@ -331,14 +343,7 @@ async function mutateReview(user, scope, input) {
       revision: input.revision,
       sourceHash: input.sourceHash,
     };
-    if (input.action === 'draft') {
-      await db.execute(
-        'INSERT INTO clinical_diagnosis_review_drafts (agency_id,client_id,source_kind,source_id,reviewer_id,version,draft_enc) VALUES (?,?,?,?,?,1,?) ON DUPLICATE KEY UPDATE version=version+1,draft_enc=VALUES(draft_enc)',
-        [...args, user.id, encode(draft)],
-      );
-      await db.commit();
-      return { draftVersion: r.draftVersion + 1 };
-    }
+    if (input.action === 'draft') return await persistDraft(db, args, user.id, r.draftVersion, draft);
     if (!['save', 'follow'].includes(input.action)) throw reviewError(400, 'Choose a review action.');
     if (r.source.pending)
       throw reviewError(

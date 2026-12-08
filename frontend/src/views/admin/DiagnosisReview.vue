@@ -118,11 +118,48 @@
           </ul>
         </details>
         <div v-if="conflict" role="alert" class="notice">
-          <strong>The committed list changed. Your draft is preserved.</strong>
+          <strong>{{
+            sameListVersion(basis(), conflict) ? 'Your saved draft changed.' : 'The committed list changed.'
+          }}</strong>
+          <p>
+            Compare the latest versions below with the edits in this tab. You can skip this list and return to
+            it in this workspace.
+          </p>
+          <p><strong>Current committed list</strong></p>
           <ol>
-            <li v-for="row in conflict" :key="row.id">{{ row.code }} — {{ row.justification || 'Blank' }}</li>
+            <li v-for="row in conflict.entries" :key="row.id">
+              {{ row.code }} — {{ row.justification || 'Blank' }}
+            </li>
           </ol>
-          <button class="btn" :disabled="busy" @click="restart">Start again from the committed list</button>
+          <p v-if="!conflict.entries.length">No diagnoses remaining</p>
+          <template v-if="conflict.draft">
+            <p><strong>Your latest saved draft</strong></p>
+            <ol>
+              <li v-for="row in conflict.draft.after" :key="row.id">
+                {{ row.code }} — {{ row.justification || 'Blank' }}
+              </li>
+            </ol>
+            <p v-if="!conflict.draft.after.length">No diagnoses remaining</p>
+            <button
+              v-if="sameListVersion(conflict.draft, conflict)"
+              class="btn"
+              :disabled="busy"
+              @click="resolveConflict('load')"
+            >
+              Load my saved draft
+            </button>
+          </template>
+          <button
+            v-if="sameListVersion(basis(), conflict)"
+            class="btn"
+            :disabled="busy"
+            @click="resolveConflict('draft')"
+          >
+            Keep this tab’s edits as my draft
+          </button>
+          <button class="btn" :disabled="busy" @click="resolveConflict('restart')">
+            Start again from the committed list
+          </button>
         </div>
         <div v-if="active.pending" class="notice">
           A signed amendment is awaiting supervisor approval.
@@ -292,7 +329,7 @@
   </section>
 </template>
 <script setup>
-import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import api from '../../services/api';
 import { useAgencyStore } from '../../store/agency';
@@ -385,6 +422,31 @@ let timer,
   dirty = 0,
   ack = 0,
   targets = [];
+// Unsaved conflict edits belong to this mounted practice workspace only.
+const parked = new Map();
+function basis() {
+  return active.value.draft || active.value;
+}
+function sameListVersion(left, right) {
+  return left.revision === right.revision && left.sourceHash === right.sourceHash;
+}
+function sameRows(left, right) {
+  return (
+    left.length === right.length &&
+    left.every(
+      (row, i) =>
+        row.id === right[i].id &&
+        row.justification === right[i].justification &&
+        row.copiedFrom === right[i].copiedFrom &&
+        row.confirmed === right[i].confirmed,
+    )
+  );
+}
+function showConflict(data) {
+  conflict.value = data;
+  notice.value =
+    dirty === ack ? 'Compare your draft before saving.' : 'Your latest edits are only in this tab.';
+}
 function message(e) {
   return e?.response?.data?.error?.message || e.message || 'Could not save the review.';
 }
@@ -403,13 +465,15 @@ async function readItem(key, version = epoch) {
   if (!key) {
     active.value = null;
     rows.value = [];
+    dirty = ack = 0;
+    conflict.value = null;
     return;
   }
   let { data } = await api.get(path(key), options());
   if (version !== epoch) return;
   // Anchor the source revision before the first keystroke. A concurrent clinical
   // change can then leave this reviewer's draft recoverable on the server.
-  if (!data.draft) {
+  if (!data.draft && !parked.has(key)) {
     try {
       const saved = await api.post(
         path(key),
@@ -436,16 +500,28 @@ async function readItem(key, version = epoch) {
   rows.value = clone(data.draft?.after || data.entries);
   undoStack.value = [];
   dirty = ack = 0;
-  conflict.value =
-    data.draft && (data.draft.revision !== data.revision || data.draft.sourceHash !== data.sourceHash)
-      ? data.entries
-      : null;
+  conflict.value = null;
   notice.value = data.draft ? 'Server draft restored' : 'Ready for review';
+  const held = parked.get(key);
+  if (held) {
+    parked.delete(key);
+    active.value = { ...data, draft: held.basis };
+    rows.value = held.rows;
+    base.value = held.before;
+    sources.value = held.sources;
+    undoStack.value = held.undo;
+    dirty = 1;
+    showConflict(data);
+  } else if (data.draft && !sameListVersion(data.draft, data)) {
+    showConflict(data);
+  }
 }
 watch(
   id,
   async () => {
     const seq = ++epoch;
+    parked.clear();
+    conflict.value = null;
     clearTimeout(timer);
     active.value = null;
     items.value = [];
@@ -485,29 +561,47 @@ function body(action) {
 async function flush() {
   clearTimeout(timer);
   const run = async () => {
-    if (!active.value || dirty === ack) return;
+    if (!active.value || conflict.value || dirty === ack) return;
     const seq = epoch,
       key = active.value.key,
       mark = dirty;
+    const request = body('draft');
     try {
-      const { data } = await api.post(path(key), body('draft'), options());
+      const { data } = await api.post(path(key), request, options());
       if (seq !== epoch || active.value?.key !== key) return;
       active.value.draftVersion = data.draftVersion;
-      ack = mark;
-      notice.value = 'Draft saved';
     } catch (e) {
-      if (seq === epoch && e.response?.status === 409) {
-        const { data } = await api.get(path(key), options());
-        conflict.value = data.entries;
+      if (seq !== epoch || active.value?.key !== key) return;
+      notice.value = 'Draft save has not been confirmed. Keep this tab open.';
+      if (e.response?.status !== 409) throw e;
+      const { data } = await api.get(path(key), options());
+      if (seq !== epoch || active.value?.key !== key) return;
+      if (data.draftVersion === request.draftVersion && sameListVersion(request, data)) throw e;
+      // An interrupted response can leave exactly this write on the server.
+      if (
+        !data.draft ||
+        !sameListVersion(request, data) ||
+        !sameListVersion(data.draft, data) ||
+        !sameRows(data.draft.after, request.entries)
+      ) {
+        showConflict(data);
+        return;
       }
-      throw e;
+      active.value.draftVersion = data.draftVersion;
     }
+    ack = mark;
+    error.value = '';
+    notice.value = dirty === ack ? 'Draft saved' : 'Saving draft…';
   };
   writing = writing.catch(() => {}).then(run);
   return writing;
 }
 function changedDraft() {
   dirty++;
+  if (conflict.value) {
+    notice.value = 'Your latest edits are only in this tab.';
+    return;
+  }
   notice.value = 'Saving draft…';
   clearTimeout(timer);
   timer = setTimeout(
@@ -569,26 +663,77 @@ async function action(fn) {
     busy.value = false;
   }
 }
-async function restart() {
+async function resolveConflict(choice) {
   await action(async () => {
-    if (!window.confirm('Replace your saved draft with the current committed list?')) return;
+    const seq = epoch;
+    clearTimeout(timer);
+    await writing.catch(() => {});
+    if (seq !== epoch) return;
+    const compared = conflict.value;
+    if (!compared) return;
     const key = active.value.key;
-    const { data } = await api.get(path(key), options());
-    await api.post(
-      path(key),
-      {
-        action: 'restart',
-        draftVersion: active.value.draftVersion,
-        revision: data.revision,
-        sourceHash: data.sourceHash,
-      },
-      options(),
-    );
-    await readItem(key);
+    if (choice === 'load') {
+      if (window.confirm('Replace the edits in this tab with your latest saved draft?')) await readItem(key);
+      return;
+    }
+    const restart = choice === 'restart';
+    if (!restart && !sameListVersion(basis(), compared)) return;
+    const prompt = restart
+      ? 'Discard the edits in this tab and replace your saved draft with the committed list shown above?'
+      : 'Replace the saved draft shown above with the edits in this tab?';
+    if (!window.confirm(prompt)) return;
+    const { revision, sourceHash, draftVersion } = compared;
+    try {
+      await api.post(
+        path(key),
+        {
+          action: choice,
+          revision,
+          sourceHash,
+          draftVersion,
+          ...(restart ? {} : { entries: clone(rows.value) }),
+        },
+        options(),
+      );
+    } catch (e) {
+      if (e.response?.status !== 409) throw e;
+      const { data } = await api.get(path(key), options());
+      if (seq !== epoch || active.value?.key !== key) return;
+      showConflict(data);
+      error.value =
+        'The list or saved draft changed during your choice. Compare the updated versions and choose again.';
+      return;
+    }
+    if (seq === epoch) await readItem(key, seq);
   });
+}
+async function switchItem(key) {
+  if (key && key === active.value?.key) return;
+  const seq = epoch;
+  await flush();
+  if (seq !== epoch) return;
+  const previous = active.value?.key;
+  if (active.value && conflict.value && dirty !== ack) {
+    const { revision, sourceHash } = basis();
+    parked.set(active.value.key, {
+      basis: { revision, sourceHash },
+      rows: clone(rows.value),
+      before: clone(base.value),
+      sources: clone(sources.value),
+      undo: clone(undoStack.value),
+    });
+  }
+  try {
+    await readItem(key);
+  } catch (e) {
+    if (seq === epoch && previous === active.value?.key) parked.delete(previous);
+    throw e;
+  }
 }
 async function approve() {
   await action(async () => {
+    await flush();
+    if (conflict.value) return;
     const a = active.value;
     await api.post(
       path(a.key) + '/approve',
@@ -602,8 +747,7 @@ async function approve() {
 }
 async function select(key) {
   await action(async () => {
-    await flush();
-    await readItem(key);
+    await switchItem(key);
     view.value = 'Review workspace';
     await position();
   });
@@ -616,16 +760,14 @@ function successor(previous) {
 }
 async function changeFilter() {
   await action(async () => {
-    await flush();
-    if (!filtered.value.some((i) => i.key === active.value?.key)) await readItem(filtered.value[0]?.key);
+    if (!filtered.value.some((i) => i.key === active.value?.key)) await switchItem(filtered.value[0]?.key);
     await position();
   });
 }
 async function skip() {
   await action(async () => {
-    await flush();
     const key = successor(active.value.key);
-    if (key) await readItem(key);
+    if (key) await switchItem(key);
     await position();
   });
 }
@@ -637,8 +779,18 @@ function preview(actionType) {
 }
 async function save() {
   await action(async () => {
-    await flush();
-    const key = active.value.key;
+    try {
+      await flush();
+    } catch (e) {
+      close();
+      throw e;
+    }
+    if (conflict.value) {
+      close();
+      return;
+    }
+    const key = active.value.key,
+      seq = epoch;
     try {
       await api.post(
         path(key),
@@ -649,7 +801,9 @@ async function save() {
       if (e.response?.status === 409) {
         close();
         const { data } = await api.get(path(key), options());
-        conflict.value = data.entries;
+        if (seq !== epoch || active.value?.key !== key) return;
+        if (data.draftVersion !== active.value.draftVersion || !sameListVersion(basis(), data))
+          showConflict(data);
       }
       throw e;
     }
@@ -665,13 +819,25 @@ async function save() {
 onBeforeRouteLeave(async () => {
   try {
     await flush();
-    return true;
+    return (
+      !(parked.size || dirty !== ack) ||
+      window.confirm('Leave Diagnosis Review and discard edits held only in this tab?')
+    );
   } catch (e) {
     error.value = message(e);
     return false;
   }
 });
+function warnIfUnsaved(event) {
+  if (parked.size || dirty !== ack) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', warnIfUnsaved));
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', warnIfUnsaved);
+  parked.clear();
   clearTimeout(timer);
   epoch++;
 });
