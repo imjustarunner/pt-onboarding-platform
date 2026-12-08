@@ -59,7 +59,9 @@ describe('Round 3 multi-organization batching & mailbox CTE scoping', () => {
     expect(failed.unread).toBeNull();
     expect(failed.unreadByChannel).toBeNull();
 
-    // 403/404 from batch means no eligible orgs — still complete with chat counts only.
+    // Aggregate denial requires fresh per-organization checks; only confirmed
+    // per-organization denials contribute nothing.
+    readEmail.mockRejectedValue(Object.assign(new Error('Forbidden'), { status: 403 }));
     readEmailBatch.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
     const revoked = await snapshot({ user: { id: 7 }, previewAgencyId: null });
     expect(revoked.status).toBe('complete');

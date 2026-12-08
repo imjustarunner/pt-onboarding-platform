@@ -754,7 +754,12 @@ class CommunicationConversation {
       'COALESCE(c.is_spam,0)=0',
       'COALESCE(c.is_unknown_sender,0)=0',
       groupSql.access,
-      resolvedMailboxVisibilitySql(userId, 'i')
+      resolvedMailboxVisibilitySql(userId, 'i'),
+      // A narrowed CTE must not turn a real out-of-scope mailbox into a missing
+      // mailbox. Also fail closed if a mismatched reference appears after the
+      // pre-check. The next snapshot can take the appropriate exceptional path.
+      `(c.inbox_id IS NULL OR (i.id IS NOT NULL AND i.agency_id <=> c.agency_id)
+        OR (i.id IS NULL AND NOT EXISTS (SELECT 1 FROM communication_inboxes actual_box WHERE actual_box.id=c.inbox_id)))`
     ];
     if (reviewerIds.length === 0) {
       where.push('NOT EXISTS (SELECT 1 FROM communication_routing_assignments routing_hold WHERE routing_hold.conversation_id=c.id AND routing_hold.agency_id=c.agency_id AND routing_hold.needs_review=1)');

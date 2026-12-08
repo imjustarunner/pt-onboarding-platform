@@ -1,3 +1,4 @@
+import { needsUnreadLegacyReader } from './conversaUnreadBatchScope.js';
 // The global badge counts conversations, not messages or work obligations.
 // The caller supplies current, authorized organization reads; no caller-supplied
 // organization list is accepted by the production endpoint. One chat aggregate
@@ -29,16 +30,19 @@ export function createConversaUnreadSnapshot({ listOrganizations, readEmail, rea
     const chat = Promise.resolve().then(() => readChat(user, previewAgencyId));
     // Attach the rejection handler immediately, before organization reads wait.
     const chatResult = chat.then(value => ({ value }), error => ({ error }));
-    if (typeof readEmailBatch === 'function' && ids.length > 0) {
+    let useLegacy = typeof readEmailBatch !== 'function';
+    if (!useLegacy && ids.length > 0) {
       if (!signal?.aborted) {
         try {
           const counts = await readEmailBatch(user, ids, previewAgencyId == null, previewAgencyId);
           add(counts);
         } catch (error) {
-          if (![401, 403, 404].includes(Number(error?.status))) unavailable++;
+          if (needsUnreadLegacyReader(error)) useLegacy = true;
+          else unavailable++;
         }
       }
-    } else {
+    }
+    if (useLegacy) {
       let next = 0;
       await Promise.all(Array.from({ length: Math.min(2, ids.length) }, async () => {
         while (!signal?.aborted && next < ids.length) {
