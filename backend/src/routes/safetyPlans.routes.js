@@ -6,7 +6,7 @@ import { attendanceLetterDelivery } from '../services/attendanceLetterDelivery.s
 const router=Router();
 router.use(authenticate);
 router.use((req,res,next)=>{res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});next();});
-const handle=fn=>async(req,res)=>{try{res.json(await fn(req));}catch(e){res.status(e.status||503).json({error:{message:e.status?e.message:'Safety plans are temporarily unavailable. Your changes have not been confirmed saved.'}});}};
+const handle=(fn,unavailable='Safety plans are temporarily unavailable. Your changes have not been confirmed saved.')=>async(req,res)=>{try{res.json(await fn(req));}catch(e){res.status(e.status||503).json({error:{message:e.status?e.message:unavailable}});}};
 router.get('/portal',handle(req=>records.portalList(req.user,req.query.clientId)));
 router.post('/portal/optional-release',handle(req=>records.portalStartRelease(req.user,req.body.clientId)));
 router.get('/portal/:shareId',handle(req=>records.portalRead(req.user,req.params.shareId)));
@@ -22,8 +22,8 @@ router.get('/filed',handle(async req=>{
 router.get('/template',handle(req=>records.templateFor(req.user,req.query)));
 router.get('/',handle(req=>records.listPlans(req.user,req.query)));
 router.post('/',handle(req=>records.savePlan(req.user,req.body)));
-router.get('/:id/attendance-delivery',handle(req=>attendanceLetterDelivery.options(req.user,req.params.id)));
-router.post('/:id/attendance-delivery',handle(req=>attendanceLetterDelivery.deliver(req.user,req.params.id,req.body)));
+router.get('/:id/attendance-delivery',handle(req=>attendanceLetterDelivery.options(req.user,req.params.id),'The signed letter’s delivery options could not be loaded. Reopen the letter to check its delivery history.'));
+router.post('/:id/attendance-delivery',handle(req=>attendanceLetterDelivery.deliver(req.user,req.params.id,req.body),'Delivery of the signed letter could not be confirmed. Check its delivery history before trying again.'));
 router.get('/:id/attendance-pdf',async(req,res)=>{
  try{const plan=await records.readPlan(req.user,req.params.id);if(plan.documentKey!=='attendance-verification'||!plan.signers.some(s=>s.kind==='clinician'&&s.signedAt&&!s.revokedAt))return res.status(400).json({error:{message:'Sign an appointment letter before downloading it.'}});
   const bytes=await(await import('../services/attendanceLetterPdf.service.js')).attendanceLetterPdf(plan);res.type('application/pdf').set('Content-Disposition','attachment; filename="appointment-letter.pdf"').send(bytes);

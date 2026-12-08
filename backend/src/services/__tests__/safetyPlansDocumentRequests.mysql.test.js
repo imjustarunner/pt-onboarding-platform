@@ -72,6 +72,18 @@ describe.skipIf(!socketPath)('shared document lifecycle on MySQL',()=>{
   afterAll(async()=>{await fixture.pool?.end();if(root){await root.query('DROP DATABASE IF EXISTS '+dbName);await root.end();}});
   beforeEach(()=>{fixture.contacts=new Map([[dependent.key,dependent],[parent.key,parent]]);fixture.disabled.clear();fixture.deliveries=[];});
 
+  it('stores appointment-letter delivery receipts for long recipient IDs and preserves the prior audit event',async()=>{
+    const [plan]=await fixture.pool.execute("INSERT INTO clinical_form_records(agency_id,client_id,created_by_user_id,document_key) VALUES (2,41,8,'attendance-verification')");
+    const insert=action=>fixture.pool.execute('INSERT INTO clinical_form_events(plan_id,version,actor_user_id,action) VALUES (?,1,8,?)',[plan.insertId,action]);
+    await insert('signed');
+    const receipt='attendance_delivery:portal:user_4294967295:sending';
+    await expect(insert(receipt)).rejects.toMatchObject({code:'ER_DATA_TOO_LONG'});
+    const sql=await readFile(new URL('../../../../database/clinical_migrations/053_attendance_letter_delivery_actions.sql',import.meta.url),'utf8');
+    await fixture.pool.query(sql);
+    await insert(receipt);
+    const [events]=await fixture.pool.execute('SELECT action FROM clinical_form_events WHERE plan_id=? ORDER BY id',[plan.insertId]);
+    expect(events.map(row=>row.action)).toEqual(['signed',receipt]);
+  });
   it('adds assignment attribution without altering historical share events',async()=>{
     const sql=await readFile(new URL('../../../../database/migrations/1752_client_update_workflows.sql',import.meta.url),'utf8');
     for(const statement of splitSqlStatements(stripSqlLineComments(sql))){
