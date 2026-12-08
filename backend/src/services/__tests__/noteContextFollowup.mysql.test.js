@@ -7,7 +7,9 @@ vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:(...args)=>fix
 vi.mock('../../config/database.js',()=>({default:{execute:vi.fn()},onTableWrite:vi.fn()}));
 vi.mock('../../models/ClientIntakeNoteDraft.model.js',()=>({default:{findForClient:vi.fn(async()=>fixture.source)}}));
 vi.mock('../narrivaAccess.service.js',()=>({requireNarrivaClient:vi.fn(async()=>({id:7}))}));
-vi.mock('../staffCareEligibility.service.js',()=>({requireStaffCareEligibility:vi.fn(async()=>({credential:'LPC',agencyRole:'provider'}))}));
+vi.mock('../intakeDraftMutationLock.service.js',()=>({withIntakeDraftMutationLock:async(id,work)=>work()}));
+vi.mock('../diagnosisReviewCohort.service.js',async original=>({...await original(),diagnosisReviewCohort:async()=>[{agencyId:2,clientId:7,kind:'intake_confirmed',sourceId:21,key:'2:7:intake_confirmed:21'}]}));
+vi.mock('../staffCareEligibility.service.js',()=>({readStaffCareEligibility:async()=>({credential:'LPC',agencyRole:'provider',canProvideCare:true}),requireStaffCareEligibility:vi.fn(async()=>({credential:'LPC',agencyRole:'provider'}))}));
 vi.mock('../clinicalNoteSigningToken.service.js',()=>({assertClinicalSigner:vi.fn()}));
 vi.mock('../supervisedBillingPolicy.service.js',()=>({resolveNoteDocumentationPolicy:vi.fn(async()=>({supervisorUserId:fixture.supervisor}))}));
 vi.mock('../clinicalDiagnosisPolicy.service.js',()=>({validateDiagnosisWrite:vi.fn(async()=>{}),saveDiagnosisReview:vi.fn()}));
@@ -25,7 +27,7 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
   if(!socketPath.startsWith('/private/tmp/pt-note-followup-validation/'))throw new Error('Use the isolated synthetic test socket.');
   admin=await mysql.createConnection({socketPath,user:'root'});await admin.query('CREATE DATABASE '+name);
   fixture.db=mysql.createPool({socketPath,user:'root',database:name,connectionLimit:4,dateStrings:true});
-  for(const file of ['045_current_clinical_context.sql','046_intake_section_amendments.sql','047_client_chart_medications.sql']){
+  for(const file of ['045_current_clinical_context.sql','046_intake_section_amendments.sql','047_client_chart_medications.sql','054_diagnosis_review_workspace.sql']){
    const sql=await readFile(new URL('../../../../database/clinical_migrations/'+file,import.meta.url),'utf8');
    for(const statement of sql.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
   }
@@ -41,7 +43,7 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
  afterAll(async()=>{vi.unstubAllEnvs();if(fixture.db)await fixture.db.end();if(admin){await admin.query('DROP DATABASE '+name);await admin.end();}});
  beforeEach(async()=>{
   fixture.supervisor=null;
-  for(const table of ['clinical_intake_amendment_heads','clinical_intake_amendment_approvals','clinical_intake_amendments'])await fixture.db.query('TRUNCATE TABLE '+table);
+  for(const table of ['clinical_diagnosis_review_history','clinical_diagnosis_review_lists','clinical_diagnosis_review_drafts','clinical_intake_amendment_heads','clinical_intake_amendment_approvals','clinical_intake_amendments'])await fixture.db.query('TRUNCATE TABLE '+table);
   fixture.source={id:21,status:'final',confirmed_dx_json:JSON.stringify({diagnoses:[{code:'F41.9',isPrimary:true,justification:'Original rationale'}]}),note_body_enc:maybeEncryptNotePayload('Original intake'),note_sections_json_enc:maybeEncryptNotePayload(JSON.stringify([{key:'presenting_problem',label:'Presenting Problem',body:'Original concern'},{key:'history',label:'History',body:'Original history'}]))};
   await fixture.db.query('DELETE FROM clinical_client_context');await fixture.db.query('DELETE FROM clinical_diagnoses');
  });
@@ -97,7 +99,7 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
   const {reviewEntries,reviewedEntries,amendedReviewDiagnoses}=await import('../diagnosisReviewEntries.service.js');
   const all=reviewEntries(original,'intake_confirmed');
   const edits=all.slice(2).map((r,i)=>({...r,copiedFrom:all[0].id,confirmed:true,justification:i===1?'Independent edited wording':'Source wording'}));
-  const reviewed=reviewedEntries(edits,all,all,true),diagnoses=amendedReviewDiagnoses(original,reviewed,'intake_confirmed');
+  expect(amendedReviewDiagnoses(original,reviewedEntries(edits,all,all,true),'intake_confirmed')).toHaveLength(4);
   await expect(async()=>reviewedEntries(edits,all,all,false)).rejects.toMatchObject({status:403});
   await fixture.db.query('CREATE TABLE IF NOT EXISTS clinical_claims (id INT PRIMARY KEY, agency_id INT, client_id INT, claim_lifecycle VARCHAR(40), diagnosis_codes_json JSON, amount_cents INT, billing_revision INT)');
   await fixture.db.query('CREATE TABLE IF NOT EXISTS clinical_claim_lines (id INT PRIMARY KEY, clinical_claim_id INT, diagnosis_pointers VARCHAR(40), units INT, charge_cents INT)');
@@ -109,15 +111,32 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
   expect(priorClaim.claim).toHaveLength(1);
   expect(priorClaim.line).toHaveLength(1);
   const priorChart=await readClientClinicalContext(scope);
-  const signed=await signIntakeSectionAmendment(user,scope,{...await input([]),diagnoses},{historicalReview:{diagnoses}});
+  const {openReview,writeReview,approveReview}=await import('../diagnosisReview.service.js');
+  const key='2:7:intake_confirmed:21';
+  const opened=await openReview(user,2,key);
+  expect(opened.entries).toHaveLength(6);
+  const saved=await writeReview(user,2,key,{action:'save',entries:edits,draftVersion:opened.draftVersion,revision:opened.revision,sourceHash:opened.sourceHash,attested:true,reason:'Reviewed historical fixture only'});
+  expect(saved.status).toBe(supervisor?'follow':'done');
+  const signed=saved.amendment;
+  const [events]=await fixture.db.query('SELECT id, actor_user_id, revision FROM clinical_diagnosis_review_history');
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({actor_user_id:user.id,revision:1});
+  await expect(fixture.db.execute('UPDATE clinical_diagnosis_review_history SET revision=2 WHERE id=?',[events[0].id])).rejects.toThrow('immutable');
   if(supervisor){
     expect(signed.awaitingSupervisor).toBe(true);
     expect((await getIntakeSectionAmendments(user,scope)).diagnoses).toHaveLength(6);
     expect(await readClientClinicalContext(scope)).toEqual(priorChart);
     expect(await readPending()).toEqual(priorClaim);
-    await approveIntakeSectionAmendment({id:supervisor},scope,{amendmentId:signed.amendmentId,contentHash:signed.contentHash,attested:true});
+    const supervisorView=await openReview({id:supervisor},2,key);
+    expect(supervisorView.status).toBe('follow');
+    expect(supervisorView.capabilities.approveAmendment).toBe(true);
+    await approveReview({id:supervisor},2,key,{contentHash:supervisorView.pending.contentHash,attested:true});
   }
   const reopened=await getIntakeSectionAmendments(user,scope);
+  const reviewReadback=await openReview(user,2,key);
+  expect(reviewReadback.status).toBe('done');
+  expect(reviewReadback.canonical).toEqual(reviewReadback.entries);
+  expect(reviewReadback.entries.map(r=>r.id)).toEqual(edits.map(r=>r.id));
   expect(reopened.diagnoses).toHaveLength(4);
   expect(reopened.diagnoses.map(d=>d.reviewEntryId)).toEqual(['entry-3','entry-4','entry-5','entry-6']);
   expect(reopened.diagnoses.map(d=>d.isPrimary)).toEqual([true,false,false,false]);

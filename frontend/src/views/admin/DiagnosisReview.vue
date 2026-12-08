@@ -438,7 +438,7 @@ async function readItem(key, version = epoch) {
   dirty = ack = 0;
   conflict.value =
     data.draft && (data.draft.revision !== data.revision || data.draft.sourceHash !== data.sourceHash)
-      ? data.canonical
+      ? data.entries
       : null;
   notice.value = data.draft ? 'Server draft restored' : 'Ready for review';
 }
@@ -498,7 +498,7 @@ async function flush() {
     } catch (e) {
       if (seq === epoch && e.response?.status === 409) {
         const { data } = await api.get(path(key), options());
-        conflict.value = data.canonical;
+        conflict.value = data.entries;
       }
       throw e;
     }
@@ -649,7 +649,7 @@ async function save() {
       if (e.response?.status === 409) {
         close();
         const { data } = await api.get(path(key), options());
-        conflict.value = data.canonical;
+        conflict.value = data.entries;
       }
       throw e;
     }
