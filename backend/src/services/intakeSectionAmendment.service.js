@@ -70,16 +70,16 @@ async function publishAmendedProblem(scope, changes, db) {
   await touchClinicalContext(scope,db);
  }
 }
-export async function signIntakeSectionAmendment(user,scope,input,{database=clinicalPool}={}) {
+export async function signIntakeSectionAmendment(user,scope,input,{database=clinicalPool,transaction=null,historicalReview=null}={}) {
  const source=await sourceFor(user,scope.agencyId,scope.clientId,scope.intakeDraftId);
  assertClinicalSigner(user);
  const care=await requireStaffCareEligibility(user.id,scope.agencyId);
  if(input.attested!==true || typeof input.reason!=='string' || !input.reason.trim() || input.reason.length>2000)throw fail('Enter the reason and confirm the amendment before signing.',400);
  const policy=await resolveNoteDocumentationPolicy({agency_id:scope.agencyId,client_id:scope.clientId,created_by_user_id:user.id});
  if(!policy.supervisorUserId && (!isFullyLicensedCredentialText(care.credential) || ['intern','intern_plus'].includes(care.agencyRole)))throw fail('Assign the responsible clinical supervisor before signing an intake amendment.');
- const db=await database.getConnection();
+ const db=transaction || await database.getConnection();
  try{
-  await db.beginTransaction();
+  if(!transaction)await db.beginTransaction();
   await db.execute('INSERT IGNORE INTO clinical_intake_amendment_heads (agency_id,intake_draft_id) VALUES (?,?)',[scope.agencyId,scope.intakeDraftId]);
   const [[head]]=await db.execute('SELECT * FROM clinical_intake_amendment_heads WHERE agency_id=? AND intake_draft_id=? FOR UPDATE',[scope.agencyId,scope.intakeDraftId]);
   if(head.pending_id)throw fail('Review the pending intake amendment before creating another version.');
@@ -109,11 +109,11 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
    historicalDiagnoses=plan.diagnoses;
   }
   if(input.diagnoses !== undefined || historicalDiagnoses){
-   const diagnoses=historicalDiagnoses || normalizeTreatmentPlanDiagnoses(input.diagnoses);
-   if((!historicalDiagnoses && (!Array.isArray(input.diagnoses) || diagnoses.length!==input.diagnoses.length)) || diagnoses.length>20)throw fail('Review the diagnosis codes being amended.',400);
+   const diagnoses=historicalDiagnoses || (historicalReview ? historicalReview.diagnoses : normalizeTreatmentPlanDiagnoses(input.diagnoses));
+   if((!historicalDiagnoses && (!Array.isArray(input.diagnoses) || diagnoses.length!==input.diagnoses.length)) || (!historicalReview && diagnoses.length>20))throw fail('Review the diagnosis codes being amended.',400);
    for(const diagnosis of diagnoses)await validateDiagnosisWrite({...scope,createdByUserId:user.id,...diagnosis,icd10Code:diagnosis.icd10Code || diagnosis.icd10_code || diagnosis.code});
    const previous=current.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1)?.after || source.confirmed_dx_json || '{}';
-   if(JSON.stringify(diagnoses)!==previous)changes.push({key:'__diagnoses',label:'Confirmed diagnoses and justification',before:previous,after:JSON.stringify(diagnoses),...(historicalDiagnoses ? {effect:'historical_intake_only',ownerRequest:reviewedIntakeRequest} : {})});
+   if(JSON.stringify(diagnoses)!==previous)changes.push({key:'__diagnoses',label:'Confirmed diagnoses and justification',before:previous,after:JSON.stringify(diagnoses),...(historicalDiagnoses ? {effect:'historical_intake_only',ownerRequest:reviewedIntakeRequest} : {}),...(historicalReview ? {effect:'historical_intake_only',requiresClinicalReview:diagnoses.length===0} : {})});
   }
   if(!changes.length)throw fail('Change at least one intake section before signing.',400);
   const contentHash=hash({scope,sourceHash:current.sourceHash,reason:input.reason.trim(),changes,authorUserId:user.id});
@@ -127,9 +127,9 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
    await db.execute('UPDATE clinical_intake_amendment_heads SET effective_id=? WHERE agency_id=? AND intake_draft_id=?',[saved.insertId,scope.agencyId,scope.intakeDraftId]);
    await publishAmendedProblem({...scope,actorUserId:user.id},changes,db);
   }
-  await db.commit();
+  if(!transaction)await db.commit();
   return {amendmentId:saved.insertId,awaitingSupervisor:!!policy.supervisorUserId,contentHash};
- }catch(error){await db.rollback();throw error;}finally{db.release();}
+ }catch(error){if(!transaction)await db.rollback();throw error;}finally{if(!transaction)db.release();}
 }
 export async function approveIntakeSectionAmendment(user,scope,input) {
  await sourceFor(user,scope.agencyId,scope.clientId,scope.intakeDraftId);

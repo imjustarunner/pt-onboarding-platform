@@ -55,6 +55,9 @@ export function constrainPreviewInput(input, agencyId) {
   }
 }
 export function previewRouteAllowed(method, path) {
+  if (method==='GET' && /^\/clinical-data\/diagnosis-review(?:\/list\/[^/]+)?$/.test(path)) return true;
+  if (method==='POST' && /^\/clinical-data\/diagnosis-review\/list\/[^/]+(?:\/approve)?$/.test(path)) return true;
+  if (method==='PUT' && path==='/clinical-data/diagnosis-review/position') return true;
   if(method==='GET' && path==='/secure-family-sharing-notice')return true;
   if(method==='POST' && path==='/secure-family-sharing-notice/ack')return true;
   if (method === 'GET' && /^\/secure-session-comments\/(today|history|badges|appointments\/\d+)$/.test(path)) return true;
