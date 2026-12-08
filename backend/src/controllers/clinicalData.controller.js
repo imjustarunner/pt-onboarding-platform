@@ -370,13 +370,27 @@ export const createSessionNote = async (req, res, next) => {
       throw Object.assign(new Error('The session service changed. Reload the appointment and regenerate or review the note for its current service before attaching.'), { status: 409, code: 'CLINICAL_SERVICE_CHANGED' });
     }
     Object.assign(session, currentSession);
+    let coveredRenderer=null;
+    if (req.body?.documentForRenderer === true) {
+      const fields=['documentForRenderer','agencyId','title','noteType','notePayload'];
+      if (Object.keys(req.body).some(key=>!fields.includes(key)) || Number(req.body.agencyId)!==Number(currentSession.agency_id)) {
+        throw Object.assign(new Error('Use the manual covering note for this encounter and practice.'),{status:400});
+      }
+      if (draftIdMeta || !notePayloadRaw?.trim() || noteTypeRaw !== 'PROGRESS_NOTE') throw Object.assign(new Error('Start a new clinical progress note from its actual encounter.'),{status:400});
+      const {coveringNoteAuthority}=await import('../services/coveringNoteAttestation.service.js');
+      const authority=await coveringNoteAuthority(req.user,{agency_id:session.agency_id,client_id:session.client_id,clinical_session_id:session.id,created_by_user_id:req.user.id},currentSession);
+      const [[existing]]=await attachDb.execute('SELECT id FROM clinical_notes WHERE clinical_session_id=? AND agency_id=? AND client_id=? AND is_deleted=0 LIMIT 1',[session.id,session.agency_id,session.client_id]);
+      const [[draft]]=await pool.execute('SELECT id FROM clinical_note_drafts WHERE clinical_session_id=? AND agency_id=? AND client_id=? AND user_id=? AND archived_at IS NULL LIMIT 1',[session.id,session.agency_id,session.client_id,authority.renderingUserId]);
+      if (existing || draft) throw Object.assign(new Error('Documentation already exists for this encounter. Reopen the session to review it.'),{status:409});
+      coveredRenderer=authority.renderingUserId;
+    }
     const protectPreflight=async()=>{
       if(sourceDraft && (Number(sourceDraft.agency_id)!==Number(session.agency_id) || Number(sourceDraft.client_id)!==Number(session.client_id)
         || sourceDraft.clinical_session_id && Number(sourceDraft.clinical_session_id)!==Number(session.id))) {
         throw Object.assign(new Error('The saved draft belongs to a different client or session. Open its original appointment.'),{status:409});
       }
       if (fullProgressNoteRequiresSession({ toolId: metadata.toolId, serviceCode: selectedService, noteKind: noteTypeRaw })) {
-        assertActualProgressSessionSnapshot(currentSession, { providerUserId: req.user.id });
+        assertActualProgressSessionSnapshot(currentSession, { providerUserId: coveredRenderer || req.user.id });
         metadata.dateOfService = progressNoteServiceDate(currentSession, metadata, sourceDraft?.date_of_service);
       }
       if (selectedService && !reviewOnly && !metadata.nonBillable) {
@@ -428,6 +442,10 @@ export const createSessionNote = async (req, res, next) => {
         metadataJson: metadata,
         createdByUserId: req.user.id
       }, { executor: attachDb });
+      if (coveredRenderer) {
+        await attachDb.execute('UPDATE clinical_notes SET covering_rendered_by_user_id=? WHERE id=? AND agency_id=? AND provider_signed_at IS NULL',[coveredRenderer,note.id,session.agency_id]);
+        note.covering_rendered_by_user_id=coveredRenderer;
+      }
     }
 
     await attachDb.commit();

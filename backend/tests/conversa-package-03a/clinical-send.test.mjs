@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {loadSource,plain} from './source-fixture.mjs';
 import * as attempt from '../../src/services/clinicalSmsAttempt.service.js';
+import * as perfIsolation from '../../src/utils/perfIsolation.js';
 import * as identity from '../../src/utils/smsThreadIdentity.js';
 import * as intents from '../../src/services/conversaSendIntent.service.js';
 import {DatabaseSync} from 'node:sqlite';
@@ -39,6 +40,7 @@ test('denied access and recipient preview never create an attempt or submit a te
 
 async function carrierFixture({response,networkError,preflightError}={}){let calls=0;const {default:Vonage}=await loadSource('services/vonage.service.js',{
   './clinicalSmsAttempt.service.js':attempt,
+  '../utils/perfIsolation.js':perfIsolation,
   './notifyre.service.js':{smsTransport:()=> 'vonage'},
   './smsCompliance.service.js':{prepareSmsDelivery:async()=>{if(preflightError)throw preflightError;return {to:'+12025550100',from:'+12025550101',body:'Synthetic text'};}},
   './vonage10dlc.service.js':{verifyCarrierSmsDelivery:async()=>{}},

@@ -69,7 +69,7 @@ export async function getSessionSecurity(decoded, token) {
     // End the ledger and payroll clock at the actual deadline, even after sleep.
     if (result.affectedRows) await finalizeExpiredSession(decoded, state.expiresAt);
   }
-  return { key, policy, state };
+  return { key, policy, state, metadataRecorded: Boolean(row?.session_ref && row?.started_at && row?.ip_source) };
 }
 
 export async function finalizeExpiredSession(user, expiresAt) {

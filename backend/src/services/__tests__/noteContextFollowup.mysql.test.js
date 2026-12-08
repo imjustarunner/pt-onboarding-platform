@@ -1,6 +1,9 @@
 import {beforeAll,afterAll,beforeEach,describe,it,expect,vi} from 'vitest';
 import mysql from 'mysql2/promise';
 import {randomBytes} from 'node:crypto';
+import {proposeImportedIntakeRepair} from '../importedIntakeDiagnosisRepair.service.js';
+vi.mock('../clientPrimaryCoverage.service.js',()=>({clientPrimaryCoverage:async()=>({program:'medicaid'})}));
+vi.mock('../reviewedIntakeScope.service.js',async original=>({...await original(),isReviewedIntake:({proof})=>proof==='synthetic-proof'}));
 import {readFile} from 'node:fs/promises';
 const fixture=vi.hoisted(()=>({db:null,source:null,supervisor:null}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:(...args)=>fixture.db.execute(...args),getConnection:()=>fixture.db.getConnection()}}));
@@ -17,14 +20,20 @@ import {maybeEncryptNotePayload} from '../clinicalNoteCrypto.service.js';
 import Rating from '../../models/clinical/ClinicalTreatmentObjectiveRating.model.js';
 import {queueSignedObjectiveAchievements,syncTreatmentPlanAchievementTasks} from '../treatmentPlanAchievement.service.js';
 
-describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and intake amendments on isolated MySQL',()=>{
+describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET && !process.env.AURICWELL_SIGNING_TEST_MYSQL_URL)('clinical context and intake amendments on isolated MySQL',()=>{
  const scope={agencyId:2,clientId:7,intakeDraftId:21},user={id:12,role:'provider'};
  let admin;const name='note_context_'+randomBytes(6).toString('hex');
  beforeAll(async()=>{
   const socketPath=process.env.NOTE_CONTEXT_TEST_SOCKET;
-  if(!socketPath.startsWith('/private/tmp/pt-note-followup-validation/'))throw new Error('Use the isolated synthetic test socket.');
-  admin=await mysql.createConnection({socketPath,user:'root'});await admin.query('CREATE DATABASE '+name);
-  fixture.db=mysql.createPool({socketPath,user:'root',database:name,connectionLimit:4,dateStrings:true});
+  let connection;
+  if(socketPath?.startsWith('/private/tmp/pt-note-followup-validation/')) connection={socketPath,user:'root'};
+  else {
+   const url=new URL(process.env.AURICWELL_SIGNING_TEST_MYSQL_URL);
+   if(url.hostname!=='127.0.0.1' || !['33316','33319'].includes(url.port) || (url.pathname && url.pathname!=='/'))throw Error('Use the dedicated loopback MySQL fixture.');
+   connection={host:url.hostname,port:Number(url.port),user:url.username,password:decodeURIComponent(url.password)};
+  }
+  admin=await mysql.createConnection(connection);await admin.query('CREATE DATABASE '+name);
+  fixture.db=mysql.createPool({...connection,database:name,connectionLimit:4,dateStrings:true});
   for(const file of ['045_current_clinical_context.sql','046_intake_section_amendments.sql','047_client_chart_medications.sql','050_clinical_diagnosis_sets.sql']){
    const sql=await readFile(new URL('../../../../database/clinical_migrations/'+file,import.meta.url),'utf8');
    for(const statement of sql.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
@@ -82,6 +91,17 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
   const current=await readClientClinicalContext(scope);expect(current.diagnoses).toMatchObject([{icd10_code:'F41.1',justification:'Corrected rationale'}]);expect(current.diagnosesRecordedAt).toBeTruthy();
   const [history]=await fixture.db.query('SELECT icd10_code,justification,is_active FROM clinical_diagnoses ORDER BY id');expect(history).toMatchObject([{icd10_code:'F41.9',justification:'Original rationale',is_active:0},{icd10_code:'F41.1',justification:'Corrected rationale',is_active:1}]);
   expect((await getIntakeSectionAmendments(user,scope)).diagnoses).toMatchObject([{icd10Code:'F41.1',justification:'Corrected rationale'}]);expect(fixture.source).toEqual(original);
+ });
+ it('amends a finalized import with its original first Medicaid Z diagnosis and preserves a newer chart set',async()=>{
+  await saveClientClinicalContext({...scope,actorUserId:12,input:{revision:0,diagnoses:[{icd10Code:'F41.1',justification:'Subsequent clinical assessment',isPrimary:true}]}},fixture.db);
+  Object.assign(fixture.source,{agency_id:2,client_id:7,service_code:'H0031',session_context_enc:maybeEncryptNotePayload(JSON.stringify({source:'client_records_import',dateOfService:'2026-11-01'})),confirmed_dx_json:JSON.stringify({diagnoses:[{code:'H0031'},{code:'Z63.5',justification:'Synthetic documented family context'}]})});
+  const before=fixture.source.confirmed_dx_json;
+  const plan=proposeImportedIntakeRepair({row:fixture.source,source:'confirmed',date:'2026-11-01',program:'medicaid',imported:true});
+  expect(plan.disposition).toBe('signed_amendment_required');
+  const saved=await signIntakeSectionAmendment(user,scope,{...await input([]),importRepairHash:plan.sourceHash,reviewProof:'synthetic-proof'});
+  expect(saved.amendmentId).toBeTruthy();expect(fixture.source.confirmed_dx_json).toBe(before);
+  expect((await getIntakeSectionAmendments(user,scope)).diagnoses[0]).toMatchObject({code:'Z63.5',justification:'Synthetic documented family context'});
+  expect((await readClientClinicalContext(scope)).diagnoses[0].icd10_code).toBe('F41.1');
  });
  it('keeps pending diagnosis corrections out of the current chart until supervisor approval',async()=>{
   fixture.supervisor=99;

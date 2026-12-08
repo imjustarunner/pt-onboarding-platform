@@ -1,8 +1,11 @@
+import {isReviewedIntake,reviewedIntakeRequest} from './reviewedIntakeScope.service.js';
 import crypto from 'node:crypto';
+import { clientPrimaryCoverage } from './clientPrimaryCoverage.service.js';
+import { proposeImportedIntakeRepair } from './importedIntakeDiagnosisRepair.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import ClientIntakeNoteDraft from '../models/ClientIntakeNoteDraft.model.js';
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
-import { intakeDraftContext, intakeDiagnoses } from './intakeDraftReview.service.js';
+import { intakeDraftContext, intakeDraftChartSummary, isImportedIntake, intakeDiagnoses } from './intakeDraftReview.service.js';
 import { parseNoteSections } from './clinicalNoteSections.service.js';
 import { requireNarrivaClient } from './narrivaAccess.service.js';
 import { requireStaffCareEligibility } from './staffCareEligibility.service.js';
@@ -57,7 +60,7 @@ async function publishAmendedProblem(scope, changes, db) {
  const change=changes.find(change=>/^presenting[ _]problem$/i.test(change.key) || /^presenting problem$/i.test(change.label));
  if(change)await publishPresentingProblem({...scope,presentingProblem:change.after},db);
  const diagnosisChange=changes.find(change=>change.key==='__diagnoses');
- if(diagnosisChange){
+ if(diagnosisChange && diagnosisChange.effect !== 'historical_intake_only'){
   await publishReviewedDiagnoses({...scope,diagnoses:parse(diagnosisChange.after)},db);
   await touchClinicalContext(scope,db);
  }
@@ -82,7 +85,7 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
   if(head.pending_id)throw fail('Review the pending intake amendment before creating another version.');
   const current=await readIntakeAmendments({...scope,source},db);
   if(current.sourceHash!==input.sourceHash)throw fail('This intake changed. Reload its sections before signing.');
-  if(!Array.isArray(input.sections) || (!input.sections.length && input.diagnoses===undefined) || input.sections.length>50)throw fail('Select the intake sections to amend.',400);
+  if(!Array.isArray(input.sections) || (!input.sections.length && input.diagnoses===undefined && input.importRepairHash===undefined) || input.sections.length>50)throw fail('Select the intake sections to amend.',400);
   const keys=new Set(),changes=[];
   for(const section of input.sections){
    const before=current.sections.find(row=>row.key===section.key);
@@ -95,12 +98,22 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
       ...(/diagnostic[ _]justification|diagnostic rationale/i.test(section.key+' '+before.label) && primary?{diagnosisCode:primary.code || primary.icd10Code || primary.icd10_code}:{})});
    }
   }
-  if(input.diagnoses !== undefined){
-   const diagnoses=normalizeTreatmentPlanDiagnoses(input.diagnoses);
-   if(!Array.isArray(input.diagnoses) || diagnoses.length!==input.diagnoses.length || diagnoses.length>20)throw fail('Review the diagnosis codes being amended.',400);
-   for(const diagnosis of diagnoses)await validateDiagnosisWrite({...scope,createdByUserId:user.id,...diagnosis});
+  let historicalDiagnoses=null;
+  if (input.importRepairHash !== undefined) {
+   if (!isReviewedIntake({...scope,draftId:scope.intakeDraftId,source:'confirmed',proof:input.reviewProof})) throw fail('This intake is outside the reviewed correction worklist.',403);
+   if (!/^[a-f0-9]{64}$/.test(input.importRepairHash) || input.sections.length || current.amendments.some(a=>a.changes.some(c=>c.key==='__diagnoses'))) throw fail('Refresh the historical diagnosis proposal.');
+   const context=intakeDraftContext(source),date=intakeDraftChartSummary(source).date_of_service;
+   const coverage=date ? await clientPrimaryCoverage({...scope,dateOfService:date}) : {};
+   const plan=proposeImportedIntakeRepair({row:source,source:'confirmed',date,program:coverage.program,imported:isImportedIntake(context) && !context.removedImport});
+   if (plan.disposition!=='signed_amendment_required' || plan.sourceHash!==input.importRepairHash) throw fail('The historical diagnosis evidence changed. Refresh the proposal.');
+   historicalDiagnoses=plan.diagnoses;
+  }
+  if(input.diagnoses !== undefined || historicalDiagnoses){
+   const diagnoses=historicalDiagnoses || normalizeTreatmentPlanDiagnoses(input.diagnoses);
+   if((!historicalDiagnoses && (!Array.isArray(input.diagnoses) || diagnoses.length!==input.diagnoses.length)) || diagnoses.length>20)throw fail('Review the diagnosis codes being amended.',400);
+   for(const diagnosis of diagnoses)await validateDiagnosisWrite({...scope,createdByUserId:user.id,...diagnosis,icd10Code:diagnosis.icd10Code || diagnosis.icd10_code || diagnosis.code});
    const previous=current.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1)?.after || source.confirmed_dx_json || '{}';
-   if(JSON.stringify(diagnoses)!==previous)changes.push({key:'__diagnoses',label:'Confirmed diagnoses and justification',before:previous,after:JSON.stringify(diagnoses)});
+   if(JSON.stringify(diagnoses)!==previous)changes.push({key:'__diagnoses',label:'Confirmed diagnoses and justification',before:previous,after:JSON.stringify(diagnoses),...(historicalDiagnoses ? {effect:'historical_intake_only',ownerRequest:reviewedIntakeRequest} : {})});
   }
   if(!changes.length)throw fail('Change at least one intake section before signing.',400);
   const contentHash=hash({scope,sourceHash:current.sourceHash,reason:input.reason.trim(),changes,authorUserId:user.id});

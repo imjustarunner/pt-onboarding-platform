@@ -1,0 +1,227 @@
+{
+    "root_group": {
+        "checks": {
+            "users_me status ok": {
+                "name": "users_me status ok",
+                "path": "::users_me status ok",
+                "id": "9c21a6f52d852ba0609d43a91e78fa5b",
+                "passes": 13,
+                "fails": 0
+            },
+            "notifications_counts status ok": {
+                "name": "notifications_counts status ok",
+                "path": "::notifications_counts status ok",
+                "id": "5e13c10f99a30c3b1221c72760164c69",
+                "passes": 13,
+                "fails": 0
+            },
+            "hub_inbox status ok": {
+                "name": "hub_inbox status ok",
+                "path": "::hub_inbox status ok",
+                "id": "d2af178475cc46bacbdb18381bfc167d",
+                "passes": 20,
+                "fails": 0
+            },
+            "hub_unread status ok": {
+                "name": "hub_unread status ok",
+                "path": "::hub_unread status ok",
+                "id": "f1d4aa6b5c03a53dcbd1ad6828e03131",
+                "passes": 20,
+                "fails": 0
+            },
+            "comm_unread_summary status ok": {
+                "fails": 0,
+                "name": "comm_unread_summary status ok",
+                "path": "::comm_unread_summary status ok",
+                "id": "34e3d3c57a7d3ed3adfcfdd05afd0e95",
+                "passes": 13
+            },
+            "session_activity status ok": {
+                "passes": 13,
+                "fails": 0,
+                "name": "session_activity status ok",
+                "path": "::session_activity status ok",
+                "id": "a5c7538daa6eedddecdb30f4837ef8c6"
+            },
+            "comm_conversations status ok": {
+                "path": "::comm_conversations status ok",
+                "id": "5c8ec239fd49bf818918ce9ecde8c3cc",
+                "passes": 20,
+                "fails": 0,
+                "name": "comm_conversations status ok"
+            },
+            "comm_attention status ok": {
+                "id": "c59928a65307297f86d3dd5766c4549f",
+                "passes": 20,
+                "fails": 0,
+                "name": "comm_attention status ok",
+                "path": "::comm_attention status ok"
+            },
+            "comm_conv_detail status ok": {
+                "path": "::comm_conv_detail status ok",
+                "id": "919eb414dbb14a8cd1f2c2b507535018",
+                "passes": 18,
+                "fails": 0,
+                "name": "comm_conv_detail status ok"
+            },
+            "notes_to_sign_count status ok": {
+                "name": "notes_to_sign_count status ok",
+                "path": "::notes_to_sign_count status ok",
+                "id": "e60861e5cc0de9715190e34a30ecf54a",
+                "passes": 6,
+                "fails": 0
+            },
+            "notes_to_sign_list status ok": {
+                "passes": 6,
+                "fails": 0,
+                "name": "notes_to_sign_list status ok",
+                "path": "::notes_to_sign_list status ok",
+                "id": "c6f62c04c987aa72952b3acb6a0d18a9"
+            },
+            "office_requests_summary status ok": {
+                "name": "office_requests_summary status ok",
+                "path": "::office_requests_summary status ok",
+                "id": "efdd18cf8a897d646324e76af732cdae",
+                "passes": 6,
+                "fails": 0
+            },
+            "schoolcarebridge_my_schools status ok": {
+                "name": "schoolcarebridge_my_schools status ok",
+                "path": "::schoolcarebridge_my_schools status ok",
+                "id": "9d1f94a5596d0d72e78b179d0e535075",
+                "passes": 6,
+                "fails": 0
+            }
+        },
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {}
+    },
+    "metrics": {
+        "http_req_blocked": {
+            "min": 0,
+            "med": 0.001,
+            "max": 92.542,
+            "p(90)": 0.001,
+            "p(95)": 0.001,
+            "avg": 2.554281609195391
+        },
+        "http_req_tls_handshaking": {
+            "med": 0,
+            "max": 57.316,
+            "p(90)": 0,
+            "p(95)": 0,
+            "avg": 1.5379022988505748,
+            "min": 0
+        },
+        "http_req_sending": {
+            "max": 1.327,
+            "p(90)": 0.144,
+            "p(95)": 0.16614999999999994,
+            "avg": 0.0825,
+            "min": 0.018,
+            "med": 0.065
+        },
+        "endpoint_duration": {
+            "max": 3890.986,
+            "p(90)": 1480.0692000000001,
+            "p(95)": 1803.4078999999997,
+            "avg": 681.3058563218392,
+            "min": 120.129,
+            "med": 405.706
+        },
+        "data_sent": {
+            "count": 54847,
+            "rate": 1982.7277434680639
+        },
+        "endpoint_errors": {
+            "passes": 0,
+            "fails": 174,
+            "value": 0
+        },
+        "http_req_duration": {
+            "avg": 681.3058563218392,
+            "min": 120.129,
+            "med": 405.706,
+            "max": 3890.986,
+            "p(90)": 1480.0692000000001,
+            "p(95)": 1803.4078999999997
+        },
+        "http_req_waiting": {
+            "max": 3890.875,
+            "p(90)": 1450.0716000000002,
+            "p(95)": 1792.2546499999996,
+            "avg": 672.9330747126435,
+            "min": 119.974,
+            "med": 391.40549999999996
+        },
+        "data_received": {
+            "count": 4409967,
+            "rate": 159421.0060473431
+        },
+        "vus": {
+            "value": 2,
+            "min": 2,
+            "max": 5
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 174,
+            "thresholds": {
+                "rate<0.05": false
+            },
+            "value": 0
+        },
+        "iteration_duration": {
+            "min": 620.301834,
+            "med": 2965.333959,
+            "max": 5904.682167,
+            "p(90)": 4895.3433918,
+            "p(95)": 5516.033233199999,
+            "avg": 2946.5707658000006
+        },
+        "http_req_connecting": {
+            "p(95)": 0,
+            "avg": 0.9251724137931034,
+            "min": 0,
+            "med": 0,
+            "max": 32.253,
+            "p(90)": 0
+        },
+        "checks": {
+            "passes": 174,
+            "fails": 0,
+            "value": 1
+        },
+        "http_req_duration{expected_response:true}": {
+            "avg": 681.3058563218392,
+            "min": 120.129,
+            "med": 405.706,
+            "max": 3890.986,
+            "p(90)": 1480.0692000000001,
+            "p(95)": 1803.4078999999997
+        },
+        "vus_max": {
+            "min": 5,
+            "max": 5,
+            "value": 5
+        },
+        "iterations": {
+            "count": 45,
+            "rate": 1.626757132679324
+        },
+        "http_reqs": {
+            "count": 174,
+            "rate": 6.290127579693386
+        },
+        "http_req_receiving": {
+            "p(95)": 40.1597,
+            "avg": 8.2902816091954,
+            "min": 0.031,
+            "med": 0.124,
+            "max": 183.285,
+            "p(90)": 26.10450000000001
+        }
+    }
+}

@@ -6,6 +6,7 @@ import { managedBillingAgencies } from './managedBillingAccess.service.js';
 
 export const PLATFORM_DEFAULTS_AGENCY_ID = 1;
 const COMPANY_TYPES = ['agency', 'clinical', 'life_coach', 'consultant', 'learning', 'program'];
+export const isAccessProfileCompany = type => COMPANY_TYPES.includes(String(type || '').toLowerCase());
 const membershipFields = new Set(['has_payroll_access', 'has_billing_access', 'has_department_access', 'can_manage_credentialing', 'is_marketing_contact']);
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const id = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
@@ -41,25 +42,55 @@ async function baseline(userId, agencyId, db) {
     permissions_baseline: permissions, permissions_overrides: {}, revision: 0 };
 }
 
-export async function readAgencyAccess(userId, agencyId, db = pool, cached = {}) {
+export async function readAgencyAccess(userId, agencyId, db = pool, options = {}) {
+  // Existing catalog callers receive null. Request scoping can distinguish a
+  // confirmed policy denial from the compatible null used during schema rollout.
+  let complete = true;
+  const deny = reason => {
+    if (complete) options.onPolicyDenial?.(reason);
+    return null;
+  };
   if (!id(userId) || !id(agencyId)) return null;
   try {
     if (!await accessProfileSchemaReady(db)) return null;
+    // The billing and saved-profile reads start alongside the baseline. Each
+    // result, error and missing-schema signal is used only where the sequential
+    // policy reads it, so denial reasons and failure reporting are unchanged.
+    // The direct-alternative retry stays sequential and adds no lookups.
+    let managedSchemaMissing = false;
+    const managedLookup = () => options.managed ? Promise.resolve(options.managed)
+      : managedBillingAgencies(userId, db, () => { managedSchemaMissing = true; });
+    const savedLookup = () => options.profiles ? Promise.resolve(options.profiles.get(Number(agencyId)))
+      : db.execute('SELECT * FROM user_agency_access_profiles WHERE user_id=? AND agency_id=? LIMIT 1', [userId, agencyId]).then(([rows]) => rows[0]);
+    const settle = lookup => Promise.resolve().then(lookup).then(value => ({ value }), error => ({ error }));
+    const settled = async (early, lookup) => {
+      const { value, error } = await (early || settle(lookup));
+      if (error) throw error;
+      return value;
+    };
+    const early = options.requireDirectMembership ? {} : { managed: settle(managedLookup), saved: settle(savedLookup) };
     const [base, defaults] = await Promise.all([baseline(userId, agencyId, db),
-      Object.hasOwn(cached,'defaults') ? Promise.resolve(cached.defaults) : platformAccessDefaults(userId, db)]);
-    if (!base || !accessEnabled(base.agency_active) || accessEnabled(base.agency_archived)) return null;
-    const company = COMPANY_TYPES.includes(String(base.organization_type || '').toLowerCase());
+      Object.hasOwn(options,'defaults') ? Promise.resolve(options.defaults) : platformAccessDefaults(userId, db)]);
+    if (!base) return deny('account_or_company_missing');
+    if (!accessEnabled(base.agency_active) || accessEnabled(base.agency_archived)) return deny('company_inactive');
+    const company = isAccessProfileCompany(base.organization_type);
     const inherited = company && defaults?.enabled ? defaults : null;
     const activeMember = base.membership_user_id && base.membership_active !== 0;
-    const managed = company ? (cached.managed || await managedBillingAgencies(userId, db)).some(a => Number(a.id) === Number(agencyId)) : false;
-    let saved;
-    if (cached.profiles) saved=cached.profiles.get(Number(agencyId));
-    else [[saved]] = await db.execute('SELECT * FROM user_agency_access_profiles WHERE user_id=? AND agency_id=? LIMIT 1', [userId, agencyId]);
+    if (options.requireDirectMembership && !activeMember) return deny('no_direct_alternative');
+    let managed = false;
+    if (company) {
+      const managedAgencies = await settled(early.managed, managedLookup);
+      if (managedSchemaMissing) complete = false;
+      managed = managedAgencies.some(a => Number(a.id) === Number(agencyId));
+    }
+    let saved = await settled(early.saved, savedLookup);
     const legacy = saved?.access_origin === 'legacy_tenant_grant';
     // Platform access is separate from an employment/clinical affiliation.
-    if (!activeMember && !inherited && !managed && !legacy) return null;
+    if (!activeMember && !inherited && !managed && !legacy) {
+      return deny(base.membership_user_id ? 'membership_inactive' : 'no_current_grant');
+    }
     if (!accessEnabled(base.is_active) || accessEnabled(base.is_archived)
-      || ['ARCHIVED', 'INACTIVE_EMPLOYEE', 'TERMINATED', 'INACTIVE'].includes(String(base.status).toUpperCase())) return null;
+      || ['ARCHIVED', 'INACTIVE_EMPLOYEE', 'TERMINATED', 'INACTIVE'].includes(String(base.status).toUpperCase())) return deny('account_inactive');
     if (!saved) {
       const initial = {...base,role_override:base.agency_role || null};
       const effective = resolveAgencyAccess(initial,inherited);
@@ -102,14 +133,38 @@ export async function readAgencyAccess(userId, agencyId, db = pool, cached = {})
   }
 }
 
+let _schemaReadyCache = null; // { value: boolean, expiresAt: number }
+let _schemaReadyPending = null;
+const SCHEMA_READY_TTL_MS = process.env.NODE_ENV === 'test' ? 0 : 30000;
+
+export function invalidateAccessProfileSchemaCache() {
+  _schemaReadyCache = null;
+}
+
 export async function accessProfileSchemaReady(db = pool) {
-  const [[row]] = await db.execute(`SELECT COUNT(*) AS count FROM information_schema.TABLES
-    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='user_agency_access_profiles'`);
-  if (Number(row?.count)!==1) return false;
-  try {
-    const [[rollout]]=await db.execute('SELECT enabled FROM user_agency_access_rollout WHERE id=1');
-    return accessEnabled(rollout?.enabled);
-  } catch(error) { if(knownSchemaError(error))return false;throw error; }
+  if (db === pool && SCHEMA_READY_TTL_MS > 0 && _schemaReadyCache && _schemaReadyCache.expiresAt > Date.now()) {
+    return _schemaReadyCache.value;
+  }
+  const probe = async () => {
+    const [[row]] = await db.execute(`SELECT COUNT(*) AS count FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='user_agency_access_profiles'`);
+    if (Number(row?.count) !== 1) return false;
+    try {
+      const [[rollout]] = await db.execute('SELECT enabled FROM user_agency_access_rollout WHERE id=1');
+      return accessEnabled(rollout?.enabled);
+    } catch (error) {
+      if (knownSchemaError(error)) return false;
+      throw error;
+    }
+  };
+  if (db !== pool || SCHEMA_READY_TTL_MS <= 0) return probe();
+  if (!_schemaReadyPending) {
+    _schemaReadyPending = probe().then((value) => {
+      _schemaReadyCache = { value, expiresAt: Date.now() + SCHEMA_READY_TTL_MS };
+      return value;
+    }).finally(() => { _schemaReadyPending = null; });
+  }
+  return _schemaReadyPending;
 }
 
 export async function listPlatformAccessAgencies(userId, db = pool) {

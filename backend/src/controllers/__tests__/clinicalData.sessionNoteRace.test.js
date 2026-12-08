@@ -11,7 +11,9 @@ vi.mock('../../config/clinicalDatabase.js', () => ({ default: {
   getConnection: async () => ({ execute: m.txExecute, beginTransaction: m.begin,
     commit: m.commit, rollback: m.rollback, release: m.release })
 } }));
-vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
+const coveringFixture = vi.hoisted(() => ({authority:vi.fn(), coreExecute:vi.fn()}));
+vi.mock('../../services/coveringNoteAttestation.service.js', () => ({coveringNoteAuthority:coveringFixture.authority}));
+vi.mock('../../config/database.js', () => ({ default: { execute: coveringFixture.coreExecute } }));
 vi.mock('express-validator', () => ({ validationResult: () => ({ isEmpty: () => true }) }));
 vi.mock('../../services/clinicalAppointmentAlerts.service.js', () => ({ default: { assertReviewed: m.alerts } }));
 vi.mock('../../services/clinicalNoteSigningToken.service.js', () => ({ withClinicalSigningToken: async note => note }));
@@ -74,6 +76,10 @@ beforeEach(() => {
         title: args[3], note_payload: args[4], metadata_json: args[5], created_by_user_id: args[6] };
       return [{ insertId: 100, affectedRows: 1 }];
     }
+    if (sql.startsWith('UPDATE clinical_notes SET covering_rendered_by_user_id')) {
+      storedNote.covering_rendered_by_user_id = args[0];
+      return [{affectedRows:1}];
+    }
     if (sql.startsWith('UPDATE clinical_notes')) { timeline.push('update'); storedNote = { ...attachedDraft, title: args[0], note_payload: args[1], metadata_json: args[2] }; return [{ affectedRows: 1 }]; }
     if (sql.includes('FROM clinical_notes')) return [[storedNote || attachedDraft].filter(Boolean)];
     throw new Error(`Unexpected transaction SQL: ${sql}`);
@@ -82,6 +88,24 @@ beforeEach(() => {
 });
 
 describe('encounter-locked session note attachment', () => {
+  it.each([false,true])('preserves renderer and writer when documenting for another clinician, existing draft = %s', async hasDraft => {
+    const req = request();
+    req.user = {id:15, role:'admin'};
+    req.body = {agencyId:2, documentForRenderer:true, title:'Synthetic progress', noteType:'PROGRESS_NOTE', notePayload:'Reviewed synthetic encounter documentation.'};
+    coveringFixture.authority.mockResolvedValue({renderingUserId:7, writerUserId:15, signerUserId:15});
+    coveringFixture.coreExecute.mockResolvedValue([hasDraft ? [{id:55}] : []]);
+    const {next} = await invoke(req);
+    expect(coveringFixture.authority).toHaveBeenCalledWith(req.user, expect.objectContaining({client_id:10, created_by_user_id:15}), expect.objectContaining({id:20, provider_user_id:7}));
+    if (hasDraft) {
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({status:409}));
+      expect(m.rollback).toHaveBeenCalledOnce();
+      expect(storedNote).toBeNull();
+    } else {
+      expect(next).not.toHaveBeenCalled();
+      expect(storedNote).toMatchObject({created_by_user_id:15, covering_rendered_by_user_id:7, clinical_session_id:20});
+      expect(m.commit).toHaveBeenCalledOnce();
+    }
+  });
   it('does not synthesize a note-only progress encounter from a client and date',async()=>{
     const req=request();req.body={agencyId:2,clientId:10,noteOnly:true,noteType:'PROGRESS_NOTE',serviceCode:'90837',serviceDate:'2026-11-15'};
     const next=vi.fn();await bootstrapClinicalSession(req,response(),next);

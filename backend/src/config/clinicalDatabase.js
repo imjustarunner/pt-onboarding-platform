@@ -3,12 +3,14 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { databasePoolLimits } from './databasePoolLimits.js';
+import { assertPerfEnvironmentIsolation } from '../utils/perfIsolation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Match database.js: load backend/.env when scripts run from repo root or backend/.
 dotenv.config();
 dotenv.config({ path: path.join(__dirname, '../../.env') });
+assertPerfEnvironmentIsolation();
 
 function resolveClinicalHost() {
   const mainHost = String(process.env.DB_HOST || 'localhost').trim();

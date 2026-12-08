@@ -6,6 +6,7 @@ import { policyIsMedicaid } from '../utils/insurancePaymentPolicy.js';
 import { insuranceSubscriberIssues } from '../../../frontend/src/navigation/paperInsuranceReview.js';
 import { observeClaimMdData } from './claimMdDataMonitor.service.js';
 import { claimMdFailure,claimMdSystemErrors } from './claimMdEligibilityErrors.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 /**
  * Claim.MD clearinghouse adapter (https://api.claim.md/).
  * AccountKey is required on every call. Responses are passthrough JSON/text.
@@ -14,6 +15,10 @@ import { claimMdFailure,claimMdSystemErrors } from './claimMdEligibilityErrors.j
 const CLAIM_MD_BASE = String(process.env.CLAIM_MD_API_BASE || 'https://svc.claim.md/services').replace(/\/$/, '');
 
 async function postForm(path, fields = {}, agencyId, {timeoutMs=30000}={}) {
+  if (isPerfIsolationEnabled()) {
+    perfSyntheticBlockedResult('claim_md', path);
+    throw Object.assign(new Error('PERF_ISOLATION_BLOCKED: Claim.MD calls are disabled in isolated perf mode'), { status: 503, code: 'PERF_ISOLATION_BLOCKED' });
+  }
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(fields)) {
     if (v === undefined || v === null) continue;
@@ -59,6 +64,10 @@ async function postForm(path, fields = {}, agencyId, {timeoutMs=30000}={}) {
  * Upload a claim file (JSON/CSV/837P content as string).
  */
 export async function uploadClaims({ agencyId, accountKey, fileContents, filename = 'claims.json' }) {
+  if (isPerfIsolationEnabled()) {
+    perfSyntheticBlockedResult('claim_md_upload', filename);
+    throw Object.assign(new Error('PERF_ISOLATION_BLOCKED: Claim.MD upload is disabled in isolated perf mode'), { status: 503, code: 'PERF_ISOLATION_BLOCKED' });
+  }
   await assertLiveClearinghouseAgency(agencyId);
   const body = new FormData();
   body.append('AccountKey', accountKey);

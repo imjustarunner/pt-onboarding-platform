@@ -1,3 +1,4 @@
+import { noteWriterId } from '../utils/clinicalNoteAttribution.js';
 import { assertClientDiagnosisPolicy } from '../services/clinicalDiagnosisPolicy.service.js';
 import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
 import ClinicalEligibilityService from '../services/clinicalEligibility.service.js';
@@ -6,7 +7,7 @@ import pool from '../config/database.js';
 import { hasSchedulingBillingAccess } from '../services/schedulingBillingAccess.service.js';
 import { getApprovedClinicalContext } from '../services/clinicalNoteVersionBilling.service.js';
 import { resolveNoteDocumentationPolicy, parseObject, policyError, validDate, isNonBillableDocument } from '../services/supervisedBillingPolicy.service.js';
-import { normalizeServiceDetails, serviceDetailTimes, verifyServiceAmendmentLocation, serviceLocationSnapshot } from '../services/clinicalSupervisorReview.service.js';
+import { reviewRequestsForDisplay, normalizeServiceDetails, serviceDetailTimes, verifyServiceAmendmentLocation, serviceLocationSnapshot } from '../services/clinicalSupervisorReview.service.js';
 import { isValidTimeZone } from '../utils/zonedWallTime.util.js';
 import { requireStaffPlanActor } from '../utils/planStaffAccess.js';
 import { CLINICAL_SIGNER_ROLES } from '../services/clinicalNoteSigningToken.service.js';
@@ -34,7 +35,7 @@ async function scope(req) {
   if (!note.provider_signed_at) throw policyError(409, 'Sign the original note before creating an amendment.');
   note = (await getApprovedClinicalContext({ note })).note;
   const policy = await resolveNoteDocumentationPolicy(note);
-  const actorUserId = Number(req.user.id), authorId = Number(note.provider_signed_by_user_id || note.created_by_user_id);
+  const actorUserId = Number(req.user.id), authorId = Number(noteWriterId(note));
   const clinical = clinicalActor(req.user);
   const capabilities = {
     canCreateProvider: clinical && actorUserId === authorId,
@@ -114,6 +115,10 @@ async function summaryResponse(context) {
   const revisions = await Promise.all(source.map(revision => exposeRevision(revision, summary, context, names)));
   return {
     ...summary,
+    activeCorrectionRequests: context.capabilities.canCreateSupervisor || context.capabilities.canCreateProvider
+      ? reviewRequestsForDisplay(parseObject(context.note.metadata_json)).filter(row => row.action === 'changes_needed' && !row.resolvedAt)
+        .map(row => ({id:row.id, message:row.message}))
+      : [],
     revisions,
     pendingRevision: revisions.find(r => Number(r.id) === Number(summary.pendingRevisionId)) || await exposeRevision(summary.pendingRevision, summary, context, names),
     effectiveRevision: revisions.find(r => Number(r.id) === Number(summary.effectiveRevisionId)) || await exposeRevision(summary.effectiveRevision, summary, context, names),

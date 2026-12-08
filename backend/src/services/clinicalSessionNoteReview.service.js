@@ -46,7 +46,16 @@ export function createClinicalSessionNoteReview({db=pool,clinical=clinicalPool,a
         draft={id:row.id,inputText:decrypt(row.input_text),output,updatedAt:row.updated_at};
       }
     }
-    return {sessionId:session.id,clientId:session.client_id,agencyId:session.agency_id,providerUserId:session.provider_user_id,
+    let canDocumentForRenderer=false;
+    if (!owner && !note && !draft && ['admin','super_admin'].includes(actor.role)) {
+      try {
+        const [[visit]]=await clinical.execute('SELECT * FROM clinical_sessions WHERE id=? AND agency_id=? AND client_id=?',[session.id,session.agency_id,session.client_id]);
+        const {coveringNoteAuthority}=await import('./coveringNoteAttestation.service.js');
+        await coveringNoteAuthority(actor,{created_by_user_id:actor.id,clinical_session_id:session.id,agency_id:session.agency_id,client_id:session.client_id},visit);
+        canDocumentForRenderer=true;
+      } catch { /* The session remains readable when clinical signing eligibility cannot be established. */ }
+    }
+    return {canDocumentForRenderer,sessionId:session.id,clientId:session.client_id,agencyId:session.agency_id,providerUserId:session.provider_user_id,
       providerName:[provider?.first_name,provider?.last_name].filter(Boolean).join(' ') || `Provider #${session.provider_user_id}`,
       relationship,readOnly:!owner || !!note,canAuthor:owner && !note,
       note:note?{id:note.id,title:note.title,signed:!!note.provider_signed_at}:null,draft};

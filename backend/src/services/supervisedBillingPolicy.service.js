@@ -52,7 +52,7 @@ export async function nonBillableReviewTypes(agencyId) {
   return [...new Set([...NONBILLABLE_TYPES, ...rows.map(r=>normalizeNoteType(r.note_type)).filter(t=>/^[A-Z][A-Z0-9_]{0,63}$/.test(t))])];
 }
 export function normalizeSupervisionPolicy(input, availableTypes = NONBILLABLE_TYPES) {
-  if (!['before_submission','after_submission'].includes(input.cosignTiming)) throw policyError(400, 'Choose when billable notes need cosign');
+  if (!['before_submission','after_submission','clinical_optional'].includes(input.cosignTiming)) throw policyError(400, 'Choose when billable notes need cosign');
   if (!['all','selected','none'].includes(input.nonBillableReview)) throw policyError(400, 'Choose non-billable review coverage');
   if (!Array.isArray(input.noteTypes) || input.noteTypes.some(t => !availableTypes.includes(t))) throw policyError(400, 'Choose valid non-billable document types');
   if (!Number.isInteger(input.cosignDueDays) || input.cosignDueDays < 1 || input.cosignDueDays > 30) throw policyError(400, 'Cosign follow-up must be within 1–30 days');
@@ -110,7 +110,7 @@ export async function resolveNoteDocumentationPolicy(note, db = pool, clinicalDb
   let context = {};
   if (note.clinical_session_id) {
     const [[session]] = await clinicalDb.execute('SELECT service_code,scheduled_start_at,source_timezone,provider_user_id,metadata_json FROM clinical_sessions WHERE id=? AND agency_id=? AND client_id=?', [note.clinical_session_id, note.agency_id, note.client_id]);
-    if (!session || (session.provider_user_id && Number(session.provider_user_id) !== Number(note.provider_signed_by_user_id || note.created_by_user_id)))
+    if (!session || (session.provider_user_id && Number(session.provider_user_id) !== Number(note.covering_rendered_by_user_id || note.provider_signed_by_user_id || note.created_by_user_id)))
       throw policyError(409, 'The note must match its treating provider and clinical encounter.');
     const metadata = parseObject(session.metadata_json);
     const noteMetadata = parseObject(note.metadata_json);
@@ -120,7 +120,7 @@ export async function resolveNoteDocumentationPolicy(note, db = pool, clinicalDb
       utcDateToZonedYmd(instant, session.source_timezone || 'America/Denver');
     context = { serviceCode: (note.clinical_version_id && noteMetadata.serviceCode) || session.service_code, dateOfService: serviceDate };
   }
-  return resolveDocumentationPolicy(note.agency_id, note.provider_signed_by_user_id || note.created_by_user_id, db, context);
+  return resolveDocumentationPolicy(note.agency_id, note.covering_rendered_by_user_id || note.provider_signed_by_user_id || note.created_by_user_id, db, context);
 }
 
 export async function loadPayerPolicy(agencyId, payerId, planType, db = pool) {

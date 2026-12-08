@@ -52,6 +52,7 @@ beforeEach(()=>{
   if(sql.includes('FROM client_guardians cg'))return [recipientRows];
   if(sql.includes('SELECT c.full_name'))return [[{full_name:'Child QA',date_of_birth:'2015-01-01',status:'ACTIVE'}]];
   if(sql.includes('FROM auricwell_sms_phone_state'))return [[]];
+  if(sql.includes('FROM guardian_sms_failure_notices'))return [[]];
   if(sql.includes('SELECT contact_phone,compliance_archived_at'))return [[{contact_phone:guardian.phone}]];
   if(sql.includes('GET_LOCK'))return [[{acquired:1}]];
   if(sql.includes('SELECT id,evidence_json FROM sms_permission_events'))return [events.filter(e=>e.scope_key===args[0]&&e.provider_message_id===args[1])];

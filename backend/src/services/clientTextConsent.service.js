@@ -293,13 +293,13 @@ export async function activateEnrollmentClientTexts({ agencyId, clientIds, recip
 export function clientCampaignConfirmation(purpose, programs, entryPurpose = 'reminders') {
   const line = programs[purpose];
   const brand = line.registration.brandName;
-  const counterpart = purpose === 'care' ? 'reminders' : 'care';
-  const isEntry = purpose === entryPurpose;
-  const entryNote = isEntry ? ` Look for a separate confirmation from ${programs[counterpart].phone_number}.` : '';
+  const instructions = 'NOREMIND stops reminders. NOPROVIDER stops provider texts. Reply STOP to stop all texts or HELP for help. Msg frequency varies. Msg & data rates may apply.';
   if (purpose === 'care') {
-    return `${brand}: Thank you for enrolling in provider texting. This is your direct number for non-urgent messages with your provider. Your enrollment also covers appointment texts, and replies to reminders go to Support.${entryNote} Reply NOPROVIDER to stop provider texts, NOREMIND to stop appointment texts, STOP to stop all texts, or HELP for help. Message frequency varies. Message and data rates may apply.`;
+    const reminderLine = entryPurpose === 'care' ? ` at ${programs.reminders.phone_number}` : '';
+    return `${brand}: Provider texting is on. Text this line for non-urgent provider messages. Reminder replies go to Support${reminderLine}. ${instructions}`;
   }
-  return `${brand}: Thank you for enrolling in appointment texts. This number sends reminders and schedule updates. Replies go to Support. Your enrollment also includes a separate number for direct provider texting.${entryNote} Reply NOREMIND to stop appointment texts, NOPROVIDER to stop provider texts, STOP to stop all texts, or HELP for help. Message frequency varies. Message and data rates may apply.`;
+  const providerLine = entryPurpose === 'reminders' ? ` from ${programs.care.phone_number}` : '';
+  return `${brand}: Appointment reminders and schedule texts are on. Replies go to Support. Provider texts come separately${providerLine}. ${instructions}`;
 }
 
 // The carrier owns its START acknowledgement. The app explains the purpose of

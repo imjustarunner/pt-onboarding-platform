@@ -4,7 +4,8 @@ import Agency from '../models/Agency.model.js';
 import AgencyBillingAccount from '../models/AgencyBillingAccount.model.js';
 import { authenticate, requireSuperAdmin } from '../middleware/auth.middleware.js';
 import { sharedLoginLimiter } from '../middleware/loginProtection.middleware.js';
-import { assertSchoolPortalAccess } from '../controllers/schoolPortalIntakeLinks.controller.js';
+import * as schoolPortalAccess from '../controllers/schoolPortalIntakeLinks.controller.js';
+const { assertSchoolPortalAccess } = schoolPortalAccess;
 import { consumeRoutingHint, schoolCareBridgeDeployment } from '../services/schoolCareBridgeRouting.service.js';
 
 const router = express.Router();
@@ -35,13 +36,17 @@ router.get('/access/:slug', authenticate, wrap(async (req, res) => {
 }));
 
 router.get('/my-schools', authenticate, wrap(async (req, res) => {
-  const [candidates] = await pool.execute("SELECT id, name, slug, portal_url, logo_url, logo_path FROM agencies WHERE organization_type = 'school' AND is_active = TRUE AND COALESCE(is_archived, 0) = 0 ORDER BY name");
-  const schools = [];
-  // Use the same server permission evaluator as existing school workflows.
-  // Do not infer access from the public affiliation strip.
-  for (const school of candidates) {
-    try { await assertSchoolPortalAccess(req, school.id); schools.push(publicSchool(school)); }
-    catch (error) { if (error.statusCode !== 403) throw error; }
+  const [candidates] = await pool.execute("SELECT id, name, slug, portal_url, logo_url, logo_path, organization_type FROM agencies WHERE organization_type = 'school' AND is_active = TRUE AND COALESCE(is_archived, 0) = 0 ORDER BY name");
+  let schools;
+  if (Object.keys(schoolPortalAccess).includes('filterAccessibleSchoolPortalOrgs') && typeof schoolPortalAccess.filterAccessibleSchoolPortalOrgs === 'function') {
+    const accessible = await schoolPortalAccess.filterAccessibleSchoolPortalOrgs(req, candidates);
+    schools = accessible.map(publicSchool);
+  } else {
+    schools = [];
+    for (const school of candidates) {
+      try { await assertSchoolPortalAccess(req, school.id); schools.push(publicSchool(school)); }
+      catch (error) { if (error.statusCode !== 403) throw error; }
+    }
   }
   res.set('Cache-Control', 'no-store').json({ schools });
 }));

@@ -10,7 +10,7 @@
     <p v-if="loading" class="review-message" role="status">Loading signed note and review details…</p>
     <div v-if="error" class="review-error" role="alert">{{ error }} <button v-if="!busy" type="button" @click="load">Reload note</button></div>
     <div v-if="revisionId || (note && review && !loading)" ref="body" class="review-body" tabindex="0" role="region" aria-label="Scrollable clinical note">
-      <ClinicalNoteVersionHistory v-if="revisionId" :note-id="noteId" :agency-id="agencyId" :preferred-revision-id="revisionId" prefer-pending @changed="onVersionChanged" />
+      <ClinicalNoteVersionHistory review-workspace v-if="revisionId" :note-id="noteId" :agency-id="agencyId" :preferred-revision-id="revisionId" prefer-pending @changed="onVersionChanged" />
       <template v-else>
       <div class="review-summary">
         <dl class="service-facts">
@@ -36,7 +36,7 @@
         <button v-if="canRecheckNarriva" type="button" :disabled="busy || recheckBusy || narrivaBusy" @click="recheckSubmission">
           {{ recheckBusy ? 'Starting review…' : 'Check the signed note with Narriva' }}
         </button>
-        <ClinicalNoteVersionHistory :note-id="noteId" :agency-id="agencyId" :legacy-pending-service-details="note.pendingServiceDetails" :legacy-amendment="legacyPendingAmendment" prefer-pending :client-id="note.clientId" @loaded="onVersionsLoaded" @changed="onVersionChanged" @editing="amendmentEditing = $event" />
+        <ClinicalNoteVersionHistory review-workspace :note-id="noteId" :agency-id="agencyId" :legacy-pending-service-details="note.pendingServiceDetails" :legacy-amendment="legacyPendingAmendment" prefer-pending :client-id="note.clientId" @loaded="onVersionsLoaded" @changed="onVersionChanged" @editing="amendmentEditing = $event" />
         <section v-if="openRequests.length" class="request-history" aria-label="Supervisor requests">
           <article v-for="request in openRequests" :key="request.id"><strong>{{ request.correctionSubmittedAt ? 'Correction signed · awaiting review' : actionLabel(request.action || request.requestType || request.request_type) }}</strong><p>{{ readableReviewMessage(request.message) }}</p><small>{{ timestamp(request.createdAt || request.created_at) }}</small></article>
         </section>
@@ -262,7 +262,7 @@ async function load(attempt = 0) {
     const { data } = await api.get(`/medical-billing/notes/${props.noteId}`, { params: { agencyId: Number(props.agencyId) }, skipGlobalLoading:true });
     if (g !== generation) return;
     if (!data.note) throw new Error('The note is not available.');
-    const provider = data.note.providerSignedByUserId || data.note.providerSigner?.id || props.providerId;
+    const provider = data.note.reviewProviderId || data.note.providerSignedByUserId || data.note.providerSigner?.id || props.providerId;
     if (!provider) throw new Error('The signed note author is required for supervisor review.');
     const result = await api.get(`/supervision/supervisee/${provider}/document-reviews/note/${props.noteId}`, { params: { agencyId: Number(props.agencyId) }, skipGlobalLoading:true });
     if (g !== generation) return;

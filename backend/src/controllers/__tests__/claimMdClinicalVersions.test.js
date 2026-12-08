@@ -9,7 +9,7 @@ vi.mock('../../services/clinicalEligibility.service.js', () => ({ default: { ens
 vi.mock('../../services/schedulingBillingAccess.service.js', () => ({ hasSchedulingBillingAccess: m.billing }));
 vi.mock('../../services/clinicalNoteVersionBilling.service.js', () => ({ getApprovedClinicalContext: m.approved }));
 vi.mock('../../services/supervisedBillingPolicy.service.js', () => ({ resolveNoteDocumentationPolicy: m.policy, isNonBillableDocument: m.nonbillable, parseObject: v => typeof v === 'string' ? JSON.parse(v) : v || {}, policyError: (status, message) => Object.assign(Error(message), { status }), validDate: v => /^\d{4}-\d{2}-\d{2}$/.test(v) }));
-vi.mock('../../services/clinicalSupervisorReview.service.js', () => ({ normalizeServiceDetails: vi.fn(), serviceDetailTimes: vi.fn(), verifyServiceAmendmentLocation: vi.fn(), serviceLocationSnapshot: vi.fn() }));
+vi.mock('../../services/clinicalSupervisorReview.service.js', async original => ({...await original(), normalizeServiceDetails: vi.fn(), serviceDetailTimes: vi.fn(), verifyServiceAmendmentLocation: vi.fn(), serviceLocationSnapshot: vi.fn() }));
 vi.mock('../../services/clinicalNoteVersion.service.js', () => ({ getRevisionSummary: m.summary, getRevision: m.revision, proposeRevision: m.propose, editRevision: m.edit, signRevision: m.sign }));
 import { listClinicalNoteVersions, createClinicalNoteVersion, updateClinicalNoteVersion, signClinicalNoteVersion, cosignClinicalNoteVersion, acknowledgeClinicalNoteVersion } from '../clinicalNoteVersions.controller.js';
 import {assertNarrivaRiskBeforeSignature} from '../../services/narrivaRiskAssessment.service.js';

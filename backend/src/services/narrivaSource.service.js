@@ -1,3 +1,4 @@
+import { noteServiceProviderId } from '../utils/clinicalNoteAttribution.js';
 import { withBookedServiceLocation } from './bookedClinicalLocation.service.js';
 import {hasReviewedExtendedPsychotherapy} from '../utils/noteAidBillingAddons.js';
 import { initialAssessmentDocumentationApplies } from '../../../frontend/src/utils/clinicalNoteRecordSections.js';
@@ -141,7 +142,7 @@ export async function loadNarrivaSource(user,{agencyId,draftId,noteId,phase='out
   if(meta.restricted || meta.privatePsychotherapyNote)throw narrivaError(403,'Restricted records require their authorized disclosure workflow.');
   const policy=await resolveNoteDocumentationPolicy(note,pool,clinicalDb);
   if(Number(note.created_by_user_id)!==Number(user.id) && Number(note.provider_signed_by_user_id)!==Number(user.id) && Number(policy.supervisorUserId)!==Number(user.id) && !['admin','agency_admin','super_admin'].includes(String(user.role)))throw narrivaError(403,'Only the author or authorized reviewer can review this note.');
-  reviewDocument=await loadReviewDocument({agencyId,providerUserId:note.provider_signed_by_user_id || note.created_by_user_id},'note',noteId,clinicalDb);
+  reviewDocument=await loadReviewDocument({agencyId,providerUserId:noteServiceProviderId(note)},'note',noteId,clinicalDb);
   source=reviewDocument.row;session=reviewDocument.session || {};output={sections:parse(maybeDecryptNotePayload(source.note_payload)).sections,meta:parse(source.metadata_json)};
   output._narrative=narrivaNarrative(maybeDecryptNotePayload(source.note_payload));
  }

@@ -158,7 +158,11 @@
         </button>
       </div>
       
-      <AuricwellBillingSummary v-if="!previewMode" :agency-id="Number(currentAgency?.id) || null" />
+      <AuricwellBillingSummary
+        v-if="!previewMode"
+        :agency-id="Number(currentAgency?.id) || null"
+        :billing-enabled="currentAgency ? isMedicalBillingEnabled(currentAgency.feature_flags ?? currentAgency.featureFlags) : null"
+      />
 
       <!-- Club managers see notifications inline inside ClubQuickActions card grid -->
       <NotificationCards v-if="!previewMode && !isSummitStatsContext" :compact="false" />
@@ -228,6 +232,7 @@
 
 <script setup>
 import AuricwellBillingSummary from '../../components/dashboard/AuricwellBillingSummary.vue';
+import { isMedicalBillingEnabled } from '../../config/medicalBillingAccess.js';
 import { CONVERSA_ICON_URL } from '../../constants/conversa';
 import { ref, onMounted, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';

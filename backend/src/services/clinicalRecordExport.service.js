@@ -88,6 +88,7 @@ export function createClinicalRecordExporter(dependencies = {}) {
         note_payload: JSON.stringify({ sections: output.sections || { SessionNarrative: maybeDecryptNotePayload(draft.input_text) || '' } }), metadata_json: metadata, is_workspace_draft: true }];
       includeDrafts = true;
     }
+    let authorizedNoteReviewer = false;
     if (noteId) {
       const row = await noteModel.findById(positive(noteId));
       if (!row || row.is_deleted || Number(row.agency_id) !== agencyId) throw fail(404, 'Note not found in this workspace.');
@@ -95,8 +96,17 @@ export function createClinicalRecordExporter(dependencies = {}) {
       clientId = positive(row.client_id);
       sourceNotes = [row];
       includeDrafts = !row.provider_signed_at || includeDrafts;
+      if (row.created_by_user_id && Number(row.created_by_user_id) !== Number(req.user?.id) && typeof main?.execute === 'function') {
+        const [[sup]] = await main.execute(
+          "SELECT id FROM supervisor_assignments WHERE agency_id=? AND supervisor_id=? AND supervisee_id=? AND supervisor_type='clinical' LIMIT 1",
+          [agencyId, req.user.id, row.created_by_user_id]
+        );
+        if (sup) authorizedNoteReviewer = true;
+      }
     }
-    const client = await access(req.user, agencyId, positive(clientId));
+    const client = authorizedNoteReviewer
+      ? await access(req.user, agencyId, positive(clientId), { authorizedNoteReviewer: true })
+      : await access(req.user, agencyId, positive(clientId));
     const [demographics, guardians] = await Promise.all([recordDemographics(client), recordGuardians(positive(clientId))]);
     client.recordDemographics = demographics;
     client.recordGuardians = guardians;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import pool from '../config/database.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
+import { notifyreDeliveryOutcome } from '../utils/notifyreDeliveryOutcome.js';
 
 const hash = value => createHash('sha256').update(value).digest();
 const terminal = new Set(['delivered', 'failed', 'undeliverable', 'undelivered', 'rejected', 'expired']);
@@ -23,7 +24,7 @@ async function transaction(database, work) {
   }
 }
 
-async function reconcileLocked(connection, receipt) {
+async function updateNativeDelivery(connection, receipt) {
   const sid = receipt.provider_sid.toString();
   const scope = [receipt.agency_id, receipt.sender_number, receipt.number_id];
   // The canonical column has an existing index. Legacy metadata is eligible
@@ -42,13 +43,9 @@ async function reconcileLocked(connection, receipt) {
     WHERE twilio_message_sid IS NULL AND BINARY JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.sid')) = ?
       AND ${scopeSql} LIMIT 2 FOR UPDATE`, [sid, ...params]);
   const matches = [...canonical, ...legacy];
-  if (!matches.length) {
-    await connection.execute(`UPDATE notifyre_delivery_events SET attempts=attempts+1,
-      next_attempt_at=TIMESTAMPADD(SECOND, LEAST(3600, 10 * POW(2, LEAST(attempts,9))), UTC_TIMESTAMP(6))
-      WHERE event_key=?`, [receipt.event_key]);
-    return 'pending';
-  }
-  const next = receipt.provider_status;
+  if (!matches.length) return { disposition: 'pending' };
+  const next = terminal.has(receipt.provider_status) ? receipt.provider_status
+    : notifyreDeliveryOutcome(receipt.provider_status)?.status || receipt.provider_status;
   const row = matches.length === 1 ? matches[0] : null;
   let disposition = 'review';
   if (row && (terminal.has(next) || progress.has(next))) {
@@ -60,8 +57,28 @@ async function reconcileLocked(connection, receipt) {
       disposition = 'applied';
     }
   }
+  return { disposition, messageLogId: row?.id ?? null, previous: row?.delivery_status };
+}
+
+// A provider lookup can update the same outbound message without creating a
+// webhook receipt. Keep signed-event history and lookup provenance distinct.
+export async function applyNotifyreLookup(row, status, database = pool) {
+  return transaction(database, connection => updateNativeDelivery(connection, {
+    agency_id: row.agency_id, sender_number: row.sender_number, number_id: row.number_id,
+    recipient_hash: row.phone_hash, provider_sid: row.provider_sid, provider_status: status
+  }));
+}
+
+async function reconcileLocked(connection, receipt) {
+  const { disposition, messageLogId } = await updateNativeDelivery(connection, receipt);
+  if (disposition === 'pending') {
+    await connection.execute(`UPDATE notifyre_delivery_events SET attempts=attempts+1,
+      next_attempt_at=TIMESTAMPADD(SECOND, LEAST(3600, 10 * POW(2, LEAST(attempts,9))), UTC_TIMESTAMP(6))
+      WHERE event_key=?`, [receipt.event_key]);
+    return 'pending';
+  }
   await connection.execute(`UPDATE notifyre_delivery_events SET attempts=attempts+1,
-    disposition=?, message_log_id=?, next_attempt_at=NULL WHERE event_key=?`, [disposition, row?.id ?? null, receipt.event_key]);
+    disposition=?, message_log_id=?, next_attempt_at=NULL WHERE event_key=?`, [disposition, messageLogId, receipt.event_key]);
   return disposition;
 }
 

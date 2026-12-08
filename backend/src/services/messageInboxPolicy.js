@@ -72,9 +72,32 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
     SELECT DISTINCT ps.agency_id,LOWER(ps.from_email) COLLATE utf8mb4_unicode_ci AS address
     FROM email_sender_identities ps
     WHERE ps.agency_id IN (SELECT agency_id FROM inbox_policy_conversations)
+  ),inbox_policy_message_ids AS (
+    SELECT DISTINCT pm.conversation_id,pc.agency_id,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id,
+      ${messageEvidenceKeySql('pm.internet_message_id')} AS message_key
+    FROM communication_messages pm JOIN inbox_policy_conversations pc ON pc.id=pm.conversation_id
+    WHERE pm.internet_message_id IS NOT NULL
+  ),inbox_policy_message_candidates AS (
+    SELECT pm.conversation_id,pm.internet_message_id AS original_message_id,pu.id AS log_id
+    FROM inbox_policy_message_ids pm JOIN user_communications pu FORCE INDEX (idx_communications_inbox_message)
+      ON pu.agency_id=pm.agency_id AND pu.inbox_message_key=pm.message_key
+    WHERE pu.template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview','client_assigned',
+      'client_exchange_assigned','school_provider_assignment','school_enrollment_packet_status',
+      'intake_packet_completion','enrollment_submission_confirmation','payroll_bonus_applied','payroll_time_claim_added')
+    LIMIT 18446744073709551615
+  ),inbox_policy_message_matches AS (
+    SELECT candidate.conversation_id,candidate.original_message_id,pu.agency_id,pu.subject COLLATE utf8mb4_unicode_ci AS subject,
+      pu.template_type,pu.channel,pu.delivery_status
+    FROM inbox_policy_message_candidates candidate JOIN user_communications pu ON pu.id=candidate.log_id
+    WHERE JSON_UNQUOTE(JSON_EXTRACT(pu.metadata,'$.internetMessageId')) COLLATE utf8mb4_unicode_ci=candidate.original_message_id
   ),inbox_policy_message_provenance AS (
     SELECT pm.conversation_id,pm.direction,pm.is_internal_note,pm.subject,pm.from_json,pm.to_json,pm.cc_json,
-      ${automatedInboxMessageSql()} AS verified_automation
+      (COALESCE(pm.is_auto_reply,0)=1 OR NULLIF(pm.auto_reply_kind,'') IS NOT NULL
+        OR (pm.internet_message_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM inbox_policy_message_matches ipmm
+          WHERE ipmm.conversation_id=c.id AND ipmm.agency_id=c.agency_id
+            AND ipmm.channel='email' AND ipmm.delivery_status IN ('sent','delivered')
+            AND ipmm.original_message_id=pm.internet_message_id COLLATE utf8mb4_unicode_ci))) AS verified_automation
     FROM inbox_policy_conversations c JOIN communication_messages pm ON pm.conversation_id=c.id
     LIMIT 18446744073709551615
   ),inbox_policy_message_flags AS (
@@ -97,23 +120,6 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
       AND ps.address=LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.email')),
         JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].email')),'')) COLLATE utf8mb4_unicode_ci
     GROUP BY c.id
-  ),inbox_policy_message_ids AS (
-    SELECT DISTINCT pm.conversation_id,pc.agency_id,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id,
-      ${messageEvidenceKeySql('pm.internet_message_id')} AS message_key
-    FROM communication_messages pm JOIN inbox_policy_conversations pc ON pc.id=pm.conversation_id
-    WHERE pm.internet_message_id IS NOT NULL
-  ),inbox_policy_message_candidates AS (
-    SELECT pm.conversation_id,pm.internet_message_id AS original_message_id,pu.id AS log_id
-    FROM inbox_policy_message_ids pm JOIN user_communications pu FORCE INDEX (idx_communications_inbox_message)
-      ON pu.agency_id=pm.agency_id AND pu.inbox_message_key=pm.message_key
-    WHERE pu.template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview','client_assigned',
-      'client_exchange_assigned','school_provider_assignment','school_enrollment_packet_status',
-      'intake_packet_completion','enrollment_submission_confirmation','payroll_bonus_applied','payroll_time_claim_added')
-    LIMIT 18446744073709551615
-  ),inbox_policy_message_matches AS (
-    SELECT candidate.conversation_id,pu.agency_id,pu.subject COLLATE utf8mb4_unicode_ci AS subject,pu.template_type
-    FROM inbox_policy_message_candidates candidate JOIN user_communications pu ON pu.id=candidate.log_id
-    WHERE JSON_UNQUOTE(JSON_EXTRACT(pu.metadata,'$.internetMessageId')) COLLATE utf8mb4_unicode_ci=candidate.original_message_id
   ),inbox_policy_thread_candidates AS (
     SELECT c.id AS conversation_id,c.external_thread_id AS original_thread_id,pu.id AS log_id
     FROM inbox_policy_conversations c JOIN user_communications pu FORCE INDEX (idx_communications_inbox_thread)

@@ -48,6 +48,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     await admin.query(`CREATE DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     runtime.db = mysql.createPool({ ...options, database: name, connectionLimit: 6 });
     await runtime.db.query(await readFile(new URL('../../../../database/migrations/1538_sms_campaign_consent.sql', import.meta.url), 'utf8'));
+    await runtime.db.query(await readFile(new URL('../../../../database/migrations/1948_guardian_sms_failure_emails.sql', import.meta.url), 'utf8'));
     await runtime.db.query(`
       CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(255),official_name VARCHAR(255),slug VARCHAR(128),phone_number VARCHAR(30),feature_flags JSON,is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0);
       CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),email VARCHAR(255),phone_number VARCHAR(30),personal_phone VARCHAR(30),work_phone VARCHAR(30),is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,status_expires_at DATETIME,terminated_at DATETIME,status VARCHAR(32));

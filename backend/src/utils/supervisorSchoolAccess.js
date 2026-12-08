@@ -161,6 +161,92 @@ export async function supervisorHasSuperviseeInSchool(supervisorUserId, schoolOr
   return false;
 }
 
+export async function supervisorSchoolsWithAccess(supervisorUserId, schoolOrganizationIds = []) {
+  const granted = new Set();
+  const orgIds = dedupePositiveInts(schoolOrganizationIds);
+  if (!orgIds.length) return granted;
+  const superviseeIds = await getSupervisorSuperviseeIds(supervisorUserId, null);
+  if (!superviseeIds.length) return granted;
+
+  const supPh = superviseeIds.map(() => '?').join(',');
+  const orgPh = orgIds.map(() => '?').join(',');
+
+  // 1) Direct org membership in user_agencies
+  try {
+    const [rows] = await pool.execute(
+      `SELECT DISTINCT ua.agency_id
+       FROM user_agencies ua
+       WHERE ua.agency_id IN (${orgPh})
+         AND ua.user_id IN (${supPh})`,
+      [...orgIds, ...superviseeIds]
+    );
+    for (const r of rows || []) {
+      const id = parsePositiveInt(r?.agency_id);
+      if (id) granted.add(id);
+    }
+  } catch {
+    // ignore and continue
+  }
+
+  let remaining = orgIds.filter((id) => !granted.has(id));
+  if (!remaining.length) return granted;
+
+  // 2) Assignment-based checks (provider_school_assignments & client_provider_assignments)
+  const remPh = remaining.map(() => '?').join(',');
+  const isMissingSchemaErr = (e) => {
+    const msg = String(e?.message || '');
+    return (
+      msg.includes("doesn't exist") ||
+      msg.includes('ER_NO_SUCH_TABLE') ||
+      msg.includes('Unknown column') ||
+      msg.includes('ER_BAD_FIELD_ERROR')
+    );
+  };
+  const [psaRes, cpaRes] = await Promise.all([
+    pool.execute(
+      `SELECT DISTINCT psa.school_organization_id AS org_id
+       FROM provider_school_assignments psa
+       WHERE psa.school_organization_id IN (${remPh})
+         AND psa.provider_user_id IN (${supPh})
+         AND psa.is_active = TRUE`,
+      [...remaining, ...superviseeIds]
+    ).catch((e) => { if (!isMissingSchemaErr(e)) throw e; return [[]]; }),
+    pool.execute(
+      `SELECT DISTINCT cpa.organization_id AS org_id
+       FROM client_provider_assignments cpa
+       WHERE cpa.organization_id IN (${remPh})
+         AND cpa.provider_user_id IN (${supPh})
+         AND cpa.is_active = TRUE`,
+      [...remaining, ...superviseeIds]
+    ).catch(() => [[]])
+  ]);
+  for (const r of [...(psaRes[0] || []), ...(cpaRes[0] || [])]) {
+    const id = parsePositiveInt(r?.org_id);
+    if (id) granted.add(id);
+  }
+
+  remaining = orgIds.filter((id) => !granted.has(id));
+  if (!remaining.length) return granted;
+
+  // 3) Fallback via User.getAgencies(superviseeId) (one pass over supervisees, not per school)
+  const remSet = new Set(remaining);
+  await Promise.all(
+    superviseeIds.map(async (superviseeId) => {
+      try {
+        const orgs = await User.getAgencies(superviseeId);
+        for (const org of orgs || []) {
+          const id = parsePositiveInt(org?.id);
+          if (id && remSet.has(id)) granted.add(id);
+        }
+      } catch {
+        // ignore and continue
+      }
+    })
+  );
+
+  return granted;
+}
+
 export async function supervisorCanAccessClientInOrg({ supervisorUserId, clientId, orgId }) {
   const supervisorId = parsePositiveInt(supervisorUserId);
   const cid = parsePositiveInt(clientId);

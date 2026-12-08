@@ -25,7 +25,7 @@ export const clinicalApprovalFields = `n.id AS clinical_note_id,n.provider_signe
   JSON_EXTRACT(n.metadata_json,'$.reviewRequests') AS review_requests_json,
   h.effective_revision_id,h.pending_revision_id,r.requires_supervisor_cosign,pending.origin AS pending_revision_origin,
   EXISTS(SELECT 1 FROM clinical_note_revision_signatures ps WHERE ps.revision_id=pending.id AND ps.signature_action='author_sign') AS pending_author_signed,
-  EXISTS(SELECT 1 FROM clinical_note_revision_signatures os WHERE os.revision_id=r.id AND os.signature_action='initial_author_sign') AS has_original_signature,
+  EXISTS(SELECT 1 FROM clinical_note_revision_signatures os WHERE os.revision_id=r.id AND os.signature_action IN ('initial_author_sign','initial_covering_sign')) AS has_original_signature,
   approval.approved_at`;
 
 export const clinicalApprovalJoins = `LEFT JOIN clinical_note_revision_heads h ON h.clinical_note_id=n.id AND h.agency_id=n.agency_id
@@ -57,7 +57,7 @@ export function clinicalBillingStageFromSummary(note, summary) {
     requires_supervisor_cosign: revision?.requiresSupervisorCosign,
     pending_revision_origin: pending?.origin,
     pending_author_signed: pending?.signatures?.some(signature => signature.action === 'author_sign') ? 1 : 0,
-    has_original_signature: revision?.signatures?.some(signature => signature.action === 'initial_author_sign') ? 1 : 0,
+    has_original_signature: revision?.signatures?.some(signature => ['initial_author_sign','initial_covering_sign'].includes(signature.action)) ? 1 : 0,
     approved_at: revision?.approval?.approvedAt
   });
 }

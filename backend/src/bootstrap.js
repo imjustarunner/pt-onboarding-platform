@@ -14,6 +14,9 @@ import { fileURLToPath } from 'url';
 import { bootstrapResponse } from './utils/bootstrapHealth.js';
 import { splitSqlStatements, stripSqlLineComments, isIgnorableSchemaError, isAssistantTriggerMismatch } from './utils/migrationSql.js';
 import { isCoordinatorGatedMigration } from './utils/coordinatorMigrationPolicy.js';
+import { installPerfOutboundNetworkGuard } from './utils/perfIsolation.js';
+
+installPerfOutboundNetworkGuard();
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = '0.0.0.0';
@@ -210,9 +213,12 @@ server.on('error', (err) => {
 
 process.once('SIGTERM', () => {
   // Cloud Run grants a short shutdown window. Stop accepting work, finish
-  // existing responses, then drain their final evidence writes before exiting.
+  // existing responses, release any worker leader lease, then drain evidence writes.
   const deadline = setTimeout(() => process.exit(1), 9000);
   deadline.unref();
+  void import('./services/workerLeaderLease.service.js')
+    .then(({ releaseGlobalWorkerLeaderLease }) => releaseGlobalWorkerLeaderLease())
+    .catch(() => {});
   server.close(async () => {
     try {
       const { flushSecurityEvidence } = await import('./services/securityEvidence.service.js');

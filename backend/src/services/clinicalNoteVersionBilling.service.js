@@ -1,3 +1,4 @@
+import { noteServiceProviderId } from '../utils/clinicalNoteAttribution.js';
 import {clinicalNoteDiagnosisCodes} from './clinicalNoteDiagnosisSnapshot.js';
 import {hasReviewedExtendedPsychotherapy} from '../utils/noteAidBillingAddons.js';
 import clinicalPool from '../config/clinicalDatabase.js';
@@ -46,7 +47,7 @@ export async function getApprovedClinicalContext({ note, session = null }, db = 
     if (context.dateOfService !== undefined) effectiveSession.metadata_json = { ...parseObject(effectiveSession.metadata_json), serviceDate: context.dateOfService };
     if (context.renderingProviderUserId !== undefined) {
       effectiveSession.rendering_provider_user_id = context.renderingProviderUserId;
-      if (context.providerUserId == null) effectiveSession.provider_user_id = note.provider_signed_by_user_id || note.created_by_user_id || context.renderingProviderUserId;
+      if (context.providerUserId == null) effectiveSession.provider_user_id = noteServiceProviderId(note) || context.renderingProviderUserId;
     }
   }
   return { note: approved, session: effectiveSession, version: clinicalVersionReference(approved) };

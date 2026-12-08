@@ -5,7 +5,7 @@ import mysql from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { splitSqlStatements, stripSqlLineComments } from '../../utils/migrationSql.js';
 
-const testDb = vi.hoisted(() => ({ pool: null }));
+const testDb = vi.hoisted(() => ({ pool: null,documentationPolicy:null }));
 vi.mock('../../config/clinicalDatabase.js', () => ({ default: {
   execute: (...args) => testDb.pool.execute(...args),
   getConnection: () => testDb.pool.getConnection()
@@ -13,6 +13,12 @@ vi.mock('../../config/clinicalDatabase.js', () => ({ default: {
 // The protected identity and payer/plan results are fixtures. Clinical rows,
 // version storage, locks, signatures, and audit triggers use the real database.
 vi.mock('../../config/database.js', () => ({ default: { execute: async () => [[]] }, onTableWrite: vi.fn() }));
+// The test ingress supplies an explicitly synthetic licensed actor. Actual
+// credential eligibility is exercised independently in coveringNoteAttestation.
+vi.mock('../../services/coveringNoteAttestation.service.js',async original=>({...await original(),coveringNoteAuthority:async(user,note,session)=>{
+ if(user.id!==81)throw Object.assign(Error('Fixture actor denied'),{status:403});
+ return {writerUserId:note.created_by_user_id,renderingUserId:session.provider_user_id,signerUserId:user.id};
+}}));
 vi.mock('../../services/clinicalEligibility.service.js', () => ({ default: { ensureAgencyAccess: vi.fn() } }));
 vi.mock('../../services/clientRecordAccess.service.js', () => ({ resolveClientRecordAccess: async () => ({ ok: true }) }));
 vi.mock('../../utils/noteAidClientAgency.js', () => ({ listClientAgencyMembershipIds: async () => [2] }));
@@ -29,7 +35,7 @@ vi.mock('../../services/treatmentPlanEncounterEligibility.service.js', async ori
   }};
 });
 vi.mock('../../services/clinicalDiagnosisPolicy.service.js', async original => ({ ...await original(), assertClientDiagnosisPolicy: vi.fn() }));
-vi.mock('../../services/supervisedBillingPolicy.service.js', async original => ({ ...await original(), resolveNoteDocumentationPolicy: async () => ({ supervisorUserId: null, noteTypes: [] }) }));
+vi.mock('../../services/supervisedBillingPolicy.service.js', async original => ({ ...await original(), resolveNoteDocumentationPolicy: async () => testDb.documentationPolicy || ({ supervisorUserId: null, noteTypes: [] }) }));
 vi.mock('../../services/assistantClinicalSourceChange.service.js', () => ({ queueCommittedClinicalSourceChange: vi.fn() }));
 // Stop the optional downstream claim-drafting handoff before it can write a claim.
 vi.mock('../../services/testingEligibility.service.js', async original => ({
@@ -71,7 +77,7 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
       '005_objective_ratings_and_lineage.sql', '006_diagnosis_justification_and_plan_note_links.sql', '007_treatment_plan_effective_date_direction_diagnoses.sql',
       '013_addenda_interventions_billing_audit.sql', '015_appointment_clinical_sessions.sql',
       '018_claimmd_workflow.sql', '021_typed_note_entries.sql', '027_immutable_note_revisions.sql',
-      '028_diagnosis_review_controls.sql', '045_current_clinical_context.sql', '048_treatment_plan_publication_history.sql'
+      '028_diagnosis_review_controls.sql', '045_current_clinical_context.sql', '048_treatment_plan_publication_history.sql','052_covering_note_signature.sql'
     ];
     for (const file of files) {
       const sql = await readFile(new URL('../../../../database/clinical_migrations/' + file, import.meta.url), 'utf8');
@@ -85,6 +91,7 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
 
     const app = express();
     app.use(express.json(), (req, res, next) => { req.user = { id: 7, role: 'provider' }; next(); });
+    app.post('/synthetic/cover/:noteId', (req,res,next)=>{ req.user={id:81,role:'admin'}; return signClinicalNote(req,res,next); });
     app.get('/api/appointments/staff-alerts', listAppointmentStaffAlerts);
     app.get('/api/medical-billing/service-code-eligibility', getClientServiceCodeEligibility);
     app.post('/api/medical-billing/notes/:noteId/sign', signClinicalNote);
@@ -116,6 +123,30 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
     })
   });
 
+  it('binds a covering signature through HTTP, preserves the original writer and rejects a token from another note',async()=>{
+    const {coveringReviewToken}=await import('../../services/coveringNoteAttestation.service.js');
+    const note=await makeNote('2026-11-03'),authority={writerUserId:7,renderingUserId:7,signerUserId:81};
+    const post=token=>fetch(origin+'/synthetic/cover/'+note.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agencyId:2,accurateAndComplete:true,medicalNecessityAttested:true,acknowledgePlanException:true,signingToken:note.signingToken,coveringAttestation:{basis:'Synthetic encounter reviewed with treating clinician.',reviewToken:token,responsibilityAccepted:true}})});
+    expect((await post(coveringReviewToken({...note,id:note.id+1},authority,note.signingToken))).status).toBe(409);
+    expect((await noteRow(note.id)).provider_signed_at).toBeNull();
+    const res=await post(coveringReviewToken(note,authority,note.signingToken)),body=await res.json();
+    expect(res.status,JSON.stringify(body)).toBe(200);
+    const stored=await noteRow(note.id);
+    expect(stored).toMatchObject({created_by_user_id:7,provider_signed_by_user_id:81,covering_rendered_by_user_id:7});
+    const [[signature]]=await testDb.pool.execute('SELECT actor_user_id,signature_action FROM clinical_note_revision_signatures WHERE clinical_note_id=?',[note.id]);
+    expect(signature).toMatchObject({actor_user_id:81,signature_action:'initial_covering_sign'});
+  });
+  it('allows the original provider to complete a note with an assigned supervisor when practice policy makes clinical cosign optional',async()=>{
+    testDb.documentationPolicy={supervisorUserId:91,cosignTiming:'clinical_optional',nonBillableReview:'all',noteTypes:[]};
+    try{
+      const note=await makeNote('2026-11-03');
+      const res=await sign(note,{acknowledgePlanException:true}),body=await res.json();
+      expect(res.status,JSON.stringify(body)).toBe(200);expect(body.needsSupervisorCosign).toBe(false);
+      const stored=await noteRow(note.id);expect(stored.provider_signed_by_user_id).toBe(7);expect(stored.supervisor_cosigned_at).toBeNull();
+      const [[original]]=await testDb.pool.execute('SELECT requires_supervisor_cosign FROM clinical_note_revisions WHERE clinical_note_id=?',[note.id]);
+      expect(Number(original.requires_supervisor_cosign)).toBe(0);
+    }finally{testDb.documentationPolicy=null;}
+  });
   it('uses the saved DATE and source timezone when verifying an explicitly linked appointment over HTTP', async () => {
     const [[draft]] = await testDb.pool.execute('SELECT date_of_service FROM synthetic_draft');
     expect(draft.date_of_service).toBeInstanceOf(Date);

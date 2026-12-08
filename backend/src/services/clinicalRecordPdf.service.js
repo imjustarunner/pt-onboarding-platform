@@ -50,14 +50,16 @@ export function clinicalPayloadHtml(payload) {
 function signatureHtml(note, names = {}, recordType = 'clinical') {
   if (recordType === 'tutoring' && !note.provider_signed_at && note.saved_at) return `<aside class="signatures"><strong>Session record</strong><p>Recorded by: ${escape(names[note.saved_by_user_id || note.created_by_user_id] || 'Tutor')} · ${escape(note.saved_at)}</p></aside>`;
   const versionSignatures = note.clinical_version_signatures || [];
-  const author = versionSignatures.find(signature => ['author_sign', 'initial_author_sign'].includes(signature.action));
+  const author = versionSignatures.find(signature => ['author_sign', 'initial_author_sign','initial_covering_sign'].includes(signature.action));
   const supervisor = versionSignatures.find(signature => ['supervisor_sign', 'initial_supervisor_sign'].includes(signature.action));
   const revised = Number(note.clinical_version_number) > 1;
   const signed = revised ? author?.signedAt : note.provider_signed_at;
   const authorId = author?.actorUserId || note.provider_signed_by_user_id || note.created_by_user_id;
   const supervisorSignedAt = supervisor?.signedAt || (!revised ? note.supervisor_cosigned_at : null);
-  const role = recordType === 'tutoring' ? 'Tutor' : 'Provider';
-  return `<aside class="signatures"><strong>Signature record</strong><p>${signed ? `${role} electronically signed: ${escape(names[authorId] || `User ${authorId}`)} · ${escape(signed)}` : revised ? `${role} signature is not present on this amendment; see the amendment approval below.` : `Unsigned draft — ${role.toLowerCase()} signature not recorded.`}</p>${supervisorSignedAt ? `<p>${recordType === 'tutoring' ? 'Supervisor' : 'Clinical supervisor'} electronically signed: ${escape(names[supervisor?.actorUserId || note.supervisor_cosigned_by_user_id] || 'Authorized supervisor')} · ${escape(supervisorSignedAt)}</p>` : ''}</aside>`;
+  const role = recordType === 'tutoring' ? 'Tutor' : !revised && note.covering_rendered_by_user_id ? 'Covering clinician' : 'Provider';
+  const covering = !revised && note.covering_rendered_by_user_id ? parse(note.metadata_json)?.attestation?.covering : null;
+  const coveringHtml = covering ? `<p>Original writer: ${escape(names[note.created_by_user_id] || ('Clinician #' + note.created_by_user_id))} · Service rendered by: ${escape(names[note.covering_rendered_by_user_id] || ('Clinician #' + note.covering_rendered_by_user_id))}</p><p>Basis for covering attestation: ${escape(covering.basis)}</p>` : '';
+  return `<aside class="signatures"><strong>Signature record</strong>${coveringHtml}<p>${signed ? `${role} electronically signed: ${escape(names[authorId] || `User ${authorId}`)} · ${escape(signed)}` : revised ? `${role} signature is not present on this amendment; see the amendment approval below.` : `Unsigned draft — ${role.toLowerCase()} signature not recorded.`}</p>${supervisorSignedAt ? `<p>${recordType === 'tutoring' ? 'Supervisor' : 'Clinical supervisor'} electronically signed: ${escape(names[supervisor?.actorUserId || note.supervisor_cosigned_by_user_id] || 'Authorized supervisor')} · ${escape(supervisorSignedAt)}</p>` : ''}</aside>`;
 }
 const dateLabel = value => value instanceof Date ? value.toISOString().slice(0, 10) : typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : value;
 const agencyName = agency => String(agency.official_name || agency.name || 'Clinical practice').trim();

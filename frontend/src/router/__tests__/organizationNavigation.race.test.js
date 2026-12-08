@@ -4,6 +4,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { watch } from 'vue';
 import router from '../index';
 import AgencySelector from '../../components/AgencySelector.vue';
+import BrandingProvider from '../../components/BrandingProvider.vue';
 import { useAuthStore } from '../../store/auth';
 import { useAgencyStore } from '../../store/agency';
 import { useOrganizationStore } from '../../store/organization';
@@ -57,6 +58,7 @@ beforeEach(() => {
     if (url === heldUrl) { entered.resolve(); await block.promise; }
     if (url === '/users/me') return { data: user };
     if (url === '/agencies' || url === '/users/me/agencies' || url === '/users/1434/agencies') return { data: companies };
+    if (url === '/platform-branding') return { data: { primary_color: '#195731' } };
     for (const org of companies) {
       if (url === '/agencies/slug/' + org.slug || url === '/agencies/' + org.id) return { data: org };
       if (url === '/agencies/portal/' + org.slug + '/theme') return { data: theme(org) };
@@ -102,4 +104,38 @@ it.each(['organization lookup', 'branding lookup'])('keeps route, selector, them
     expect(document.documentElement.style.getPropertyValue('--primary')).toBe(first.color_palette.primary);
     expect(router.resolve(settingsLocationForAgency(agency.currentAgency)).href).toContain('agencyId=' + first.id);
   } finally { stop(); stopObserving(); }
+});
+
+it('restores original tenant palette immediately on /admin/communications even after second theme ran and returning theme is slow', async () => {
+  const agency = useAgencyStore(), branding = useBrandingStore();
+  agency.chooseOrganization(first);
+  await router.replace({ path: '/' + first.slug + '/admin/communications', query: { mode: 'messages' }, force: true });
+  wrapper = mount({ components: { BrandingProvider, AgencySelector }, template: '<BrandingProvider><AgencySelector /></BrandingProvider>' }, { global: { plugins: [pinia, router] } });
+  await flushPromises();
+  await vi.waitFor(() => expect(agency.userAgencies.map(a => a.id)).toEqual([450, 453]));
+  const select = wrapper.get('#agency-selector-org');
+  // Switch cleanly to second first so portalAgency becomes second, then simulate stale portalAgency during rapid return.
+  await select.setValue(second.id);
+  await flushPromises();
+  expect(document.documentElement.style.getPropertyValue('--primary')).toBe(second.color_palette.primary);
+  const slowReturnTheme = deferred();
+  const baseImpl = api.get.getMockImplementation();
+  api.get.mockImplementation(async url => {
+    if (url === '/agencies/portal/' + first.slug + '/theme') { await slowReturnTheme.promise; return { data: theme(first) }; }
+    return baseImpl(url);
+  });
+  const realNow = Date.now();
+  const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => realNow + 60000);
+  try {
+    await select.setValue(first.id);
+    await flushPromises();
+    expect(agency.currentAgency.id).toBe(first.id);
+    expect(branding.activeRouteSlug).toBe(first.slug);
+    expect(document.documentElement.style.getPropertyValue('--primary')).toBe(first.color_palette.primary);
+    slowReturnTheme.resolve();
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe('/' + first.slug + '/admin/communications');
+    expect(branding.portalAgency.slug).toBe(first.slug);
+    expect(document.documentElement.style.getPropertyValue('--primary')).toBe(first.color_palette.primary);
+  } finally { nowSpy.mockRestore(); }
 });

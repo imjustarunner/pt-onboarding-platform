@@ -11,6 +11,7 @@ import { clientSmsStartRecipients, clientSmsStartAllowed } from '../clientSmsSta
 import { latestIntakeCommunicationChoices } from '../intakeCommunicationChoices.service.js';
 import { getSharedCareNumber, configuredReminderNumberId } from '../sharedCareNumber.service.js';
 import { CLIENT_TEXT_CONSENT_VERSION, recordAffirmativeClientTexts, affirmativeClientTextGrant, clientTextPrograms, activateEnrollmentClientTexts, confirmClientStartPrograms, enableCampaignReminderPreferences } from '../clientTextConsent.service.js';
+import { formatRegisteredSms } from '../../utils/smsCompliancePolicy.js';
 
 const phone = '+13035550100';
 const registration = { provider:'notifyre',brandId:'brand',campaignId:'campaign',brandName:'Practice',legalName:'Practice LLC',resellerId:'reseller',supportContact:'help@example.test',website:'https://example.test',termsUrl:'https://example.test/terms',privacyUrl:'https://example.test/privacy',evidenceUrl:'https://example.test/consent',purposes:['reminders','care'],keywordOwner:'notifyre',approved:true,numberLinked:true };
@@ -159,6 +160,19 @@ it('rejects recovery if a different intake appears while consent is being saved'
   expect(result).toEqual([expect.objectContaining({ activated: false })]);
   expect(events).toHaveLength(0);
   expect(send).not.toHaveBeenCalled();
+});
+it.each(['reminders', 'care'])('fits both welcome texts into two standard SMS parts starting from %s', async entryPurpose => {
+  input.entryPurpose = entryPurpose;
+  await record();
+  expect(send).toHaveBeenCalledTimes(2);
+  for (const [{purpose, body}] of send.mock.calls) {
+    const sms = formatRegisteredSms(body, registration.brandName);
+    expect(sms).toMatch(/^[a-zA-Z0-9 +&.,:'-]+$/); // Only single-unit GSM characters in this copy.
+    expect(sms.length).toBeLessThanOrEqual(306);
+    expect(sms.match(/\bSTOP\b/g)).toHaveLength(1);
+    for (const keyword of ['NOREMIND', 'NOPROVIDER', 'HELP']) expect(sms).toContain(keyword);
+    if (purpose === entryPurpose) expect(sms).toContain(programs[purpose === 'care' ? 'reminders' : 'care'].phone_number);
+  }
 });
 it('sends START confirmations through each configured number with ordinary consent checks',async()=>{
   await record();send.mockClear();

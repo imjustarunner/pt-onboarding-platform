@@ -25,9 +25,9 @@
       <template v-else>
         <small v-if="request.status === 'review_acknowledge'">Review this request and any amendment below, then acknowledge. A new signature on the original note is not required.</small>
         <small v-else>Feedback only. No acknowledgement or new signature is required.</small>
-        <span v-if="request.acknowledgedAt">Acknowledged</span><button v-else type="button" :disabled="busy" @click="acknowledge(request)">{{ request.status === 'feedback' ? 'Dismiss feedback' : 'Acknowledge reviewed' }}</button>
+        <span v-if="request.acknowledgedAt">Acknowledged</span><button v-else type="button" :disabled="busy" @click="acknowledge(request)">{{ request.status === 'feedback' ? 'Mark feedback reviewed' : 'Acknowledge reviewed' }}</button>
         <p v-if="scheduled[request.requestId || request.id]" role="status">{{ scheduled[request.requestId || request.id] }}</p>
-        <button v-else-if="request.status==='review_acknowledge' && request.source==='supervisor'" type="button" :disabled="busy" @click="scheduleDiscussion(request)">Add to next supervision agenda</button>
+        <button v-else-if="['review_acknowledge', 'feedback'].includes(request.status) && request.source==='supervisor'" type="button" :disabled="busy" @click="scheduleDiscussion(request)">Add to next supervision agenda</button>
       </template>
     </article>
     <p v-if="error" role="alert">{{ error }}</p>

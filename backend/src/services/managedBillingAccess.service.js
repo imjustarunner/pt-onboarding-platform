@@ -3,7 +3,7 @@ import pool from '../config/database.js';
 
 // A billing relationship grants financial access only. It never adds memberships,
 // clinical permissions, or access merely because two organizations are affiliated.
-export async function managedBillingAgencies(userId, db = pool) {
+export async function managedBillingAgencies(userId, db = pool, onMissingSchema) {
   if (!Number(userId)) return [];
   try {
     const [rows] = await db.execute(`SELECT a.*, i.file_path AS icon_file_path, m.id AS billing_manager_id, m.name AS billing_manager_name
@@ -22,7 +22,10 @@ export async function managedBillingAgencies(userId, db = pool) {
     return rows.filter(isBillingAgency);
   } catch (error) {
     // Older deployments retain direct billing grants while the migration rolls out.
-    if (error.code === 'ER_NO_SUCH_TABLE') return [];
+    if (error.code === 'ER_NO_SUCH_TABLE') {
+      onMissingSchema?.();
+      return [];
+    }
     throw error;
   }
 }

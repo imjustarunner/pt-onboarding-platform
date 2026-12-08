@@ -3394,7 +3394,7 @@ watch(
 
 async function loadSubCoordinatorProgramOrgs() {
   subCoordinatorProgramOrgs.value = [];
-  if (!hasSkillBuilderCoordinatorToolsAccess.value || !isOnboardingComplete.value) return;
+  if (!hasSkillBuilderCoordinatorToolsAccess.value || !canAccessSkillBuildersSchoolProgramTenantDashboard.value || !isOnboardingComplete.value) return;
   const aid = currentAgencyId.value;
   if (!aid) return;
   try {
@@ -3601,12 +3601,21 @@ const providerYearUpdateStatus = ref(null);
 const providerYearUpdateSplashDismissed = ref(false);
 let providerYearUpdateStatusRequest = 0;
 
-async function loadProviderYearUpdateStatus() {
+let lastProviderYearStatusKey = '';
+let lastProviderYearStatusAt = 0;
+
+async function loadProviderYearUpdateStatus({ force = false } = {}) {
+  const agencyId = Number(currentAgencyId.value || 0);
+  const key = `${agencyId}:${isClubContext.value ? 1 : 0}`;
+  if (!force && agencyId && lastProviderYearStatusKey === key && (Date.now() - lastProviderYearStatusAt) < 15000 && providerYearUpdateStatus.value !== null) {
+    return;
+  }
   const request = ++providerYearUpdateStatusRequest;
-  providerYearUpdateStatus.value = null;
+  if (!agencyId || isClubContext.value) {
+    providerYearUpdateStatus.value = null;
+    return;
+  }
   try {
-    const agencyId = Number(currentAgencyId.value || 0);
-    if (!agencyId || isClubContext.value) return;
     const role = String(authStore.user?.role || '').toLowerCase();
     const providerLike = [
       'provider',
@@ -3619,12 +3628,19 @@ async function loadProviderYearUpdateStatus() {
       'support',
       'supervisor'
     ].includes(role);
-    if (!providerLike) return;
+    if (!providerLike) {
+      providerYearUpdateStatus.value = null;
+      return;
+    }
     const res = await api.get('/provider-year-update/me/status', {
       params: { agencyId },
       skipGlobalLoading: true
     });
-    if (request === providerYearUpdateStatusRequest) providerYearUpdateStatus.value = res.data || null;
+    if (request === providerYearUpdateStatusRequest) {
+      providerYearUpdateStatus.value = res.data || null;
+      lastProviderYearStatusKey = key;
+      lastProviderYearStatusAt = Date.now();
+    }
     // Do NOT auto-expand the portals nest — that crowds the rail. Splash handles the nudge.
   } catch {
     if (request === providerYearUpdateStatusRequest) providerYearUpdateStatus.value = null;
@@ -3644,7 +3660,7 @@ async function dismissProviderYearUpdateSplash() {
       agencyId: Number(currentAgencyId.value),
       schoolYear: providerYearUpdateStatus.value?.schoolYear
     }, { skipGlobalLoading: true });
-    await loadProviderYearUpdateStatus();
+    await loadProviderYearUpdateStatus({ force: true });
   } catch {
     // The dialog stays closed on this page if the reminder preference cannot be saved.
   }
@@ -5126,17 +5142,7 @@ onMounted(async () => {
     }
   }
   // Run secondary loads in parallel (was sequential, causing slow dashboard load)
-  await Promise.all([
-    loadCurrentTier(),
-    loadAgencyDashboardBanner(),
-    loadMyChallenges(),
-    loadMyCompanyEvents(),
-    loadSupervisionPrompts(),
-    loadPresenterAssignments(),
-    loadDashboardSocialFeeds(),
-    loadProviderRoiReminderNotifications(),
-    loadProviderYearUpdateStatus()
-  ]);
+  await runSecondaryDashboardLoads({ includeAssignedSchools: false });
 
   await nextTick();
   runCollapsedAttentionPulse();
@@ -5180,10 +5186,21 @@ watch(dashboardCards, () => {
   if (firstContent?.id) activeTab.value = firstContent.id;
 }, { deep: true });
 
-watch([currentAgencyId, isOnboardingComplete], async () => {
+let lastSecondaryLoadsKey = '';
+let lastSecondaryLoadsAt = 0;
+
+async function runSecondaryDashboardLoads({ includeAssignedSchools = true } = {}) {
+  const key = `${currentAgencyId.value || 0}:${isOnboardingComplete.value ? 1 : 0}:${authStore.user?.id || 0}`;
+  const now = Date.now();
+  if (lastSecondaryLoadsKey === key && (now - lastSecondaryLoadsAt) < 10000) {
+    if (includeAssignedSchools) await loadMyAssignedSchools();
+    return;
+  }
+  lastSecondaryLoadsKey = key;
+  lastSecondaryLoadsAt = now;
   await Promise.all([
     loadCurrentTier(),
-    loadMyAssignedSchools(),
+    ...(includeAssignedSchools ? [loadMyAssignedSchools()] : []),
     loadAgencyDashboardBanner(),
     loadMyChallenges(),
     loadMyCompanyEvents(),
@@ -5193,6 +5210,10 @@ watch([currentAgencyId, isOnboardingComplete], async () => {
     loadProviderRoiReminderNotifications(),
     loadProviderYearUpdateStatus()
   ]);
+}
+
+watch([currentAgencyId, isOnboardingComplete], async () => {
+  await runSecondaryDashboardLoads({ includeAssignedSchools: true });
 });
 
 watch(activeTab, (tab) => {

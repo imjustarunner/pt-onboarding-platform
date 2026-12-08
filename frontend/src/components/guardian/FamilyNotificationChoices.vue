@@ -18,6 +18,9 @@
     </form>
     <section v-if="saved && wantsTexts" class="text-disclosure"><h3>{{ ft("Text enrollment") }}</h3>
       <article v-for="entry in smsEntries" :key="entry.agencyId"><h4>{{ entry.name }}</h4><p>{{ smsMessage(entry.setup?.smsStatus) }}</p>
+        <GuardianSmsFailureEmailPreference v-if="typeof entry.setup?.failureEmailEnabled === 'boolean'"
+          :client-id="entry.clientId" :agency-id="entry.agencyId" :enabled="entry.setup.failureEmailEnabled"
+          @updated="entry.setup.failureEmailEnabled = $event" />
         <button v-if="entry.setup?.smsStatus==='needs_phone'" type="button" @click="editContact=!editContact">{{ ft("Update my phone number") }}</button>
         <template v-if="entry.setup?.textConsent && ['needs_consent','awaiting_review'].includes(entry.setup.smsStatus)">
           <p>{{ entry.setup.textConsent.disclosure }}</p>
@@ -36,6 +39,7 @@
 import { useFamilyLocale } from '../../composables/useFamilyLocale';
 const { ft, locale: familyLocale } = useFamilyLocale();
 import FamilyAccountSettings from './FamilyAccountSettings.vue';
+import GuardianSmsFailureEmailPreference from './GuardianSmsFailureEmailPreference.vue';
 import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import api from '../../services/api';
 const props=defineProps({agencyId:[Number,String],clientId:[Number,String],profiles:{type:Array,default:()=>[]},learning:Boolean});

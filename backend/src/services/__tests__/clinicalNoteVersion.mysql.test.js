@@ -44,6 +44,7 @@ test('immutable clinical revisions enforce exact signatures, durable audit and b
       VALUES(4,7,1,3,'Original','Original signed narrative',?,5,'PROGRESS',1,?,'2026-11-03 18:00:00',5,'2026-11-03 18:30:00',9)`, [JSON.stringify(metadata), 'f'.repeat(64)]);
     await pool.execute(`INSERT INTO clinical_note_addenda(clinical_note_id,agency_id,client_id,body,created_by_user_id,entry_kind,entry_reason,author_signed_at) VALUES(4,1,3,'Historical signed addition',5,'addendum','Legacy context','2026-11-03 18:40:00')`);
     await apply('027_immutable_note_revisions.sql');
+    await apply('052_covering_note_signature.sql');
     const service = await import('../clinicalNoteVersion.service.js');
     const { maybeDecryptNotePayload } = await import('../clinicalNoteCrypto.service.js');
     const note = async () => (await pool.execute('SELECT * FROM clinical_notes WHERE id=4'))[0][0];
@@ -56,6 +57,23 @@ test('immutable clinical revisions enforce exact signatures, durable audit and b
     };
     const sign = (revision, actorUserId, action) => service.signRevision({ noteId: 4, agencyId: 1, revisionId: revision.id, actorUserId, action, attested: true, expectedContentHash: revision.contentHash }, pool);
 
+    await t.test('binds a covering signature to its actual signer, original writer and service renderer on immutable reload',async()=>{
+      const covering={writerUserId:5,renderingUserId:5,signerUserId:81,basis:'Reviewed the synthetic encounter record with its rendering clinician.'};
+      await pool.execute(`INSERT INTO clinical_notes (id,agency_id,client_id,clinical_session_id,note_type,title,note_payload,metadata_json,is_billable,created_by_user_id,provider_signed_by_user_id,provider_signed_at,covering_rendered_by_user_id)
+        VALUES (84,1,3,7,'PROGRESS','Synthetic cover','Synthetic original narrative',?,1,5,81,NOW(),5)`,[JSON.stringify({attestation:{covering}})]);
+      const [[coveredNote]]=await pool.execute('SELECT * FROM clinical_notes WHERE agency_id=1 AND id=84');
+      const [[coveredSession]]=await pool.execute('SELECT * FROM clinical_sessions WHERE id=7');
+      const args={db:pool,note:coveredNote,session:coveredSession,signatureEvent:true};
+      await assert.rejects(service.ensureOriginalRevision({...args,actorUserId:5}),{status:403});
+      await service.ensureOriginalRevision({...args,actorUserId:81});
+      const state=await service.getRevisionSummary({agencyId:1,noteId:84},pool);
+      assert.equal(state.effectiveRevision.originalAuthorUserId,5);
+      assert.equal(state.effectiveRevision.proposedByUserId,5);
+      assert.equal(state.effectiveRevision.snapshot.notePayload,'Synthetic original narrative');
+      const [signature]=state.effectiveRevision.signatures;
+      assert.equal(signature.actorUserId,81);assert.equal(signature.action,'initial_covering_sign');
+      assert.deepEqual(signature.attestation.covering,covering);
+    });
     await t.test('legacy backfill is an observed snapshot with no manufactured signatures', async () => {
       const state = await summary(), original = state.effectiveRevision;
       assert.equal(original.origin, 'original');

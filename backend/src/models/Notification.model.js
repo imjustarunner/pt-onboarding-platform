@@ -217,12 +217,12 @@ class Notification {
 
     query += ' ORDER BY created_at DESC';
 
-    if (limit) {
-      query += ' LIMIT ?';
-      params.push(limit);
-      if (offset) {
-        query += ' OFFSET ?';
-        params.push(offset);
+    const safeLimit = Number.isInteger(Number(limit)) && Number(limit) > 0 ? Math.min(5000, Number(limit)) : 0;
+    const safeOffset = Number.isInteger(Number(offset)) && Number(offset) > 0 ? Number(offset) : 0;
+    if (safeLimit > 0) {
+      query += ` LIMIT ${safeLimit}`;
+      if (safeOffset > 0) {
+        query += ` OFFSET ${safeOffset}`;
       }
     }
 
@@ -709,7 +709,7 @@ class Notification {
   }
 
   static async findByUser(userId, filters = {}) {
-    const { type, isRead, isResolved } = filters;
+    const { type, isRead, isResolved, limit, offset } = filters;
     
     let query = `SELECT * FROM notifications WHERE user_id = ? AND ${notificationInboxVisibilitySql('notifications')}`;
     const params = [userId];
@@ -730,6 +730,15 @@ class Notification {
     }
 
     query += ' ORDER BY created_at DESC';
+
+    const safeLimit = Number.isInteger(Number(limit)) && Number(limit) > 0 ? Math.min(5000, Number(limit)) : 0;
+    const safeOffset = Number.isInteger(Number(offset)) && Number(offset) > 0 ? Number(offset) : 0;
+    if (safeLimit > 0) {
+      query += ` LIMIT ${safeLimit}`;
+      if (safeOffset > 0) {
+        query += ` OFFSET ${safeOffset}`;
+      }
+    }
 
     const [rows] = await pool.execute(query, params);
     return rows;

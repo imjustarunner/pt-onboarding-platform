@@ -21,12 +21,16 @@
         <label>Version history<select v-model="selectedId" data-testid="version-select" :disabled="busy || editing"><option v-for="revision in revisions" :key="revision.id" :value="revision.id">Version {{ revision.revisionNumber }} · {{ originLabel(revision.origin) }} · {{ statusLabel(revision.status) }}</option></select></label>
         <button v-if="selected?.capabilities?.canEdit && !editing" type="button" data-testid="edit-amendment" :disabled="busy" @click="startEditing">Edit amendment draft</button>
       </div>
+      <section v-if="reviewWorkspace && summary.activeCorrectionRequests?.length" data-internal-review-only aria-label="Open supervision requests">
+        <h4>Requested changes</h4><p v-for="item in summary.activeCorrectionRequests" :key="item.id">{{ item.message }}</p>
+      </section>
       <ClinicalNoteVersionAddenda v-if="!editing" :entries="reviewAddenda" />
       <article v-if="selected && !editing" class="revision-record" :aria-label="`Immutable version ${selected.revisionNumber}`">
         <div class="revision-title"><strong>Version {{ selected.revisionNumber }} · {{ statusLabel(selected.status) }}</strong><span>{{ originLabel(selected.origin) }} · {{ timestamp(selected.createdAt) }}</span></div>
         <p v-if="selected.reason" class="revision-reason"><strong>Reason:</strong> {{ selected.reason }}</p>
         <p v-if="selected.proposedByUserId">{{ selected.origin === 'billing' ? 'Proposed by billing' : 'Created by' }}: {{ actorLabel(selected.proposedByUserId, selected.proposedByName) }}</p>
         <p v-if="selected.parentRevisionId || selected.baseRevisionId" class="muted">Linked to revision #{{ selected.parentRevisionId || selected.baseRevisionId }}.</p>
+        <ClinicalRevisionComparison v-if="originalRevision?.snapshot && selected.snapshot && selected.id !== originalRevision.id" :key="selected.id" :original="originalRevision" :revision="selected" :parent="parentRevision" />
         <details :key="selected.id" :open="viewOpen" class="revision-content"><summary>Read version {{ selected.revisionNumber }} · saved narrative and service context</summary>
           <p class="muted">This saved snapshot is read only. Signatures below cover this exact revision.</p>
           <h4>{{ selected.snapshot?.title || 'Clinical note' }}</h4>
@@ -76,11 +80,12 @@ import {serviceLocationDisplay,cleanServiceLocationLabel} from '../../utils/serv
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../../services/api.js';
+import ClinicalRevisionComparison from './ClinicalRevisionComparison.vue';
 import ClinicalNoteVersionAddenda from './ClinicalNoteVersionAddenda.vue';
 import { synchronizeServiceTimes, serviceTimeFeedback } from '../../utils/clinicalServiceTimes.js';
 import { cloneRevisionValue, revisionNarrativeFields, revisedNarrativePayload, revisionSignatureLabel, revisionStatusLabel } from '../../utils/clinicalNoteVersions.js';
 
-const props = defineProps({ noteId: { type: [Number, String], required: true }, agencyId: { type: [Number, String], required: true }, clientId: [Number, String], preferredRevisionId: { type: [Number, String], default: null }, preferPending: { type: Boolean, default: false }, legacyPendingServiceDetails: { type: Object, default: null }, legacyAmendment: { type: Object, default: null } });
+const props = defineProps({ reviewWorkspace: Boolean, noteId: { type: [Number, String], required: true }, agencyId: { type: [Number, String], required: true }, clientId: [Number, String], preferredRevisionId: { type: [Number, String], default: null }, preferPending: { type: Boolean, default: false }, legacyPendingServiceDetails: { type: Object, default: null }, legacyAmendment: { type: Object, default: null } });
 const emit = defineEmits(['changed', 'loaded', 'editing']);
 defineExpose({ openRevision, openCorrection });
 const route = useRoute();
@@ -115,6 +120,8 @@ function updateDraftContext(field, value) {
   else if (!isTime) durationAwaitingTime = !timeHasBeenEdited;
 }
 const selected = computed(() => revisions.value.find(item => String(item.id) === String(selectedId.value)) || null);
+const originalRevision = computed(() => revisions.value.find(row => String(row.id) === String(summary.value?.originalRevisionId)));
+const parentRevision = computed(() => revisions.value.find(row => String(row.id) === String(selected.value?.parentRevisionId || selected.value?.baseRevisionId)));
 const createOrigins = computed(() => ['provider', 'supervisor', 'billing'].filter(origin => summary.value?.capabilities?.[`canCreate${origin[0].toUpperCase()}${origin.slice(1)}`] === true));
 function attachedEntries(revision) { const entries = [...(revision?.snapshot?.addenda || []), ...(revision?.currentAddenda || [])]; return entries.filter((entry, index) => entries.findIndex(other => entry.id ? String(other.id) === String(entry.id) : other.body === entry.body && other.created_at === entry.created_at) === index); }
 const reviewAddenda = computed(() => attachedEntries(selected.value));

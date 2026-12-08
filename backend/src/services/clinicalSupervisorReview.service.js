@@ -1,3 +1,4 @@
+import { noteWriterId, noteServiceProviderId } from '../utils/clinicalNoteAttribution.js';
 import { clinicalLocationIssues, documentedServiceLocation } from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import { supervisorFeedbackSentence, eligibleForDocumentationAddendum } from '../../../frontend/src/utils/clinicalSupervisorFeedback.js';
 import { hasBlockingSupervisorChanges } from './billingClinicalApproval.service.js';
@@ -24,7 +25,7 @@ export function reviewSnapshotToken(note, session = {}) {
   const {supervisorQueue,...metadata}=parseObject(note.metadata_json);
   return crypto.createHash('sha256').update(JSON.stringify(ordered({metadata,providerSignedAt:date(note.provider_signed_at),providerSignedBy:note.provider_signed_by_user_id || null,supervisorSignedAt:date(note.supervisor_cosigned_at),supervisorSignedBy:note.supervisor_cosigned_by_user_id || null,session:{start:date(session.scheduled_start_at),end:date(session.scheduled_end_at),duration:session.duration_minutes==null?null:Number(session.duration_minutes),location:sessionLocationLabel(session),pos:session.place_of_service || null,serviceLocationId:Number(session.service_location_id)||null,timeZone:session.source_timezone || 'America/Denver'}}))).digest('hex');
 }
-export const noteAuthorId = note => Number(note.provider_signed_by_user_id || note.created_by_user_id);
+export const noteAuthorId = note => Number(noteWriterId(note));
 export function reviewRequestsForDisplay(metadata) {
   return (metadata.reviewRequests || []).map(({messageEncrypted, ...r}) => ({...r, message: maybeDecryptNotePayload(messageEncrypted) || r.message || ''}));
 }
@@ -134,7 +135,7 @@ export async function lockedNoteMutation({noteId, agencyId, contentHash, snapsho
     const [[note]] = await db.execute('SELECT * FROM clinical_notes WHERE id=? AND agency_id=? FOR UPDATE',[noteId,agencyId]);
     if (!note || note.is_deleted) throw policyError(404,'Note not found.');
     if (!note.provider_signed_at) throw policyError(409,'The note author must sign before supervisor review.');
-    const current = await loadReviewDocument({agencyId,providerUserId:note.provider_signed_by_user_id || note.created_by_user_id},'note',noteId,db);
+    const current = await loadReviewDocument({agencyId,providerUserId:noteServiceProviderId(note)},'note',noteId,db);
     if (contentHash !== undefined && (!contentHash || contentHash !== current.hash)) throw policyError(409,'The note changed. Open the current version before continuing.');
     const [[reviewSession]] = note.clinical_session_id ? await db.execute('SELECT * FROM clinical_sessions WHERE id=? AND agency_id=?',[note.clinical_session_id,agencyId]) : [[{}]];
     if (contentHash !== undefined && snapshotToken !== reviewSnapshotToken(current.row || note,current.session || reviewSession || {})) throw policyError(409,'The review details changed. Open the current note before continuing.');

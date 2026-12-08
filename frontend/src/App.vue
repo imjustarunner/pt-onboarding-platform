@@ -11,8 +11,13 @@
   <router-view v-else-if="publicEnrollmentSurface" />
   <router-view v-else-if="publicLoginSurface" />
   <router-view v-else-if="plotlineInterview" />
-  <PlotlineWorkspaceShell v-else-if="plotlineCompany" :agency="plotlineCompany"><router-view /></PlotlineWorkspaceShell>
+  <PlotlineCompanyView v-else-if="plotlineCompany && route.meta.companyDashboard" :agency-id="Number(plotlineCompany.id)" />
+  <PlotlineWorkspaceShell v-else-if="plotlineCompany" :agency="plotlineCompany">
+    <p v-if="route.meta.conversaWorkspace" role="status">Conversa is not enabled for this company.</p>
+    <router-view v-else />
+  </PlotlineWorkspaceShell>
   <main v-else-if="auth.isAuthenticated && companyScope.locked.value" role="status">Opening company…</main>
+  <main v-else-if="route.matched?.length === 0 || enteringStandaloneCompany" role="status">Opening workspace…</main>
   <AppWorkspace v-else />
 </template>
 
@@ -26,10 +31,12 @@ import PlotlineWorkspaceShell from './components/plotline/PlotlineWorkspaceShell
 import PlotlineSessionBoundary from './components/plotline/PlotlineSessionBoundary.vue';
 import AssistantAppShell from './components/assistants/AssistantAppShell.vue';
 import PublicWebsiteShell from './components/public/PublicWebsiteShell.vue';
+import { isStandalonePlotline } from './utils/workingOrganization.js';
 import {usePlotlineCompanyScope} from './composables/usePlotlineCompanyScope';
 
 // The ordinary workspace owns employee widgets and polling. Never mount it for
 // an assistant, including during a direct navigation to a forbidden staff URL.
+const PlotlineCompanyView = defineAsyncComponent(() => import('./views/PlotlineCompanyView.vue'));
 const AppWorkspace = defineAsyncComponent({
   loader: () => import('./AppWorkspace.vue'),
   delay: 0,
@@ -45,8 +52,14 @@ const publicEnrollmentSurface=computed(()=>route.meta?.requiresAuth!==true && ne
 const auth = useAuthStore();
 const agencies=useAgencyStore();
 const companyScope=usePlotlineCompanyScope(route,agencies);
+// A picker updates the store before the router commits. Avoid mounting or
+// refreshing clinical widgets for a standalone company during that interval.
+const enteringStandaloneCompany = computed(() => auth.isAuthenticated && !!agencies.routeOrganization
+  && isStandalonePlotline(agencies.routeOrganization)
+  && Number(agencies.routeOrganization.id) === Number(agencies.currentAgency?.id)
+  && !!route.params?.organizationSlug && !companyScope.locked.value);
 const plotlineInterview=computed(()=>route.name==='BrandedInterview' && companyScope.locked.value);
-const plotlineCompany=computed(()=>{const agency=agencies.currentAgency;if(!auth.isAuthenticated||!agency)return null;let flags=agency.feature_flags||agency.featureFlags||{};try{if(typeof flags==='string')flags=JSON.parse(flags);}catch{return null;}const slug=route.params.organizationSlug;return flags.plotlineOnly===true&&slug&&(agency.portal_url===slug||agency.slug===slug)?agency:null;});
+const plotlineCompany = computed(() => auth.isAuthenticated && companyScope.locked.value ? companyScope.company.value : null);
 const sessionHubSurface=computed(()=>{
  if(!route.meta?.sessionHub)return false;
  let flags=agencies.currentAgency?.feature_flags||{};try{if(typeof flags==='string')flags=JSON.parse(flags);}catch{return false;}

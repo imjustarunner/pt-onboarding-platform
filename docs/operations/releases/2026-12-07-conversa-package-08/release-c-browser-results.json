@@ -1,0 +1,75 @@
+{
+  "passed": true,
+  "browser": "158.0.8127.108",
+  "build": {
+    "schemaVersion": 1,
+    "buildId": "94d9524efbbe13af5c5dea6c3ace22852a127a64",
+    "requiredBackendBuildId": "32d9858f722064357f3f0a7c79dc1343bb719c78"
+  },
+  "transport": "intercepted synthetic responses, no external requests forwarded",
+  "cases": [
+    {
+      "stage": "organization",
+      "start": "/auricwell-qa-demo/messages?view=workspace&tab=dms&agencyId=450",
+      "role": "support",
+      "final": {
+        "path": "/auricwell-qa-demo/dashboard",
+        "selected": "450",
+        "agency": 450,
+        "chosen": 450,
+        "palette": "#195731",
+        "settings": "/auricwell-qa-demo/admin/settings?agencyId=450&category=platform&item=tenant-ws-home"
+      },
+      "settingsAfterNavigation": {
+        "path": "/auricwell-qa-demo/admin",
+        "selected": "450",
+        "agency": 450,
+        "chosen": 450,
+        "palette": "#195731"
+      },
+      "pageErrors": []
+    },
+    {
+      "stage": "theme",
+      "start": "/auricwell-qa-demo/dashboard",
+      "role": "support",
+      "final": {
+        "path": "/auricwell-qa-demo/dashboard",
+        "selected": "450",
+        "agency": 450,
+        "chosen": 450,
+        "palette": "#195731",
+        "settings": "/auricwell-qa-demo/admin/settings?agencyId=450&category=platform&item=tenant-ws-home"
+      },
+      "settingsAfterNavigation": {
+        "path": "/auricwell-qa-demo/admin",
+        "selected": "450",
+        "agency": 450,
+        "chosen": 450,
+        "palette": "#195731"
+      },
+      "pageErrors": []
+    },
+    {
+      "stage": "organization",
+      "start": "/auricwell-qa-demo/dashboard",
+      "role": "admin",
+      "final": {
+        "path": "/auricwell-qa-demo/dashboard",
+        "selected": "450",
+        "agency": 450,
+        "chosen": 450,
+        "palette": "#195731",
+        "settings": "/auricwell-qa-demo/admin/settings?agencyId=450&category=platform&item=tenant-ws-home"
+      },
+      "settingsAfterNavigation": {
+        "path": "/auricwell-qa-demo/admin/settings",
+        "selected": "450",
+        "agency": 450,
+        "chosen": 450,
+        "palette": "#195731"
+      },
+      "pageErrors": []
+    }
+  ]
+}
