@@ -34,9 +34,9 @@ export async function coveringNoteAuthority(user,note,session,db=pool) {
   if (Number(chart.agency_id)!==Number(note.agency_id)) throw denied();
   const care=await readStaffCareEligibility(actor.id,note.agency_id,db);
   if (!care.canProvideCare || !scopedRoles.has(care.agencyRole) || !isFullyLicensedCredentialText(care.credential)) throw denied();
-  const [[member]]=await db.execute(`SELECT ua.claim_billing_mode,u.npi FROM user_agencies ua JOIN users u ON u.id=ua.user_id
+  const [[member]]=await db.execute(`SELECT ua.claim_billing_mode FROM user_agencies ua
     WHERE ua.user_id=? AND ua.agency_id=? AND ua.is_active=1`,[actor.id,note.agency_id]);
-  if (member?.claim_billing_mode !== 'self' || !validNpi(await providerBillingNpi({agencyId:note.agency_id,userId:actor.id,coreNpi:member.npi},db))) throw denied();
+  if (member?.claim_billing_mode !== 'self' || !validNpi(await providerBillingNpi({agencyId:note.agency_id,userId:actor.id},db))) throw denied();
   const [rows]=await db.execute(`SELECT d.field_key,d.agency_id,v.value FROM user_info_values v JOIN user_info_field_definitions d ON d.id=v.field_definition_id
     WHERE v.user_id=? AND (d.agency_id=? OR d.agency_id IS NULL) AND d.field_key IN (?,?,?,?,?,?,?,?)`,
     [actor.id,note.agency_id,...numberKeys,...expiryKeys]);
