@@ -2,6 +2,10 @@ import { schoolCareBridgePath } from './schoolCareBridge.js';
 export function notificationDestination(notification, { organizationSlug = null, role = null } = {}) {
   const n = notification || {};
   const base = organizationSlug ? `/${organizationSlug}` : '';
+  if (n.type === 'kiosk_feedback_ready' && n.related_entity_type === 'office_checkin_submission') {
+    const id = Number(n.related_entity_id);
+    return Number.isSafeInteger(id) && id > 0 ? `${base}/office-checkin-responses/${id}` : null;
+  }
   // Message notifications identify a resource, never a person's profile.
   // Authorization is rechecked by the thread reader when the link is opened.
   if (n.type === 'chat_message' || n.related_entity_type === 'chat_thread') {

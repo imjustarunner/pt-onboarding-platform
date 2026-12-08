@@ -54,6 +54,11 @@ async function openMainWorkspace(target){
  document.body.appendChild(form);form.submit();form.remove();
 }
 async function openNotificationEmail(item){
+ if(item.type==='kiosk_feedback_ready' && item.related_entity_type==='office_checkin_submission'){
+  const id=Number(item.related_entity_id),agency=profile.value?.agencies?.find(a=>Number(a.id)===Number(item.agency_id));
+  if(Number.isSafeInteger(id) && id>0 && agency?.loginUrl)window.open(accountUrl(agency,`office-checkin-responses/${id}`),'_blank','noopener,noreferrer');
+  return;
+ }
  if(item.type==='secure_session_comment' || item.related_entity_type==='secure_session_comment'){
   let metadata=item.audience_json;try{if(typeof metadata==='string')metadata=JSON.parse(metadata);}catch{return;}
   const target=mobileLinkTarget(metadata?.actionUrl || '',{workspaceLoginUrl:profile.value?.workspace?.loginUrl});

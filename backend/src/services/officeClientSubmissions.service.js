@@ -65,7 +65,7 @@ export async function completeClientSubmission({locationId,key,answers,skippedFo
       await conn.execute(
         `INSERT INTO notifications (type,severity,title,message,user_id,agency_id,related_entity_type,related_entity_id,actor_source)
          SELECT 'kiosk_feedback_ready','info','Check-in responses are ready',
-           'Your client submitted feedback. Open Recurring check-ins to review their answers.',
+           'Your client submitted feedback. Select this notification to review the responses for this visit.',
            ua.user_id, ua.agency_id, 'office_checkin_submission', ?, 'Kiosk'
          FROM user_agencies ua WHERE ua.user_id=? AND ua.agency_id=? AND ua.is_active=1 LIMIT 1`,
         [row.id, row.provider_id, row.agency_id]);
