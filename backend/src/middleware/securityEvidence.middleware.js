@@ -3,6 +3,7 @@ import { appendSecurityEvidence, evidenceFailure } from '../services/securityEvi
 import { networkEvidence, routeEvidence, resourceEvidence, safeRequestPath, sessionReference, classifyResponse, containsSignedLink, responseHasBody, responseEvidence } from '../utils/securityEvidence.js';
 import { evidenceRequestContext } from '../utils/evidenceRequestContext.js';
 import { recordAccountSession } from '../services/personalSessionHistory.service.js';
+import { isPerfInstrumentationEnabled, perfCollector } from './perfInstrumentation.js';
 
 const noise = new Set(['/api/presence/heartbeat', '/api/auth/platform-session/heartbeat', '/api/auth/session-activity']);
 
@@ -35,8 +36,14 @@ export function createSecurityEvidenceMiddleware({ append = appendSecurityEviden
       req.evidenceIdentity = { ...identity, sessionId: user.sessionId || null };
       if (phase === 'session_issued') req.evidenceAction = 'login';
       try {
+        const tAuth0 = isPerfInstrumentationEnabled() ? performance.now() : 0;
         if (phase === 'session_issued') await recordAccountSession(user, req);
         await append({ ...base, ...identity, phase, action: phase === 'session_issued' ? 'login' : 'request', outcome: 'started', route: routeEvidence(req), details: { ...identityDetails, ...resourceEvidence(req) } });
+        if (tAuth0) {
+          const dt = performance.now() - tAuth0;
+          perfCollector.recordPhase('securityEvidenceAuthMs', dt);
+          if (req.__perfTiming) req.__perfTiming.secEvAuthMs += dt;
+        }
       } catch (error) {
         failure(error, requestId, phase);
         throw Object.assign(new Error('Activity recording is unavailable. Please retry shortly.'), { status: 503, statusCode: 503, code: 'EVIDENCE_UNAVAILABLE' });
@@ -56,7 +63,13 @@ export function createSecurityEvidenceMiddleware({ append = appendSecurityEviden
       await durableHook({ ...base, ...identity, phase: 'link_prepared', action: 'file_link_prepared', outcome: 'prepared', route: routeEvidence(req), details: { ...resourceEvidence(req), storageRef, expiresAt, ...(grantId ? { grantId } : {}) } });
     };
     try {
+      const tRecv0 = isPerfInstrumentationEnabled() ? performance.now() : 0;
       await append({ ...base, phase: 'received', action: 'request', outcome: 'started' });
+      if (tRecv0) {
+        const dt = performance.now() - tRecv0;
+        perfCollector.recordPhase('securityEvidenceReceivedMs', dt);
+        if (req.__perfTiming) req.__perfTiming.secEvReceivedMs += dt;
+      }
     } catch (error) {
       failure(error, requestId, 'received');
       return res.status(503).json({ error: { code: 'EVIDENCE_UNAVAILABLE', message: 'Activity recording is unavailable. Please retry shortly.' }, requestId });
@@ -75,8 +88,10 @@ export function createSecurityEvidenceMiddleware({ append = appendSecurityEviden
       if (finalized) return;
       finalized = true;
       try {
+        const tComp0 = isPerfInstrumentationEnabled() ? performance.now() : 0;
         const completed = { ...base, ...identity, phase: 'completed', ...classifyResponse(req, res, interrupted), route: routeEvidence(req), statusCode: res.statusCode, responseBytes: responseHasBody(req, res) ? bytes : 0, durationMs: Math.min(Date.now() - start, 4294967295), details: { ...identityDetails, ...resourceEvidence(req), ...responseEvidence(req, res) } };
         await append(completed);
+        if (tComp0) perfCollector.recordPhase('securityEvidenceCompletedMs', performance.now() - tComp0);
         if (['client', 'client_guardian'].includes(String(identity.role || ''))) {
           try {
             const { projectPortalChartAccess } = await import('../services/portalChartAudit.service.js');

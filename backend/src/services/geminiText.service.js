@@ -4,6 +4,7 @@ function abortableCall(promise,signal) {
 }
 import { GoogleAuth } from 'google-auth-library';
 import { parseGoogleWorkspaceServiceAccountFromEnv } from './googleWorkspaceAuth.service.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 async function getAccessToken() {
   const scopes = ['https://www.googleapis.com/auth/cloud-platform'];
@@ -187,6 +188,13 @@ async function callViaApiKey({ prompt, temperature, maxOutputTokens, model = nul
 
 export async function callGeminiText({ prompt, temperature = 0.2, maxOutputTokens = 800, model = null, thinkingBudget, thinkingLevel, vertexLocation, vertexOnly = false, sensitive = false, systemInstruction, jsonMode = false, allowModelFallback = true, signal }) {
   signal?.throwIfAborted();
+  if (isPerfIsolationEnabled()) {
+    perfSyntheticBlockedResult('gemini_vertex', String(model || 'default'));
+    const err = new Error('PERF_ISOLATION_BLOCKED: Gemini/Vertex AI calls are disabled in isolated perf mode');
+    err.status = 503;
+    err.code = 'PERF_ISOLATION_BLOCKED';
+    throw err;
+  }
   const useVertex = shouldUseVertex();
   if (vertexOnly && !useVertex) throw Object.assign(new Error('An approved Vertex configuration is required'), { status: 503 });
   const hasApiKey = !!(process.env.GEMINI_API_KEY || '').trim();

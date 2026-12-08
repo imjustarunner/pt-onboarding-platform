@@ -1,6 +1,6 @@
 import {beforeEach,it,expect,vi} from 'vitest';
 import {mount,flushPromises} from '@vue/test-utils';
-vi.mock('../../../services/api',()=>({default:{get:vi.fn(),post:vi.fn()}}));
+vi.mock('../../../services/api',()=>({default:{get:vi.fn(),post:vi.fn(),put:vi.fn()}}));
 import api from '../../../services/api';
 import Card from '../GuardianContactCard.vue';
 import Contacts from '../FamilyAgencyContacts.vue';
@@ -9,7 +9,7 @@ const consent={version:'campaign-version',disclosure:'One agency texting campaig
 let state;
 beforeEach(()=>{
  vi.resetAllMocks();state='needs_consent';
- api.get.mockImplementation(async url=>({data:url.includes('help-context')?{contact}:{smsStatus:state,textConsent:consent,programStatuses:{reminders:state,care:state}}}));
+ api.get.mockImplementation(async url=>({data:url.includes('help-context')?{contact}:{failureEmailEnabled:true,smsStatus:state,textConsent:consent,programStatuses:{reminders:state,care:state}}}));
  api.post.mockImplementation(async(url,body)=>{if(!body.purpose)state='enrolled';return {data:body.purpose?{saved:true}:{activated:true,outcomes:{reminders:{confirmation:'accepted'},care:{confirmation:'accepted'}}}};});
 });
 const mountCard=()=>mount(Card,{props:{clientId:8,agencyId:2,clientIds:[8,9],textControls:true}});
@@ -49,4 +49,23 @@ it('aggregates only affiliated agencies, deduplicates siblings and does not enab
 it('detects a missing sibling grant even when the first profile is already enrolled',async()=>{
  const get=api.get.getMockImplementation();api.get.mockImplementation(async url=>url.includes('/8/notification-setup')?{data:{smsStatus:'enrolled',textConsent:consent}}:get(url));
  const w=mountCard();await flushPromises();expect(w.findAll('button').some(b=>b.text().includes('opt in to both'))).toBe(true);w.unmount();
+});
+
+it('starts with failure emails enabled and saves only the guardian email choice', async () => {
+  const w = mountCard();
+  await flushPromises();
+  const checkbox = w.get('input[type="checkbox"]');
+  expect(checkbox.element.checked).toBe(true);
+  api.put.mockResolvedValueOnce({data:{enabled:false}});
+  await checkbox.setValue(false);
+  await flushPromises();
+  expect(api.put).toHaveBeenCalledWith('/guardian-portal/clients/8/notification-setup/sms-failure-email', {agencyId:2,enabled:false,locale:'en'});
+  expect(checkbox.element.checked).toBe(false);
+  api.put.mockRejectedValueOnce(new Error('unavailable'));
+  await checkbox.setValue(true);
+  await flushPromises();
+  expect(checkbox.element.checked).toBe(false);
+  expect(w.get('[role="alert"]').text()).toContain('could not be saved');
+  expect(api.post).not.toHaveBeenCalled();
+  w.unmount();
 });

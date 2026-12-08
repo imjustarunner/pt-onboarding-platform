@@ -1,6 +1,6 @@
 import { communicationReadQuery } from '../services/communicationReadQuery.js';
 import pool from '../config/database.js';
-import { privateMailboxProjectionSql, mailboxAccessCteSql, resolvedMailboxVisibilitySql } from '../services/privateMailboxPolicy.js';
+import { privateMailboxProjectionSql, mailboxAccessCteSql, resolvedMailboxVisibilitySql, individualMailboxSql } from '../services/privateMailboxPolicy.js';
 
 // Share only in-flight provisioning. Failures are evicted, and the next request
 // reads fresh sender configuration rather than keeping an authorization cache.
@@ -61,6 +61,24 @@ class CommunicationInbox {
       params
     );
     return rows;
+  }
+
+  static async listSharedForGroupScope({ agencyId = null } = {}) {
+    const params = [];
+    let where = "i.is_active = 1 AND i.kind = 'shared' AND i.owner_user_id IS NULL";
+    if (agencyId != null) {
+      where += ' AND (i.agency_id = ? OR i.agency_id IS NULL)';
+      params.push(agencyId);
+    }
+    const [rows] = await pool.execute(
+      `SELECT i.id, i.agency_id, i.kind, i.identity_key, i.display_name, i.from_email, i.owner_user_id
+       FROM communication_inboxes i
+       WHERE ${where}
+         AND NOT (${individualMailboxSql('i')})
+       ORDER BY i.display_name ASC`,
+      params
+    );
+    return rows || [];
   }
 
   static async findPersonalForUser(agencyId, userId) {

@@ -5,7 +5,7 @@ import Agency from '../models/Agency.model.js';
 import OrganizationAffiliation from '../models/OrganizationAffiliation.model.js';
 import AgencySchool from '../models/AgencySchool.model.js';
 import IntakeLink from '../models/IntakeLink.model.js';
-import { isSupervisorActor, supervisorHasSuperviseeInSchool } from '../utils/supervisorSchoolAccess.js';
+import { isSupervisorActor, supervisorHasSuperviseeInSchool, supervisorSchoolsWithAccess } from '../utils/supervisorSchoolAccess.js';
 import { isHogwartsPacketHubOrg } from '../constants/schoolPrintablePacket.js';
 
 // Keep access rules aligned with schoolPublicDocuments.controller.js
@@ -201,6 +201,141 @@ export async function assertSchoolPortalAccess(req, schoolId, options = {}) {
     }
   }
   return { sid, org };
+}
+
+export async function filterAccessibleSchoolPortalOrgs(req, candidates = [], options = {}) {
+  const allowClinical = !!options.allowClinical;
+  const allowedTypes = allowClinical ? ['school', 'program', 'learning', 'clinical'] : ['school', 'program', 'learning'];
+  const eligible = (candidates || []).filter((org) => {
+    const id = parseInt(String(org?.id || ''), 10);
+    if (!id) return false;
+    const orgType = org?.organization_type ? String(org.organization_type).toLowerCase() : 'school';
+    return allowedTypes.includes(orgType);
+  });
+  if (!eligible.length) return [];
+
+  const userId = req.user?.id;
+  const role = req.user?.role;
+  const roleNorm = String(role || '').toLowerCase();
+  if (roleNorm === 'super_admin') return eligible;
+  if (!userId) return [];
+
+  const [userOrgs, hasSupervisorCapability] = await Promise.all([
+    User.getAgencies(userId),
+    isSupervisorActor({ userId, role, user: req.user })
+  ]);
+  const userOrgIds = new Set(
+    (userOrgs || []).map((o) => parseInt(String(o?.id || ''), 10)).filter((n) => Number.isFinite(n) && n > 0)
+  );
+
+  const granted = new Set();
+  for (const org of eligible) {
+    const oid = parseInt(String(org.id), 10);
+    if (userOrgIds.has(oid)) granted.add(oid);
+  }
+
+  let remainingIds = eligible
+    .map((o) => parseInt(String(o.id), 10))
+    .filter((id) => !granted.has(id));
+
+  if (remainingIds.length && roleNorm === 'provider') {
+    const remPh = remainingIds.map(() => '?').join(',');
+    const isMissingSchemaErr = (e) => {
+      const msg = String(e?.message || '');
+      return (
+        msg.includes("doesn't exist") ||
+        msg.includes('ER_NO_SUCH_TABLE') ||
+        msg.includes('Unknown column') ||
+        msg.includes('ER_BAD_FIELD_ERROR')
+      );
+    };
+    const [psaActiveRes, cpaRes, psaAnyRes] = await Promise.all([
+      pool.execute(
+        `SELECT DISTINCT school_organization_id AS org_id
+         FROM provider_school_assignments
+         WHERE school_organization_id IN (${remPh})
+           AND provider_user_id = ?
+           AND is_active = TRUE`,
+        [...remainingIds, parseInt(userId, 10)]
+      ).catch((e) => { if (!isMissingSchemaErr(e)) throw e; return [[]]; }),
+      pool.execute(
+        `SELECT DISTINCT organization_id AS org_id
+         FROM client_provider_assignments
+         WHERE organization_id IN (${remPh})
+           AND provider_user_id = ?
+           AND is_active = TRUE`,
+        [...remainingIds, parseInt(userId, 10)]
+      ).catch((e) => { if (!isMissingSchemaErr(e)) throw e; return [[]]; }),
+      pool.execute(
+        `SELECT DISTINCT school_organization_id AS org_id
+         FROM provider_school_assignments
+         WHERE school_organization_id IN (${remPh})
+           AND provider_user_id = ?`,
+        [...remainingIds, parseInt(userId, 10)]
+      ).catch((e) => { if (!isMissingSchemaErr(e)) throw e; return [[]]; })
+    ]);
+    for (const r of [...(psaActiveRes[0] || []), ...(cpaRes[0] || []), ...(psaAnyRes[0] || [])]) {
+      const id = parseInt(String(r?.org_id || ''), 10);
+      if (id) granted.add(id);
+    }
+    if (!hasSupervisorCapability) {
+      return eligible.filter((o) => granted.has(parseInt(String(o.id), 10)));
+    }
+    remainingIds = remainingIds.filter((id) => !granted.has(id));
+  }
+
+  if (remainingIds.length && hasSupervisorCapability) {
+    const supGranted = await supervisorSchoolsWithAccess(userId, remainingIds);
+    for (const id of supGranted) granted.add(id);
+    remainingIds = remainingIds.filter((id) => !granted.has(id));
+  }
+
+  if (remainingIds.length && roleCanUseAgencyAffiliation(role) && userOrgIds.size > 0) {
+    const remPh = remainingIds.map(() => '?').join(',');
+    const support = await OrganizationAffiliation.getColumnSupport();
+    const orderBy = support.hasUpdatedAt
+      ? 'ORDER BY updated_at DESC, id DESC'
+      : (support.hasCreatedAt ? 'ORDER BY created_at DESC, id DESC' : 'ORDER BY id DESC');
+    const [affRows] = await pool.execute(
+      `SELECT organization_id, agency_id
+       FROM organization_affiliations
+       WHERE organization_id IN (${remPh}) AND is_active = TRUE
+       ${orderBy}`,
+      remainingIds
+    );
+    const activeAgencyByOrg = new Map();
+    for (const r of affRows || []) {
+      const oid = parseInt(String(r?.organization_id || ''), 10);
+      const aid = parseInt(String(r?.agency_id || ''), 10);
+      if (oid && aid && !activeAgencyByOrg.has(oid)) {
+        activeAgencyByOrg.set(oid, aid);
+      }
+    }
+    const missingForLegacy = remainingIds.filter((id) => !activeAgencyByOrg.has(id));
+    if (missingForLegacy.length) {
+      const legPh = missingForLegacy.map(() => '?').join(',');
+      const [legRows] = await pool.execute(
+        `SELECT school_organization_id, agency_id
+         FROM agency_schools
+         WHERE school_organization_id IN (${legPh}) AND is_active = TRUE
+         ORDER BY updated_at DESC, id DESC`,
+        missingForLegacy
+      );
+      for (const r of legRows || []) {
+        const oid = parseInt(String(r?.school_organization_id || ''), 10);
+        const aid = parseInt(String(r?.agency_id || ''), 10);
+        if (oid && aid && !activeAgencyByOrg.has(oid)) {
+          activeAgencyByOrg.set(oid, aid);
+        }
+      }
+    }
+    for (const oid of remainingIds) {
+      const aid = activeAgencyByOrg.get(oid);
+      if (aid && userOrgIds.has(aid)) granted.add(oid);
+    }
+  }
+
+  return eligible.filter((o) => granted.has(parseInt(String(o.id), 10)));
 }
 
 export const listSchoolPortalIntakeLinks = async (req, res, next) => {

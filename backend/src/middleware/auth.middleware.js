@@ -23,6 +23,7 @@ import { assistantBoundary } from './assistantBoundary.middleware.js';
 import { isIndependentPracticeOwner } from '../utils/independentPracticeOwner.js';
 import {assertNonclinicalWorkspaceBoundary} from './nonclinicalWorkspace.middleware.js';
 import plotlineCompanyPolicy from '../services/plotlineCompanyPolicy.service.js';
+import { isPerfInstrumentationEnabled, perfCollector } from './perfInstrumentation.js';
 
 const PROVIDER_LIKE_ROLES_MIDDLEWARE = new Set([
   'provider', 'provider_plus', 'intern', 'intern_plus', 'clinical_practice_assistant'
@@ -127,6 +128,15 @@ export const requireBackofficeAdminOrClubManager = (req, res, next) => {
 };
 
 export const authenticate = async (req, res, next) => {
+  const perfAuth0 = isPerfInstrumentationEnabled() ? performance.now() : 0;
+  const doneNext = perfAuth0
+    ? (err) => {
+        const dt = performance.now() - perfAuth0;
+        perfCollector.recordPhase('authMiddlewareMs', dt);
+        if (req.__perfTiming) req.__perfTiming.authMs += dt;
+        return next(err);
+      }
+    : next;
   try {
     // Public endpoints (no auth) - never block these with session auth.
     // Note: Some environments may inadvertently wrap `/api/public/*` with `authenticate`.
@@ -272,16 +282,21 @@ export const authenticate = async (req, res, next) => {
     }
 
     const decoded = jwt.verify(token, config.jwt.secret);
-    await assertFullSuitePrincipal(decoded);
-    await assertHireStaffAccess(decoded);
-    await assertPasskeySession(decoded);
+    const gateChecks = await Promise.allSettled([
+      assertFullSuitePrincipal(decoded),
+      assertHireStaffAccess(decoded),
+      assertPasskeySession(decoded)
+    ]);
+    for (const check of gateChecks) {
+      if (check.status === 'rejected') throw check.reason;
+    }
     req.authClaims = decoded;
     await req.auditIdentify?.(decoded);
     res.set('Cache-Control', 'no-store');
     if (['/api/auth/session-lock-config', '/api/auth/verify-session-pin'].includes(requestPath) || (requestPath === '/api/auth/session-activity' && req.body?.action === 'resume')) invalidateSessionPolicyCache();
     // Validate deadlines even when no browser timer/heartbeat has run.
     if (req.sessionSecurity === undefined) req.sessionSecurity = await getSessionSecurity(decoded, token);
-    await recordAccountSession(decoded, req);
+    if (!req.sessionSecurity?.metadataRecorded) await recordAccountSession(decoded, req);
     if (!sessionRouteAllowed(req.sessionSecurity, req.method, requestPath)) {
       const expired = req.sessionSecurity.state.phase === 'expired';
       return res.status(expired ? 401 : 423).json({
@@ -302,7 +317,7 @@ export const authenticate = async (req, res, next) => {
         agencyId: decoded.agencyId,
         agencyIds: decoded.agencyIds || (decoded.agencyId ? [decoded.agencyId] : [])
       };
-      return finishAuthentication(req, res, next);
+      return finishAuthentication(req, res, doneNext);
     }
     
     // Backward compatibility: older passwordless tokens may include type='passwordless'.
@@ -323,7 +338,7 @@ export const authenticate = async (req, res, next) => {
       };
       await resolveEffectiveRole(req);
       await req.auditIdentify?.(req.user);
-      return finishAuthentication(req, res, next);
+      return finishAuthentication(req, res, doneNext);
     }
 
     // Regular user tokens - support both email and username for login
@@ -342,12 +357,12 @@ export const authenticate = async (req, res, next) => {
     };
     await resolveEffectiveRole(req);
     await req.auditIdentify?.(req.user);
-    return finishAuthentication(req, res, next);
+    return finishAuthentication(req, res, doneNext);
   } catch (error) {
     if (['ACCOUNT_DISABLED', 'ACCOUNT_UNAVAILABLE'].includes(error.code)) return res.status(error.status).json({ error: { code: error.code, message: error.message } });
     if (error.code === 'HIRE_ACTIVATION_REQUIRED') return res.status(403).json({ error: { code: error.code, message: error.message, usePortalLink: true } });
     if (error.code?.startsWith('SESSION_')) return res.status(error.status || 503).json({ error: { code: error.code, message: error.message } });
-    if (!['TokenExpiredError', 'JsonWebTokenError', 'NotBeforeError'].includes(error.name)) return next(error);
+    if (!['TokenExpiredError', 'JsonWebTokenError', 'NotBeforeError'].includes(error.name)) return doneNext(error);
     if (error.name === 'TokenExpiredError') {
       return res.status(401).json({ error: { message: 'Token expired' } });
     }
@@ -430,9 +445,14 @@ export const authenticateOptional = async (req, res, next) => {
     for (const token of candidates) {
       try {
         const decoded = jwt.verify(token, config.jwt.secret);
-    await assertFullSuitePrincipal(decoded);
-        await assertHireStaffAccess(decoded);
-        await assertPasskeySession(decoded);
+        const gateChecks = await Promise.allSettled([
+          assertFullSuitePrincipal(decoded),
+          assertHireStaffAccess(decoded),
+          assertPasskeySession(decoded)
+        ]);
+        for (const check of gateChecks) {
+          if (check.status === 'rejected') throw check.reason;
+        }
         if (applyOptionalUserFromDecoded(req, decoded)) {
           await req.auditIdentify?.(decoded);
           req.sessionSecurity = await getSessionSecurity(decoded, token);
@@ -445,7 +465,7 @@ export const authenticateOptional = async (req, res, next) => {
           }
           await assertEmploymentNoticeAccess(decoded, { existingSession: true });
           req.authClaims = decoded;
-          await recordAccountSession(decoded, req);
+          if (!req.sessionSecurity?.metadataRecorded) await recordAccountSession(decoded, req);
           return finishAuthentication(req, res, next);
         }
       } catch (error) {

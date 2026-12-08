@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { databasePoolLimits } from './databasePoolLimits.js';
+import { assertPerfEnvironmentIsolation } from '../utils/perfIsolation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -11,6 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // dotenv does not override existing env vars or keys already set by an earlier load.
 dotenv.config();
 dotenv.config({ path: path.join(__dirname, '../../.env') });
+assertPerfEnvironmentIsolation();
 
 // Detect if DB_HOST is a Unix socket path (Cloud SQL) or TCP host
 const dbHost = process.env.DB_HOST || 'localhost';

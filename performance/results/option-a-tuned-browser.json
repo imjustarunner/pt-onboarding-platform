@@ -1,0 +1,1571 @@
+{
+  "summary": {
+    "ranAt": "2026-12-07T12:30:28.052Z",
+    "frontendUrl": "https://perf-onboarding-frontend-65v3jdyqba-wm.a.run.app",
+    "orgSlug": "perf-practice-alpha",
+    "concurrency": 3,
+    "elapsedMs": 40992,
+    "passedUsers": 3,
+    "failedUsers": 0,
+    "loginToDashboardMs": {
+      "count": 3,
+      "p50": 5636,
+      "p95": 21559,
+      "max": 21559,
+      "avg": 10943
+    },
+    "messagesColdMs": {
+      "count": 3,
+      "p50": 21996,
+      "p95": 23084,
+      "max": 23084,
+      "avg": 18059
+    },
+    "messagesWarmMs": {
+      "count": 3,
+      "p50": 10749,
+      "p95": 10907,
+      "max": 10907,
+      "avg": 10479.3
+    },
+    "avgLoginDashboardApiCalls": 48,
+    "avgMessagesColdApiCalls": 80,
+    "avgMessagesWarmApiCalls": 77,
+    "avgDuplicateCallsPerSession": 36,
+    "total403Count": 0,
+    "sampleUserTrace": {
+      "userIndex": 0,
+      "role": "super_admin",
+      "ok": true,
+      "loginToDashboardMs": 5634,
+      "messagesColdMs": 21996,
+      "messagesWarmMs": 10749,
+      "loginDashboardTrace": {
+        "totalApiRequests": 14,
+        "uniqueEndpoints": 12,
+        "duplicateCallCount": 2,
+        "duplicates": [
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 119.1,
+        "endpointCounts": {
+          "GET /api/agencies/resolve": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "GET /api/platform-branding": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/login-theme": 1,
+          "POST /api/auth/identify": 1,
+          "POST /api/auth/login": 1,
+          "GET /api/auth/session-lock-config": 1,
+          "POST /api/presence/heartbeat": 2,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/13": 1
+        }
+      },
+      "messagesColdTrace": {
+        "totalApiRequests": 81,
+        "uniqueEndpoints": 56,
+        "duplicateCallCount": 25,
+        "duplicates": [
+          {
+            "endpoint": "GET /api/users/me",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/childcare/active-clocks",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/auth/session-lock-config",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/secure-session-comments/today",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/platform-branding",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/resolve",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security/activity-protection",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/school-contact-plan",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-update/me/reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/13/announcements/toasts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/how-to-videos",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/me/opening-reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/meeting-invitations/active",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-year-update/me/status",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/company-events/announcements/mine",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/payroll/me/indirect-time-session",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/admin/skill-builders/options",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/test-accounts",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 332.1,
+        "endpointCounts": {
+          "GET /api/users/me": 3,
+          "GET /api/platform-branding": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/resolve": 2,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "POST /api/auth/activity-log": 1,
+          "GET /api/agencies/13": 1,
+          "GET /api/account-security/activity-protection": 2,
+          "GET /api/school-contact-plan": 2,
+          "GET /api/account-security": 2,
+          "GET /api/provider-update/me/reminders": 2,
+          "GET /api/agencies/13/announcements/toasts": 2,
+          "GET /api/weather/me": 1,
+          "GET /api/how-to-videos": 2,
+          "GET /api/communications/prefs": 1,
+          "GET /api/website-chat/access": 1,
+          "GET /api/availability/me/opening-reminders": 2,
+          "GET /api/childcare/active-clocks": 3,
+          "GET /api/skill-builders/me/assigned-events": 1,
+          "GET /api/overlays/agencies/13/routes/OrganizationMessages": 1,
+          "GET /api/meeting-invitations/active": 2,
+          "GET /api/presence/me": 1,
+          "GET /api/provider-year-update/me/status": 2,
+          "GET /api/tutoring-workspace/context": 1,
+          "GET /api/auth/session-lock-config": 3,
+          "GET /api/company-events/announcements/mine": 2,
+          "GET /api/payroll/me/indirect-time-session": 2,
+          "GET /api/overlays/platform/helper-settings": 1,
+          "GET /api/notifications/office-arrivals": 1,
+          "GET /api/hiring/me/pending-time-capsule-reveals": 1,
+          "GET /api/counseling/activities": 1,
+          "GET /api/availability/admin/skill-builders/options": 2,
+          "GET /api/billing/13/addons": 1,
+          "GET /api/family-billing/insurance-cards/review-queue": 1,
+          "GET /api/secure-session-comments/today": 3,
+          "GET /api/auth/test-accounts": 2,
+          "GET /api/users/24/preferences": 1,
+          "GET /api/agencies": 1,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "POST /api/presence/heartbeat": 2,
+          "GET /api/availability/admin/pending-counts": 1,
+          "GET /api/compliance-corner/pending-clients": 1,
+          "GET /api/notifications/updates": 1,
+          "GET /api/communications/drafts/summary": 1,
+          "GET /api/payroll/pending-submissions-summary": 1,
+          "GET /api/communications/inboxes": 1,
+          "GET /api/support-tickets/count": 1,
+          "GET /api/communications/center-summary": 1,
+          "GET /api/notifications/counts": 1,
+          "GET /api/support-tickets": 1,
+          "GET /api/messages/hub/queued": 1,
+          "GET /api/messages/hub/start-directory": 1,
+          "GET /api/communications/attention-summary": 1,
+          "GET /api/messages/hub/inbox": 1,
+          "GET /api/communications/unread-summary": 1
+        }
+      },
+      "messagesWarmTrace": {
+        "totalApiRequests": 76,
+        "uniqueEndpoints": 56,
+        "duplicateCallCount": 20,
+        "duplicates": [
+          {
+            "endpoint": "GET /api/users/me",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/platform-branding",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/resolve",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security/activity-protection",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/school-contact-plan",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/how-to-videos",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/me/opening-reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/admin/skill-builders/options",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/session-lock-config",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/13/announcements/toasts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/meeting-invitations/active",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-update/me/reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/company-events/announcements/mine",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/test-accounts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/secure-session-comments/today",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/childcare/active-clocks",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 331.2,
+        "endpointCounts": {
+          "GET /api/users/me": 3,
+          "GET /api/platform-branding": 2,
+          "GET /api/agencies/resolve": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "POST /api/auth/activity-log": 1,
+          "GET /api/agencies/13": 1,
+          "GET /api/account-security/activity-protection": 2,
+          "GET /api/school-contact-plan": 2,
+          "GET /api/weather/me": 1,
+          "GET /api/how-to-videos": 2,
+          "GET /api/account-security": 2,
+          "GET /api/availability/me/opening-reminders": 2,
+          "GET /api/availability/admin/skill-builders/options": 2,
+          "GET /api/billing/13/addons": 1,
+          "GET /api/agencies": 1,
+          "GET /api/auth/session-lock-config": 2,
+          "GET /api/overlays/agencies/13/routes/OrganizationMessages": 1,
+          "GET /api/agencies/13/announcements/toasts": 2,
+          "GET /api/meeting-invitations/active": 2,
+          "GET /api/family-billing/insurance-cards/review-queue": 1,
+          "GET /api/provider-update/me/reminders": 2,
+          "GET /api/website-chat/access": 1,
+          "GET /api/company-events/announcements/mine": 2,
+          "GET /api/auth/test-accounts": 2,
+          "GET /api/secure-session-comments/today": 2,
+          "GET /api/childcare/active-clocks": 2,
+          "GET /api/notifications/office-arrivals": 1,
+          "GET /api/users/24/preferences": 1,
+          "GET /api/hiring/me/pending-time-capsule-reveals": 1,
+          "GET /api/overlays/platform/helper-settings": 1,
+          "GET /api/provider-year-update/me/status": 1,
+          "GET /api/skill-builders/me/assigned-events": 1,
+          "GET /api/presence/me": 1,
+          "GET /api/communications/prefs": 1,
+          "GET /api/counseling/activities": 1,
+          "GET /api/tutoring-workspace/context": 1,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "POST /api/presence/heartbeat": 2,
+          "GET /api/compliance-corner/pending-clients": 1,
+          "GET /api/payroll/me/indirect-time-session": 1,
+          "GET /api/communications/inboxes": 1,
+          "GET /api/availability/admin/pending-counts": 1,
+          "GET /api/messages/hub/start-directory": 1,
+          "GET /api/communications/center-summary": 1,
+          "GET /api/notifications/counts": 1,
+          "GET /api/messages/hub/queued": 1,
+          "GET /api/support-tickets/count": 1,
+          "GET /api/payroll/pending-submissions-summary": 1,
+          "GET /api/support-tickets": 1,
+          "GET /api/communications/drafts/summary": 1,
+          "GET /api/notifications/updates": 1,
+          "GET /api/communications/attention-summary": 1,
+          "GET /api/messages/hub/inbox": 1,
+          "GET /api/communications/unread-summary": 1
+        }
+      }
+    }
+  },
+  "results": [
+    {
+      "userIndex": 0,
+      "role": "super_admin",
+      "ok": true,
+      "loginToDashboardMs": 5634,
+      "messagesColdMs": 21996,
+      "messagesWarmMs": 10749,
+      "loginDashboardTrace": {
+        "totalApiRequests": 14,
+        "uniqueEndpoints": 12,
+        "duplicateCallCount": 2,
+        "duplicates": [
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 119.1,
+        "endpointCounts": {
+          "GET /api/agencies/resolve": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "GET /api/platform-branding": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/login-theme": 1,
+          "POST /api/auth/identify": 1,
+          "POST /api/auth/login": 1,
+          "GET /api/auth/session-lock-config": 1,
+          "POST /api/presence/heartbeat": 2,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/13": 1
+        }
+      },
+      "messagesColdTrace": {
+        "totalApiRequests": 81,
+        "uniqueEndpoints": 56,
+        "duplicateCallCount": 25,
+        "duplicates": [
+          {
+            "endpoint": "GET /api/users/me",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/childcare/active-clocks",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/auth/session-lock-config",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/secure-session-comments/today",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/platform-branding",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/resolve",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security/activity-protection",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/school-contact-plan",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-update/me/reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/13/announcements/toasts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/how-to-videos",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/me/opening-reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/meeting-invitations/active",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-year-update/me/status",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/company-events/announcements/mine",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/payroll/me/indirect-time-session",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/admin/skill-builders/options",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/test-accounts",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 332.1,
+        "endpointCounts": {
+          "GET /api/users/me": 3,
+          "GET /api/platform-branding": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/resolve": 2,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "POST /api/auth/activity-log": 1,
+          "GET /api/agencies/13": 1,
+          "GET /api/account-security/activity-protection": 2,
+          "GET /api/school-contact-plan": 2,
+          "GET /api/account-security": 2,
+          "GET /api/provider-update/me/reminders": 2,
+          "GET /api/agencies/13/announcements/toasts": 2,
+          "GET /api/weather/me": 1,
+          "GET /api/how-to-videos": 2,
+          "GET /api/communications/prefs": 1,
+          "GET /api/website-chat/access": 1,
+          "GET /api/availability/me/opening-reminders": 2,
+          "GET /api/childcare/active-clocks": 3,
+          "GET /api/skill-builders/me/assigned-events": 1,
+          "GET /api/overlays/agencies/13/routes/OrganizationMessages": 1,
+          "GET /api/meeting-invitations/active": 2,
+          "GET /api/presence/me": 1,
+          "GET /api/provider-year-update/me/status": 2,
+          "GET /api/tutoring-workspace/context": 1,
+          "GET /api/auth/session-lock-config": 3,
+          "GET /api/company-events/announcements/mine": 2,
+          "GET /api/payroll/me/indirect-time-session": 2,
+          "GET /api/overlays/platform/helper-settings": 1,
+          "GET /api/notifications/office-arrivals": 1,
+          "GET /api/hiring/me/pending-time-capsule-reveals": 1,
+          "GET /api/counseling/activities": 1,
+          "GET /api/availability/admin/skill-builders/options": 2,
+          "GET /api/billing/13/addons": 1,
+          "GET /api/family-billing/insurance-cards/review-queue": 1,
+          "GET /api/secure-session-comments/today": 3,
+          "GET /api/auth/test-accounts": 2,
+          "GET /api/users/24/preferences": 1,
+          "GET /api/agencies": 1,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "POST /api/presence/heartbeat": 2,
+          "GET /api/availability/admin/pending-counts": 1,
+          "GET /api/compliance-corner/pending-clients": 1,
+          "GET /api/notifications/updates": 1,
+          "GET /api/communications/drafts/summary": 1,
+          "GET /api/payroll/pending-submissions-summary": 1,
+          "GET /api/communications/inboxes": 1,
+          "GET /api/support-tickets/count": 1,
+          "GET /api/communications/center-summary": 1,
+          "GET /api/notifications/counts": 1,
+          "GET /api/support-tickets": 1,
+          "GET /api/messages/hub/queued": 1,
+          "GET /api/messages/hub/start-directory": 1,
+          "GET /api/communications/attention-summary": 1,
+          "GET /api/messages/hub/inbox": 1,
+          "GET /api/communications/unread-summary": 1
+        }
+      },
+      "messagesWarmTrace": {
+        "totalApiRequests": 76,
+        "uniqueEndpoints": 56,
+        "duplicateCallCount": 20,
+        "duplicates": [
+          {
+            "endpoint": "GET /api/users/me",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/platform-branding",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/resolve",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security/activity-protection",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/school-contact-plan",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/how-to-videos",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/me/opening-reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/admin/skill-builders/options",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/session-lock-config",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/13/announcements/toasts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/meeting-invitations/active",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-update/me/reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/company-events/announcements/mine",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/test-accounts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/secure-session-comments/today",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/childcare/active-clocks",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 331.2,
+        "endpointCounts": {
+          "GET /api/users/me": 3,
+          "GET /api/platform-branding": 2,
+          "GET /api/agencies/resolve": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "POST /api/auth/activity-log": 1,
+          "GET /api/agencies/13": 1,
+          "GET /api/account-security/activity-protection": 2,
+          "GET /api/school-contact-plan": 2,
+          "GET /api/weather/me": 1,
+          "GET /api/how-to-videos": 2,
+          "GET /api/account-security": 2,
+          "GET /api/availability/me/opening-reminders": 2,
+          "GET /api/availability/admin/skill-builders/options": 2,
+          "GET /api/billing/13/addons": 1,
+          "GET /api/agencies": 1,
+          "GET /api/auth/session-lock-config": 2,
+          "GET /api/overlays/agencies/13/routes/OrganizationMessages": 1,
+          "GET /api/agencies/13/announcements/toasts": 2,
+          "GET /api/meeting-invitations/active": 2,
+          "GET /api/family-billing/insurance-cards/review-queue": 1,
+          "GET /api/provider-update/me/reminders": 2,
+          "GET /api/website-chat/access": 1,
+          "GET /api/company-events/announcements/mine": 2,
+          "GET /api/auth/test-accounts": 2,
+          "GET /api/secure-session-comments/today": 2,
+          "GET /api/childcare/active-clocks": 2,
+          "GET /api/notifications/office-arrivals": 1,
+          "GET /api/users/24/preferences": 1,
+          "GET /api/hiring/me/pending-time-capsule-reveals": 1,
+          "GET /api/overlays/platform/helper-settings": 1,
+          "GET /api/provider-year-update/me/status": 1,
+          "GET /api/skill-builders/me/assigned-events": 1,
+          "GET /api/presence/me": 1,
+          "GET /api/communications/prefs": 1,
+          "GET /api/counseling/activities": 1,
+          "GET /api/tutoring-workspace/context": 1,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "POST /api/presence/heartbeat": 2,
+          "GET /api/compliance-corner/pending-clients": 1,
+          "GET /api/payroll/me/indirect-time-session": 1,
+          "GET /api/communications/inboxes": 1,
+          "GET /api/availability/admin/pending-counts": 1,
+          "GET /api/messages/hub/start-directory": 1,
+          "GET /api/communications/center-summary": 1,
+          "GET /api/notifications/counts": 1,
+          "GET /api/messages/hub/queued": 1,
+          "GET /api/support-tickets/count": 1,
+          "GET /api/payroll/pending-submissions-summary": 1,
+          "GET /api/support-tickets": 1,
+          "GET /api/communications/drafts/summary": 1,
+          "GET /api/notifications/updates": 1,
+          "GET /api/communications/attention-summary": 1,
+          "GET /api/messages/hub/inbox": 1,
+          "GET /api/communications/unread-summary": 1
+        }
+      }
+    },
+    {
+      "userIndex": 1,
+      "role": "super_admin",
+      "ok": true,
+      "loginToDashboardMs": 5636,
+      "messagesColdMs": 23084,
+      "messagesWarmMs": 10907,
+      "loginDashboardTrace": {
+        "totalApiRequests": 15,
+        "uniqueEndpoints": 13,
+        "duplicateCallCount": 2,
+        "duplicates": [
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 106.1,
+        "endpointCounts": {
+          "GET /api/agencies/resolve": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/platform-branding": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/login-theme": 1,
+          "POST /api/auth/identify": 1,
+          "POST /api/auth/login": 1,
+          "GET /api/auth/session-lock-config": 1,
+          "POST /api/presence/heartbeat": 2,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/13": 1,
+          "GET /api/overlays/platform/helper-settings": 1
+        }
+      },
+      "messagesColdTrace": {
+        "totalApiRequests": 80,
+        "uniqueEndpoints": 56,
+        "duplicateCallCount": 24,
+        "duplicates": [
+          {
+            "endpoint": "GET /api/users/me",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/secure-session-comments/today",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/childcare/active-clocks",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/auth/session-lock-config",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/agencies/resolve",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/platform-branding",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/meeting-invitations/active",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security/activity-protection",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/company-events/announcements/mine",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/school-contact-plan",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/users/25/preferences",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/13/announcements/toasts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/how-to-videos",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-update/me/reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/admin/skill-builders/options",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/test-accounts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/payroll/me/indirect-time-session",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 333.5,
+        "endpointCounts": {
+          "GET /api/users/me": 3,
+          "GET /api/agencies/resolve": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/platform-branding": 2,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "POST /api/auth/activity-log": 1,
+          "GET /api/agencies/13": 1,
+          "GET /api/overlays/agencies/13/routes/OrganizationMessages": 1,
+          "GET /api/secure-session-comments/today": 3,
+          "GET /api/website-chat/access": 1,
+          "GET /api/childcare/active-clocks": 3,
+          "GET /api/meeting-invitations/active": 2,
+          "GET /api/hiring/me/pending-time-capsule-reveals": 1,
+          "GET /api/tutoring-workspace/context": 1,
+          "GET /api/account-security/activity-protection": 2,
+          "GET /api/weather/me": 1,
+          "GET /api/billing/13/addons": 1,
+          "GET /api/company-events/announcements/mine": 2,
+          "GET /api/school-contact-plan": 2,
+          "GET /api/provider-year-update/me/status": 1,
+          "GET /api/overlays/platform/helper-settings": 1,
+          "GET /api/users/25/preferences": 2,
+          "GET /api/communications/prefs": 1,
+          "GET /api/agencies/13/announcements/toasts": 2,
+          "GET /api/skill-builders/me/assigned-events": 1,
+          "GET /api/presence/me": 1,
+          "GET /api/how-to-videos": 2,
+          "GET /api/counseling/activities": 1,
+          "GET /api/provider-update/me/reminders": 2,
+          "GET /api/auth/session-lock-config": 3,
+          "GET /api/account-security": 2,
+          "GET /api/availability/admin/skill-builders/options": 2,
+          "GET /api/family-billing/insurance-cards/review-queue": 1,
+          "GET /api/auth/test-accounts": 2,
+          "GET /api/payroll/me/indirect-time-session": 2,
+          "GET /api/notifications/office-arrivals": 1,
+          "GET /api/availability/me/opening-reminders": 1,
+          "GET /api/agencies": 1,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "POST /api/presence/heartbeat": 2,
+          "GET /api/compliance-corner/pending-clients": 1,
+          "GET /api/notifications/counts": 1,
+          "GET /api/support-tickets/count": 1,
+          "GET /api/support-tickets": 1,
+          "GET /api/communications/center-summary": 1,
+          "GET /api/notifications/updates": 1,
+          "GET /api/communications/drafts/summary": 1,
+          "GET /api/communications/inboxes": 1,
+          "GET /api/payroll/pending-submissions-summary": 1,
+          "GET /api/availability/admin/pending-counts": 1,
+          "GET /api/messages/hub/queued": 1,
+          "GET /api/messages/hub/start-directory": 1,
+          "GET /api/messages/hub/inbox": 1,
+          "GET /api/communications/attention-summary": 1,
+          "GET /api/communications/unread-summary": 1
+        }
+      },
+      "messagesWarmTrace": {
+        "totalApiRequests": 76,
+        "uniqueEndpoints": 56,
+        "duplicateCallCount": 20,
+        "duplicates": [
+          {
+            "endpoint": "GET /api/users/me",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/childcare/active-clocks",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/agencies/resolve",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/platform-branding",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/session-lock-config",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security/activity-protection",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/how-to-videos",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/13/announcements/toasts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-update/me/reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/test-accounts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/admin/skill-builders/options",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/secure-session-comments/today",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/meeting-invitations/active",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/company-events/announcements/mine",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/notifications/updates",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 330.1,
+        "endpointCounts": {
+          "GET /api/users/me": 3,
+          "GET /api/agencies/resolve": 2,
+          "GET /api/platform-branding": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "GET /api/agencies/13": 1,
+          "POST /api/auth/activity-log": 1,
+          "GET /api/auth/session-lock-config": 2,
+          "GET /api/account-security/activity-protection": 2,
+          "GET /api/childcare/active-clocks": 3,
+          "GET /api/account-security": 2,
+          "GET /api/website-chat/access": 1,
+          "GET /api/school-contact-plan": 1,
+          "GET /api/how-to-videos": 2,
+          "GET /api/agencies/13/announcements/toasts": 2,
+          "GET /api/provider-update/me/reminders": 2,
+          "GET /api/overlays/platform/helper-settings": 1,
+          "GET /api/auth/test-accounts": 2,
+          "GET /api/communications/prefs": 1,
+          "GET /api/weather/me": 1,
+          "GET /api/family-billing/insurance-cards/review-queue": 1,
+          "GET /api/overlays/agencies/13/routes/OrganizationMessages": 1,
+          "GET /api/provider-year-update/me/status": 1,
+          "GET /api/notifications/office-arrivals": 1,
+          "GET /api/hiring/me/pending-time-capsule-reveals": 1,
+          "GET /api/availability/admin/skill-builders/options": 2,
+          "GET /api/skill-builders/me/assigned-events": 1,
+          "GET /api/secure-session-comments/today": 2,
+          "GET /api/availability/me/opening-reminders": 1,
+          "GET /api/counseling/activities": 1,
+          "GET /api/billing/13/addons": 1,
+          "GET /api/meeting-invitations/active": 2,
+          "GET /api/presence/me": 1,
+          "GET /api/agencies": 1,
+          "GET /api/users/25/preferences": 1,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "GET /api/compliance-corner/pending-clients": 1,
+          "GET /api/company-events/announcements/mine": 2,
+          "GET /api/tutoring-workspace/context": 1,
+          "GET /api/availability/admin/pending-counts": 1,
+          "POST /api/presence/heartbeat": 2,
+          "GET /api/notifications/updates": 2,
+          "GET /api/communications/center-summary": 1,
+          "GET /api/payroll/me/indirect-time-session": 1,
+          "GET /api/payroll/pending-submissions-summary": 1,
+          "GET /api/messages/hub/queued": 1,
+          "GET /api/support-tickets/count": 1,
+          "GET /api/communications/drafts/summary": 1,
+          "GET /api/communications/inboxes": 1,
+          "GET /api/messages/hub/start-directory": 1,
+          "GET /api/support-tickets": 1,
+          "GET /api/notifications/counts": 1,
+          "GET /api/communications/attention-summary": 1,
+          "GET /api/messages/hub/inbox": 1,
+          "GET /api/communications/unread-summary": 1
+        }
+      }
+    },
+    {
+      "userIndex": 2,
+      "role": "super_admin",
+      "ok": true,
+      "loginToDashboardMs": 21559,
+      "messagesColdMs": 9097,
+      "messagesWarmMs": 9782,
+      "loginDashboardTrace": {
+        "totalApiRequests": 115,
+        "uniqueEndpoints": 83,
+        "duplicateCallCount": 32,
+        "duplicates": [
+          {
+            "endpoint": "GET /api/auth/session-lock-config",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/secure-session-comments/today",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/users/26/preferences",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/users/26/schedule-summary",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/agencies/resolve",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/platform-branding",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/portal/perf-practice-alpha/theme",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/users/me",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/activity-log",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/notifications/counts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/support-tickets/count",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/communications/center-summary",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/payroll/me/indirect-time-session",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/skill-builders/me/assigned-events",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/test-accounts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/notifications",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/notifications/office-arrivals",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/meeting-invitations/active",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-year-update/me/status",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/payroll/pending-submissions-summary",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/presence/agency/13/team",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/admin/skill-builders/options",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/notifications/updates",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/childcare/active-clocks",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/support-tickets",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 723.1,
+        "endpointCounts": {
+          "GET /api/agencies/resolve": 2,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "GET /api/platform-branding": 2,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 2,
+          "GET /api/agencies/portal/perf-practice-alpha/login-theme": 1,
+          "POST /api/auth/identify": 1,
+          "POST /api/auth/login": 1,
+          "GET /api/auth/session-lock-config": 3,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "POST /api/presence/heartbeat": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/13": 1,
+          "GET /api/users/me": 2,
+          "POST /api/auth/activity-log": 2,
+          "GET /api/user-nav/action-frequencies": 1,
+          "GET /api/dashboard/referral-totals": 1,
+          "GET /api/how-to-videos": 1,
+          "GET /api/agencies": 2,
+          "GET /api/notifications/counts": 2,
+          "GET /api/support-tickets/count": 2,
+          "GET /api/communications/center-summary": 2,
+          "GET /api/payroll/me/indirect-time-session": 2,
+          "GET /api/user-nav/shortcuts": 1,
+          "GET /api/skill-builders/me/assigned-events": 2,
+          "GET /api/auth/test-accounts": 2,
+          "GET /api/overlays/platform/helper-settings": 1,
+          "GET /api/secure-session-comments/today": 3,
+          "GET /api/users/26/preferences": 3,
+          "GET /api/weather/me": 1,
+          "GET /api/notifications": 2,
+          "GET /api/notifications/office-arrivals": 2,
+          "GET /api/provider-update/me/reminders": 1,
+          "GET /api/messages/dashboard-summary": 1,
+          "GET /api/hiring/me/pending-time-capsule-reveals": 1,
+          "GET /api/meeting-invitations/active": 2,
+          "GET /api/account-security": 1,
+          "GET /api/provider-year-update/me/status": 2,
+          "GET /api/tutoring-workspace/context": 1,
+          "GET /api/website-chat/access": 1,
+          "GET /api/account-security/activity-protection": 1,
+          "GET /api/billing/13/addons": 1,
+          "GET /api/escalations": 1,
+          "GET /api/payroll/pending-submissions-summary": 2,
+          "GET /api/overlays/agencies/13/routes/OrganizationAdminDashboard": 1,
+          "GET /api/support-tickets/metrics": 1,
+          "GET /api/escalations/summary": 1,
+          "GET /api/dashboard/agency-specs": 1,
+          "GET /api/presence/agency/13/team": 2,
+          "GET /api/school-contact-plan": 1,
+          "GET /api/availability/admin/skill-builders/options": 2,
+          "GET /api/company-events/announcements/mine": 1,
+          "GET /api/planned-outs": 1,
+          "GET /api/provider-update/me/status": 1,
+          "GET /api/presence/status/me": 1,
+          "GET /api/users/26/schedule-summary": 3,
+          "GET /api/presence/me": 1,
+          "GET /api/dashboard/schedule-snapshot": 1,
+          "GET /api/escalations/assignees": 1,
+          "GET /api/notifications/updates": 2,
+          "GET /api/childcare/active-clocks": 2,
+          "GET /api/availability/admin/pending-counts": 1,
+          "GET /api/compliance-corner/pending-clients": 1,
+          "GET /api/communications/unread-summary": 1,
+          "GET /api/availability/me/opening-reminders": 1,
+          "GET /api/counseling/activities": 1,
+          "GET /api/agencies/13/announcements/toasts": 1,
+          "GET /api/unassigned-documents": 1,
+          "GET /api/hiring/candidates": 1,
+          "GET /api/modules": 1,
+          "GET /api/dashboard/org-overview-summary": 1,
+          "GET /api/skill-builders/events/directory": 1,
+          "GET /api/office-schedule/approvals": 1,
+          "GET /api/school-coverage/providers": 1,
+          "GET /api/hiring/onboarding-candidates": 1,
+          "GET /api/school-coverage/events": 1,
+          "GET /api/school-coverage/warnings": 1,
+          "GET /api/agencies/13/company-events": 1,
+          "GET /api/tasks": 1,
+          "GET /api/account-security/sessions": 1,
+          "GET /api/presence/privileged": 1,
+          "GET /api/support-tickets": 2,
+          "GET /api/payroll/periods/unpaid-drafts-report": 1,
+          "GET /api/tasks/counts": 1
+        }
+      },
+      "messagesColdTrace": {
+        "totalApiRequests": 79,
+        "uniqueEndpoints": 56,
+        "duplicateCallCount": 23,
+        "duplicates": [
+          {
+            "endpoint": "GET /api/users/me",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/auth/test-accounts",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/secure-session-comments/today",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/agencies/resolve",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/platform-branding",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/school-contact-plan",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security/activity-protection",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/meeting-invitations/active",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/session-lock-config",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/users/26/preferences",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/childcare/active-clocks",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-update/me/reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/admin/skill-builders/options",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/how-to-videos",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/13/announcements/toasts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/company-events/announcements/mine",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/notifications/updates",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 336.3,
+        "endpointCounts": {
+          "GET /api/users/me": 3,
+          "GET /api/agencies/resolve": 2,
+          "GET /api/platform-branding": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "GET /api/school-contact-plan": 2,
+          "GET /api/account-security/activity-protection": 2,
+          "GET /api/account-security": 2,
+          "GET /api/skill-builders/me/assigned-events": 1,
+          "POST /api/auth/activity-log": 1,
+          "GET /api/meeting-invitations/active": 2,
+          "GET /api/communications/prefs": 1,
+          "GET /api/agencies/13": 1,
+          "GET /api/auth/test-accounts": 3,
+          "GET /api/auth/session-lock-config": 2,
+          "GET /api/notifications/office-arrivals": 1,
+          "GET /api/users/26/preferences": 2,
+          "GET /api/overlays/agencies/13/routes/OrganizationMessages": 1,
+          "GET /api/provider-year-update/me/status": 1,
+          "GET /api/agencies": 1,
+          "GET /api/overlays/platform/helper-settings": 1,
+          "GET /api/tutoring-workspace/context": 1,
+          "GET /api/billing/13/addons": 1,
+          "GET /api/hiring/me/pending-time-capsule-reveals": 1,
+          "GET /api/website-chat/access": 1,
+          "GET /api/family-billing/insurance-cards/review-queue": 1,
+          "GET /api/secure-session-comments/today": 3,
+          "GET /api/childcare/active-clocks": 2,
+          "GET /api/presence/me": 1,
+          "GET /api/weather/me": 1,
+          "GET /api/provider-update/me/reminders": 2,
+          "GET /api/availability/admin/skill-builders/options": 2,
+          "GET /api/counseling/activities": 1,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "GET /api/how-to-videos": 2,
+          "GET /api/agencies/13/announcements/toasts": 2,
+          "GET /api/availability/me/opening-reminders": 1,
+          "GET /api/availability/admin/pending-counts": 1,
+          "GET /api/company-events/announcements/mine": 2,
+          "GET /api/payroll/me/indirect-time-session": 1,
+          "POST /api/presence/heartbeat": 2,
+          "GET /api/messages/hub/queued": 1,
+          "GET /api/communications/center-summary": 1,
+          "GET /api/compliance-corner/pending-clients": 1,
+          "GET /api/notifications/updates": 2,
+          "GET /api/messages/hub/start-directory": 1,
+          "GET /api/payroll/pending-submissions-summary": 1,
+          "GET /api/notifications/counts": 1,
+          "GET /api/support-tickets/count": 1,
+          "GET /api/communications/drafts/summary": 1,
+          "GET /api/support-tickets": 1,
+          "GET /api/communications/inboxes": 1,
+          "GET /api/communications/attention-summary": 1,
+          "GET /api/messages/hub/inbox": 1,
+          "GET /api/communications/unread-summary": 1
+        }
+      },
+      "messagesWarmTrace": {
+        "totalApiRequests": 79,
+        "uniqueEndpoints": 56,
+        "duplicateCallCount": 23,
+        "duplicates": [
+          {
+            "endpoint": "GET /api/users/me",
+            "count": 3
+          },
+          {
+            "endpoint": "GET /api/agencies/resolve",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/platform-branding",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/school-contact-plan",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/provider-update/me/reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/how-to-videos",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/me/opening-reminders",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/agencies/13/announcements/toasts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/account-security/activity-protection",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/family-billing/insurance-cards/review-queue",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/session-lock-config",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/availability/admin/skill-builders/options",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/users/26/preferences",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/childcare/active-clocks",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/company-events/announcements/mine",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/meeting-invitations/active",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/auth/platform-session/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/auth/test-accounts",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/secure-session-comments/today",
+            "count": 2
+          },
+          {
+            "endpoint": "POST /api/presence/heartbeat",
+            "count": 2
+          },
+          {
+            "endpoint": "GET /api/notifications/updates",
+            "count": 2
+          }
+        ],
+        "totalErrors4xx": 0,
+        "totalErrors5xx": 0,
+        "forbidden403Count": 0,
+        "totalApiKb": 333.7,
+        "endpointCounts": {
+          "GET /api/users/me": 3,
+          "GET /api/agencies/resolve": 2,
+          "GET /api/platform-branding": 2,
+          "GET /api/users/me/supervisee-portal-slugs": 1,
+          "GET /api/agencies/portal/perf-practice-alpha/theme": 1,
+          "GET /api/agencies/slug/perf-practice-alpha": 1,
+          "POST /api/auth/activity-log": 1,
+          "GET /api/school-contact-plan": 2,
+          "GET /api/provider-update/me/reminders": 2,
+          "GET /api/agencies/13": 1,
+          "GET /api/weather/me": 1,
+          "GET /api/how-to-videos": 2,
+          "GET /api/account-security": 2,
+          "GET /api/availability/me/opening-reminders": 2,
+          "GET /api/agencies/13/announcements/toasts": 2,
+          "GET /api/website-chat/access": 1,
+          "GET /api/agencies": 1,
+          "GET /api/account-security/activity-protection": 2,
+          "GET /api/family-billing/insurance-cards/review-queue": 2,
+          "GET /api/auth/session-lock-config": 2,
+          "GET /api/availability/admin/skill-builders/options": 2,
+          "GET /api/hiring/me/pending-time-capsule-reveals": 1,
+          "GET /api/users/26/preferences": 2,
+          "GET /api/childcare/active-clocks": 2,
+          "GET /api/presence/me": 1,
+          "GET /api/skill-builders/me/assigned-events": 1,
+          "GET /api/overlays/platform/helper-settings": 1,
+          "GET /api/tutoring-workspace/context": 1,
+          "GET /api/counseling/activities": 1,
+          "GET /api/notifications/office-arrivals": 1,
+          "GET /api/overlays/agencies/13/routes/OrganizationMessages": 1,
+          "GET /api/company-events/announcements/mine": 2,
+          "GET /api/billing/13/addons": 1,
+          "GET /api/provider-year-update/me/status": 1,
+          "GET /api/meeting-invitations/active": 2,
+          "GET /api/communications/prefs": 1,
+          "POST /api/auth/platform-session/heartbeat": 2,
+          "GET /api/auth/test-accounts": 2,
+          "GET /api/secure-session-comments/today": 2,
+          "GET /api/availability/admin/pending-counts": 1,
+          "GET /api/compliance-corner/pending-clients": 1,
+          "POST /api/presence/heartbeat": 2,
+          "GET /api/payroll/me/indirect-time-session": 1,
+          "GET /api/payroll/pending-submissions-summary": 1,
+          "GET /api/communications/center-summary": 1,
+          "GET /api/notifications/updates": 2,
+          "GET /api/messages/hub/queued": 1,
+          "GET /api/notifications/counts": 1,
+          "GET /api/communications/drafts/summary": 1,
+          "GET /api/support-tickets/count": 1,
+          "GET /api/support-tickets": 1,
+          "GET /api/messages/hub/start-directory": 1,
+          "GET /api/communications/inboxes": 1,
+          "GET /api/communications/attention-summary": 1,
+          "GET /api/messages/hub/inbox": 1,
+          "GET /api/communications/unread-summary": 1
+        }
+      }
+    }
+  ]
+}

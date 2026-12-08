@@ -1,0 +1,848 @@
+{
+  "label": "option-a-baseline-comm",
+  "scenario": "scenario1-comm-heavy.js",
+  "targetUrl": "https://perf-onboarding-backend-378990906760.us-west3.run.app",
+  "durationPerStage": "25s",
+  "abortedReason": null,
+  "completedStages": [
+    5,
+    10,
+    25
+  ],
+  "stages": [
+    {
+      "vus": 5,
+      "k6ExitCode": 0,
+      "totalRequests": 210,
+      "rps": 7.5,
+      "errorRatePct": 0,
+      "latencyMs": {
+        "p50": 525.55,
+        "p95": 1331.91,
+        "p99": 2104.09,
+        "max": 2104.09
+      },
+      "serverMetrics": {
+        "uptimeSec": 28.34,
+        "activeRequests": 1,
+        "peakActiveRequests": 6,
+        "statusCounts": {
+          "s2xx": 213,
+          "s3xx": 0,
+          "s4xx": 0,
+          "s5xx": 0
+        },
+        "eventLoopDelay": {
+          "p50Ms": 10.26,
+          "p95Ms": 11.58,
+          "p99Ms": 15.43,
+          "maxMs": 81.2
+        },
+        "memoryMb": {
+          "rss": 534,
+          "heapUsed": 320,
+          "heapTotal": 387.3
+        },
+        "pools": {
+          "main": {
+            "all": 12,
+            "free": 12,
+            "active": 0,
+            "queued": 0
+          },
+          "clinical": {
+            "all": 1,
+            "free": 1,
+            "active": 0,
+            "queued": 0
+          }
+        },
+        "poolSamplePeak": {
+          "mainActive": 14,
+          "mainQueued": 0,
+          "clinActive": 0,
+          "clinQueued": 0
+        },
+        "phases": {
+          "securityEvidenceReceivedMs": {
+            "count": 213,
+            "p50": 6.78,
+            "p95": 11.72,
+            "p99": 22.33,
+            "max": 99.89,
+            "avg": 7.67
+          },
+          "securityEvidenceAuthMs": {
+            "count": 210,
+            "p50": 7.16,
+            "p95": 12.2,
+            "p99": 14.58,
+            "max": 103.68,
+            "avg": 7.91
+          },
+          "securityEvidenceCompletedMs": {
+            "count": 213,
+            "p50": 8.43,
+            "p95": 15.48,
+            "p99": 33.58,
+            "max": 101.72,
+            "avg": 9.58
+          },
+          "authMiddlewareMs": {
+            "count": 210,
+            "p50": 75.45,
+            "p95": 145.87,
+            "p99": 314.61,
+            "max": 527.92,
+            "avg": 88.28
+          },
+          "commReadQueueMs": {
+            "count": 301,
+            "p50": 0.11,
+            "p95": 335.9,
+            "p99": 457.55,
+            "max": 744.99,
+            "avg": 64.27
+          },
+          "commReadSqlMs": {
+            "count": 301,
+            "p50": 25.48,
+            "p95": 550.35,
+            "p99": 683.39,
+            "max": 1003.28,
+            "avg": 156.86
+          },
+          "commReadTotalMs": {
+            "count": 301,
+            "p50": 160.48,
+            "p95": 681.37,
+            "p99": 989.13,
+            "max": 1446.43,
+            "avg": 221.13
+          }
+        },
+        "commReadQueuePeak": 2,
+        "commReadErrors": {
+          "queue_busy": 0,
+          "sql_timeout": 0,
+          "lock": 0,
+          "connection": 0,
+          "other": 0
+        },
+        "isolation": {
+          "enabled": true,
+          "blockedOutboundAttempts": 16,
+          "recentBlockedTargets": [
+            {
+              "at": "2026-12-07T11:37:14.477Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:37:44.345Z",
+              "kind": "google_workspace_jwt",
+              "target": "ai@plottwistco.com"
+            },
+            {
+              "at": "2026-12-07T11:38:44.526Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:40:14.478Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:41:14.538Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:42:14.537Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:42:44.502Z",
+              "kind": "google_workspace_jwt",
+              "target": "ai@plottwistco.com"
+            },
+            {
+              "at": "2026-12-07T11:43:14.539Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:44:14.589Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:45:14.606Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            }
+          ]
+        },
+        "routes": {
+          "POST /api/perf/reset": {
+            "count": 1,
+            "p50": 7.87,
+            "p95": 7.87,
+            "p99": 7.87,
+            "max": 7.87,
+            "avg": 7.87,
+            "s2xx": 1,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/messages/hub/inbox": {
+            "count": 30,
+            "p50": 766.07,
+            "p95": 1176.62,
+            "p99": 1349.93,
+            "max": 1349.93,
+            "avg": 804.12,
+            "s2xx": 30,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/messages/hub/unread": {
+            "count": 30,
+            "p50": 1045,
+            "p95": 1648.4,
+            "p99": 1990.03,
+            "max": 1990.03,
+            "avg": 1047.38,
+            "s2xx": 30,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/messages/hub/start-directory": {
+            "count": 30,
+            "p50": 279.21,
+            "p95": 378.06,
+            "p99": 625.95,
+            "max": 625.95,
+            "avg": 270.32,
+            "s2xx": 30,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/conversations": {
+            "count": 30,
+            "p50": 482.27,
+            "p95": 864.56,
+            "p99": 1279.72,
+            "max": 1279.72,
+            "avg": 539.32,
+            "s2xx": 30,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/inboxes": {
+            "count": 30,
+            "p50": 272.38,
+            "p95": 614.54,
+            "p99": 669.04,
+            "max": 669.04,
+            "avg": 328.91,
+            "s2xx": 30,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/attention-summary": {
+            "count": 30,
+            "p50": 465.35,
+            "p95": 647.62,
+            "p99": 752.31,
+            "max": 752.31,
+            "avg": 472.03,
+            "s2xx": 30,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/conversations/:id": {
+            "count": 30,
+            "p50": 177.93,
+            "p95": 267.49,
+            "p99": 667.69,
+            "max": 667.69,
+            "avg": 194.84,
+            "s2xx": 30,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/app-version": {
+            "count": 2,
+            "p50": 8.71,
+            "p95": 8.71,
+            "p99": 8.71,
+            "max": 8.71,
+            "avg": 8.24,
+            "s2xx": 2,
+            "s4xx": 0,
+            "s5xx": 0
+          }
+        }
+      }
+    },
+    {
+      "vus": 10,
+      "k6ExitCode": 0,
+      "totalRequests": 274,
+      "rps": 8.45,
+      "errorRatePct": 0,
+      "latencyMs": {
+        "p50": 979.51,
+        "p95": 2437.37,
+        "p99": 2961.25,
+        "max": 2961.25
+      },
+      "serverMetrics": {
+        "uptimeSec": 32.8,
+        "activeRequests": 1,
+        "peakActiveRequests": 12,
+        "statusCounts": {
+          "s2xx": 278,
+          "s3xx": 0,
+          "s4xx": 0,
+          "s5xx": 0
+        },
+        "eventLoopDelay": {
+          "p50Ms": 10.27,
+          "p95Ms": 11.64,
+          "p99Ms": 14.84,
+          "maxMs": 98.63
+        },
+        "memoryMb": {
+          "rss": 536.5,
+          "heapUsed": 328.2,
+          "heapTotal": 395.8
+        },
+        "pools": {
+          "main": {
+            "all": 13,
+            "free": 11,
+            "active": 2,
+            "queued": 0
+          },
+          "clinical": {
+            "all": 1,
+            "free": 1,
+            "active": 0,
+            "queued": 0
+          }
+        },
+        "poolSamplePeak": {
+          "mainActive": 20,
+          "mainQueued": 5,
+          "clinActive": 1,
+          "clinQueued": 0
+        },
+        "phases": {
+          "securityEvidenceReceivedMs": {
+            "count": 278,
+            "p50": 7.03,
+            "p95": 11.81,
+            "p99": 26.41,
+            "max": 26.64,
+            "avg": 7.38
+          },
+          "securityEvidenceAuthMs": {
+            "count": 274,
+            "p50": 7.56,
+            "p95": 12.11,
+            "p99": 14.87,
+            "max": 33.21,
+            "avg": 7.66
+          },
+          "securityEvidenceCompletedMs": {
+            "count": 278,
+            "p50": 7.89,
+            "p95": 13.6,
+            "p99": 19.42,
+            "max": 22.98,
+            "avg": 8.28
+          },
+          "authMiddlewareMs": {
+            "count": 274,
+            "p50": 79.58,
+            "p95": 141.42,
+            "p99": 218.32,
+            "max": 536.16,
+            "avg": 90.4
+          },
+          "commReadQueueMs": {
+            "count": 401,
+            "p50": 310.63,
+            "p95": 1146.86,
+            "p99": 1522.02,
+            "max": 1758.19,
+            "avg": 410.67
+          },
+          "commReadSqlMs": {
+            "count": 401,
+            "p50": 26.63,
+            "p95": 534.51,
+            "p99": 611.26,
+            "max": 718.69,
+            "avg": 155.53
+          },
+          "commReadTotalMs": {
+            "count": 401,
+            "p50": 438.38,
+            "p95": 1464.37,
+            "p99": 1758.35,
+            "max": 2168.12,
+            "avg": 566.2
+          }
+        },
+        "commReadQueuePeak": 7,
+        "commReadErrors": {
+          "queue_busy": 0,
+          "sql_timeout": 0,
+          "lock": 0,
+          "connection": 0,
+          "other": 0
+        },
+        "isolation": {
+          "enabled": true,
+          "blockedOutboundAttempts": 16,
+          "recentBlockedTargets": [
+            {
+              "at": "2026-12-07T11:37:14.477Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:37:44.345Z",
+              "kind": "google_workspace_jwt",
+              "target": "ai@plottwistco.com"
+            },
+            {
+              "at": "2026-12-07T11:38:44.526Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:40:14.478Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:41:14.538Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:42:14.537Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:42:44.502Z",
+              "kind": "google_workspace_jwt",
+              "target": "ai@plottwistco.com"
+            },
+            {
+              "at": "2026-12-07T11:43:14.539Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:44:14.589Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:45:14.606Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            }
+          ]
+        },
+        "routes": {
+          "POST /api/perf/reset": {
+            "count": 1,
+            "p50": 9.23,
+            "p95": 9.23,
+            "p99": 9.23,
+            "max": 9.23,
+            "avg": 9.23,
+            "s2xx": 1,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/messages/hub/inbox": {
+            "count": 40,
+            "p50": 1399.8,
+            "p95": 2044.38,
+            "p99": 2163.44,
+            "max": 2163.44,
+            "avg": 1426.68,
+            "s2xx": 40,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/messages/hub/unread": {
+            "count": 40,
+            "p50": 2153.46,
+            "p95": 2865.94,
+            "p99": 2874.37,
+            "max": 2874.37,
+            "avg": 2122.41,
+            "s2xx": 40,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/messages/hub/start-directory": {
+            "count": 40,
+            "p50": 203.76,
+            "p95": 326.94,
+            "p99": 383.01,
+            "max": 383.01,
+            "avg": 213.82,
+            "s2xx": 40,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/conversations": {
+            "count": 40,
+            "p50": 1600.94,
+            "p95": 2370.12,
+            "p99": 2448.95,
+            "max": 2448.95,
+            "avg": 1523.49,
+            "s2xx": 40,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/inboxes": {
+            "count": 40,
+            "p50": 718.33,
+            "p95": 1288.37,
+            "p99": 1543.05,
+            "max": 1543.05,
+            "avg": 743.19,
+            "s2xx": 40,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/attention-summary": {
+            "count": 40,
+            "p50": 855.32,
+            "p95": 1177.08,
+            "p99": 1179.39,
+            "max": 1179.39,
+            "avg": 841.29,
+            "s2xx": 40,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/conversations/:id": {
+            "count": 34,
+            "p50": 189.65,
+            "p95": 234.51,
+            "p99": 249.29,
+            "max": 249.29,
+            "avg": 188.69,
+            "s2xx": 34,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/app-version": {
+            "count": 3,
+            "p50": 24.19,
+            "p95": 27.16,
+            "p99": 27.16,
+            "max": 27.16,
+            "avg": 22.08,
+            "s2xx": 3,
+            "s4xx": 0,
+            "s5xx": 0
+          }
+        }
+      }
+    },
+    {
+      "vus": 25,
+      "k6ExitCode": 0,
+      "totalRequests": 322,
+      "rps": 8.14,
+      "errorRatePct": 0,
+      "latencyMs": {
+        "p50": 2473.61,
+        "p95": 5950.1,
+        "p99": 6980.35,
+        "max": 6980.35
+      },
+      "serverMetrics": {
+        "uptimeSec": 39.94,
+        "activeRequests": 1,
+        "peakActiveRequests": 16,
+        "statusCounts": {
+          "s2xx": 324,
+          "s3xx": 0,
+          "s4xx": 0,
+          "s5xx": 0
+        },
+        "eventLoopDelay": {
+          "p50Ms": 10.29,
+          "p95Ms": 11.58,
+          "p99Ms": 16.18,
+          "maxMs": 87.75
+        },
+        "memoryMb": {
+          "rss": 536.5,
+          "heapUsed": 334.2,
+          "heapTotal": 400.5
+        },
+        "pools": {
+          "main": {
+            "all": 10,
+            "free": 10,
+            "active": 0,
+            "queued": 0
+          },
+          "clinical": {
+            "all": 1,
+            "free": 1,
+            "active": 0,
+            "queued": 0
+          }
+        },
+        "poolSamplePeak": {
+          "mainActive": 20,
+          "mainQueued": 1,
+          "clinActive": 0,
+          "clinQueued": 0
+        },
+        "phases": {
+          "securityEvidenceReceivedMs": {
+            "count": 324,
+            "p50": 7.39,
+            "p95": 14.05,
+            "p99": 32.82,
+            "max": 88.07,
+            "avg": 8.57
+          },
+          "securityEvidenceAuthMs": {
+            "count": 322,
+            "p50": 7.85,
+            "p95": 13.87,
+            "p99": 20.87,
+            "max": 29.92,
+            "avg": 8.47
+          },
+          "securityEvidenceCompletedMs": {
+            "count": 324,
+            "p50": 8.41,
+            "p95": 17.48,
+            "p99": 34.68,
+            "max": 87.88,
+            "avg": 9.57
+          },
+          "authMiddlewareMs": {
+            "count": 322,
+            "p50": 96.34,
+            "p95": 204.26,
+            "p99": 285.56,
+            "max": 424.97,
+            "avg": 110.86
+          },
+          "commReadQueueMs": {
+            "count": 501,
+            "p50": 707.06,
+            "p95": 2462.53,
+            "p99": 3053.44,
+            "max": 3233.9,
+            "avg": 918.28
+          },
+          "commReadSqlMs": {
+            "count": 501,
+            "p50": 27.01,
+            "p95": 536.42,
+            "p99": 774.41,
+            "max": 937.25,
+            "avg": 153.96
+          },
+          "commReadTotalMs": {
+            "count": 501,
+            "p50": 828.09,
+            "p95": 2669.95,
+            "p99": 3245.58,
+            "max": 3613.04,
+            "avg": 1072.24
+          }
+        },
+        "commReadQueuePeak": 14,
+        "commReadErrors": {
+          "queue_busy": 0,
+          "sql_timeout": 0,
+          "lock": 0,
+          "connection": 0,
+          "other": 0
+        },
+        "isolation": {
+          "enabled": true,
+          "blockedOutboundAttempts": 17,
+          "recentBlockedTargets": [
+            {
+              "at": "2026-12-07T11:37:44.345Z",
+              "kind": "google_workspace_jwt",
+              "target": "ai@plottwistco.com"
+            },
+            {
+              "at": "2026-12-07T11:38:44.526Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:40:14.478Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:41:14.538Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:42:14.537Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:42:44.502Z",
+              "kind": "google_workspace_jwt",
+              "target": "ai@plottwistco.com"
+            },
+            {
+              "at": "2026-12-07T11:43:14.539Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:44:14.589Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:45:14.606Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            },
+            {
+              "at": "2026-12-07T11:46:14.646Z",
+              "kind": "gmail_client",
+              "target": "getGmailClient"
+            }
+          ]
+        },
+        "routes": {
+          "POST /api/perf/reset": {
+            "count": 1,
+            "p50": 7.36,
+            "p95": 7.36,
+            "p99": 7.36,
+            "max": 7.36,
+            "avg": 7.36,
+            "s2xx": 1,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/messages/hub/inbox": {
+            "count": 50,
+            "p50": 2776.23,
+            "p95": 3375.3,
+            "p99": 4827.63,
+            "max": 4827.63,
+            "avg": 2556.99,
+            "s2xx": 50,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/messages/hub/unread": {
+            "count": 50,
+            "p50": 3551.74,
+            "p95": 5128.2,
+            "p99": 5188.11,
+            "max": 5188.11,
+            "avg": 3695.53,
+            "s2xx": 50,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/messages/hub/start-directory": {
+            "count": 50,
+            "p50": 305.4,
+            "p95": 477.69,
+            "p99": 651.46,
+            "max": 651.46,
+            "avg": 313.24,
+            "s2xx": 50,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/app-version": {
+            "count": 1,
+            "p50": 7.39,
+            "p95": 7.39,
+            "p99": 7.39,
+            "max": 7.39,
+            "avg": 7.39,
+            "s2xx": 1,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/conversations": {
+            "count": 50,
+            "p50": 2965.2,
+            "p95": 4450.67,
+            "p99": 4894.42,
+            "max": 4894.42,
+            "avg": 2983.64,
+            "s2xx": 50,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/inboxes": {
+            "count": 50,
+            "p50": 1215.13,
+            "p95": 1984.95,
+            "p99": 2082.78,
+            "max": 2082.78,
+            "avg": 1198.2,
+            "s2xx": 50,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/attention-summary": {
+            "count": 50,
+            "p50": 1574.16,
+            "p95": 1858.39,
+            "p99": 2121.31,
+            "max": 2121.31,
+            "avg": 1427.9,
+            "s2xx": 50,
+            "s4xx": 0,
+            "s5xx": 0
+          },
+          "GET /api/communications/conversations/:id": {
+            "count": 22,
+            "p50": 192.78,
+            "p95": 218.62,
+            "p99": 225.89,
+            "max": 225.89,
+            "avg": 186.53,
+            "s2xx": 22,
+            "s4xx": 0,
+            "s5xx": 0
+          }
+        }
+      }
+    }
+  ]
+}

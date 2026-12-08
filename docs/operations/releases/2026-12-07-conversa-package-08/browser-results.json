@@ -1,0 +1,60 @@
+{
+  "passed": true,
+  "browser": "158.0.8127.108",
+  "build": {
+    "schemaVersion": 1,
+    "buildId": "94d9524efbbe13af5c5dea6c3ace22852a127a64",
+    "requiredBackendBuildId": "32d9858f722064357f3f0a7c79dc1343bb719c78"
+  },
+  "transport": "compiled application with isolated synthetic API. No requests forwarded.",
+  "cases": [
+    {
+      "role": "admin",
+      "directState": {
+        "path": "/auricwell-qa-demo/admin/communications",
+        "selected": "450",
+        "agency": 450,
+        "chosen": 463,
+        "palette": "#195731"
+      },
+      "disabledProductRequests": 0,
+      "globalHubScopes": [
+        450,
+        453
+      ],
+      "hubRequests": 15,
+      "nativeCompanyDashboards": 2,
+      "timelineReads": 0,
+      "recoveredReader": false,
+      "loginWithStaleMaple": false,
+      "draftReturned": true,
+      "logoutRequests": 1,
+      "redundantOffline": 0,
+      "pageErrors": []
+    },
+    {
+      "role": "support",
+      "directState": {
+        "path": "/auricwell-qa-demo/admin/communications",
+        "selected": "450",
+        "agency": 450,
+        "chosen": 463,
+        "palette": "#195731"
+      },
+      "disabledProductRequests": 0,
+      "globalHubScopes": [
+        450,
+        453
+      ],
+      "hubRequests": 15,
+      "nativeCompanyDashboards": 2,
+      "timelineReads": 3,
+      "recoveredReader": true,
+      "loginWithStaleMaple": true,
+      "draftReturned": true,
+      "logoutRequests": 1,
+      "redundantOffline": 0,
+      "pageErrors": []
+    }
+  ]
+}

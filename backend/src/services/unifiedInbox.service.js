@@ -18,7 +18,7 @@ import { persistOutboundAttachments, loadOutboundAttachments } from './communica
 import { emailReplyHeaders } from '../utils/emailThreading.js';
 import CommunicationConversation from '../models/CommunicationConversation.model.js';
 import CommunicationInbox from '../models/CommunicationInbox.model.js';
-import pool from '../config/database.js';
+import pool, * as dbModule from '../config/database.js';
 import { sendEmailFromIdentity } from './unifiedEmail/unifiedEmailSender.service.js';
 import {
   buildConversationContext,
@@ -41,9 +41,23 @@ import { markSupportTicketReadOrdered } from './supportTicketRead.service.js';
 import { resolveConversationEmailTicket } from './conversationTicketAssociation.service.js';
 import { assertConversaIntentScope } from './conversaSendIntent.service.js';
 
-export async function loadGroupEmailInboxScope({ agencyId, userId, viewer = null }) {
+const INBOX_ENSURE_TTL_MS =
+  process.env.NODE_ENV === 'test' ? 0 : Number(process.env.UNIFIED_INBOX_ENSURE_TTL_MS || 60000);
+const _ensuredInboxesAt = new Map(); // agencyId -> expiresAt
+if (INBOX_ENSURE_TTL_MS > 0 && typeof dbModule.onTableWrite === 'function') {
+  for (const table of ['email_sender_identities', 'communication_inboxes', 'agencies']) {
+    dbModule.onTableWrite(table, () => _ensuredInboxesAt.clear());
+  }
+}
+
+export async function loadGroupEmailInboxScope({ agencyId, userId, viewer = null, preloadedInboxes = null } = {}) {
+  const sharedInboxesPromise = Array.isArray(preloadedInboxes)
+    ? Promise.resolve(preloadedInboxes.filter((r) => r?.kind === 'shared'))
+    : (typeof CommunicationInbox.listSharedForGroupScope === 'function'
+        ? CommunicationInbox.listSharedForGroupScope({ agencyId })
+        : CommunicationInbox.listForAgency({ agencyId }));
   const [inboxes, keys, [managedGroups], [memberGroups]] = await Promise.all([
-    CommunicationInbox.listForAgency({ agencyId }), listUserDepartmentalGroupKeys({ agencyId, userId }),
+    sharedInboxesPromise, listUserDepartmentalGroupKeys({ agencyId, userId }),
     pool.execute('SELECT * FROM managed_workspace_groups WHERE agency_id=?',[agencyId]),
     pool.execute('SELECT g.* FROM managed_workspace_groups g JOIN chat_thread_participants p ON p.thread_id=g.chat_thread_id AND p.user_id=? WHERE g.agency_id=?',[userId,agencyId])
   ]);
@@ -176,15 +190,23 @@ function snoozeUntilPreset(preset) {
 }
 
 export async function listInboxes({ agencyId, userId, includeShared = true, viewer = null }) {
-  await CommunicationInbox.ensureFromSenderIdentities(agencyId);
-  try {
-    const { ensureTenantMessageMailboxes } = await import('./tenantMessageMailboxes.service.js');
-    await ensureTenantMessageMailboxes(agencyId);
-  } catch (e) {
-    console.warn('[unifiedInbox] messages@ mailbox:', e?.message || e);
+  const ensureKey = Number(agencyId) || 0;
+  const now = Date.now();
+  const cachedUntil = ensureKey > 0 ? (_ensuredInboxesAt.get(ensureKey) || 0) : 0;
+  if (!(INBOX_ENSURE_TTL_MS > 0 && cachedUntil > now)) {
+    await CommunicationInbox.ensureFromSenderIdentities(agencyId);
+    try {
+      const { ensureTenantMessageMailboxes } = await import('./tenantMessageMailboxes.service.js');
+      await ensureTenantMessageMailboxes(agencyId);
+      if (INBOX_ENSURE_TTL_MS > 0 && ensureKey > 0) {
+        _ensuredInboxesAt.set(ensureKey, now + INBOX_ENSURE_TTL_MS);
+      }
+    } catch (e) {
+      console.warn('[unifiedInbox] messages@ mailbox:', e?.message || e);
+    }
   }
   const rows = await CommunicationInbox.listForAgency({ agencyId, userId, includeActivity: true });
-  const groupScope = await loadGroupEmailInboxScope({agencyId,userId,viewer});
+  const groupScope = await loadGroupEmailInboxScope({ agencyId, userId, viewer, preloadedInboxes: rows });
   const groupIds=new Set(groupScope.groupInboxIds),allowedGroups=new Set(groupScope.allowedGroupInboxIds);
   const personal = rows.find((r) => r.kind === 'personal' && Number(r.owner_user_id) === Number(userId));
   const shared = rows.filter((r) => r.kind === 'shared' &&
@@ -256,23 +278,52 @@ function requestInboxReconciliation(agencyId, channel) {
   })();
 }
 
+const SNOOZE_WAKE_TTL_MS =
+  process.env.NODE_ENV === 'test' ? 0 : Number(process.env.UNIFIED_INBOX_SNOOZE_WAKE_TTL_MS || 15000);
+const _lastSnoozeWakeAt = new Map();
+
 export async function listConversations(opts) {
   const { agencyId, syncTickets = true, channel = null, userId = null, viewer = null } = opts;
-  try {
-    await CommunicationConversation.wakeExpiredSnoozes({ agencyId, userId });
-  } catch (e) {
-    console.warn('[unifiedInbox] wakeExpiredSnoozes:', e?.message || e);
-  }
+  const wakeKey = agencyId != null ? Number(agencyId) : 'all';
+  const now = Date.now();
+  const shouldWake = SNOOZE_WAKE_TTL_MS <= 0 || (now - (_lastSnoozeWakeAt.get(wakeKey) || 0)) >= SNOOZE_WAKE_TTL_MS;
+  const wakePromise = shouldWake
+    ? (() => {
+        if (SNOOZE_WAKE_TTL_MS > 0) _lastSnoozeWakeAt.set(wakeKey, now);
+        return CommunicationConversation.wakeExpiredSnoozes({ agencyId, userId }).catch((e) => {
+          console.warn('[unifiedInbox] wakeExpiredSnoozes:', e?.message || e);
+        });
+      })()
+    : Promise.resolve();
   // Intake/reply handlers mirror their own changed ticket. Browsing must not
   // serialize every reader behind an agency-wide reconciliation.
   if (syncTickets && agencyId) requestInboxReconciliation(agencyId, channel);
-  const scope = await loadGroupEmailInboxScope({ agencyId, userId, viewer });
+  const [, scope] = await Promise.all([
+    wakePromise,
+    loadGroupEmailInboxScope({ agencyId, userId, viewer })
+  ]);
   const rows = await CommunicationConversation.list({ ...opts, ...scope, canReviewUnknown: isCommunicationReviewerRole(viewer?.role) });
   const visible = rows.map(row => withGroupEmailMetadata(row, userId, scope.managedGroups));
   return describeSmsConversations(await addSchoolGroupIdentity(visible));
 }
 
 export async function getAttentionSummary({ agencyId, userId, scopeToUserId = null, includeResponseTime = true, viewer = null, ...filters } = {}) {
+  if (filters.unreadOnly && agencyId != null && !filters.channel && !filters.inboxId) {
+    const scopeWhere = filters.includeGlobal !== false ? '(agency_id = ? OR agency_id IS NULL)' : 'agency_id = ?';
+    const [anyRows] = await pool.execute(
+      `SELECT 1 FROM communication_conversations
+       WHERE archived_at IS NULL
+         AND COALESCE(is_spam, 0) = 0
+         AND COALESCE(is_unknown_sender, 0) = 0
+         AND (snoozed_until IS NULL OR snoozed_until <= NOW())
+         AND ${scopeWhere}
+       LIMIT 1`,
+      [agencyId]
+    );
+    if (!anyRows?.length) {
+      return { unread: 0, unreadByChannel: {} };
+    }
+  }
   // Do not re-sync tickets here — listConversations already syncs on load.
   const scope = await loadGroupEmailInboxScope({ agencyId, userId, viewer });
   const summary = await CommunicationConversation.attentionSummary({

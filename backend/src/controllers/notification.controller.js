@@ -430,13 +430,61 @@ export const getNotifications = async (req, res, next) => {
     const { agencyId, type, isRead, isResolved, limit: limitParam } = req.query;
     const userId = req.user.id;
     const userRole = req.user.role;
+    const parsedLimit = limitParam ? parseInt(limitParam, 10) : 0;
+    const limitNum = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 0;
 
-    const fullUser = await User.findById(userId);
+    const [
+      fullUser,
+      notificationCategories,
+      hiddenNotificationTypes,
+      medRecordsIds
+    ] = await Promise.all([
+      User.findById(userId),
+      getViewerNotificationCategories(userId),
+      getViewerHiddenNotificationTypes(userId, userRole),
+      medicalRecordsAgencyIds(userId)
+    ]);
     const hasMedicalRecordsReleaseAccess = !!(fullUser?.has_medical_records_release_access === 1 || fullUser?.has_medical_records_release_access === true);
-    const notificationCategories = await getViewerNotificationCategories(userId);
-    const hiddenNotificationTypes = await getViewerHiddenNotificationTypes(userId, userRole);
-    const filterOpts = { hasMedicalRecordsReleaseAccess, medicalRecordsAgencyIds:await medicalRecordsAgencyIds(userId), notificationCategories, hiddenNotificationTypes,
-      hiringAgencyIds: await hiringNotificationAgencyIds(fullUser) };
+    const filterOpts = {
+      hasMedicalRecordsReleaseAccess,
+      medicalRecordsAgencyIds: medRecordsIds,
+      notificationCategories,
+      hiddenNotificationTypes,
+      hiringAgencyIds: await hiringNotificationAgencyIds(fullUser)
+    };
+
+    const runBoundedAgencyNotificationPipeline = async (agencyIds, baseFilters, { includeCollapse = true, postFetchFilter = null, sortDesc = false } = {}) => {
+      const fetchLimit = limitNum > 0 ? Math.min(1000, Math.max(limitNum * 6, 150)) : 0;
+      const runFetch = async (sqlLimit) => {
+        const perAgency = await Promise.all(
+          agencyIds.map((aid) =>
+            Notification.findByAgency(aid, sqlLimit > 0 ? { ...baseFilters, limit: sqlLimit } : baseFilters)
+          )
+        );
+        const saturated = sqlLimit > 0 && perAgency.some((rows) => Array.isArray(rows) && rows.length >= sqlLimit);
+        let combined = perAgency.flat();
+        if (postFetchFilter) combined = combined.filter(postFetchFilter);
+        const deduped = dedupeNotificationsById(combined);
+        if (sortDesc) deduped.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+        await Notification.applyReadStateForViewer(deduped, userId);
+        let list = filterNotificationsForViewer(deduped, userId, userRole, filterOpts);
+        if (isRead !== undefined) {
+          const wantRead = isRead === 'true';
+          list = list.filter((n) => n._is_read_for_viewer === wantRead);
+        }
+        list = list.filter(isUnmuted);
+        if (includeCollapse) list = collapseEquivalentNotifications(list);
+        return { list, saturated };
+      };
+
+      let result = await runFetch(fetchLimit);
+      if (limitNum > 0 && result.list.length < limitNum && result.saturated) {
+        result = await runFetch(0);
+      }
+      const sliced = limitNum > 0 ? result.list.slice(0, limitNum) : result.list;
+      await appendNotificationContext(sliced);
+      return sliced;
+    };
 
     // Guardian portal: limit notifications to a small family-facing set.
     if (isGuardianRole(userRole)) {
@@ -544,42 +592,25 @@ export const getNotifications = async (req, res, next) => {
         return res.json([]);
       }
 
-      // Get all supervisee IDs across all agencies
-      const allSuperviseeIds = [];
-      for (const agencyId of accessibleAgencyIds) {
-        const superviseeIds = await SupervisorAssignment.getSuperviseeIds(userId, agencyId);
-        allSuperviseeIds.push(...superviseeIds);
-      }
+      // Get all supervisee IDs across all agencies in parallel
+      const superviseeLists = await Promise.all(
+        accessibleAgencyIds.map((aid) => SupervisorAssignment.getSuperviseeIds(userId, aid))
+      );
+      const superviseeIdSet = new Set(superviseeLists.flat());
+      if (superviseeIdSet.size === 0) return res.json([]);
 
-      // Get notifications for all accessible agencies, then filter by supervisee IDs
-      const allNotifications = [];
-      for (const agencyId of accessibleAgencyIds) {
-        const notifications = await Notification.findByAgency(agencyId, {
+      const filtered = await runBoundedAgencyNotificationPipeline(
+        accessibleAgencyIds,
+        {
           type: type || undefined,
           isRead: isRead !== undefined ? isRead === 'true' : undefined,
           isResolved: isResolved !== undefined ? isResolved === 'true' : undefined
-        });
-        // Filter to only notifications for assigned supervisees
-        const filteredNotifications = notifications.filter(n => 
-          n.user_id && allSuperviseeIds.includes(n.user_id)
-        );
-        allNotifications.push(...filteredNotifications);
-      }
-
-      const dedupedNotifications = dedupeNotificationsById(allNotifications);
-      await Notification.applyReadStateForViewer(dedupedNotifications, userId);
-      // Sort by created_at descending
-      dedupedNotifications.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-      let filtered = filterNotificationsForViewer(dedupedNotifications, userId, userRole, filterOpts);
-      if (isRead !== undefined) {
-        const wantRead = isRead === 'true';
-        filtered = filtered.filter((n) => (n._is_read_for_viewer === wantRead));
-      }
-      filtered = filtered.filter(isUnmuted);
-      filtered = collapseEquivalentNotifications(filtered);
-      await appendNotificationContext(filtered);
-      const limitNum = limitParam ? parseInt(limitParam, 10) : 0;
-      if (Number.isFinite(limitNum) && limitNum > 0) filtered = filtered.slice(0, limitNum);
+        },
+        {
+          sortDesc: true,
+          postFetchFilter: (n) => Boolean(n.user_id && superviseeIdSet.has(n.user_id))
+        }
+      );
       return res.json(filtered);
     } else if (userRole === 'clinical_practice_assistant') {
       // CPAs can see all notifications for all users in their agencies
@@ -600,28 +631,10 @@ export const getNotifications = async (req, res, next) => {
         return res.json([]);
       }
 
-      // Get notifications for all accessible agencies (CPAs see all; per-user read state)
-      const allNotifications = [];
-      for (const agencyId of accessibleAgencyIds) {
-        const notifications = await Notification.findByAgency(agencyId, {
-          type: type || undefined,
-          isResolved: isResolved !== undefined ? isResolved === 'true' : undefined
-        });
-        allNotifications.push(...notifications);
-      }
-
-      const dedupedNotifications = dedupeNotificationsById(allNotifications);
-      await Notification.applyReadStateForViewer(dedupedNotifications, userId);
-      let filtered = filterNotificationsForViewer(dedupedNotifications, userId, userRole, filterOpts);
-      if (isRead !== undefined) {
-        const wantRead = isRead === 'true';
-        filtered = filtered.filter((n) => (n._is_read_for_viewer === wantRead));
-      }
-      filtered = filtered.filter(isUnmuted);
-      filtered = collapseEquivalentNotifications(filtered);
-      await appendNotificationContext(filtered);
-      const limitNumCpa = limitParam ? parseInt(limitParam, 10) : 0;
-      if (Number.isFinite(limitNumCpa) && limitNumCpa > 0) filtered = filtered.slice(0, limitNumCpa);
+      const filtered = await runBoundedAgencyNotificationPipeline(accessibleAgencyIds, {
+        type: type || undefined,
+        isResolved: isResolved !== undefined ? isResolved === 'true' : undefined
+      });
       return res.json(filtered);
     } else if (PERSONAL_ONLY_ROLES.has(String(userRole || '').toLowerCase())) {
       // Providers/staff/intern/facilitator: personal notifications only (target user_id).
@@ -636,22 +649,31 @@ export const getNotifications = async (req, res, next) => {
       }
       accessibleAgencyIds = uniquePositiveIds(accessibleAgencyIds);
 
-      const personal = await Notification.findByUser(userId, {
-        type: type || undefined,
-        isRead: isRead !== undefined ? isRead === 'true' : undefined,
-        isResolved: isResolved !== undefined ? isResolved === 'true' : undefined
-      });
-      const scoped = agencyId ? (personal || []).filter((n) => Number(n.agency_id) === Number(agencyId)) : (personal || []);
-      await Notification.applyReadStateForViewer(scoped, userId);
-      let filtered = filterNotificationsForViewer(scoped, userId, userRole, filterOpts);
-      if (isRead !== undefined) {
-        const wantRead = isRead === 'true';
-        filtered = filtered.filter((n) => (n._is_read_for_viewer === wantRead));
+      const personalFetchLimit = limitNum > 0 ? Math.min(1000, Math.max(limitNum * 6, 150)) : 0;
+      const runPersonalFetch = async (sqlLimit) => {
+        const personal = await Notification.findByUser(userId, {
+          type: type || undefined,
+          isRead: isRead !== undefined ? isRead === 'true' : undefined,
+          isResolved: isResolved !== undefined ? isResolved === 'true' : undefined,
+          limit: sqlLimit || undefined
+        });
+        const saturated = sqlLimit > 0 && Array.isArray(personal) && personal.length >= sqlLimit;
+        const scoped = agencyId ? (personal || []).filter((n) => Number(n.agency_id) === Number(agencyId)) : (personal || []);
+        await Notification.applyReadStateForViewer(scoped, userId);
+        let list = filterNotificationsForViewer(scoped, userId, userRole, filterOpts);
+        if (isRead !== undefined) {
+          const wantRead = isRead === 'true';
+          list = list.filter((n) => (n._is_read_for_viewer === wantRead));
+        }
+        list = list.filter(isUnmuted);
+        return { list, saturated };
+      };
+      let personalRes = await runPersonalFetch(personalFetchLimit);
+      if (limitNum > 0 && personalRes.list.length < limitNum && personalRes.saturated) {
+        personalRes = await runPersonalFetch(0);
       }
-      filtered = filtered.filter(isUnmuted);
+      const filtered = limitNum > 0 ? personalRes.list.slice(0, limitNum) : personalRes.list;
       await appendNotificationContext(filtered);
-      const limitNumPersonal = limitParam ? parseInt(limitParam, 10) : 0;
-      if (Number.isFinite(limitNumPersonal) && limitNumPersonal > 0) filtered = filtered.slice(0, limitNumPersonal);
       return res.json(filtered);
     } else {
       // Admin/support (and other privileged/legacy roles): agency-scoped feed
@@ -673,30 +695,10 @@ export const getNotifications = async (req, res, next) => {
       return res.json([]);
     }
 
-    // Get notifications for all accessible agencies (admin/support; per-user read state)
-    const allNotifications = [];
-    for (const agencyId of accessibleAgencyIds) {
-      const notifications = await Notification.findByAgency(agencyId, {
-        type: type || undefined,
-        isResolved: isResolved !== undefined ? isResolved === 'true' : undefined
-      });
-      allNotifications.push(...notifications);
-    }
-
-    const dedupedNotifications = dedupeNotificationsById(allNotifications);
-    await Notification.applyReadStateForViewer(dedupedNotifications, userId);
-    let filtered = filterNotificationsForViewer(dedupedNotifications, userId, userRole, filterOpts);
-    if (isRead !== undefined) {
-      const wantRead = isRead === 'true';
-      filtered = filtered.filter((n) => (n._is_read_for_viewer === wantRead));
-    }
-    filtered = filtered.filter(isUnmuted);
-    filtered = collapseEquivalentNotifications(filtered);
-    await appendNotificationContext(filtered);
-    const limitNum = limitParam ? parseInt(limitParam, 10) : 0;
-    if (Number.isFinite(limitNum) && limitNum > 0) {
-      filtered = filtered.slice(0, limitNum);
-    }
+    const filtered = await runBoundedAgencyNotificationPipeline(accessibleAgencyIds, {
+      type: type || undefined,
+      isResolved: isResolved !== undefined ? isResolved === 'true' : undefined
+    });
     res.json(filtered);
   } catch (error) {
     next(error);

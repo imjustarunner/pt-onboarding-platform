@@ -16,7 +16,11 @@ function errorCategory(error) {
 // Bound expensive inbox reads before they acquire a database connection. These
 // scans otherwise compete with each other until individually correct reads hit
 // their SQL deadline. This does not cache results or authorization across requests.
-export function createCommunicationReadScheduler({ maxActive = 2, maxQueued = 32, queueTimeoutMs = 30000 } = {}) {
+export function createCommunicationReadScheduler({
+  maxActive = Number(process.env.COMM_READ_MAX_ACTIVE || 2),
+  maxQueued = Number(process.env.COMM_READ_MAX_QUEUED || 64),
+  queueTimeoutMs = 30000
+} = {}) {
   let active = 0;
   const queue = [];
   const busy = () => Object.assign(new Error('The inbox is busy. Please try again shortly.'), {

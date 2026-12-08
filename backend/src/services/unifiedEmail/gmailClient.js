@@ -1,6 +1,7 @@
 import { guardGmailClient } from './gmailTrafficGuard.js';
 import { resolveAppEmailTransport } from './transportMailbox.js';
 import { google } from '../../utils/googleApis.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../../utils/perfIsolation.js';
 import {
   buildImpersonatedJwtClient,
   GOOGLE_WORKSPACE_SCOPES,
@@ -14,6 +15,10 @@ export function getImpersonatedUser() {
 }
 
 export async function getGmailClient() {
+  if (isPerfIsolationEnabled()) {
+    perfSyntheticBlockedResult('gmail_client', 'getGmailClient');
+    throw Object.assign(new Error('PERF_ISOLATION_BLOCKED: Gmail client is disabled in isolated perf mode'), { status: 503, code: 'PERF_ISOLATION_BLOCKED' });
+  }
   const impersonate = getImpersonatedUser();
   const sa = parseGoogleWorkspaceServiceAccountFromEnv();
   if (!sa?.client_email || !sa?.private_key) {

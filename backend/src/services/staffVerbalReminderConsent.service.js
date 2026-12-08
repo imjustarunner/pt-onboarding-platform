@@ -179,8 +179,16 @@ async function textChoice(client, person, purpose, program, row, stopped) {
     try { await assertNoLaterDecline(client, person, purpose, consentTime(last.evidence.collectedAt)); }
     catch (error) { if (error.status !== 409) throw error; canActivateSaved = false; }
   }
+  let lastDelivery = null;
+  if (person.id && person.phone && program.sender?.id) {
+    const [[delivery]] = await pool.execute(`SELECT sms_status AS status, failure_reason AS reason, state AS emailState, created_at AS sentAt
+      FROM guardian_sms_failure_notices WHERE agency_id=? AND client_id=? AND guardian_user_id=? AND number_id=?
+      AND phone_hash=UNHEX(SHA2(?,256)) ORDER BY id DESC LIMIT 1`,
+    [client.agency_id,client.id,person.id,program.sender.id,normalizeSmsPhone(person.phone)]);
+    lastDelivery = delivery || null;
+  }
   return {
-    state, at, source, canEnroll, canActivateSaved, lastConsent, confirmation,
+    state, at, source, canEnroll, canActivateSaved, lastConsent, confirmation, lastDelivery,
     ...(state === 'opted_out' ? { keyword: /^inbound_(noremind|noprovider)$/.test(evidence.source || '') ? evidence.source.slice(8).toUpperCase() : null } : {})
   };
 }

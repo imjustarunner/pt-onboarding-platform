@@ -288,6 +288,8 @@ export async function prepareSmsDelivery({ to, from, body, purpose, mediaUrl, co
   if (replyType) content += ` Reply ${replyType.keyword} to stop ${replyType.label}. Manage reminders in the app.`;
   const includeOptOut = !replyType && purpose !== 'polling' && !checkinAlert && reminderFooter !== 'noremind' && !(purpose === 'care' && (senderFirstName || providerRelayEnrollmentId));
   return { to: recipient, from: sender.phone_number, agencyId: sender.agency_id, body: formatRegisteredSms(content, registration.brandName, purpose === 'care' ? senderFirstName : null, { includeOptOut }), registration, purpose,
+    ...(registration.provider === 'notifyre' && Number(clientId) > 0 && Number(recipientUserId) > 0
+      ? { guardianFailureTarget: { clientId, guardianId: recipientUserId, numberId: sender.id } } : {}),
     ...(['polling', 'workforce'].includes(purpose) ? { noticeScope: sender.scope } : {}) };
 }
 

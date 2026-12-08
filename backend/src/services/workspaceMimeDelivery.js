@@ -1,8 +1,13 @@
 import { relayConfiguration, relayError, relaySelected, normalizeRelayAddress } from './workspaceRelayConfig.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
 
 /** All content/payer/tenant/approval checks happen before this delivery boundary.
  * A relay acceptance and its optional Gmail archival copy are separate operations. */
 export async function deliverWorkspaceMime({ gmail, fromEmail, requestBody, communicationId }, { env = process.env, client, verifySender } = {}) {
+  if (isPerfIsolationEnabled(env)) {
+    const blocked = perfSyntheticBlockedResult('workspace_mime', fromEmail);
+    return { data: { id: blocked.id, threadId: requestBody?.threadId || null, perfIsolationBlocked: true } };
+  }
   if (!relaySelected(fromEmail, env)) return gmail.users.messages.send({ userId: 'me', requestBody });
   const { url } = relayConfiguration(env);
   if (!Number.isSafeInteger(Number(communicationId)) || Number(communicationId) <= 0) {

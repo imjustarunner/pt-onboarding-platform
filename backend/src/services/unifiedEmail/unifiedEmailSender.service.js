@@ -31,6 +31,7 @@ import { eligibleClientAfterHoursReply, eligibleVacationReply } from '../afterHo
 import { priorityEventEmailRecipient, savePriorityEventInboxCopy, PRIORITY_EVENT_EMAILS } from '../priorityEventEmail.service.js';
 import { protectOutboundEmail } from '../activityProtection.service.js';
 import { assertMessageReminderRecipient } from '../messageReminderRecipient.service.js';
+import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../../utils/perfIsolation.js';
 async function guardSessionCommentNotice(input) {
   if (!String(input.templateType || '').startsWith('secure_session_comment_notice:')) return;
   const { assertSessionCommentEmailRecipient } = await import('../secureSessionCommentNotifications.service.js');
@@ -653,6 +654,9 @@ export async function sendNotificationEmail({
   replyToOverride = null,
   afterHoursReplyContext = null
 }) {
+  if (isPerfIsolationEnabled()) {
+    return perfSyntheticBlockedResult('unified_notification_email', to);
+  }
   if ((templateType || triggerKey) === HIRE_MONITOR_TEMPLATE) throw new Error('Hiring monitor notices require their saved delivery record.');
   if ((templateType || triggerKey) === 'portal_transition_campaign') throw new Error('Transition campaigns require their scheduled dispatcher.');
   assertSchoolStatusEmailAudience({templateType,triggerKey});
@@ -1080,9 +1084,13 @@ export async function sendEmailFromIdentity({
   privateReferralRequestId = null,
   qaDocumentRedirect = false,
   portalTransitionDeliveryId = null,
+  guardianSmsFailureNoticeId = null,
   automationContext = null
 }) {
   let payrollAudit = {};
+  if (isPerfIsolationEnabled()) {
+    return perfSyntheticBlockedResult('unified_identity_email', to);
+  }
   if (automationContext) {
     if (!['payroll_bonus_applied','payroll_time_claim_added'].includes(templateType) || generatedByUserId
         || typeof automationContext.subject !== 'string' || !automationContext.subject || automationContext.subject.length > 100) {
@@ -1102,6 +1110,13 @@ export async function sendEmailFromIdentity({
   const identity = await EmailSenderIdentity.findById(senderIdentityId);
   if (!identity) throw new Error('Sender identity not found');
   const transitionCampaign = templateType === 'portal_transition_campaign';
+  const guardianFailureNotice = templateType === 'guardian_sms_failure_notice';
+  const checkGuardianFailureNotice = async () => {
+    if (!guardianFailureNotice) return;
+    const { assertGuardianFailureEmailEnvelope } = await import('../guardianSmsFailureTracking.service.js');
+    await assertGuardianFailureEmailEnvelope({noticeId:guardianSmsFailureNoticeId,agencyId:identity.agency_id,clientId,userId,to,cc,bcc});
+  };
+  await checkGuardianFailureNotice();
   let transitionAudit = {};
   const checkTransition = async () => {
     if (!transitionCampaign) return;
@@ -1373,6 +1388,7 @@ export async function sendEmailFromIdentity({
     userId: resolvedUserId,
     clientId
   });
+  if (guardianFailureNotice && redirected.redirected) return {skipped:true,reason:'guardian_notice_recipient_redirected'};
   if(isPrivateDocument&&(redirected.redirected||qaDocumentRedirect)){
     const expected=qaDocumentRedirect&&redirected.redirected&&Number(identity.agency_id)===450&&redirected.to===QA_EMAIL_INBOX
       &&!redirected.cc&&!redirected.bcc;
@@ -1494,8 +1510,13 @@ export async function sendEmailFromIdentity({
       templateType: resolvedTemplateType,
       usedFallbackSender
     }));
-  if (needsApproval && transitionCampaign) {
-    await pool.execute("UPDATE user_communications SET delivery_status='skipped',error_message='Campaign held: approval required' WHERE id=? AND sent_at IS NULL",[comm.id]);
+  if (needsApproval && (transitionCampaign || guardianFailureNotice)) {
+    await pool.execute(
+      guardianFailureNotice
+        ? "UPDATE user_communications SET delivery_status='skipped',error_message='SMS failure notice held: approval required' WHERE id=? AND sent_at IS NULL"
+        : "UPDATE user_communications SET delivery_status='skipped',error_message='Campaign held: approval required' WHERE id=? AND sent_at IS NULL",
+      [comm.id]
+    );
     return {skipped:true,reason:'requires_approval',communicationId:comm.id};
   }
   if (needsApproval) {
@@ -1524,6 +1545,7 @@ export async function sendEmailFromIdentity({
     const { assertQueuedTreatmentGoalProgressRecipient } = await import('../treatmentGoalProgress.service.js');
     await assertQueuedTreatmentGoalProgressRecipient({ communicationId: existingCommunicationId, agencyId: identity.agency_id, clientId, userId, to, claim: true });
   }
+  await checkGuardianFailureNotice();
   const gmail = await getGmailClient();
   if (internetMessageIdOverride && !/^<[^<>\s]+@[^<>\s]+>$/.test(internetMessageIdOverride)) throw new Error('Invalid RFC Message-ID');
   let internetMessageId = internetMessageIdOverride || `<${randomUUID()}@${String(identity.from_email).split('@').pop()}>`;

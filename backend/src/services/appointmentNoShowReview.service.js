@@ -15,6 +15,25 @@ const present=row=>row?{id:Number(row.id),appointmentId:Number(row.appointment_i
 async function event(db,row,action,actorId=null,metadata={}) {
   await db.execute('INSERT INTO appointment_no_show_review_events(review_id,appointment_id,agency_id,actor_user_id,actor_type,action,metadata_json) VALUES (?,?,?,?,?,?,?)',[row.id,row.appointment_id,row.agency_id,actorId,actorId?'user':'system',action,qaAuditMetadataJson(metadata,actorId)||'{}']);
 }
+// A due review is retried every worker tick while it is pending/finalizing. A failure that cannot
+// succeed on its own (for example a NOT NULL violation) must therefore leave that queue after a
+// bounded number of attempts, instead of failing forever. Parked rows move to the existing `review`
+// state with an append-only event; nothing is finalized, charged or notified by parking.
+export const NO_SHOW_FINALIZATION_MAX_ATTEMPTS=5;
+const TRANSIENT_FINALIZATION_CODES=new Set(['ER_LOCK_DEADLOCK','ER_LOCK_WAIT_TIMEOUT','ER_CON_COUNT_ERROR','PROTOCOL_CONNECTION_LOST','ECONNRESET','ETIMEDOUT','EPIPE']);
+const SAFE_SQL_MESSAGE=/^(Column '[A-Za-z0-9_.]{1,64}' cannot be null|Field '[A-Za-z0-9_]{1,64}' doesn't have a default value)$/;
+const failureDetails=error=>({code:String(error?.code||'NO_SHOW_FINALIZATION_FAILED').slice(0,64),...(error?.errno?{errno:Number(error.errno)}:{}),...(SAFE_SQL_MESSAGE.test(String(error?.sqlMessage||''))?{databaseMessage:error.sqlMessage}:{})});
+async function parkFailedFinalization(db,row,error) {
+  const details=failureDetails(error);
+  const [[prior]]=await db.execute("SELECT COUNT(*) attempts FROM appointment_no_show_review_events WHERE review_id=? AND action='no_show_finalization_failed'",[row.id]);
+  const attempt=Number(prior?.attempts||0)+1;
+  const transient=TRANSIENT_FINALIZATION_CODES.has(details.code);
+  const park=!transient||attempt>=NO_SHOW_FINALIZATION_MAX_ATTEMPTS;
+  await event(db,row,'no_show_finalization_failed',null,{...details,attempt,transient,outcome:park?'parked_for_review':'will_retry',reason:'A system error stopped finalization. Staff review is required before any consequence or notice is repeated.'});
+  if(park)await db.execute("UPDATE appointment_no_show_reviews SET state='review' WHERE id=?",[row.id]);
+  console.warn('[no-show] Attendance finalization failed.',{appointmentId:Number(row.appointment_id),attempt,...details,outcome:park?'parked_for_review':'will_retry'});
+  return {appointmentId:Number(row.appointment_id),reviewRequired:park,retryScheduled:!park,error:details.code};
+}
 async function locked(appointmentId,work) {
   const db=await pool.getConnection();let held=false;
   try{const [[lock]]=await db.execute('SELECT GET_LOCK(?,10) acquired',[`appointment_change:${Number(appointmentId)}`]);held=Number(lock?.acquired)===1;if(!held)throw fail('This attendance record is being updated. Please retry.');return await work(db);}
@@ -94,7 +113,9 @@ export async function processDueAppointmentNoShows({agencyId=null,appointmentId=
       if(!matches||attended||archive.administrativeArchive){await db.execute("UPDATE appointment_no_show_reviews SET state='review' WHERE id=?",[row.id]);await event(db,row,'no_show_finalization_needs_review',null,{reason:archive.administrativeArchive?'This appointment is archived; no consequence or notice was applied.':'The appointment or attendance changed; no new consequence or notice was applied.'});return {appointmentId:row.appointment_id,reviewRequired:true};}
       await db.execute("UPDATE appointment_no_show_reviews SET state='finalizing' WHERE id=?",[row.id]);
       const {finalizeAppointmentNoShow}=await import('./appointmentChange.service.js');
-      const result=await finalizeAppointmentNoShow(current,snapshot,row);
+      let result;
+      try{result=await finalizeAppointmentNoShow(current,snapshot,row);}
+      catch(error){return await parkFailedFinalization(db,row,error);}
       await db.execute("UPDATE appointment_no_show_reviews SET state='finalized',result_json=? WHERE id=?",[maybeEncryptNotePayload(JSON.stringify(result)),row.id]);
       await event(db,row,'no_show_finalized',null,{requestedByUserId:row.declared_by_user_id,notificationDueAt:parseUtcDate(row.notify_at).toISOString(),originalSignaturePreserved:true});
       return {appointmentId:row.appointment_id,finalized:true};
