@@ -81,7 +81,7 @@ export async function openDueSessionClaims(db = clinicalPool, now = new Date()) 
       `INSERT INTO clinical_claims
          (clinical_session_id, agency_id, client_id, claim_status, amount_cents, currency_code, metadata_json, created_by_user_id, clinical_note_id, place_of_service, date_of_service, claim_lifecycle)
        VALUES (?, ?, ?, 'PENDING', 0, 'USD', ?, ?, NULL, ?, ?, 'draft')`,
-      [session.id, session.agency_id, session.client_id, JSON.stringify({ createdVia: 'sessionClaimWindow', hiddenFromQueue: false }), session.provider_user_id || 0, session.place_of_service || null, serviceDate]
+      [session.id, session.agency_id, session.client_id, JSON.stringify({ createdVia: 'sessionClaimWindow', hiddenFromQueue: false, ...(code === 'H0004' ? { awaitingSignedH0004: true } : {}) }), session.provider_user_id || 0, session.place_of_service || null, serviceDate]
     );
     await conn.execute(
       `INSERT INTO clinical_claim_sessions (clinical_claim_id, clinical_session_id, agency_id, include_on_submit) VALUES (?, ?, ?, 0)`,
@@ -101,6 +101,19 @@ export async function openDueSessionClaims(db = clinicalPool, now = new Date()) 
       if (own) await conn.rollback();
       if (error.code !== 'CLINICAL_WORK_ARCHIVED') throw error;
     } finally { if (own) conn.release(); }
+  }
+  // A worker restart between creating an empty draft and attaching its signed note
+  // must be retryable. Only new, explicitly marked placeholders enter this queue.
+  const [awaiting] = await db.execute(`SELECT c.clinical_session_id AS id,c.agency_id,c.client_id
+    FROM clinical_claims c JOIN clinical_notes n ON n.clinical_session_id=c.clinical_session_id
+      AND n.agency_id=c.agency_id AND n.client_id=c.client_id
+    WHERE c.is_deleted=0 AND c.clinical_note_id IS NULL AND c.billing_revision=0
+      AND c.claim_lifecycle='draft' AND JSON_EXTRACT(c.metadata_json,'$.awaitingSignedH0004')=true
+      AND n.is_deleted=0 AND n.is_billable=1 AND n.provider_signed_at IS NOT NULL
+    GROUP BY c.id,c.agency_id,c.clinical_session_id,c.client_id HAVING COUNT(*)=1
+    ORDER BY c.id LIMIT 50`);
+  for (const prior of Array.isArray(awaiting) ? awaiting : []) {
+    if (!signedFirst.some(s=>s.id===prior.id && s.agency_id===prior.agency_id)) signedFirst.push(prior);
   }
   for (const session of signedFirst) {
     const [notes] = await db.execute('SELECT id FROM clinical_notes WHERE agency_id=? AND clinical_session_id=? AND client_id=? AND is_deleted=0 AND is_billable=1 AND provider_signed_at IS NOT NULL LIMIT 2', [session.agency_id,session.id,session.client_id]);

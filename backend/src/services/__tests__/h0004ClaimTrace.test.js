@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { resolveNoteAidBillingCodes as preview } from '../../../../frontend/src/utils/noteAidBillingAddons.js';
+import { resolveNoteAidBillingCodes as preview, restoreBillingPrimaryUnits } from '../../../../frontend/src/utils/noteAidBillingAddons.js';
 import { resolveNoteAidBillingCodes as generate } from '../../utils/noteAidBillingAddons.js';
 import { approvedH0004Units, checkH0004Lines } from '../h0004ClaimUnits.service.js';
 import { priceNewClaimLines } from '../newClaimFees.service.js';
@@ -14,6 +14,7 @@ it.each([[60,4],[15,1]])('carries %i signed minutes through pricing and the Clai
   const input = {primaryCode:'H0004',durationMinutes:minutes};
   expect(preview(input).primaryUnits).toBe(expected);
   const metadata = {sessionContext:{durationMinutes:minutes},billingPrimaryUnits:generate(input).primaryUnits};
+  expect(restoreBillingPrimaryUnits(JSON.parse(JSON.stringify(metadata)).billingPrimaryUnits)).toBe(expected);
   const {units} = await approvedH0004Units(2,metadata,rule);
   expect(units).toBe(expected);
   const [priced] = await priceNewClaimLines({lines:[{procedureCode:'H0004',units}]},async ({units})=>({amountCents:2500*units}),async()=>({modifiers:[]}));

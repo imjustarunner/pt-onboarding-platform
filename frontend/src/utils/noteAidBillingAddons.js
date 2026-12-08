@@ -8,6 +8,11 @@ import { h0004UnitSummary } from '../navigation/h0004Units.js';
 import { evaluate99051Schedule, isProBonoFunding } from './clinicalAfterHoursPolicy.js';
 
 import {resolveLinkedServiceBilling} from './linkedServiceBilling.js';
+export function restoreBillingPrimaryUnits(value) {
+  const units = Number(value);
+  return Number.isSafeInteger(units) && units > 0 ? units : 1;
+}
+
 export const ADDON_CODES = {
   INTERACTIVE_COMPLEXITY: '90785',
   CRISIS_ADDON: '90840',

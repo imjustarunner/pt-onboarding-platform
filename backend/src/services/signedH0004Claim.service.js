@@ -47,7 +47,7 @@ export async function attachH0004({ agencyId, sessionId, noteId, claimId }, sour
     }
     await db.execute('UPDATE clinical_claim_lines SET clinical_note_id=?,units=?,charge_cents=?,modifiers_json=? WHERE id=?', [noteId, priced?.units || 0, priced?.chargeCents || 0, JSON.stringify(priced?.modifiers || []), line.id]);
     await db.execute('UPDATE clinical_claim_sessions SET clinical_note_id=?, include_on_submit=? WHERE agency_id=? AND clinical_claim_id=? AND clinical_session_id=?', [noteId, reason ? 0 : 1, agencyId, claimId, sessionId]);
-    await db.execute("UPDATE clinical_claims SET clinical_note_id=?, claim_lifecycle=?, amount_cents=?, billing_revision=billing_revision+1, metadata_json=JSON_SET(metadata_json,'$.h0004ReviewReason',?) WHERE agency_id=? AND id=?", [noteId, reason ? 'draft' : 'ready', priced?.chargeCents || 0, reason, agencyId, claimId]);
+    await db.execute("UPDATE clinical_claims SET clinical_note_id=?, claim_lifecycle=?, amount_cents=?, billing_revision=billing_revision+1, metadata_json=JSON_SET(JSON_REMOVE(metadata_json,'$.awaitingSignedH0004'),'$.h0004ReviewReason',?) WHERE agency_id=? AND id=?", [noteId, reason ? 'draft' : 'ready', priced?.chargeCents || 0, reason, agencyId, claimId]);
     await db.commit();
     return { attached: true, claimId, reason };
   } catch (error) { await db.rollback(); throw error; }
