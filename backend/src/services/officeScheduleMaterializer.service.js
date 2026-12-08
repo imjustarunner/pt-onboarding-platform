@@ -321,8 +321,8 @@ export class OfficeScheduleMaterializer {
       const assignments = await OfficeStandingAssignment.listByOffice(officeId);
       const standing = await attachOfficeSchedulingPolicies(reservationWindow ? assignments.filter(a =>
         Number(a.room_id) === Number(reservationWindow.roomId)
-        && mysqlDateTimeForDateHour(reservationWindow.date, a.hour, officeTz) === reservationWindow.startAt
-        && mysqlDateTimeForDateHour(reservationWindow.date, Number(a.hour) + 1, officeTz) === reservationWindow.endAt) : assignments);
+        && mysqlDateTimeForDateHour(reservationWindow.date, a.hour, officeTz) < reservationWindow.endAt
+        && mysqlDateTimeForDateHour(reservationWindow.date, Number(a.hour) + 1, officeTz) > reservationWindow.startAt) : assignments);
       const plans = await OfficeBookingPlan.listActiveByAssignmentIds(standing.map((s) => s.id));
       const planByAssignment = new Map(plans.map((p) => [p.standing_assignment_id, p]));
       const existingEvents = await OfficeEvent.listForOfficeWindow({

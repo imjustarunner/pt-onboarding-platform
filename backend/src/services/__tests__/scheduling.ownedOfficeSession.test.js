@@ -23,8 +23,14 @@ beforeEach(()=>{
  m.create.mockImplementation(async data=>{const a={...data,id:100+appointments.length,officeEventId:data.officeEventId,status:'scheduled'};appointments.push(a);return a;});
  m.execute.mockImplementation(async(sql,args=[])=>{
   if(sql.includes('GET_LOCK'))return [[{acquired:1}]];
-  if(sql.startsWith('SELECT id FROM office_events e'))return [events.filter(e=>e.room_id===args[0]&&e.id!==args[1]&&e.start_at<args[2]&&e.end_at>args[3]&&e.status==='BOOKED')];
-  if(sql.startsWith('SELECT e.*,'))return [events.filter(e=>e.start_at<=args[2]&&e.end_at>=args[3])];
+  if(sql.startsWith('SELECT id FROM office_events e')){
+    const [end,start,owner,visitStart,visitEnd]=args.slice(-5);
+    const ids=args.slice(1,-5);
+    return [events.filter(e=>e.room_id===args[0]&&!ids.includes(e.id)&&e.start_at<end&&e.end_at>start&&e.status==='BOOKED'
+      && !(Number(e.booked_provider_id||e.assigned_provider_id)===owner && e.slot_state!=='COMPANY_HOLD' && (e.end_at<=visitStart||e.start_at>=visitEnd)))];
+  }
+  if(sql.startsWith('SELECT e.*,'))return [events.filter(e=>e.room_id===args[1]&&e.end_at>args[2]&&e.start_at<args[3]&&e.status!=='CANCELLED').sort((a,b)=>a.start_at.localeCompare(b.start_at))];
+  if(sql.startsWith("UPDATE office_events SET status='BOOKED'")){const e=events.find(e=>e.id===args[2]);e.status='BOOKED';e.booked_provider_id=args[0];e.session_context_json={...e.session_context_json,officeSessionLeadEventId:args[1]};}
   if(sql.startsWith('UPDATE office_events SET start_at=')){const e=events.find(e=>e.id===args[2]);e.start_at=args[0];e.end_at=args[1];}
  if(sql.startsWith('INSERT INTO office_events'))events.push({id:18510+events.length,office_location_id:args[0],room_id:args[1],start_at:args[2],end_at:args[3],standing_assignment_id:args[4],assigned_provider_id:args[6],session_context_json:JSON.parse(args[9])});
  if(sql.startsWith('UPDATE office_events SET client_id')){const e=events.find(e=>e.id===args[7]);e.client_id=args[0];e.session_context_json=JSON.parse(args[6]);}
@@ -135,4 +141,43 @@ it('books later available dates when the first date of an alternating-week serie
  expect(m.create).toHaveBeenCalledWith(expect.objectContaining({startAt:'2026-12-10T22:00:00Z',officeEventId:18511}));
  expect(events[0].client_id).toBeNull();
  expect(events[0].standing_assignment_id).toBe(283);
+});
+
+it('books adjacent H0004 sessions across the same provider’s hourly reservations and reuses the trailing buffer on retry',async()=>{
+  const date='2026-11-26 ';
+  events=['22','23'].map((hour,i)=>({...events[0],id:18510+i,start_at:date+hour+':00:00',end_at:i?'2026-11-27 00:00:00':date+'23:00:00',standing_assignment_id:283+i}));
+  const first={...input,recurrence:'ONCE',occurrenceCount:1,serviceCode:'H0004',startAt:date+'21:30:00',endAt:date+'22:30:00'};
+  events.push({...events[0],id:18512,start_at:date+'21:00:00',end_at:date+'22:00:00',standing_assignment_id:282});
+  const next={...first,clientId:82,startAt:date+'22:30:00',endAt:date+'23:30:00'};
+  await bookSessionInOwnedOffice(first);
+  const previous=JSON.stringify(appointments[0]);
+  const second=await bookSessionInOwnedOffice(next);
+  await bookSessionInOwnedOffice(next);
+  expect(second.appointmentIds).toEqual([101]);
+  expect(appointments).toHaveLength(2);
+  expect(JSON.stringify(appointments[0])).toBe(previous);
+  expect(appointments[1]).toMatchObject({serviceCode:'H0004',startAt:'2026-11-26T22:30:00Z',endAt:'2026-11-26T23:30:00Z'});
+  expect(events.some(e=>e.start_at===date+'23:30:00'&&e.end_at==='2026-11-27 00:00:00'&&e.assigned_provider_id===501)).toBe(true);
+});
+
+it.each([
+  { note_context_id: 410 },
+  { billing_context_id: 410 },
+  { clinical_session_id: 410 },
+  { slot_state: 'COMPANY_HOLD' },
+  { has_appointment: 1 },
+  { status_outcome: 'completed' },
+  { client_id: 99 }
+])('protects an adjacent hour containing an existing commitment %j', async protection => {
+  events[1] = { ...events[0], id: 18511, start_at: '2026-11-26 23:00:00', end_at: '2026-11-27 00:00:00', ...protection };
+  const booking = { ...input, recurrence: 'ONCE', occurrenceCount: 1, startAt: '2026-11-26 22:30:00', endAt: '2026-11-26 23:30:00' };
+  await bookSessionInOwnedOffice(booking).catch(error => expect(error.status).toBe(409));
+  expect(m.create).not.toHaveBeenCalled();
+  expect(m.execute.mock.calls.some(([sql]) => sql.startsWith('UPDATE'))).toBe(false);
+});
+
+it.each(['22:59:00', '23:01:00'])('does not claim ambiguous or incomplete room coverage when the second row starts at %s', async start => {
+  events[1] = { ...events[0], id: 18511, start_at: '2026-11-26 ' + start, end_at: '2026-11-27 00:00:00' };
+  await expect(bookSessionInOwnedOffice({ ...input, recurrence: 'ONCE', startAt: '2026-11-26 22:30:00', endAt: '2026-11-26 23:30:00' })).resolves.toBeNull();
+  expect(m.create).not.toHaveBeenCalled();
 });

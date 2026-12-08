@@ -21,7 +21,7 @@ export async function keepUnusedReservationSegments(db, event, startAt, endAt, a
   for (const [from, to, buffer] of [[fromAt, before, false], [before, startAt, true],
     [endAt, after, true], [after, toAt, false]]) {
     if (!(+parseUtcDate(from) < +parseUtcDate(to))) continue;
-    const context = { reservationSegment: true, ...(buffer ? { officeSessionBufferEventId: Number(event.id) } : {}) };
+    const context = { reservationSegment: true, ...(buffer ? { officeSessionBufferEventId: Number(roomBlock?.leadEventId || event.id) } : {}) };
     await db.execute(`INSERT INTO office_events
       (office_location_id,room_id,start_at,end_at,status,slot_state,standing_assignment_id,booking_plan_id,
        assigned_provider_id,source,created_by_user_id,google_sync_status,session_context_json)
