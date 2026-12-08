@@ -1,3 +1,4 @@
+import diagnosisReview from './diagnosisReview.routes.js';
 import express from 'express';
 import { clinicalSessionNoteReview } from '../controllers/clinicalSessionNoteReview.controller.js';
 import { excludeSupportClinicalContent } from '../middleware/supportContentAccess.middleware.js';
@@ -21,6 +22,7 @@ import {
 const router = express.Router();
 
 router.use(authenticate, requireActiveStatus, excludeSupportClinicalContent);
+router.use('/diagnosis-review', diagnosisReview);
 router.use('/sessions/:sessionId/materials', sessionSupportingMaterials);
 router.get('/sessions/:sessionId/note-review',clinicalSessionNoteReview);
 

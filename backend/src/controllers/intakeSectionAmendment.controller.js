@@ -14,7 +14,14 @@ export async function intakeSectionAmendments(req,res,next) {
   const result=req.params.amendmentId
    ? await approveIntakeSectionAmendment(req.user,scope,{...req.body,amendmentId:Number(req.params.amendmentId)})
    : await signIntakeSectionAmendment(req.user,scope,req.body);
-  await logNoteAidChartEvent(req,{...scope,action:result.approved?'intake_section_amendment_approved':'intake_section_amendment_signed',metadata:{intakeDraftId,amendmentId:result.amendmentId,contentHash:result.contentHash || req.body.contentHash}});
+  await recordIntakeAmendmentOutcome(req,scope,result);
+  return res.set('Cache-Control','no-store').json(result);
+ }catch(error){next(error);}
+}
+
+export async function recordIntakeAmendmentOutcome(req,scope,result) {
+ const {intakeDraftId}=scope;
+  await logNoteAidChartEvent(req,{...scope,action:result.approved?'intake_section_amendment_approved':'intake_section_amendment_signed',metadata:{intakeDraftId,amendmentId:result.amendmentId,contentHash:result.contentHash || req.body?.contentHash}});
   if(result.awaitingSupervisor){
    const [[amendment]]=await clinicalPool.execute('SELECT supervisor_user_id FROM clinical_intake_amendments WHERE id=?',[result.amendmentId]);
    try{await Task.create({taskType:'custom',title:'Review intake section amendment',description:'Review the changed intake sections and sign the amendment in the client record.',
@@ -26,6 +33,4 @@ export async function intakeSectionAmendments(req,res,next) {
    try{await pool.execute("UPDATE tasks SET status='completed',completed_at=COALESCE(completed_at,CURRENT_TIMESTAMP) WHERE source_ref_type='intake_section_amendment' AND source_ref_id=? AND assigned_to_agency_id=?",[String(result.amendmentId),scope.agencyId]);}
    catch{result.reviewTaskPending=true;}
   }
-  return res.set('Cache-Control','no-store').json(result);
- }catch(error){next(error);}
 }

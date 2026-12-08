@@ -753,6 +753,7 @@
                       class="nav-dropdown-sep"
                       v-if="showManagementBillingLinks && showManagementContentAboveBilling"
                     />
+                    <router-link :to="orgTo('/admin/diagnosis-review')" v-if="clinicalWorkspaceActive && canOpenDiagnosisReview" @click="closeAllNavMenus">Diagnosis Review</router-link>
                     <router-link :to="orgTo('/admin/medical-billing')" v-if="canSeeMedicalBilling" @click="closeAllNavMenus">Billing &amp; Claims</router-link>
                     <router-link :to="orgTo('/admin/learning-billing')" v-if="canSeePayrollManagement && learningBillingNavEnabled" >Learning Billing</router-link>
                     <router-link :to="orgTo('/admin/budget-management')" v-if="canSeeBudgetManagement" >Budget Management</router-link>
@@ -1836,6 +1837,7 @@
                     v-if="showManagementBillingLinks && showManagementContentAboveBilling"
                     class="mobile-nav-sep"
                   />
+                  <router-link :to="orgTo('/admin/diagnosis-review')" v-if="clinicalWorkspaceActive && canOpenDiagnosisReview" @click="closeMobileMenu" class="mobile-nav-link mobile-nav-sublink">Diagnosis Review</router-link>
                   <router-link :to="orgTo('/admin/medical-billing')" v-if="canSeeMedicalBilling" @click="closeMobileMenu" class="mobile-nav-link mobile-nav-sublink">Billing &amp; Claims</router-link>
                   <router-link :to="orgTo('/admin/learning-billing')" v-if="canSeePayrollManagement && learningBillingNavEnabled" @click="closeMobileMenu" class="mobile-nav-link mobile-nav-sublink">Learning Billing</router-link>
                   <router-link :to="orgTo('/admin/budget-management')" v-if="canSeeBudgetManagement" @click="closeMobileMenu" class="mobile-nav-link mobile-nav-sublink">Budget Management</router-link>
@@ -2578,6 +2580,7 @@ onUnmounted(() => {
 const userPreferencesStore = useUserPreferencesStore();
 const router = useRouter();
 const route = useRoute();
+const canOpenDiagnosisReview = computed(() => ['admin', 'agency_admin', 'super_admin', 'provider', 'provider_plus', 'supervisor', 'intern', 'intern_plus', 'clinical_practice_assistant'].includes(String(user.value?.role || '').toLowerCase()));
 const nluTutoringUi = computed(() => !clinicalWorkspaceActive.value && (
   serviceWorkspace(authStore.user,agencyStore.currentAgency || {}).learningOnly
   || (typeof window!=='undefined' && /(?:^|\.)nextleveluplcc\.com$/i.test(window.location.hostname)
