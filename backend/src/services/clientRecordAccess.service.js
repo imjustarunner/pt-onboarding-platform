@@ -63,12 +63,15 @@ export async function providerHasAssignedClientAccess(args) {
 /**
  * Membership / school-scope access without requiring an assignment row.
  */
-export async function userHasClientScopeMembership({ userId, client }) {
+export async function userHasClientScopeMembership({ userId, client, memberIds: preloadedMemberIds = null }) {
   if (!userId || !client) return false;
-  const orgs = await User.getAgencies(userId);
-  const memberIds = new Set(
-    (orgs || []).map((o) => Number(o.id)).filter((n) => Number.isFinite(n) && n > 0)
-  );
+  let memberIds = preloadedMemberIds;
+  if (!memberIds) {
+    const orgs = await User.getAgencies(userId);
+    memberIds = new Set(
+      (orgs || []).map((o) => Number(o.id)).filter((n) => Number.isFinite(n) && n > 0)
+    );
+  }
   const agencyId = Number(client.agency_id) || 0;
   const orgId = Number(client.organization_id) || 0;
 
@@ -167,24 +170,81 @@ export async function userHasClientScopeMembership({ userId, client }) {
  * @returns {{ ok: true, client, isAssignedClinician: boolean, hasAgencyAccess: boolean }
  *          | { ok: false, status: number, message: string, client: object|null }}
  */
+async function ensureBatchContextLoaded(batchContext, userId) {
+  if (!batchContext || !Array.isArray(batchContext.clientIds) || !batchContext.clientIds.length) return;
+  if (!batchContext._loadPromise) {
+    batchContext._loadPromise = (async () => {
+      const ids = batchContext.clientIds;
+      const agencyId = Number(batchContext.agencyId) || 0;
+      const ph = ids.map(() => '?').join(',');
+      const [[clientRows], orgs] = await Promise.all([
+        pool.execute(
+          `SELECT c.id, c.agency_id, c.organization_id, c.provider_id,
+                  (c.agency_id = ? OR EXISTS (
+                    SELECT 1 FROM client_agency_assignments ca
+                    WHERE ca.client_id = c.id AND ca.agency_id = ? AND ca.is_active = 1
+                  )) AS in_agency
+           FROM clients c
+           WHERE c.id IN (${ph})`,
+          [agencyId, agencyId, ...ids]
+        ),
+        User.getAgencies(userId)
+      ]);
+      if (Array.isArray(clientRows)) {
+        batchContext.clientById = new Map(clientRows.map((r) => [Number(r.id), r]));
+        batchContext.agencyMemberClientIds = new Set(clientRows.filter((r) => r.in_agency).map((r) => Number(r.id)));
+      }
+      if (Array.isArray(orgs)) {
+        batchContext.memberIds = new Set(orgs.map((o) => Number(o.id)).filter((n) => Number.isFinite(n) && n > 0));
+      }
+    })().catch(() => {
+      // Fall back to individual per-client lookups if batch prefetch fails.
+    });
+  }
+  await batchContext._loadPromise;
+}
+
 export async function resolveClientRecordAccess({
   userId,
   role,
   clientId = null,
-  client = null
+  client = null,
+  includeSensitive = true,
+  memberIds = null,
+  batchContext = null
 } = {}) {
   const roleNorm = String(role || '').toLowerCase();
-  let row = client;
+  if (batchContext) {
+    await ensureBatchContextLoaded(batchContext, userId);
+  }
+  let row = client || (batchContext?.clientById ? batchContext.clientById.get(Number(clientId)) || null : null);
+  const resolvedMemberIds = memberIds || batchContext?.memberIds || null;
   const cid = Number(clientId || client?.id) || 0;
 
-  if (!row && cid) {
-    row = await Client.findById(cid, { includeSensitive: true });
+  if (!row && cid && !batchContext?.clientById) {
+    row = await Client.findById(cid, { includeSensitive });
   }
   if (!row) {
     return { ok: false, status: 404, message: 'Client not found', client: null };
   }
 
   if (roleNorm === 'super_admin') {
+    return { ok: true, client: row, isAssignedClinician: false, hasAgencyAccess: true };
+  }
+
+  // When checking overview membership in a batch for non-clinician staff roles,
+  // agency/org scope membership is both necessary and sufficient (provider
+  // caseload assignment cannot grant or deny access for those roles).
+  if (batchContext && !CLINICIAN_ROLES.has(roleNorm) && !PROVIDER_ASSIGNMENT_ROLES.has(roleNorm)) {
+    const hasScope = await userHasClientScopeMembership({ userId, client: row, memberIds: resolvedMemberIds });
+    if (!hasScope) {
+      return {
+        ok: false,
+        status: 403,
+        message: 'You do not have access to this client',
+        client: row
+      };
+    }
     return { ok: true, client: row, isAssignedClinician: false, hasAgencyAccess: true };
   }
 
@@ -201,11 +261,11 @@ export async function resolveClientRecordAccess({
       ok: true,
       client: row,
       isAssignedClinician: true,
-      hasAgencyAccess: await userHasClientScopeMembership({ userId, client: row })
+      hasAgencyAccess: await userHasClientScopeMembership({ userId, client: row, memberIds: resolvedMemberIds })
     };
   }
 
-  const hasScope = await userHasClientScopeMembership({ userId, client: row });
+  const hasScope = await userHasClientScopeMembership({ userId, client: row, memberIds: resolvedMemberIds });
   if (!hasScope) {
     return {
       ok: false,

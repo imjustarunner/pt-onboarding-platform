@@ -14,6 +14,28 @@ import OrganizationAffiliation from '../models/OrganizationAffiliation.model.js'
 import User from '../models/User.model.js';
 import { latestNarrivaStatusBatch } from '../services/narrivaReview.service.js';
 
+const supervisorReconcileTtl = new Map(); // key -> expiresAt
+const supervisorReconcileInflight = new Map(); // key -> Promise
+const RECONCILE_TTL_MS = 25000;
+
+async function reconcileSupervisorQueueThrottled(userId, previewAgencyId, { force = false } = {}) {
+  const key = `${userId}:${previewAgencyId ?? 'all'}`;
+  const now = Date.now();
+  if (!force && (supervisorReconcileTtl.get(key) || 0) > now) return;
+  if (supervisorReconcileInflight.has(key)) return supervisorReconcileInflight.get(key);
+  const promise = Promise.resolve()
+    .then(() => reconcileSupervisorQueue(userId, previewAgencyId))
+    .then(() => {
+      if (supervisorReconcileTtl.size > 2000) supervisorReconcileTtl.clear();
+      supervisorReconcileTtl.set(key, Date.now() + RECONCILE_TTL_MS);
+    })
+    .finally(() => {
+      supervisorReconcileInflight.delete(key);
+    });
+  supervisorReconcileInflight.set(key, promise);
+  return promise;
+}
+
 /**
  * GET /api/me/notes-to-sign
  * List notes awaiting current user's supervisor sign-off.
@@ -22,12 +44,15 @@ import { latestNarrivaStatusBatch } from '../services/narrivaReview.service.js';
 export const listNotesToSign = async (req, res, next) => {
   try {
     const userId = req.user.id;
-    await reconcileSupervisorQueue(userId,req.auricwellPreview?.agencyId || null);
-    const agencies = await User.getAgencies(userId);
+    const previewAgencyId = req.auricwellPreview?.agencyId || null;
+    await reconcileSupervisorQueueThrottled(userId, previewAgencyId, { force: !req.notesCountOnly });
+    const [agencies, [[pending]]] = await Promise.all([
+      User.getAgencies(userId),
+      pool.execute("SELECT id FROM clinical_note_signoffs WHERE supervisor_user_id=? AND status='awaiting_supervisor' LIMIT 1", [userId])
+    ]);
     const agencyIds=(agencies || []).filter(a=>a.is_active!==0 && !a.is_archived && (!req.auricwellPreview || Number(a.id)===Number(req.auricwellPreview.agencyId))).map(a=>Number(a.id));
     const revisionWork=(await listPendingRevisionWork({agencyIds,actorUserId:userId})).filter(item=>item.nextAction==='supervisor_sign');
 
-    const [[pending]] = await pool.execute("SELECT id FROM clinical_note_signoffs WHERE supervisor_user_id=? AND status='awaiting_supervisor' LIMIT 1", [userId]);
     const isSupervisor = !!pending || revisionWork.length>0 || await SupervisorAssignment.hasSupervisees(userId);
     if (!isSupervisor) {
       return res.json({ notes: [], count: 0, isSupervisor: false });
@@ -47,15 +72,17 @@ export const listNotesToSign = async (req, res, next) => {
       const [notes] = await clinicalPool.execute(`SELECT n.id,n.agency_id,n.client_id,n.title,n.provider_signed_at,n.supervisor_cosigned_at,n.supervisor_cosigned_by_user_id,n.metadata_json,h.original_revision_id,h.effective_revision_id,h.pending_revision_id,r.revision_number AS original_revision_number,JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.serviceCode')) AS service_code FROM clinical_notes n LEFT JOIN clinical_note_revision_heads h ON h.clinical_note_id=n.id AND h.agency_id=n.agency_id LEFT JOIN clinical_note_revisions r ON r.id=h.original_revision_id AND r.clinical_note_id=n.id AND r.agency_id=n.agency_id WHERE n.id IN (${rows.map(()=>'?').join(',')}) AND n.is_deleted=0`,rows.map(r=>r.clinical_note_id));
       const ids=[...new Set(notes.map(n=>n.client_id))];
       const [clients]=ids.length && !req.notesCountOnly ? await pool.execute(`SELECT id,agency_id,initials,full_name FROM clients WHERE id IN (${ids.map(()=>'?').join(',')})`,ids) : [[]];
+      const noteByKey = new Map(notes.map(n => [`${Number(n.agency_id)}:${Number(n.id)}`, n]));
+      const clientById = new Map((clients || []).map(c => [Number(c.id), c]));
       for (const row of rows) {
-        const note=notes.find(n=>Number(n.id)===Number(row.clinical_note_id)&&Number(n.agency_id)===Number(row.agency_id));
+        const note = noteByKey.get(`${Number(row.agency_id)}:${Number(row.clinical_note_id)}`);
         if (note) {
-          const client=clients.find(c=>Number(c.id)===Number(note.client_id));
+          const client = clientById.get(Number(note.client_id));
           Object.assign(row,{revision_number:note.original_revision_number || null,title:note.title,service_code:note.service_code,client_id:note.client_id,client_name:client?.full_name || client?.initials || null,client_code:client?.initials || null,date_of_service:parseObject(note.metadata_json).dateOfService || null});
         }
       }
       rows = rows.filter(row => {
-        const note = notes.find(n => Number(n.id) === Number(row.clinical_note_id) && Number(n.agency_id) === Number(row.agency_id));
+        const note = noteByKey.get(`${Number(row.agency_id)}:${Number(row.clinical_note_id)}`);
         return note && !note.pending_revision_id && !(note.effective_revision_id && Number(note.effective_revision_id)!==Number(note.original_revision_id)) && !(note.supervisor_cosigned_at && Number(note.supervisor_cosigned_by_user_id)===Number(userId)) && !(parseObject(note.metadata_json).reviewRequests || []).some(r => r.action === 'changes_needed' && !r.resolvedAt);
       });
     }
@@ -65,8 +92,10 @@ export const listNotesToSign = async (req, res, next) => {
         pool.execute(`SELECT id,agency_id,initials,full_name FROM clients WHERE id IN (${clientIds.map(()=>'?').join(',')})`,clientIds),
         pool.execute(`SELECT id,first_name,last_name FROM users WHERE id IN (${providerIds.map(()=>'?').join(',')})`,providerIds)
       ]);
+      const revClientByKey = new Map((clients || []).map(c => [`${Number(c.agency_id)}:${Number(c.id)}`, c]));
+      const revProviderById = new Map((providers || []).map(p => [Number(p.id), p]));
       for (const item of revisionWork) {
-        const client=(clients || []).find(c=>Number(c.id)===item.clientId && Number(c.agency_id)===item.agencyId),provider=(providers || []).find(p=>Number(p.id)===item.providerUserId);
+        const client = revClientByKey.get(`${Number(item.agencyId)}:${Number(item.clientId)}`), provider = revProviderById.get(Number(item.providerUserId));
         rows.push({id:`revision_${item.revisionId}`,clinical_note_id:item.clinicalNoteId,agency_id:item.agencyId,provider_user_id:item.providerUserId,supervisor_user_id:item.supervisorUserId,status:'awaiting_supervisor',created_at:item.createdAt,provider_signed_at:(item.signatures || []).find(s=>s.action==='author_sign')?.signedAt || item.createdAt,
           title:item.title,service_code:item.serviceCode,client_id:item.clientId,client_name:client?.full_name || client?.initials || null,client_code:client?.initials || null,provider_first_name:provider?.first_name || null,provider_last_name:provider?.last_name || null,date_of_service:item.dateOfService,
           clinical_revision_id:item.revisionId,revision_number:item.revisionNumber,revision_status:item.status,revision_action:item.nextAction});

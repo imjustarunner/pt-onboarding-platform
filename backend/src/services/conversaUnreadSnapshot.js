@@ -30,7 +30,7 @@ export function createConversaUnreadSnapshot({ listOrganizations, readEmail, rea
     const chat = Promise.resolve().then(() => readChat(user, previewAgencyId));
     // Attach the rejection handler immediately, before organization reads wait.
     const chatResult = chat.then(value => ({ value }), error => ({ error }));
-    await Promise.all(Array.from({ length: Math.min(2, ids.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(4, ids.length) }, async () => {
       while (!signal?.aborted && next < ids.length) {
         const index = next++;
         try {

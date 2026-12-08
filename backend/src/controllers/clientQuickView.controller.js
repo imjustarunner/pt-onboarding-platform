@@ -1,7 +1,7 @@
 import {resolveClientRecordAccess} from '../services/clientRecordAccess.service.js';
 import {clientAgencyMembership} from '../services/clientServiceEnrollment.service.js';
 
-export async function requireOverviewAccess(user, clientId, agencyId, { allowBilling = false } = {}) {
+export async function requireOverviewAccess(user, clientId, agencyId, { allowBilling = false, batchContext = null } = {}) {
   if (!Number.isSafeInteger(clientId) || clientId<1 || !Number.isSafeInteger(agencyId) || agencyId<1) {
     throw Object.assign(new Error('Choose a client and agency.'),{status:400});
   }
@@ -10,8 +10,12 @@ export async function requireOverviewAccess(user, clientId, agencyId, { allowBil
   if (!roleAllowed || (user.scopedAgencyId && Number(user.scopedAgencyId)!==agencyId)) {
     throw Object.assign(new Error('Chart access required.'),{status:403});
   }
-  const access=await resolveClientRecordAccess({userId:user.id,role:user.role,clientId});
+  const access=await resolveClientRecordAccess({userId:user.id,role:user.role,clientId,includeSensitive:false,batchContext});
   if (!access.ok) throw Object.assign(new Error(access.message),{status:access.status});
+  if (batchContext?.agencyMemberClientIds) {
+    if (!batchContext.agencyMemberClientIds.has(clientId)) throw Object.assign(new Error('Chart not found in this agency.'),{status:404});
+    return;
+  }
   if (!await clientAgencyMembership(clientId,agencyId)) throw Object.assign(new Error('Chart not found in this agency.'),{status:404});
 }
 import {clientSessionSnapshots} from '../services/clientSessionSnapshot.service.js';
@@ -27,6 +31,7 @@ export async function caseloadSessionDates(req,res,next) {
         clientIds.length>200 || clientIds.some(id=>!Number.isSafeInteger(id)||id<1)) {
       return res.status(400).json({error:{message:'Choose an agency and up to 200 clients.'}});
     }
+    const batchContext = clientIds.length > 1 ? { agencyId, clientIds } : null;
     // Keep every chart's existing authorization, with bounded parallel work.
     // A large roster must not serialize hundreds of database round trips.
     const permitted = new Set();
@@ -34,7 +39,7 @@ export async function caseloadSessionDates(req,res,next) {
     await Promise.all(Array.from({length:Math.min(6,clientIds.length)},async()=>{
       while(offset<clientIds.length){
         const id=clientIds[offset++];
-        try { await requireOverviewAccess(req.user,id,agencyId); permitted.add(id); }
+        try { await requireOverviewAccess(req.user,id,agencyId,{batchContext}); permitted.add(id); }
         catch(error) { if (![403,404].includes(error.status)) throw error; }
       }
     }));

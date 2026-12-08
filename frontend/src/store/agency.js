@@ -182,6 +182,9 @@ export const useAgencyStore = defineStore('agency', () => {
   };
 
   const setCurrentAgency = (agency) => {
+    const prevAgencyId = currentAgency.value?.id != null ? Number(currentAgency.value.id) : null;
+    const nextAgencyId = agency?.id != null ? Number(agency.id) : null;
+    const agencyChanged = prevAgencyId !== nextAgencyId;
     currentAgency.value = agency;
     if (isDemoWindowSession()) {
       try {
@@ -193,7 +196,9 @@ export const useAgencyStore = defineStore('agency', () => {
     } else {
       localStorage.setItem('currentAgency', JSON.stringify(agency));
     }
-    bumpBrandingContextGeneration();
+    if (agencyChanged) {
+      bumpBrandingContextGeneration();
+    }
     if (agency?.id) {
       // Switching to a specific tenant clears explicit platform mode.
       platformMode.value = false;
@@ -201,8 +206,10 @@ export const useAgencyStore = defineStore('agency', () => {
         sessionStorage.removeItem('__pt_platform_mode__');
       }
       hydrateAgencyById(agency.id);
-      // Refresh the signed-in person's role and capabilities for this company.
-      import('./auth').then(({useAuthStore})=>useAuthStore().refreshUser()).catch(()=>{});
+      // Refresh the signed-in person's role and capabilities when switching companies.
+      if (agencyChanged) {
+        import('./auth').then(({useAuthStore})=>useAuthStore().refreshUser()).catch(()=>{});
+      }
     }
   };
 

@@ -95,3 +95,19 @@ it('permits reviewed insurance-card email for seeded QA families while preservin
  expect(await sendReviewedCardEmail(user,{...qaInput,reviewHash:preview.reviewHash},deps)).toEqual({status:'sent'});
  expect(deps.send).toHaveBeenCalledWith(expect.objectContaining({agencyId:450,source:'manual'}));
 });
+
+it('stops scanning early when dueOnly=1 and limit=1 for the splash widget',async()=>{
+ const manyProfiles=Array.from({length:40},(_,i)=>({id:i+1,agency_id:1}));
+ const origExecute=deps.db.execute;
+ deps.db={...deps.db,execute:vi.fn(async(sql,params)=>{
+  if(String(sql).includes('FROM guardian_insurance_profiles'))return [manyProfiles];
+  return origExecute(sql,params);
+ })};
+ deps.context.mockClear();
+ const result=await listStaffCardTasks(user,{dueOnly:'1',limit:'1'},deps);
+ expect(result.rows).toHaveLength(1);
+ expect(result.rows[0].reminderDue).toBe(true);
+ expect(result.nextAfter).toBeGreaterThan(0);
+ // Must not evaluate all 40 profiles when only 1 due row was requested.
+ expect(deps.context.mock.calls.length).toBeLessThanOrEqual(8);
+});

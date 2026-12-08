@@ -57,37 +57,76 @@ export async function listStaffCardTasks(user, query = {}, overrides = {}) {
   if (!agencies.length) return { rows: [], nextAfter: null };
   const after = Number(query.after || 0);
   if (!Number.isSafeInteger(after) || after < 0) throw billingError(400, 'Invalid task cursor.');
+  const dueOnly = query.dueOnly === '1' || query.dueOnly === 1 || query.dueOnly === true || query.dueOnly === 'true';
+  const requestedLimit = query.limit != null ? Number(query.limit) : null;
+  const maxRows = Number.isSafeInteger(requestedLimit) && requestedLimit >= 1 && requestedLimit <= 100 ? requestedLimit : null;
   const ids = agencies.map(a => a.id), clientId = query.clientId ? positiveId(query.clientId) : null;
+  const agencyById = new Map(agencies.map(a => [Number(a.id), a]));
   const [profiles] = await deps.db.execute(`SELECT p.id,p.agency_id FROM guardian_insurance_profiles p
     WHERE p.agency_id IN (${ids.map(() => '?').join(',')}) AND p.id>?
     ${clientId ? 'AND (p.client_id=? OR EXISTS(SELECT 1 FROM guardian_insurance_clients g WHERE g.profile_id=p.id AND g.agency_id=p.agency_id AND g.client_id=?))' : ''}
     ORDER BY p.id LIMIT 101`, [...ids, after, ...(clientId ? [clientId, clientId] : [])]);
-  const rows = [];
-  for (const profile of profiles.slice(0, 100)) {
+  const batch = profiles.slice(0, 100);
+  const evaluateProfile = async (profile) => {
     try {
       const context = await deps.context({ agencyId: profile.agency_id, profileId: profile.id, staff: true }, deps.db);
-      if (context.followupEligible !== true || isDemo(context.profile)) continue;
-      if (clientId && !context.clients.some(c => Number(c.id) === clientId)) continue;
+      if (context.followupEligible !== true || isDemo(context.profile)) return null;
+      if (clientId && !context.clients.some(c => Number(c.id) === clientId)) return null;
       const p = await deps.refresh(context, deps.db);
-      if (!['missing', 'help', 'review'].includes(p.state)) continue;
-      const [deliveries] = await deps.db.execute('SELECT id,status,ordinal,created_at FROM insurance_card_deliveries WHERE profile_id=? AND cycle_hash=? ORDER BY id DESC', [profile.id, p.cycle_hash]);
-      const [[personal]] = await deps.db.execute('SELECT snoozed_until FROM insurance_card_staff_reminders WHERE profile_id=? AND cycle_hash=? AND user_id=?', [profile.id, p.cycle_hash, user.id]);
+      if (!['missing', 'help', 'review'].includes(p.state)) return null;
+      const [[deliveries], [[personal]]] = await Promise.all([
+        deps.db.execute('SELECT id,status,ordinal,created_at FROM insurance_card_deliveries WHERE profile_id=? AND cycle_hash=? ORDER BY id DESC', [profile.id, p.cycle_hash]),
+        deps.db.execute('SELECT snoozed_until FROM insurance_card_staff_reminders WHERE profile_id=? AND cycle_hash=? AND user_id=?', [profile.id, p.cycle_hash, user.id])
+      ]);
       const email = emailTaskStatus(p, deliveries, deps.now);
       if (!activeEmail(context.profile)) email.blocked = 'An active portal account with an email address is required.';
-      if (!email.blocked) for (const client of context.clients) {
-        const preferences = await deps.preferences({userId:context.profile.guardian_user_id,clientId:client.id});
-        const choice=await deps.choices(client.id,profile.agency_id);
-        if (!insuranceEmailAllowed(choice,context.profile.guardian_user_id) || preferences.channels?.email === false || preferences.optionalRemindersEnabled === false) email.blocked = 'The account holder’s communication preferences do not allow this email.';
+      if (!email.blocked && context.clients.length) {
+        const clientChecks = await Promise.all(context.clients.map(async (client) => {
+          const [preferences, choice] = await Promise.all([
+            deps.preferences({ userId: context.profile.guardian_user_id, clientId: client.id }),
+            deps.choices(client.id, profile.agency_id)
+          ]);
+          return insuranceEmailAllowed(choice, context.profile.guardian_user_id)
+            && preferences.channels?.email !== false
+            && preferences.optionalRemindersEnabled !== false;
+        }));
+        if (clientChecks.some(ok => !ok)) email.blocked = 'The account holder’s communication preferences do not allow this email.';
       }
       const snoozed = personal?.snoozed_until && new Date(personal.snoozed_until) > deps.now;
-      rows.push({ profileId: profile.id, agencyId: profile.agency_id, organization: agencies.find(a => a.id === Number(profile.agency_id)),
+      const reminderDue = !email.blocked && !snoozed;
+      if (dueOnly && !reminderDue) return null;
+      return { profileId: profile.id, agencyId: profile.agency_id, organization: agencyById.get(Number(profile.agency_id)),
         cycle: p.cycle_hash, state: p.state, ownerName: [context.profile.first_name, context.profile.last_name].filter(Boolean).join(' '),
         clients: context.clients.map(c => ({ id: c.id, name: c.full_name || c.initials })),
         missingSlots: p.missingSlots, slots: p.slots, delivery: deliveries[0] || null,
-        emailBlocked: email.blocked, snoozedUntil: snoozed ? personal.snoozed_until : null, reminderDue: !email.blocked && !snoozed });
-    } catch (e) { if (e.status !== 404) throw e; }
-  }
-  return { rows, nextAfter: profiles.length > 100 ? profiles[99].id : null };
+        emailBlocked: email.blocked, snoozedUntil: snoozed ? personal.snoozed_until : null, reminderDue };
+    } catch (e) { if (e.status !== 404) throw e; return null; }
+  };
+
+  const results = new Array(batch.length);
+  let matchedCount = 0;
+  let lastScannedIdx = -1;
+  let cursor = 0;
+  const workerCount = maxRows === 1 ? Math.min(4, batch.length) : Math.min(6, batch.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < batch.length) {
+      if (maxRows && matchedCount >= maxRows) break;
+      const idx = cursor++;
+      const row = await evaluateProfile(batch[idx]);
+      if (idx > lastScannedIdx) lastScannedIdx = idx;
+      if (row) {
+        results[idx] = row;
+        matchedCount += 1;
+      }
+    }
+  }));
+  const rows = results.filter(Boolean);
+  const trimmed = maxRows ? rows.slice(0, maxRows) : rows;
+  const scannedAll = cursor >= batch.length;
+  const nextAfter = !scannedAll
+    ? batch[Math.max(0, lastScannedIdx)]?.id ?? null
+    : (profiles.length > 100 ? profiles[99].id : null);
+  return { rows: trimmed, nextAfter };
 }
 
 async function emailPreview(input, deps, db, { locked = false } = {}) {

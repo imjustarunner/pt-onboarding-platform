@@ -32,21 +32,41 @@ export function pollSplash(poll) {
 // Eligibility is independent of unread notification state and of the reminder worker.
 export async function pendingEventSplashes({ userId, polls = [], now = new Date(), db = pool, canSee = isCompanyEventInvitee }) {
   const items = polls.map(pollSplash).filter(Boolean);
+  const pollEventIds = new Set(items.map(item => item.eventId));
   const [events] = await db.execute(`SELECT e.*, i.response, r.response_key FROM company_events e
     JOIN company_event_invitations i ON i.company_event_id=e.id AND i.user_id=?
     LEFT JOIN company_event_responses r ON r.company_event_id=e.id AND r.user_id=i.user_id
     WHERE e.is_active=1 AND COALESCE(e.school_event_status,'') NOT IN ('canceled','cancelled')
       AND e.event_type NOT IN ('team_poll','direct_notice') ORDER BY e.id`, [userId]);
+  // Pre-compute candidate splashes before running expensive audience DB checks.
+  const candidates = [];
   for (const event of events) {
-    if (!await canSee({event,userId,db})) continue;
+    if (pollEventIds.has(Number(event.id))) continue;
     const rsvp = eventRsvpSplash(event, now);
-    // Older events with their own vote already have an answer card above.
-    if (rsvp && !items.some(item => item.eventId === rsvp.eventId)) items.push(rsvp);
-    for (const announcement of readEventOperations(event).dashboardAnnouncements || []) {
-      if (new Date(announcement.scheduledAt) > now || new Date(announcement.endsAt) <= now || !announcement.content) continue;
-      if (items.some(item => item.eventId === Number(event.id))) continue;
-      items.push({ id:`announcement:${event.id}:${announcement.id}`, eventId:Number(event.id), agencyId:Number(event.agency_id), kind:'announcement',
-        title:event.title, message:announcement.content, url:companyEventPageUrl(event) || `/staff-events/${event.id}`, options:[] });
+    const activeAnnouncements = !rsvp
+      ? (readEventOperations(event).dashboardAnnouncements || []).filter(
+          a => !(new Date(a.scheduledAt) > now || new Date(a.endsAt) <= now || !a.content)
+        )
+      : [];
+    if (!rsvp && !activeAnnouncements.length) continue;
+    candidates.push({ event, rsvp, activeAnnouncements });
+  }
+  if (candidates.length) {
+    const visibleFlags = await Promise.all(
+      candidates.map(({ event }) => canSee({ event, userId, db }))
+    );
+    for (let i = 0; i < candidates.length; i++) {
+      if (!visibleFlags[i]) continue;
+      const { event, rsvp, activeAnnouncements } = candidates[i];
+      if (rsvp && !items.some(item => item.eventId === rsvp.eventId)) {
+        items.push(rsvp);
+        continue;
+      }
+      for (const announcement of activeAnnouncements) {
+        if (items.some(item => item.eventId === Number(event.id))) break;
+        items.push({ id:`announcement:${event.id}:${announcement.id}`, eventId:Number(event.id), agencyId:Number(event.agency_id), kind:'announcement',
+          title:event.title, message:announcement.content, url:companyEventPageUrl(event) || `/staff-events/${event.id}`, options:[] });
+      }
     }
   }
   return [...new Map(items.map(item=>[item.id,item])).values()].sort((a,b) => (a.closesAt ? new Date(a.closesAt).getTime() : Infinity) - (b.closesAt ? new Date(b.closesAt).getTime() : Infinity) || a.eventId-b.eventId);

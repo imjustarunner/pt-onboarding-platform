@@ -277,22 +277,28 @@ export const putServiceStaff = async (req, res, next) => {
   }
 };
 
+const bookingOptionsDefaultsSeededUntil = new Map();
+const BOOKING_OPTIONS_SEED_TTL_MS = 15 * 60 * 1000;
+
 export const getBookingOptions = async (req, res, next) => {
   try {
     const agencyId = parseInt(req.params.agencyId, 10);
     if (!(await assertAgencyAccess(req, agencyId))) {
       return res.status(403).json({ error: { message: 'Access denied' } });
     }
-    // Match listTenantServices: seed business types + default suites before resolving options.
-    try {
-      const agency = await Agency.findById(agencyId);
-      await getCapabilitiesForAgency(agencyId, {
-        ensureDefaults: true,
-        organizationType: agency?.organization_type || agency?.organizationType
-      });
-      await ensureTenantServiceSuitesForAgency(agencyId);
-    } catch {
-      /* best-effort suite seed */
+    // Match listTenantServices: seed business types + default suites once per TTL window per agency.
+    if ((bookingOptionsDefaultsSeededUntil.get(agencyId) || 0) <= Date.now()) {
+      try {
+        const agency = await Agency.findById(agencyId);
+        await getCapabilitiesForAgency(agencyId, {
+          ensureDefaults: true,
+          organizationType: agency?.organization_type || agency?.organizationType
+        });
+        await ensureTenantServiceSuitesForAgency(agencyId);
+        bookingOptionsDefaultsSeededUntil.set(agencyId, Date.now() + BOOKING_OPTIONS_SEED_TTL_MS);
+      } catch {
+        /* best-effort suite seed */
+      }
     }
     const options = await resolveBookingOptions({
       agencyId,

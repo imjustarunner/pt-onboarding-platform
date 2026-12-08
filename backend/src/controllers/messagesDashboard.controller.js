@@ -291,6 +291,7 @@ export const getCommunicationsCenterSummary = async (req, res, next) => {
     }
 
     const placeholders = agencyIds.map(() => '?').join(',');
+    const isSuperAdmin = req.user?.role === 'super_admin' ? 1 : 0;
 
     if (req.query.navigation === '1') {
       // The navigation needs counts only: do not fetch/decrypt ticket previews,
@@ -303,7 +304,7 @@ export const getCommunicationsCenterSummary = async (req, res, next) => {
           SUM(CASE WHEN LOWER(status)='open' AND claimed_by_user_id IS NULL THEN 1 ELSE 0 END) AS open_cnt,
           SUM(CASE WHEN LOWER(status)='open' AND claimed_by_user_id IS NOT NULL THEN 1 ELSE 0 END) AS ip_cnt
           FROM support_tickets WHERE (agency_id IN (${placeholders}) OR (agency_id IS NULL AND ?=1)) ${ticketKindSql}`,
-        [...agencyIds, req.user?.role === 'super_admin' ? 1 : 0]).catch(() => [[]]),
+        [...agencyIds, isSuperAdmin]).catch(() => [[]]),
         pool.query(`SELECT COUNT(*) AS pending_cnt FROM user_communications
           WHERE agency_id IN (${placeholders}) AND ${appCommunicationVisibilitySql()}
           AND delivery_status='pending'`, agencyIds).catch(() => [[]]),
@@ -315,221 +316,236 @@ export const getCommunicationsCenterSummary = async (req, res, next) => {
       });
     }
 
-    let openTickets = 0;
-    let inProgress = 0;
-    let waiting = 0;
-    let closedToday = 0;
-    let recentTickets = [];
-    try {
-      const ticketKindWhere = [];
-      await appendSupportTicketKindFilter(ticketKindWhere, { alias: '', ticketKind: 'support' });
-      const ticketKindSql = ticketKindWhere.length ? ` AND ${ticketKindWhere[0]}` : '';
+    const mapEngagementRow = (r) => ({
+      id: r.id,
+      subject: r.subject || r.template_type || 'Message',
+      recipient: r.recipient_address || null,
+      status: r.delivery_status,
+      channel: r.channel || 'email',
+      templateType: r.template_type || null,
+      userId: r.user_id || null,
+      clientId: r.client_id || null,
+      occurredAt: r.sent_at || r.generated_at
+    });
 
-      // Match desk metrics: open = unclaimed open; in_progress = claimed open
-      const [tRows] = await pool.query(
-        `SELECT
-           SUM(CASE WHEN LOWER(status) = 'open' AND (claimed_by_user_id IS NULL) THEN 1 ELSE 0 END) AS open_cnt,
-           SUM(CASE WHEN LOWER(status) = 'open' AND claimed_by_user_id IS NOT NULL THEN 1 ELSE 0 END) AS ip_cnt,
-           SUM(CASE WHEN LOWER(status) IN ('waiting', 'pending') THEN 1 ELSE 0 END) AS wait_cnt,
-           SUM(CASE WHEN LOWER(status) = 'closed' AND DATE(updated_at) = CURDATE() THEN 1 ELSE 0 END) AS closed_today
-         FROM support_tickets
-         WHERE (agency_id IN (${placeholders}) OR (agency_id IS NULL AND ? = 1))
-           ${ticketKindSql}`,
-        [...agencyIds, req.user?.role === 'super_admin' ? 1 : 0]
-      );
-      openTickets = Number(tRows?.[0]?.open_cnt || 0);
-      inProgress = Number(tRows?.[0]?.ip_cnt || 0);
-      waiting = Number(tRows?.[0]?.wait_cnt || 0);
-      closedToday = Number(tRows?.[0]?.closed_today || 0);
-
-      const [list] = await pool.query(
-        `SELECT id, subject, status, priority, claimed_by_user_id, updated_at, created_at,
-                question, question_ciphertext
-         FROM support_tickets
-         WHERE (agency_id IN (${placeholders}) OR (agency_id IS NULL AND ? = 1))
-           ${ticketKindSql}
-           AND (
-             LOWER(status) = 'open'
-             OR LOWER(status) IN ('waiting', 'pending', 'in_progress')
-           )
-         ORDER BY updated_at DESC
-         LIMIT 10`,
-        [...agencyIds, req.user?.role === 'super_admin' ? 1 : 0]
-      );
-      let resolveTicketPlaintext = null;
+    const loadTickets = async () => {
+      let openTickets = 0, inProgress = 0, waiting = 0, closedToday = 0, recentTickets = [];
       try {
-        resolveTicketPlaintext = (await import('../utils/supportTicketCrypto.js')).resolveTicketPlaintext;
-      } catch {
-        resolveTicketPlaintext = null;
-      }
-      recentTickets = (list || []).map((r) => {
-        let subject = r.subject || null;
-        if (!subject && resolveTicketPlaintext) {
-          try {
-            subject = resolveTicketPlaintext(r, {
-              plainKey: 'question',
-              cipherKey: 'question_ciphertext',
-              ivKey: 'question_iv',
-              tagKey: 'question_auth_tag',
-              keyIdKey: 'question_encryption_key_id'
-            });
-          } catch {
-            subject = null;
-          }
+        const ticketKindWhere = [];
+        await appendSupportTicketKindFilter(ticketKindWhere, { alias: '', ticketKind: 'support' });
+        const ticketKindSql = ticketKindWhere.length ? ` AND ${ticketKindWhere[0]}` : '';
+        const ticketParams = [...agencyIds, isSuperAdmin];
+        const [[tRows], [list]] = await Promise.all([
+          pool.query(
+            `SELECT
+               SUM(CASE WHEN LOWER(status) = 'open' AND (claimed_by_user_id IS NULL) THEN 1 ELSE 0 END) AS open_cnt,
+               SUM(CASE WHEN LOWER(status) = 'open' AND claimed_by_user_id IS NOT NULL THEN 1 ELSE 0 END) AS ip_cnt,
+               SUM(CASE WHEN LOWER(status) IN ('waiting', 'pending') THEN 1 ELSE 0 END) AS wait_cnt,
+               SUM(CASE WHEN LOWER(status) = 'closed' AND updated_at >= CURDATE() AND updated_at < CURDATE() + INTERVAL 1 DAY THEN 1 ELSE 0 END) AS closed_today
+             FROM support_tickets
+             WHERE (agency_id IN (${placeholders}) OR (agency_id IS NULL AND ? = 1))
+               ${ticketKindSql}`,
+            ticketParams
+          ),
+          pool.query(
+            `SELECT id, subject, status, priority, claimed_by_user_id, updated_at, created_at,
+                    question, question_ciphertext
+             FROM support_tickets
+             WHERE (agency_id IN (${placeholders}) OR (agency_id IS NULL AND ? = 1))
+               ${ticketKindSql}
+               AND (
+                 LOWER(status) = 'open'
+                 OR LOWER(status) IN ('waiting', 'pending', 'in_progress')
+               )
+             ORDER BY updated_at DESC
+             LIMIT 10`,
+            ticketParams
+          )
+        ]);
+        openTickets = Number(tRows?.[0]?.open_cnt || 0);
+        inProgress = Number(tRows?.[0]?.ip_cnt || 0);
+        waiting = Number(tRows?.[0]?.wait_cnt || 0);
+        closedToday = Number(tRows?.[0]?.closed_today || 0);
+
+        let resolveTicketPlaintext = null;
+        try {
+          resolveTicketPlaintext = (await import('../utils/supportTicketCrypto.js')).resolveTicketPlaintext;
+        } catch {
+          resolveTicketPlaintext = null;
         }
-        const isClaimed = !!r.claimed_by_user_id;
-        return {
-          id: r.id,
-          subject: subject || `Support #${r.id}`,
-          status: String(r.status || 'open').toLowerCase() === 'open' && isClaimed ? 'in_progress' : r.status,
-          priority: r.priority || 'medium',
-          updatedAt: r.updated_at
-        };
-      });
-    } catch {
-      // support_tickets may differ — retry simpler query
+        recentTickets = (list || []).map((r) => {
+          let subject = r.subject || null;
+          if (!subject && resolveTicketPlaintext) {
+            try {
+              subject = resolveTicketPlaintext(r, {
+                plainKey: 'question',
+                cipherKey: 'question_ciphertext',
+                ivKey: 'question_iv',
+                tagKey: 'question_auth_tag',
+                keyIdKey: 'question_encryption_key_id'
+              });
+            } catch {
+              subject = null;
+            }
+          }
+          const isClaimed = !!r.claimed_by_user_id;
+          return {
+            id: r.id,
+            subject: subject || `Support #${r.id}`,
+            status: String(r.status || 'open').toLowerCase() === 'open' && isClaimed ? 'in_progress' : r.status,
+            priority: r.priority || 'medium',
+            updatedAt: r.updated_at
+          };
+        });
+      } catch {
+        try {
+          const fallbackKindWhere = [];
+          await appendSupportTicketKindFilter(fallbackKindWhere, { alias: '', ticketKind: 'support' });
+          const fallbackKindSql = fallbackKindWhere.length ? ` AND ${fallbackKindWhere[0]}` : '';
+          const [list] = await pool.query(
+            `SELECT id, subject, status, priority, updated_at
+             FROM support_tickets
+             WHERE agency_id IN (${placeholders})
+               AND LOWER(status) = 'open'
+               ${fallbackKindSql}
+             ORDER BY updated_at DESC
+             LIMIT 10`,
+            agencyIds
+          );
+          openTickets = (list || []).length;
+          recentTickets = (list || []).map((r) => ({
+            id: r.id,
+            subject: r.subject || `Support #${r.id}`,
+            status: r.status,
+            priority: r.priority || 'medium',
+            updatedAt: r.updated_at
+          }));
+        } catch {
+          // ignore
+        }
+      }
+      return { openTickets, inProgress, waiting, closedToday, recentTickets };
+    };
+
+    const loadEngagement = async () => {
       try {
-        const fallbackKindWhere = [];
-        await appendSupportTicketKindFilter(fallbackKindWhere, { alias: '', ticketKind: 'support' });
-        const fallbackKindSql = fallbackKindWhere.length ? ` AND ${fallbackKindWhere[0]}` : '';
-        const [list] = await pool.query(
-          `SELECT id, subject, status, priority, updated_at
-           FROM support_tickets
+        const visSql = appCommunicationVisibilitySql();
+        const activeFailSql = activeCommunicationFailureSql();
+        const [[pRows], [pendList], [sentList]] = await Promise.all([
+          pool.query(
+            `SELECT
+               SUM(CASE WHEN delivery_status IN ('pending') THEN 1 ELSE 0 END) AS pending_cnt,
+               SUM(CASE WHEN delivery_status IN ('failed', 'bounced', 'undelivered', 'skipped')
+                          AND ${activeFailSql} THEN 1 ELSE 0 END) AS failed_cnt,
+               SUM(CASE WHEN delivery_status IN ('sent', 'delivered')
+                          AND generated_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS sent_cnt,
+               SUM(CASE WHEN delivery_status IN ('sent', 'delivered') THEN 1 ELSE 0 END) AS sent_total_cnt,
+               SUM(CASE WHEN channel = 'email'
+                          AND delivery_status IN ('sent', 'delivered') THEN 1 ELSE 0 END) AS sent_email_total_cnt,
+               SUM(CASE WHEN delivery_status = 'delivered'
+                          AND generated_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS delivered_cnt
+             FROM user_communications
+             WHERE agency_id IN (${placeholders}) AND ${visSql}`,
+            agencyIds
+          ),
+          pool.query(
+            `SELECT id, user_id, client_id, subject, recipient_address, delivery_status, channel, template_type, generated_at, sent_at
+             FROM user_communications
+             WHERE agency_id IN (${placeholders}) AND ${visSql}
+               AND delivery_status IN ('pending', 'failed', 'bounced', 'undelivered', 'skipped')
+               AND ${activeFailSql}
+             ORDER BY generated_at DESC
+             LIMIT 8`,
+            agencyIds
+          ),
+          pool.query(
+            `SELECT id, user_id, client_id, subject, recipient_address, delivery_status, channel, template_type, generated_at, sent_at
+             FROM user_communications
+             WHERE agency_id IN (${placeholders}) AND ${visSql}
+               AND delivery_status IN ('sent', 'delivered')
+             ORDER BY generated_at DESC
+             LIMIT 8`,
+            agencyIds
+          )
+        ]);
+        return {
+          pendingInQueues: Number(pRows?.[0]?.pending_cnt || 0),
+          emailFailed: Number(pRows?.[0]?.failed_cnt || 0),
+          messagesSent: Number(pRows?.[0]?.sent_cnt || 0),
+          sentTotalCount: Number(pRows?.[0]?.sent_email_total_cnt || pRows?.[0]?.sent_total_cnt || 0),
+          delivered: Number(pRows?.[0]?.delivered_cnt || 0),
+          engagementPending: (pendList || []).map(mapEngagementRow),
+          engagementRecent: (sentList || []).map(mapEngagementRow)
+        };
+      } catch {
+        return {
+          pendingInQueues: 0,
+          emailFailed: 0,
+          messagesSent: 0,
+          sentTotalCount: 0,
+          delivered: 0,
+          engagementPending: [],
+          engagementRecent: []
+        };
+      }
+    };
+
+    const loadSms = async () => {
+      try {
+        const [sRows] = await pool.query(
+          `SELECT
+             SUM(CASE WHEN direction = 'INBOUND' AND created_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS inbound_week,
+             SUM(CASE WHEN direction = 'OUTBOUND' AND created_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS outbound_week,
+             SUM(CASE WHEN direction = 'INBOUND' AND (assigned_user_id IS NULL OR assigned_user_id = 0) THEN 1 ELSE 0 END) AS unassigned
+           FROM message_logs
            WHERE agency_id IN (${placeholders})
-             AND LOWER(status) = 'open'
-             ${fallbackKindSql}
-           ORDER BY updated_at DESC
-           LIMIT 10`,
+             AND created_at > DATE_SUB(NOW(), INTERVAL 30 DAY)`,
           agencyIds
         );
-        openTickets = (list || []).length;
-        recentTickets = (list || []).map((r) => ({
-          id: r.id,
-          subject: r.subject || `Support #${r.id}`,
-          status: r.status,
-          priority: r.priority || 'medium',
-          updatedAt: r.updated_at
-        }));
+        const newInbound = Number(sRows?.[0]?.inbound_week || 0);
+        return {
+          newInbound,
+          recentlySentSms: Number(sRows?.[0]?.outbound_week || 0),
+          smsUnassigned: Number(sRows?.[0]?.unassigned || 0),
+          smsUnread: newInbound
+        };
       } catch {
-        // ignore
+        return { newInbound: 0, recentlySentSms: 0, smsUnassigned: 0, smsUnread: 0 };
       }
-    }
+    };
 
-    let pendingInQueues = 0;
-    let emailFailed = 0;
-    let messagesSent = 0;
-    let sentTotalCount = 0;
-    let delivered = 0;
-    let engagementPending = [];
-    let engagementRecent = [];
-    try {
-      const [pRows] = await pool.query(
-        `SELECT
-           SUM(CASE WHEN delivery_status IN ('pending') THEN 1 ELSE 0 END) AS pending_cnt,
-           SUM(CASE WHEN delivery_status IN ('failed', 'bounced', 'undelivered', 'skipped')
-                      AND ${activeCommunicationFailureSql()} THEN 1 ELSE 0 END) AS failed_cnt,
-           SUM(CASE WHEN delivery_status IN ('sent', 'delivered')
-                      AND generated_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS sent_cnt,
-           SUM(CASE WHEN delivery_status IN ('sent', 'delivered') THEN 1 ELSE 0 END) AS sent_total_cnt,
-           SUM(CASE WHEN channel = 'email'
-                      AND delivery_status IN ('sent', 'delivered') THEN 1 ELSE 0 END) AS sent_email_total_cnt,
-           SUM(CASE WHEN delivery_status = 'delivered'
-                      AND generated_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS delivered_cnt
-         FROM user_communications
-         WHERE agency_id IN (${placeholders}) AND ${appCommunicationVisibilitySql()}`,
-        agencyIds
-      );
-      pendingInQueues = Number(pRows?.[0]?.pending_cnt || 0);
-      emailFailed = Number(pRows?.[0]?.failed_cnt || 0);
-      messagesSent = Number(pRows?.[0]?.sent_cnt || 0);
-      sentTotalCount = Number(pRows?.[0]?.sent_email_total_cnt || pRows?.[0]?.sent_total_cnt || 0);
-      delivered = Number(pRows?.[0]?.delivered_cnt || 0);
+    const loadVoicemail = async () => {
+      try {
+        const [vRows] = await pool.query(
+          `SELECT COUNT(*) AS cnt FROM call_logs
+           WHERE agency_id IN (${placeholders})
+             AND voicemail_url IS NOT NULL
+             AND listened_at IS NULL
+             AND created_at > DATE_SUB(NOW(), INTERVAL 30 DAY)`,
+          agencyIds
+        );
+        return Number(vRows?.[0]?.cnt || 0);
+      } catch {
+        return 0;
+      }
+    };
 
-      const mapEngagementRow = (r) => ({
-        id: r.id,
-        subject: r.subject || r.template_type || 'Message',
-        recipient: r.recipient_address || null,
-        status: r.delivery_status,
-        channel: r.channel || 'email',
-        templateType: r.template_type || null,
-        userId: r.user_id || null,
-        clientId: r.client_id || null,
-        occurredAt: r.sent_at || r.generated_at
-      });
-
-      const [pendList] = await pool.query(
-        `SELECT id, user_id, client_id, subject, recipient_address, delivery_status, channel, template_type, generated_at, sent_at
-         FROM user_communications
-         WHERE agency_id IN (${placeholders}) AND ${appCommunicationVisibilitySql()}
-           AND delivery_status IN ('pending', 'failed', 'bounced', 'undelivered', 'skipped')
-           AND ${activeCommunicationFailureSql()}
-         ORDER BY generated_at DESC
-         LIMIT 8`,
-        agencyIds
-      );
-      engagementPending = (pendList || []).map(mapEngagementRow);
-
-      const [sentList] = await pool.query(
-        `SELECT id, user_id, client_id, subject, recipient_address, delivery_status, channel, template_type, generated_at, sent_at
-         FROM user_communications
-         WHERE agency_id IN (${placeholders}) AND ${appCommunicationVisibilitySql()}
-           AND delivery_status IN ('sent', 'delivered')
-         ORDER BY COALESCE(sent_at, generated_at) DESC
-         LIMIT 8`,
-        agencyIds
-      );
-      engagementRecent = (sentList || []).map(mapEngagementRow);
-    } catch {
-      pendingInQueues = 0;
-    }
-
-    let qualityIssuesCount = 0;
-    try {
-      qualityIssuesCount = await countMultiAgencyCommunicationQualityIssues(agencyIds.slice(0, 5), { pool });
-    } catch {
-      qualityIssuesCount = 0;
-    }
+    const [
+      { openTickets, inProgress, waiting, closedToday, recentTickets },
+      { pendingInQueues, emailFailed, messagesSent, sentTotalCount, delivered, engagementPending, engagementRecent },
+      qualityIssuesCount,
+      { newInbound, recentlySentSms, smsUnassigned, smsUnread },
+      voicemail
+    ] = await Promise.all([
+      loadTickets(),
+      loadEngagement(),
+      countMultiAgencyCommunicationQualityIssues(agencyIds.slice(0, 5), { pool }).catch(() => 0),
+      loadSms(),
+      loadVoicemail()
+    ]);
 
     const deliveryRate =
       messagesSent > 0 ? Math.round((delivered / messagesSent) * 1000) / 10 : 100;
-
-    let smsUnread = 0;
-    let smsUnassigned = 0;
-    let recentlySentSms = 0;
-    let newInbound = 0;
-    try {
-      const [sRows] = await pool.query(
-        `SELECT
-           SUM(CASE WHEN direction = 'INBOUND' AND created_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS inbound_week,
-           SUM(CASE WHEN direction = 'OUTBOUND' AND created_at > DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END) AS outbound_week,
-           SUM(CASE WHEN direction = 'INBOUND' AND (assigned_user_id IS NULL OR assigned_user_id = 0)
-                      AND created_at > DATE_SUB(NOW(), INTERVAL 30 DAY) THEN 1 ELSE 0 END) AS unassigned
-         FROM message_logs
-         WHERE agency_id IN (${placeholders})`,
-        agencyIds
-      );
-      newInbound = Number(sRows?.[0]?.inbound_week || 0);
-      recentlySentSms = Number(sRows?.[0]?.outbound_week || 0);
-      smsUnassigned = Number(sRows?.[0]?.unassigned || 0);
-      smsUnread = newInbound;
-    } catch {
-      // ignore
-    }
-
-    let voicemail = 0;
-    try {
-      const [vRows] = await pool.query(
-        `SELECT COUNT(*) AS cnt FROM call_logs
-         WHERE agency_id IN (${placeholders})
-           AND voicemail_url IS NOT NULL
-           AND listened_at IS NULL
-           AND created_at > DATE_SUB(NOW(), INTERVAL 30 DAY)`,
-        agencyIds
-      );
-      voicemail = Number(vRows?.[0]?.cnt || 0);
-    } catch {
-      voicemail = 0;
-    }
 
     const openTicketTotal = openTickets + inProgress;
 

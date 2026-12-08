@@ -3518,6 +3518,9 @@ export const getBookingLocations = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
+const bookingMetadataDefaultsSeededUntil = new Map();
+const BOOKING_DEFAULTS_SEED_TTL_MS = 15 * 60 * 1000;
+
 export const getBookingMetadata = async (req, res, next) => {
   try {
     const requestedProviderIdRaw = req.query?.providerId || req.query?.requestedProviderId || req.user.id;
@@ -3535,18 +3538,13 @@ export const getBookingMetadata = async (req, res, next) => {
       providerId: requestedProviderId,
       fallbackActorUserId: req.user.id
     });
-    // Seed missing defaults before resolving the authoritative booking options.
-    if (policyAgencyId) {
-      try {
-        await ensureAgencyMedicalBillingDefaults(policyAgencyId, { actorUserId: req.user.id });
-      } catch {
-        // table/migration may not exist yet
-      }
-      try {
-        await ensureTenantServiceSuitesForAgency(policyAgencyId);
-      } catch {
-        // booking suite seed is best-effort
-      }
+    // Seed missing defaults once per agency per TTL window instead of writing on every schedule read.
+    if (policyAgencyId && (bookingMetadataDefaultsSeededUntil.get(policyAgencyId) || 0) <= Date.now()) {
+      await Promise.all([
+        ensureAgencyMedicalBillingDefaults(policyAgencyId, { actorUserId: req.user.id }).catch(() => {}),
+        ensureTenantServiceSuitesForAgency(policyAgencyId).catch(() => {})
+      ]);
+      bookingMetadataDefaultsSeededUntil.set(policyAgencyId, Date.now() + BOOKING_DEFAULTS_SEED_TTL_MS);
     }
     const metadata = await getSchedulingBookingMetadata({
       agencyId: policyAgencyId,
