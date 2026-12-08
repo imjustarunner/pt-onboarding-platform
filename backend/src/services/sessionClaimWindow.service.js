@@ -61,8 +61,10 @@ export async function openDueSessionClaims(db = clinicalPool, now = new Date()) 
     [start, end]
   );
   let opened = 0;
+  const signedFirst = [];
   for (const session of sessions || []) {
     if (!session.client_id || !sessionShouldOpenClaim(session.scheduled_start_at, now.getTime()) || blockedStatus.has(String(session.encounter_status || '').toLowerCase())) continue;
+    const code = String(session.service_code || '').trim().toUpperCase();
     const serviceDate = sessionClaimServiceDate(session);
     if(!serviceDate)continue;
     const conn = typeof db.getConnection === 'function' ? await db.getConnection() : db;
@@ -70,31 +72,52 @@ export async function openDueSessionClaims(db = clinicalPool, now = new Date()) 
     try {
       if (own) await conn.beginTransaction();
       await conn.execute('SELECT id FROM clinical_sessions WHERE id=? AND agency_id=? FOR UPDATE', [session.id, session.agency_id]);
+      if (code === 'H0004') {
+        const [[existing]] = await conn.execute('SELECT id FROM clinical_claims WHERE agency_id=? AND clinical_session_id=? LIMIT 1 FOR UPDATE', [session.agency_id,session.id]);
+        if (existing) { if (own) await conn.commit(); continue; }
+      }
       await assertClinicalWorkActive({ clinical_session_id: session.id });
     const [result] = await conn.execute(
       `INSERT INTO clinical_claims
          (clinical_session_id, agency_id, client_id, claim_status, amount_cents, currency_code, metadata_json, created_by_user_id, clinical_note_id, place_of_service, date_of_service, claim_lifecycle)
        VALUES (?, ?, ?, 'PENDING', 0, 'USD', ?, ?, NULL, ?, ?, 'draft')`,
-      [session.id, session.agency_id, session.client_id, JSON.stringify({ createdVia: 'sessionClaimWindow', hiddenFromQueue: false }), session.provider_user_id || 0, session.place_of_service || null, serviceDate]
+      [session.id, session.agency_id, session.client_id, JSON.stringify({ createdVia: 'sessionClaimWindow', hiddenFromQueue: false, ...(code === 'H0004' ? { awaitingSignedH0004: true } : {}) }), session.provider_user_id || 0, session.place_of_service || null, serviceDate]
     );
     await conn.execute(
       `INSERT INTO clinical_claim_sessions (clinical_claim_id, clinical_session_id, agency_id, include_on_submit) VALUES (?, ?, ?, 0)`,
       [result.insertId, session.id, session.agency_id]
     );
-    const code = String(session.service_code || '').trim().toUpperCase();
     if (code) {
       await conn.execute(
         `INSERT INTO clinical_claim_lines (clinical_claim_id, line_number, procedure_code, units, charge_cents, diagnosis_pointers, service_date)
-         VALUES (?, 1, ?, 1, 0, '1', ?)`,
-        [result.insertId, code, serviceDate]
+         VALUES (?, 1, ?, ?, 0, '1', ?)`,
+        [result.insertId, code, code === 'H0004' ? 0 : 1, serviceDate]
       );
     }
     opened += 1;
       if (own) await conn.commit();
+      if (code === 'H0004') signedFirst.push(session);
     } catch (error) {
       if (own) await conn.rollback();
       if (error.code !== 'CLINICAL_WORK_ARCHIVED') throw error;
     } finally { if (own) conn.release(); }
+  }
+  // A worker restart between creating an empty draft and attaching its signed note
+  // must be retryable. Only new, explicitly marked placeholders enter this queue.
+  const [awaiting] = await db.execute(`SELECT c.clinical_session_id AS id,c.agency_id,c.client_id
+    FROM clinical_claims c JOIN clinical_notes n ON n.clinical_session_id=c.clinical_session_id
+      AND n.agency_id=c.agency_id AND n.client_id=c.client_id
+    WHERE c.is_deleted=0 AND c.clinical_note_id IS NULL AND c.billing_revision=0
+      AND c.claim_lifecycle='draft' AND JSON_EXTRACT(c.metadata_json,'$.awaitingSignedH0004')=true
+      AND n.is_deleted=0 AND n.is_billable=1 AND n.provider_signed_at IS NOT NULL
+    GROUP BY c.id,c.agency_id,c.clinical_session_id,c.client_id HAVING COUNT(*)=1
+    ORDER BY c.id LIMIT 50`);
+  for (const prior of Array.isArray(awaiting) ? awaiting : []) {
+    if (!signedFirst.some(s=>s.id===prior.id && s.agency_id===prior.agency_id)) signedFirst.push(prior);
+  }
+  for (const session of signedFirst) {
+    const [notes] = await db.execute('SELECT id FROM clinical_notes WHERE agency_id=? AND clinical_session_id=? AND client_id=? AND is_deleted=0 AND is_billable=1 AND provider_signed_at IS NOT NULL LIMIT 2', [session.agency_id,session.id,session.client_id]);
+    if (notes.length === 1) await attachSignedSessionToClaim({agencyId:session.agency_id,sessionId:session.id,noteId:notes[0].id},db);
   }
   return { opened };
 }
@@ -106,15 +129,20 @@ export async function attachSignedSessionToClaim({ agencyId, sessionId, noteId }
   if (!aid || !sid || !nid) return { attached: false };
   await assertClinicalWorkActive({ clinical_session_id: sid });
   const [links] = await db.execute(
-    `SELECT cs.clinical_claim_id, c.claim_lifecycle
+    `SELECT cs.clinical_claim_id, c.claim_lifecycle, s.service_code
      FROM clinical_claim_sessions cs
      JOIN clinical_claims c ON c.id = cs.clinical_claim_id AND c.agency_id = cs.agency_id
+     JOIN clinical_sessions s ON s.id=cs.clinical_session_id AND s.agency_id=cs.agency_id
      WHERE cs.agency_id = ? AND cs.clinical_session_id = ? AND c.is_deleted = 0
      LIMIT 1`,
     [aid, sid]
   );
   const link = links?.[0];
   if (!link || !['draft', 'ready'].includes(link.claim_lifecycle)) return { attached: false, reason: link ? 'claim already sent' : 'no open claim' };
+  if (String(link.service_code).toUpperCase() === 'H0004') {
+    const { attachH0004 } = await import('./signedH0004Claim.service.js');
+    return attachH0004({ agencyId: aid, sessionId: sid, noteId: nid, claimId: link.clinical_claim_id }, db);
+  }
   await populateLinkedSessionClaim({agencyId:aid,claimId:link.clinical_claim_id,noteId:nid,sessionId:sid},db);
   await db.execute('UPDATE clinical_claim_sessions SET clinical_note_id = ?, include_on_submit = 1 WHERE agency_id = ? AND clinical_session_id = ?', [nid, aid, sid]);
   await db.execute('UPDATE clinical_claims SET clinical_note_id = COALESCE(clinical_note_id, ?), claim_lifecycle = ? WHERE id = ? AND agency_id = ? AND claim_lifecycle IN (\'draft\', \'ready\')', [nid, 'ready', link.clinical_claim_id, aid]);

@@ -131,6 +131,7 @@
       <p v-if="!(draft.billingOffices || []).length" class="error" role="status">No billing office is configured for this practice. Add an agency-owned billing office in Billing settings.</p>
       <p v-else-if="draft.billingOfficeError && !draft.billingOfficeId" class="error" role="status">{{ draft.billingOfficeError }} Select the correct office for this claim.</p>
       <p class="billing-office-help">The selected office supplies the claim's billing identity and address. A school, home, or telehealth site is the place of service only. It is not the billing address. Your correction reason is recorded with this claim.</p>
+      <p v-if="decoded(draft.claim.metadata_json,{}).h0004ReviewReason" role="status">{{ decoded(draft.claim.metadata_json,{}).h0004ReviewReason }}</p>
       <label>Place of service <input v-model="draft.claim.place_of_service" required pattern="[0-9]{2}" maxlength="2" /></label>
       <p v-if="draft.npiDefaultIssue" class="notice">{{ draft.npiDefaultIssue }}</p>
       <label>Billing NPI <input v-model="draft.claim.billing_npi" required pattern="[0-9]{10}" maxlength="10" /></label>

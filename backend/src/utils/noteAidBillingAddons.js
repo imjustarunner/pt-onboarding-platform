@@ -1,6 +1,7 @@
 /**
  * Mirror of frontend noteAidBillingAddons for backend generate / claim metadata.
  */
+import { h0004UnitSummary } from '../../../frontend/src/navigation/h0004Units.js';
 import {evaluate99051Schedule} from './clinicalAfterHoursPolicy.js';
 import {isProBonoFunding} from './clinicalFundingPolicy.js';
 import {resolveLinkedServiceBilling} from '../../../frontend/src/navigation/linkedServiceBilling.js';
@@ -114,7 +115,11 @@ export function resolveNoteAidBillingCodes({
   let isExtendedEncounter = false;
   let switchedFrom = null;
 
-  if (code === '90839') {
+  if (code === 'H0004') {
+    const summary = h0004UnitSummary(durationMinutes);
+    primaryUnits = summary.units;
+    if (summary.reason) warnings.push(summary.reason);
+  } else if (code === '90839') {
     const crisis = resolveCrisis90839Billing({ durationMinutes });
     code = crisis.primaryCode;
     primaryUnits = crisis.primaryUnits;

@@ -1,4 +1,5 @@
 import { noteServiceProviderId } from '../utils/clinicalNoteAttribution.js';
+import { approvedH0004Units, checkH0004Lines } from '../services/h0004ClaimUnits.service.js';
 import { assignedServiceScopeBlockers } from '../services/clientPayerServiceEligibility.service.js';
 import {requireTestingEligibility} from '../services/testingEligibility.service.js';
 import {requiresTestingRole} from '../content/testingServicePolicy.js';
@@ -146,6 +147,16 @@ export async function prepareClaimReview(agencyId, claimId) {
   const session = approvedContext.session;
   documentation.note = approvedContext.note;
   const billingMetadata=claimMetadata(documentation.note);
+  if (String(billingMetadata.serviceCode || session?.service_code).toUpperCase() === 'H0004' || lines.some(line => line.procedure_code === 'H0004')) {
+    try {
+      if (String(billingMetadata.serviceCode || session?.service_code).toUpperCase() !== 'H0004') readiness.blockers.push('Review H0004 against the approved service code.');
+      const { units } = await approvedH0004Units(agencyId, billingMetadata);
+      checkH0004Lines(lines, units);
+    } catch (error) {
+      if (error.code !== 'H0004_UNITS_REVIEW') throw error;
+      readiness.blockers.push(error.message);
+    }
+  }
   readiness.blockers.push(...linkedServiceLineBlockers(lines,billingMetadata.structuredChart?.durationMinutes || billingMetadata.durationMinutes || session?.duration_minutes,billingMetadata.serviceCode || session?.service_code));
   const providerId = Number(session?.provider_user_id || session?.rendering_provider_user_id);
   readiness.blockers.push(...await assignedServiceScopeBlockers({

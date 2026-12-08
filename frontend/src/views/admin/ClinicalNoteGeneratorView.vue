@@ -2025,7 +2025,8 @@ import {
   CRISIS_90839_SERVICE_DESCRIPTION,
   mergeScheduleSeededAddons,
   resolveNoteAidBillingCodes,
-  shouldSuggest99051
+  shouldSuggest99051,
+  restoreBillingPrimaryUnits
 } from '../../utils/noteAidBillingAddons.js';
 import { evaluate99051Schedule } from '../../utils/clinicalAfterHoursPolicy.js';
 import {linkedServiceRelationship} from '../../utils/linkedServiceBilling.js';
@@ -11217,7 +11218,7 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   sessionDurationMinutes.value = null;
   sessionStartTimeLocal.value = '';
   sessionEndTimeLocal.value = '';
-  billingPrimaryUnits.value = Number(savedMeta.billingPrimaryUnits) >= 2 ? 2 : 1;
+  billingPrimaryUnits.value = restoreBillingPrimaryUnits(savedMeta.billingPrimaryUnits);
   const persistedSession = savedMeta.sessionContext || {};
   sessionSourceTimezone.value = persistedSession.sourceTimezone || '';
   sessionAppointmentId.value = null;
