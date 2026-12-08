@@ -13,6 +13,7 @@ import FamilySharingNotice from '../session-comments/FamilySharingNotice.vue';
 import SecureMessageBanner from '../conversa/SecureMessageBanner.vue';
 import {downloadAttachment} from '../../utils/communicationAttachments';
 import { earliestReadEpoch, responseReadEpoch } from '../../utils/conversaMessageReceipt.js';
+import { beforeConversaDispatch, conversaDispatchFailure, createConversaSendRecovery, canRetryConversaSend, blocksConversaSend } from '../../utils/conversaSendRecovery.js';
 
 const props=defineProps({threads:{type:Array,default:()=>[]},clientId:[Number,String],initialThreadId:[Number,String],initialMessageId:[Number,String],loading:Boolean,learning:Boolean,unavailable:Boolean,familyWide:Boolean});
 const emit=defineEmits(['refresh','context-change']);
@@ -42,6 +43,11 @@ const verifiedTopicKey=ref(''),highlightedMessageId=ref(null);
 let loadIntent=0,openIntent=0,sendIntent=0;
 let consumedNotification='';
 const drafts=new Map();
+const sendRecovery=createConversaSendRecovery();
+const sendStatus=ref(null);
+const draftIdentity=()=>JSON.stringify([auth.user?.id,auth.loginVisitId,auth.user?.role,auth.user?.scopedAgencyId]);
+let verifiedDraftKey='', verifiedAudience='';
+const audienceKey = () => JSON.stringify([newSubject.value ? currentThread.value?.thread_id : selected.value?.thread?.thread_id, [...new Set(audience.value.map(person => Number(person.id)))].sort((a,b) => a-b)]);
 const context=computed(()=>contexts.value.find(c=>c.key===contextKey.value)||null);
 watch(context,current=>emit('context-change',current?{clientId:current.client_id,agencyId:current.agency_id,serviceId:current.service_id,serviceKind:current.service_kind}:null),{immediate:true});
 const contextThreads=computed(()=>props.threads.filter(t=>context.value&&Number(t.client_id)===Number(context.value.client_id)&&Number(t.agency_id)===Number(context.value.agency_id)&&(!Number(t.service_id)||Number(t.service_id)===Number(context.value.service_id))&&t.thread_id));
@@ -51,9 +57,20 @@ const teamLabel=computed(()=>learning.value?'learning team':'care team');
 const participantRole=p=>p.role==='provider'?(learning.value?'Tutor':'Provider'):p.role==='client'?'Client':p.role==='guardian'?'Guardian':'Participant';
 const topicKey=topic=>topic?`${contextKey.value}:${topic.thread.thread_id}:${topic.id}`:'';
 const canReply=computed(()=>!newSubject.value&&selected.value&&!selected.value.thread.readOnly&&verifiedTopicKey.value===topicKey(selected.value));
-const draftKey=()=>`${auth.user?.id}:${contextKey.value}:${newSubject.value?'new':selected.value?.id||'none'}`;
-function keepDraft(){if(draft.value.trim()||subject.value.trim())drafts.set(draftKey(),{body:draft.value,subject:subject.value});else drafts.delete(draftKey());}
-function restoreDraft(){const saved=drafts.get(draftKey());draft.value=saved?.body||'';subject.value=saved?.subject||'';}
+const draftKey=()=>JSON.stringify([auth.user?.id,contextKey.value,newSubject.value?'new':selected.value?.thread?.thread_id||null,newSubject.value?null:selected.value?.id||null]);
+function updateSendStatus(key,status){sendRecovery.set(key,status);if(key===draftKey())sendStatus.value=status;}
+watch(draftKey,key=>{sendStatus.value=sendRecovery.get(key);},{flush:'sync'});
+function acknowledgeSendReview(){if(!sending.value&&sendStatus.value?.kind==='review'&&window.confirm('Confirm through authorized message records that the original send never occurred. If uncertain, do not unlock or resend. This only unlocks the composer.'))updateSendStatus(draftKey(),null);}
+function clearRecordedDraft(){if(sending.value||sendStatus.value?.kind!=='recorded'||!window.confirm('Discard this remaining draft after checking the original message?'))return;drafts.delete(draftKey());draft.value='';subject.value='';updateSendStatus(draftKey(),null);}
+function keepDraft(){if(verifiedDraftKey!==draftKey())return;if(draft.value.trim()||subject.value.trim())drafts.set(draftKey(),{body:draft.value,subject:subject.value,audience:verifiedAudience});else drafts.delete(draftKey());}
+function restoreDraft() {
+  verifiedDraftKey = draftKey();
+  verifiedAudience = audienceKey();
+  const saved = drafts.get(verifiedDraftKey);
+  const matches = saved?.audience === verifiedAudience;
+  draft.value = matches ? saved.body : '';
+  subject.value = matches ? saved.subject : '';
+}
 function changeContext(event){keepDraft();consumedNotification=`${props.initialThreadId||''}:${props.initialMessageId||''}`;contextKey.value=event.target.value;selected.value=null;newSubject.value=false;openedThread.value=null;draft.value='';subject.value='';}
 const raw=data=>Array.isArray(data)?data:Array.isArray(data?.messages)?data.messages:[];
 const params=thread=>({agencyId:thread.agency_id,serviceId:thread.service_id||undefined});
@@ -134,7 +151,7 @@ async function olderSubjects(){
 }
 async function openTopic(topic,{notifiedMessageId=null,notifiedRootId=null}={}){
   topic=orderedTopics.value.find(t=>Number(t.thread.thread_id)===Number(topic.thread.thread_id)&&(Number(t.id)===Number(topic.id)||t.legacyRoots.some(r=>Number(r.id)===Number(topic.id))))||topic;
-  keepDraft();const intent=++openIntent,key=contextKey.value;selected.value=topic;newSubject.value=false;messages.value=[];audience.value=[];replyCursors.value={};verifiedTopicKey.value='';highlightedMessageId.value=null;error.value='';opening.value=true;audienceChanged.value=false;audienceReviewed.value=false;restoreDraft();
+  keepDraft();const intent=++openIntent,key=contextKey.value;selected.value=topic;newSubject.value=false;messages.value=[];audience.value=[];replyCursors.value={};verifiedTopicKey.value='';highlightedMessageId.value=null;error.value='';opening.value=true;audienceChanged.value=false;audienceReviewed.value=false;verifiedDraftKey='';draft.value='';subject.value='';
   const actorId=auth.user?.id,current=()=>intent===openIntent&&key===contextKey.value&&actorId===auth.user?.id
     &&Number(selected.value?.id)===Number(topic.id)&&Number(selected.value?.thread?.thread_id)===Number(topic.thread.thread_id);
   try{
@@ -163,7 +180,7 @@ async function openTopic(topic,{notifiedMessageId=null,notifiedRootId=null}={}){
     // Reading original-audience history must not open a new conversation or
     // depend on current compose eligibility. Send rechecks these exact people.
     audience.value=thread.participants||[];
-    verifiedTopicKey.value=topicKey(topic);
+    verifiedTopicKey.value=topicKey(topic);restoreDraft();
     opening.value=false;
     await nextTick();
     if(!current())return;
@@ -190,7 +207,7 @@ async function earlierReplies(){
   }catch{if(intent===openIntent)error.value='Earlier replies could not be loaded. Try again.';}finally{if(intent===openIntent)opening.value=false;}
 }
 async function startSubject(){
-  keepDraft();const intent=++openIntent,key=contextKey.value;selected.value=null;messages.value=[];audience.value=[];replyCursors.value={};verifiedTopicKey.value='';highlightedMessageId.value=null;newSubject.value=true;opening.value=true;error.value='';audienceChanged.value=false;audienceReviewed.value=false;restoreDraft();
+  keepDraft();const intent=++openIntent,key=contextKey.value;selected.value=null;messages.value=[];audience.value=[];replyCursors.value={};verifiedTopicKey.value='';highlightedMessageId.value=null;newSubject.value=true;opening.value=true;error.value='';audienceChanged.value=false;audienceReviewed.value=false;verifiedDraftKey='';draft.value='';subject.value='';
   try{
     let thread=currentThread.value;
     if(!thread&&context.value?.provider?.id){
@@ -202,28 +219,35 @@ async function startSubject(){
     if(!thread?.thread_id)throw Error('No current conversation');
     const {data}=await api.get(`/guardian-portal/clients/${thread.client_id}/care-access`,{params:params(thread),skipGlobalLoading:true});
     if(intent!==openIntent||key!==contextKey.value)return;
-    audience.value=data.participants||[];
+    audience.value=data.participants||[];restoreDraft();
   }catch{if(intent===openIntent){audience.value=[];error.value='A current shared conversation is not available. Use Support.';}}
   finally{if(intent===openIntent)opening.value=false;}
 }
 async function send(){
-  if(sending.value||opening.value||!draft.value.trim()||(newSubject.value&&!subject.value.trim())||!audience.value.length||(audienceChanged.value&&!audienceReviewed.value))return;
+  if(sending.value||opening.value||blocksConversaSend(sendStatus.value)||!draft.value.trim()||(newSubject.value&&!subject.value.trim())||!audience.value.length||(audienceChanged.value&&!audienceReviewed.value))return;
   if(!newSubject.value&&!canReply.value)return;
   const thread=newSubject.value?currentThread.value:selected.value?.thread;
   if(!thread?.thread_id||thread.readOnly)return;
   const key=draftKey(),text=draft.value.trim(),enteredSubject=subject.value.trim(),root=newSubject.value?null:selected.value?.id,intent=++sendIntent;
+  const offline=beforeConversaDispatch();if(offline){updateSendStatus(key,offline);return;}
+  const identity=draftIdentity(),sameSession=()=>identity===draftIdentity(),current=()=>intent===sendIntent&&key===draftKey()&&sameSession();
+  let dispatched=false,accepted=false;
   sending.value=true;error.value='';
   try{
-    if(!await sharing.value?.ensureAcknowledged()||key!==draftKey())return;
+    if(!await sharing.value?.ensureAcknowledged()||!current())return;
+    const blocked=beforeConversaDispatch();if(blocked){updateSendStatus(key,blocked);return;}
+    updateSendStatus(key,{kind:'sending',message:'Sending — waiting for confirmation…'});dispatched=true;
     const {data}=await api.post(`/guardian-portal/messages/${thread.thread_id}`,{
       clientId:thread.client_id,body:text,...(root?{parentMessageId:root}:{subject:enteredSubject}),
       expectedRecipientUserIds:audience.value.map(p=>Number(p.id)).filter(id=>id>0&&id!==Number(auth.user?.id))
     },{params:params(thread),skipGlobalLoading:true});
-    if(intent!==sendIntent||key!==draftKey())return;
-    drafts.delete(key);draft.value='';subject.value='';
+    if (!Number.isSafeInteger(Number(data?.id)) || Number(data.id) < 1) throw Error('No message receipt');
+    accepted=true;
+    if(!current()){if(sameSession()){const old=drafts.get(key);if(old?.body?.trim()===text&&old?.subject?.trim()===enteredSubject)drafts.delete(key);updateSendStatus(key,{kind:'recorded',message:'Message sent. Check the original conversation before continuing.'});}return;}
+    updateSendStatus(key,null);drafts.delete(key);draft.value='';subject.value='';
     if(root){await openTopic({...selected.value,last_reply_at:data?.created_at||new Date().toISOString()});emit('refresh');}
     else{const posted={...data,subject:data?.subject||enteredSubject,thread};topics.value.push(posted);await openTopic(posted);emit('refresh');}
-  }catch(e){if(intent===sendIntent&&key===draftKey()){
+  }catch(e){if(sameSession())updateSendStatus(key,conversaDispatchFailure(e,{dispatched,accepted}));if(current()){
     const code=e.response?.data?.error?.code;
     if(['FAMILY_SHARED_AUDIENCE_REVIEW_REQUIRED','FAMILY_SHARED_AUDIENCE_CHANGED'].includes(code)){
       audienceChanged.value=true;audienceReviewed.value=false;
@@ -234,7 +258,7 @@ async function send(){
 function chooseContextForNotification(rows){const notification=`${props.initialThreadId||''}:${props.initialMessageId||''}`;const requested=notification!==consumedNotification&&props.threads.find(t=>Number(t.thread_id)===Number(props.initialThreadId));const matching=requested&&rows.find(c=>Number(c.client_id)===Number(requested.client_id)&&Number(c.agency_id)===Number(requested.agency_id)&&(!Number(requested.service_id)||Number(c.service_id)===Number(requested.service_id)));const wanted=matching?.key||(!rows.some(c=>c.key===contextKey.value)?rows[0]?.key||'':contextKey.value);if(wanted!==contextKey.value){keepDraft();contextKey.value=wanted;selected.value=null;newSubject.value=false;openedThread.value=null;draft.value='';subject.value='';}}
 watch(contexts,chooseContextForNotification,{immediate:true});
 watch(()=>[props.initialThreadId,props.initialMessageId],()=>chooseContextForNotification(contexts.value));
-watch(()=>auth.user?.id,()=>{++loadIntent;++openIntent;++sendIntent;topics.value=[];selected.value=null;messages.value=[];audience.value=[];drafts.clear();});
+watch(draftIdentity,()=>{++loadIntent;++openIntent;++sendIntent;topics.value=[];selected.value=null;messages.value=[];audience.value=[];drafts.clear();verifiedDraftKey='';sendRecovery.clear();sendStatus.value=null;draft.value='';subject.value='';sending.value=false;},{flush:'sync'});
 watch(()=>[contextKey.value,props.threads,props.initialThreadId,props.initialMessageId],()=>{if(contextKey.value)loadTopics();else{++loadIntent;++openIntent;topics.value=[];selected.value=null;messages.value=[];}},{immediate:true});
 onBeforeUnmount(()=>{++loadIntent;++openIntent;++sendIntent;drafts.clear();});
 </script>
@@ -278,12 +302,13 @@ onBeforeUnmount(()=>{++loadIntent;++openIntent;++sendIntent;drafts.clear();});
           </div>
           <p v-if="selected?.thread.readOnly" class="retained">{{ ft("These messages retain their original recipients. Start a new subject to reach everyone currently eligible.") }}</p>
           <form v-if="newSubject||canReply" class="subject-composer" @submit.prevent="send">
-            <label v-if="newSubject">{{ ft("Subject") }}<input v-model="subject" required maxlength="200" autocomplete="off" :disabled="sending" :placeholder="ft('What is this message about?')" /></label>
+            <label v-if="newSubject">{{ ft("Subject") }}<input v-model="subject" required maxlength="200" autocomplete="off" :disabled="sending||opening" :placeholder="ft('What is this message about?')" /></label>
             <div class="conversation-audience"><strong>{{ ft("Who can read and reply") }}</strong><ul><li v-for="p in audience" :key="p.id">{{ p.name }} · {{ ft(participantRole(p)) }}{{ Number(p.id)===Number(auth.user?.id)?' (you)':'' }}</li></ul><p>{{ ft("Secure messages are shared with the eligible family portal users listed here and the") }} {{ ft(teamLabel) }}. {{ learning ? 'They do not replace a scheduled tutoring session.' : 'They are not therapy and do not replace a scheduled session.' }}</p></div>
             <FamilySharingNotice ref="sharing" :agency-id="context?.agency_id" :scope-key="`${auth.user?.id}:${contextKey}:${selected?.id||'new'}`" />
-            <label>{{ ft("Message") }}<textarea ref="messageInput" v-model="draft" required rows="4" :disabled="sending" placeholder="Write to everyone listed above…" /></label>
-            <MessageLinkControl :textarea="messageInput" :disabled="sending" />
-            <button type="submit" :disabled="sending||opening||!draft.trim()||(newSubject&&!subject.trim())||!audience.length||audienceChanged">{{ sending?'Sending…':newSubject?'Send new subject':'Send reply' }}</button>
+            <label>{{ ft("Message") }}<textarea ref="messageInput" v-model="draft" required rows="4" :disabled="sending||opening" placeholder="Write to everyone listed above…" /></label>
+            <MessageLinkControl :textarea="messageInput" :disabled="sending||opening" />
+            <p v-if="sendStatus" role="alert">{{ sendStatus.message }} <button v-if="canRetryConversaSend(sendStatus)" type="button" :disabled="sending" @click="send">Retry</button><button v-if="sendStatus.kind==='review'" type="button" :disabled="sending" @click="acknowledgeSendReview">I checked — unlock composer</button><button v-if="sendStatus.kind==='recorded'" type="button" :disabled="sending" @click="clearRecordedDraft">Clear sent draft</button></p>
+            <button type="submit" :disabled="sending||opening||blocksConversaSend(sendStatus)||!draft.trim()||(newSubject&&!subject.trim())||!audience.length||audienceChanged">{{ sending?'Sending…':newSubject?'Send new subject':'Send reply' }}</button>
           </form>
           <details v-if="selected"><summary>{{ ft("Message security & activity") }}</summary><SecureMessageBanner :show-product-brand="false" :thread-id="selected.thread.thread_id" /></details>
         </template>

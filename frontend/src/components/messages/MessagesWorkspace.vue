@@ -1058,6 +1058,20 @@
                   </span>
                 </div>
                 <div v-if="attachError" class="error">{{ attachError }}</div>
+                <div v-if="sendStatus" class="error" role="alert">{{ sendStatus.message }}
+                  <button v-if="canRetryConversaSend(sendStatus) && nativeDraftState !== 'review'" type="button" :disabled="sending" @click="send">Retry</button>
+                  <button v-else-if="sendStatus.kind === 'review'" type="button" @click="loadMessages({markRead:false,scrollToBottom:false})">Check conversation</button>
+                  <button v-if="sendStatus.kind === 'review'" type="button" :disabled="sending" @click="acknowledgeSendReview">I checked — unlock composer</button>
+                  <button v-if="sendStatus.kind === 'recorded'" type="button" :disabled="sending" @click="clearRecordedDraft">Clear sent draft</button>
+                </div>
+                <div v-if="nativeDraftState" class="composer-destination" role="status">
+                  <span v-if="nativeDraftState==='saved' && draft">Draft saved privately</span>
+                  <span v-else-if="nativeDraftState==='saving'||nativeDraftState==='dirty'||nativeDraftState==='loading'">{{ nativeDraftState==='loading'?'Checking saved draft…':'Saving draft…' }}</span>
+                  <span v-else-if="nativeDraftState==='review'">A previous send requires review. <button type="button" @click="loadMessages({markRead:false,scrollToBottom:false})">Check conversation</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending'" @click="resolveNativeSendReview(false)">I checked — not sent</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending'" @click="resolveNativeSendReview(true)">I checked — discard draft</button></span>
+                  <span v-else-if="nativeDraftState==='error'">Draft not saved. Keep this page open. <button type="button" @click="nativeDraftSync.retry()">Retry save</button></span>
+                  <span v-else-if="nativeDraftState==='unsupported'">Drafts for this conversation are not saved across reload.</span>
+                  <span v-else-if="nativeDraftState==='conflict'">Saved draft changed. <button type="button" @click="resolveNativeDraft('local')">Keep my writing</button> <button type="button" @click="resolveNativeDraft('remote')">Use saved draft</button></span>
+                </div>
                 <div v-if="activeChannel" class="composer-destination">Sending to <strong>{{ activeConversationLabel }}</strong> · Visible to its members</div>
                 <div class="composer-wrap">
                   <textarea
@@ -1066,7 +1080,7 @@
                     rows="2"
                     :placeholder="composerPlaceholder"
                     :aria-label="composerPlaceholder"
-                    :disabled="!activeThreadId"
+                    :disabled="!activeThreadId || sending || nativeDraftState === 'review'"
                     @input="onDraftInput"
                     @keydown="onDraftKeydown"
                   />
@@ -1148,7 +1162,7 @@
               <button
                 class="btn btn-primary"
                 @click="send"
-                :disabled="!activeThreadId || sending || uploadingAttach || (!draft.trim() && !stagedAttachments.length)"
+                :disabled="!activeThreadId || sending || uploadingAttach || nativeDraftState === 'review' || blocksConversaSend(sendStatus) || (!draft.trim() && !stagedAttachments.length)"
               >Send</button>
             </div>
           </div>
@@ -1212,6 +1226,8 @@ import SecureMessageBanner from '../conversa/SecureMessageBanner.vue';
 import SecureFamilyAudience from '../session-comments/SecureFamilyAudience.vue';
 import { activeMemberships, isStandalonePlotline } from '../../utils/workingOrganization.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { beforeConversaDispatch, conversaDispatchFailure, createConversaSendRecovery, canRetryConversaSend, blocksConversaSend } from '../../utils/conversaSendRecovery.js';
+import { createConversaNativeDraftSync } from '../../utils/conversaNativeDraftSync.js';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
 import { useAgencyStore } from '../../store/agency';
@@ -1768,6 +1784,9 @@ const chatLoading = ref(false);
 const chatError = ref('');
 const draft = ref('');
 const sending = ref(false);
+const sendRecovery = createConversaSendRecovery();
+const sendStatus = ref(null);
+function updateSendStatus(key, status) { sendRecovery.set(key, status); if (key === composerDraftScope()) sendStatus.value = status; }
 const chatMessagesEl = ref(null);
 const selectMode = ref(false);
 const selectedMessageIds = ref([]);
@@ -1802,8 +1821,24 @@ function currentDraftKey() {
 }
 let editingDraftScope = null;
 let editingDraftAuthorized = false;
+let nativeDraftCapableThread = null;
+let restoringNativeDraft = false;
+const nativeDraftState = ref(null);
+const nativeDraftIdentity = sessionDraftScope;
+const nativeDraftScope = () => nativeDraftCapableThread === draftThreadScope() && authorizedDraftThread === draftThreadScope()
+  && activeMessageChannel.value === 'internal' && !replyRoot.value && isAuthenticated.value
+  ? { actorId:Number(meId.value), agencyId:Number(activeThreadAgencyId.value), threadId:Number(activeThreadId.value), identity:nativeDraftIdentity() } : null;
+const nativeDraftSync = createConversaNativeDraftSync({api,canUse:scope=>scope.identity===nativeDraftIdentity() && isAuthenticated.value,
+  onChange:state=>{nativeDraftState.value=state.state;restoringNativeDraft=true;draft.value=state.body;restoringNativeDraft=false;}});
+function activateNativeDraft(){const scope=nativeDraftScope();if(scope)void nativeDraftSync.open(scope,draft.value);}
+function warnUnsavedNativeDraft(event){if(nativeDraftSync.hasUnsaved()){event.preventDefault();event.returnValue='';}}
+watch(draft,body=>{if(!restoringNativeDraft&&nativeDraftScope())nativeDraftSync.edit(body);},{flush:'sync'});
+function resolveNativeDraft(choice){if(sending.value)return;if(window.confirm(choice==='local'?'Replace the saved draft in this conversation with your current writing?':'Use the saved draft instead of your current writing?'))void nativeDraftSync.resolve(choice);}
+watch(nativeDraftIdentity,()=>nativeDraftSync.reset(),{flush:'sync'});
 watch(sessionDraftScope, () => {
+  nativeDraftSync.deactivate();nativeDraftState.value=null;nativeDraftCapableThread=null;
   threadDrafts.clear();
+  sendRecovery.clear(); sendStatus.value = null;
   authorizedDraftThread = null;
   editingDraftScope = null;
   editingDraftAuthorized = false;
@@ -1811,6 +1846,7 @@ watch(sessionDraftScope, () => {
 }, { flush: 'sync' });
 watch(workspaceComposerScope, () => {
   ++workspaceComposerGeneration;
+  nativeDraftSync.deactivate();nativeDraftState.value=null;
   if (editingDraftScope) {
     if (draft.value.trim()) threadDrafts.set(editingDraftScope, draft.value);
     else if (editingDraftAuthorized) threadDrafts.delete(editingDraftScope);
@@ -1818,11 +1854,13 @@ watch(workspaceComposerScope, () => {
   const authorizedKey = currentDraftKey();
   editingDraftScope = composerDraftScope();
   editingDraftAuthorized = !!authorizedKey;
-  draft.value = threadDrafts.get(authorizedKey) || '';
+  sendStatus.value = sendRecovery.get(composerDraftScope());
+  draft.value = nativeDraftScope() ? '' : threadDrafts.get(authorizedKey) || '';
   stagedAttachments.value = [];
   attachError.value = '';
   uploadingAttach.value = false;
   sending.value = false;
+  activateNativeDraft();
 }, { flush: 'sync' });
 let nativeThreadSelection = 0;
 const nativeSelectionIdentity = () => JSON.stringify([meId.value, authStore.user?.role,
@@ -3346,13 +3384,19 @@ const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scr
     if (!request.isCurrent()) return false;
     activeMessageChannel.value = resp.data?.[0]?.message_channel || resp.headers?.['x-message-channel'] || (threads.value || []).find((t) => Number(t.thread_id) === Number(threadId))?.message_channel || 'internal';
     authorizedDraftThread = draftThreadScope();
+    const hasDraftHeader=['1','unavailable'].includes(resp.headers?.['x-conversa-native-drafts']) && resp.headers?.['x-message-channel']==='internal';
     const restoredKey = currentDraftKey();
     editingDraftAuthorized = !!restoredKey;
     if (restoredKey !== editingDraftScope || !draft.value) {
       editingDraftScope = restoredKey;
-      if (!draft.value) draft.value = threadDrafts.get(restoredKey) || '';
+      if (!draft.value && (!hasDraftHeader || replyRoot.value)) draft.value = threadDrafts.get(restoredKey) || '';
     }
     chatMessages.value = resp.data || [];
+    // The explicit response channel comes from the authorized native reader.
+    // Never infer draft eligibility from an empty response or a family preview.
+    if (hasDraftHeader) {
+      nativeDraftCapableThread=draftThreadScope();activateNativeDraft();
+    }
     chatError.value = '';
     if (scrollToBottom) {
       await scrollMessagesToBottom(request.isCurrent);
@@ -3379,6 +3423,7 @@ const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scr
     if (!request.isCurrent()) return false;
     if ([401, 403, 404].includes(e?.response?.status)) {
       chatMessages.value = [];
+      nativeDraftSync.reset();nativeDraftState.value=null;nativeDraftCapableThread=null;
       if (e.response.status === 401) threadDrafts.clear();
       else {
         const deniedScope = draftThreadScope();
@@ -3400,16 +3445,29 @@ const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scr
 };
 
 const send = async () => {
-  if (!activeThreadId.value || sending.value) return;
+  if (!activeThreadId.value || sending.value || nativeDraftState.value==='review' || blocksConversaSend(sendStatus.value)) return;
   const composer = captureWorkspaceComposer();
-  const thread = activeThreadId.value;
-  if (activeMessageChannel.value === 'secure' && (!await sharedAudience.value?.prepareSend() || !composer.current())) return;
-  if (!composer.current()) return;
+  const thread = activeThreadId.value, key = composerDraftScope(), identity=sessionDraftScope();
+  const sameSession=()=>identity===sessionDraftScope();
   const body = draft.value.trim();
   const attachments = [...(stagedAttachments.value || [])];
   if (!body && !attachments.length) return;
+  const offline = beforeConversaDispatch();
+  if (offline) { updateSendStatus(key, offline); return; }
+  sending.value = true;
+  let dispatched = false, accepted = false, draftTicket = null;
   try {
-    sending.value = true;
+    if (authorizedDraftThread !== draftThreadScope() && (!await loadMessages({markRead:false,scrollToBottom:false}) || !composer.current())) return;
+    if (activeMessageChannel.value === 'secure' && (!await sharedAudience.value?.prepareSend() || !composer.current())) return;
+    if (!composer.current() || draft.value.trim() !== body || attachments.length !== stagedAttachments.value.length || attachments.some((a,i)=>a!==stagedAttachments.value[i])) return;
+    const blocked = beforeConversaDispatch();
+    if (blocked) { updateSendStatus(key, blocked); return; }
+    draftTicket=await nativeDraftSync.prepareSend();
+    if(!composer.current())return;
+    if(draftTicket===false){updateSendStatus(key,{kind:'not_sent',message:'Not sent — resolve the saved draft status first. Your writing is preserved.'});return;}
+    if(draft.value.trim()!==body || attachments.length!==stagedAttachments.value.length || attachments.some((a,i)=>a!==stagedAttachments.value[i]))return;
+    const lateOffline=beforeConversaDispatch();if(lateOffline){updateSendStatus(key,{kind:'not_sent',message:'Not sent — connection lost before dispatch. Review the saved draft and retry after reconnecting.'});return;}
+    updateSendStatus(key, null);
     attachError.value = '';
     mentionSuggestions.value = [];
     reactionPickerFor.value = null;
@@ -3417,9 +3475,21 @@ const send = async () => {
     if (activeMessageChannel.value === 'secure') payload.expectedRecipientUserIds = [...(sharedAudience.value?.recipientUserIds || [])];
     if (attachments.length) payload.attachments = attachments;
     if (replyRoot.value?.id) payload.parentMessageId = replyRoot.value.id;
-    await api.post(`/chat/threads/${thread}/messages`, payload, { skipGlobalLoading: true });
-    if (!composer.current()) return;
-    draft.value = ''; stagedAttachments.value = [];
+    dispatched = true;updateSendStatus(key,{kind:'sending',message:'Sending — waiting for confirmation…'});
+    const response = await api.post(`/chat/threads/${thread}/messages`, payload, { skipGlobalLoading: true });
+    if (!Number.isSafeInteger(Number(response?.data?.id)) || Number(response.data.id) < 1) throw new Error('No message receipt');
+    accepted = true;
+    if(!sameSession())return;
+    if(draftTicket && !await nativeDraftSync.clearSent(draftTicket)){
+      if(sameSession())updateSendStatus(key,{kind:'recorded',message:'Message sent. The saved draft could not be cleared; do not send the same writing again.'});
+      if(composer.current())void loadMessages({markRead:false,scrollToBottom:true});
+      return;
+    }
+    if (!composer.current()) { if(sameSession()){if(threadDrafts.get(key)?.trim()===body)threadDrafts.delete(key);updateSendStatus(key,{kind:'recorded',message:'Message sent. Check the conversation before composing another message.'});}return; }
+    updateSendStatus(key, null);
+    if (draft.value.trim() === body) draft.value = '';
+    if(!draft.value)threadDrafts.delete(key);
+    stagedAttachments.value = stagedAttachments.value.filter(a => !attachments.includes(a));
     await loadMessages({ markRead: true, scrollToBottom: !replyRoot.value });
     if (replyRoot.value) {
       await refreshReplyPanel();
@@ -3430,13 +3500,33 @@ const send = async () => {
     if (mainTab.value === 'threads') loadThreadsInbox().catch(() => {});
     if (mainTab.value === 'mentions') loadMentionsInbox().catch(() => {});
   } catch (e) {
-    if (!composer.current()) return;
-    if (['FAMILY_SHARED_AUDIENCE_REVIEW_REQUIRED','FAMILY_SHARED_AUDIENCE_CHANGED'].includes(e.response?.data?.error?.code)) await sharedAudience.value?.refreshAfterAudienceChange();
-    chatError.value = e.response?.data?.error?.message || 'Failed to send message';
+    if(!sameSession())return;
+    updateSendStatus(key, conversaDispatchFailure(e, { dispatched, accepted }));
+    if (composer.current() && ['FAMILY_SHARED_AUDIENCE_REVIEW_REQUIRED','FAMILY_SHARED_AUDIENCE_CHANGED'].includes(e.response?.data?.error?.code)) await sharedAudience.value?.refreshAfterAudienceChange();
   } finally {
+    if(draftTicket && !dispatched && sameSession())await nativeDraftSync.cancelPrepared(draftTicket);
     if (composer.current()) sending.value = false;
   }
 };
+
+async function acknowledgeSendReview() {
+  if(sending.value||sendStatus.value?.kind!=='review')return;
+  if(nativeDraftSync.active())return resolveNativeSendReview(false);
+  if(window.confirm('Confirm through authorized message records that the original send never occurred. If uncertain, do not unlock or resend. This only unlocks the composer; it does not send anything.'))updateSendStatus(composerDraftScope(),null);
+}
+async function resolveNativeSendReview(discard){
+  if(sending.value||sendStatus.value?.kind==='sending')return;
+  const key=composerDraftScope();
+  if(!window.confirm(discard?'Confirm you reviewed the original message and want to discard this draft.':'Confirm through authorized message records that the original send never occurred. If uncertain, do not unlock or resend. This unlocks the composer without sending.'))return;
+  if(await nativeDraftSync.resolveReview(discard))updateSendStatus(key,null);
+}
+async function clearRecordedDraft(){
+  if(sending.value||sendStatus.value?.kind!=='recorded'||!window.confirm('Discard this remaining draft after reviewing the recorded message?'))return;
+  const key=composerDraftScope();
+  if(nativeDraftSync.active() && !await nativeDraftSync.resolveReview(true))return;
+  if(key!==composerDraftScope())return;
+  draft.value='';stagedAttachments.value=[];threadDrafts.delete(key);updateSendStatus(key,null);
+}
 
 const unsend = async (m) => {
   if (!activeThreadId.value || !m?.id) return;
@@ -3783,6 +3873,7 @@ function onDocClickClosePickers(e) {
 
 onMounted(async () => {
   document.addEventListener('click', onDocClickClosePickers);
+  window.addEventListener('beforeunload',warnUnsavedNativeDraft);
   if (!isAuthenticated.value) return;
   ensureComposeAgency();
   // Superadmin HQ often has an empty membership list — load catalog so tenant chips show names.
@@ -3801,6 +3892,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener('beforeunload',warnUnsavedNativeDraft);nativeDraftSync.deactivate();
   linkedThreadReads.cancel();
   replyPanelRequest++;
   messageReads.cancel();

@@ -4,8 +4,8 @@ import { DEPARTMENTAL_GROUPS, assertDepartmentalGroupAccess } from './department
 import { isFoundersGroup } from './foundersGroupPolicy.js';
 const emails = value => (Array.isArray(value) ? value : [value]).flatMap(v => String(v || '').match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || []).map(e => e.toLowerCase());
 const json = value => typeof value === 'string' ? JSON.parse(value || '[]') : value || [];
-async function findGroups(where, params) {
-  try { const [rows] = await pool.execute(`SELECT g.*,a.is_active,a.organization_type,a.slug,a.feature_flags FROM managed_workspace_groups g JOIN agencies a ON a.id=g.agency_id WHERE ${where}`,params); return rows || []; }
+async function findGroups(where, params, db = pool) {
+  try { const [rows] = await db.execute(`SELECT g.*,a.is_active,a.organization_type,a.slug,a.feature_flags FROM managed_workspace_groups g JOIN agencies a ON a.id=g.agency_id WHERE ${where}`,params); return rows || []; }
   catch(e) { if(e.code==='ER_NO_SUCH_TABLE')return []; throw e; }
 }
 export async function assertManagedGroupManager(group, userId) {
@@ -13,12 +13,12 @@ export async function assertManagedGroupManager(group, userId) {
   const [[row]] = await pool.execute(`SELECT u.*,ua.is_active AS membership_active FROM users u JOIN user_agencies ua ON ua.user_id=u.id WHERE u.id=? AND ua.agency_id=?`,[userId,group.agency_id]);
   if(!row || !activeManagedStaff(row)) throw Object.assign(new Error('Active staff membership is required to contact this group.'),{status:403,code:'GROUP_MANAGER_REQUIRED'});
 }
-export async function assertManagedChatPost(threadId,userId) {
-  const groups=await findGroups('g.chat_thread_id=?',[threadId]);
+export async function assertManagedChatPost(threadId,userId,db = pool) {
+  const groups=await findGroups('g.chat_thread_id=?',[threadId],db);
   if(!groups.length)return;
   const group=groups[0];
-  if (DEPARTMENTAL_GROUPS[group.group_key]) await assertDepartmentalGroupAccess({ agencyId: group.agency_id, userId, groupKey: group.group_key });
-  const [[row]]=await pool.execute(`SELECT u.*,ua.is_active AS membership_active
+  if (DEPARTMENTAL_GROUPS[group.group_key]) await assertDepartmentalGroupAccess({ agencyId: group.agency_id, userId, groupKey: group.group_key, db });
+  const [[row]]=await db.execute(`SELECT u.*,ua.is_active AS membership_active
     FROM chat_thread_participants p JOIN users u ON u.id=p.user_id
     JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=?
     WHERE p.thread_id=? AND p.user_id=?`,[group.agency_id,threadId,userId]);

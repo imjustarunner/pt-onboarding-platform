@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createRequire} from 'node:module';
+assert.equal(process.env.PERF_ISOLATION_MODE,'1');
+assert.equal(process.env.DB_HOST,'127.0.0.1');
+assert.equal(process.env.DB_NAME,'perf_09a_main');
+const {chromium}=createRequire(process.cwd()+'/package.json')('playwright');
+const {app}=await import('../../../../backend/src/server.js');
+const fixture=JSON.parse(fs.readFileSync(process.env.PACKAGE09A_FIXTURES));
+const server=app.listen(0,'127.0.0.1');await new Promise(ok=>server.once('listening',ok));
+const origin='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({channel:'chrome'});const page=await browser.newPage();await page.goto(origin+'/api/health');
+try{
+  const status=await page.evaluate(async v=>(await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)})).status,{email:fixture.emails[0],password:fixture.pass});
+  assert.equal(status,200);
+  const check=()=>page.evaluate(async ([u,a,t])=>{const path='/api/chat/threads/'+t;const messages=await fetch(path+'/messages');const draft=await fetch(path+'/draft?agencyId='+a+'&expectedActorId='+u);
+    const result=await draft.json();return [messages.status,messages.headers.get('x-conversa-native-drafts'),draft.status,result.revision??null];},[fixture.users[0],fixture.agencies[0],fixture.threads[0]]);
+  delete process.env.CONVERSA_NATIVE_DRAFTS_ENABLED;
+  assert.deepEqual(await check(),[200,null,503,null]);console.log('PASS default-off pairing keeps normal native read and denies draft service');
+  process.env.CONVERSA_NATIVE_DRAFTS_ENABLED='true';const primary=process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;delete process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;
+  assert.deepEqual(await check(),[200,'unavailable',503,null]);console.log('PASS missing key blocks new saves and flags unavailable persisted review');
+  process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64=primary;const verified=await check();assert.deepEqual(verified.slice(0,3),[200,'1',200]);assert.ok(verified[3]>0);console.log('PASS fresh backend process reads existing nonzero revision after key restoration');
+  const testedOrigin='http://127.0.0.1:41098';const cors=await fetch(origin+'/api/health',{headers:{Origin:testedOrigin}});assert.equal(cors.headers.get('access-control-allow-origin'),testedOrigin);
+  const exposed=cors.headers.get('access-control-expose-headers').toLowerCase();
+  for(const h of ['x-message-channel','x-conversa-native-drafts'])assert.ok(exposed.split(',').map(s=>s.trim()).includes(h));console.log('PASS allowed CORS origin exposes both capability headers');
+  const url=origin+'/api/chat/threads/'+fixture.threads[0]+'/draft';
+  const options=who=>({method:'OPTIONS',headers:{Origin:who,'Access-Control-Request-Method':'PUT','Access-Control-Request-Headers':'content-type'}});
+  const allowed=await fetch(url,options(testedOrigin));assert.ok(allowed.ok);assert.ok(allowed.headers.get('access-control-allow-methods').includes('PUT'));
+  const foreign=await fetch(url,options('https://untrusted.example.invalid'));assert.notEqual(foreign.headers.get('access-control-allow-origin'),'https://untrusted.example.invalid');console.log('PASS draft PUT preflight permits the configured origin and withholds a grant from unrelated origins');
+}finally{await browser.close();server.closeAllConnections();await new Promise(ok=>server.close(ok));}
+process.exit(0);
