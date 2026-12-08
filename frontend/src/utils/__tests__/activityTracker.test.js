@@ -317,3 +317,32 @@ it.each(['super_admin','admin','provider','school_staff'])('recovers a synthetic
  expect(mocks.get).toHaveBeenCalledTimes(2);expect(store.isLocked).toBe(false);expect(store.verificationFailed).toBe(false);
  expect(mocks.logout).not.toHaveBeenCalled();expect(mocks.post.mock.calls.some(([url])=>url==='/auth/session-activity')).toBe(false);
 });
+
+it('throttles rapid visibility refreshes while safely active and skips hidden-tab peer storage polls', async () => {
+  policy = { idleBeforeTimedownSeconds: 600, timedownSeconds: 120, useLockScreen: false };
+  serverSession = { phase: 'active', lastActivityAt: Date.now(), lockAt: Date.now() + 600000, expiresAt: Date.now() + 720000, serverNow: Date.now() };
+  await startActivityTracking();
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+
+  // Rapid visibility focus within 30s while well ahead of lockAt does not spam /session-lock-config.
+  await vi.advanceTimersByTimeAsync(5000);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+
+  // Hidden background tabs do not poll /session-lock-config on every 15s peer storage flush.
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  const key = sessionStorageKey(7, 'login-one');
+  const shared = JSON.stringify({ ...serverSession, serverNow: Date.now() });
+  localStorage.setItem(key, shared);
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue: shared }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+
+  // Once >=30s have elapsed and the tab returns visible, visibilitychange refreshes normally.
+  await vi.advanceTimersByTimeAsync(30000);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mocks.get).toHaveBeenCalledTimes(2);
+});

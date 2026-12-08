@@ -15,6 +15,7 @@ import { isPlotlineHost } from '../utils/plotline';
 import { isSchoolCareBridgePath, schoolCareBridgePath, schoolCareBridgeWorkflowPath } from '../utils/schoolCareBridge.js';
 import { canAccessBillingWorkspace } from '../config/medicalBillingAccess.js';
 import { setRememberedGoogleLogin } from '../utils/loginRemember';
+import { startActivityTracking } from '../utils/activityTracker';
 import { createRouter, createWebHistory } from 'vue-router';
 import { preservesClientChartScroll } from '../utils/clientChartNavigation.js';
 import { hasRequiredRouteRole } from './routeRoleAccess.js';
@@ -5426,16 +5427,37 @@ router.beforeEach(async (to, from, next) => {
   let cookieBootstrapAttempted = false;
   const tryBootstrapAuthFromCookie = async () => {
     if (cookieBootstrapAttempted) return authStore.isAuthenticated;
-    if (authStore.isAuthenticated && String(to.query?.sso || '') !== '1') return true;
+    const isSsoHandoff = String(to.query?.sso || '') === '1';
+    if (authStore.isAuthenticated && !isSsoHandoff) return true;
     cookieBootstrapAttempted = true;
     const bootstrapIsCurrent = captureOrganizationNavigation(authStore, navigation);
     try {
-      const resp = await api.get('/users/me', { skipStoredAgency: true, skipGlobalLoading: true, skipAuthRedirect: true, timeout: 10000 });
+      const resp = await api.get('/users/me', {
+        ...(isSsoHandoff ? { params: { loginBootstrap: '1' } } : {}),
+        cookieAuthOnly: true,
+        skipStoredAgency: true,
+        skipGlobalLoading: true,
+        skipAuthRedirect: true,
+        timeout: 20000
+      });
       if (!bootstrapIsCurrent()) return authStore.isAuthenticated;
-      const u = resp?.data || null;
+      const raw = resp?.data || null;
+      const { loginBootstrap, ...u } = raw && typeof raw === 'object' ? raw : {};
       if (!u || (!u.id && !u.email)) return false;
-      authStore.setAuth(null, u, localStorage.getItem('sessionId') || null);
-      if (String(to.query?.sso || '') === '1') {
+      const nextSessionId = loginBootstrap?.sessionId || localStorage.getItem('sessionId') || null;
+      if (isSsoHandoff) {
+        authStore.clearAuth();
+      }
+      authStore.setAuth(null, u, nextSessionId);
+      if (Array.isArray(loginBootstrap?.agencies)) {
+        agencyStore.applyLoginAgencies(loginBootstrap.agencies);
+      }
+      if (loginBootstrap?.security && nextSessionId) {
+        startActivityTracking({
+          bootstrap: { ...loginBootstrap.security, userId: u.id, sessionId: nextSessionId }
+        }).catch(() => {});
+      }
+      if (isSsoHandoff) {
         signalFreshLogin();
         const orgSlug = String(to.query?.ssoOrg || to.params?.organizationSlug || '').trim().toLowerCase();
         if (orgSlug) setRememberedGoogleLogin({

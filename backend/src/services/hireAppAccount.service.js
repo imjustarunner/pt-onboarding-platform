@@ -49,7 +49,21 @@ async function appOnlyAgencyForUser(user,database=pool) {
  if(!isStaffAccount(user)||enabled(user.login_is_group_email))return null;
  // The saved hiring owner survives offboarding and membership removal. A QA
  // membership alone must never reclassify an unrelated employer's hire.
- const [agencies]=await database.execute(`SELECT a.id,a.slug,a.is_active,a.is_archived,a.feature_flags,j.onboarding_completed_at AS hire_onboarding_completed_at FROM agencies a LEFT JOIN hire_journeys j ON j.user_id=? LEFT JOIN hiring_profiles hp ON hp.candidate_user_id=? LEFT JOIN hiring_job_descriptions jd ON jd.id=hp.job_description_id WHERE a.id=COALESCE(j.agency_id,jd.agency_id)`,[user.id,user.id]);
+ // Drive from indexed user lookups rather than scanning the entire agencies table.
+ const [agencies]=await database.execute(
+  `SELECT a.id,a.slug,a.is_active,a.is_archived,a.feature_flags,j.onboarding_completed_at AS hire_onboarding_completed_at
+     FROM hire_journeys j
+     JOIN agencies a ON a.id=j.agency_id
+    WHERE j.user_id=?
+   UNION ALL
+   SELECT a.id,a.slug,a.is_active,a.is_archived,a.feature_flags,NULL AS hire_onboarding_completed_at
+     FROM hiring_profiles hp
+     JOIN hiring_job_descriptions jd ON jd.id=hp.job_description_id
+     JOIN agencies a ON a.id=jd.agency_id
+    WHERE hp.candidate_user_id=?
+      AND NOT EXISTS (SELECT 1 FROM hire_journeys j2 WHERE j2.user_id=?)`,
+  [user.id,user.id,user.id]
+ );
  const agency=agencies.find(a=>hireAccountModeForUser(a)==='app_only');
  if(agency)appOnlyHireDomain(agency);
  return agency||null;

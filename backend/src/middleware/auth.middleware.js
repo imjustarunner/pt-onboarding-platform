@@ -15,7 +15,7 @@ import { runWithAgencyAccess } from '../utils/agencyAccessContext.js';
 import { isSupervisorActor, supervisorHasSuperviseeInSchool } from '../utils/supervisorSchoolAccess.js';
 import { canUserManageClub, getUserClubMembership, inferLegacyClubRole } from '../utils/sscClubAccess.js';
 import { hasTenantAccess } from '../utils/meDashboardTenantScope.js';
-import { getSessionSecurity, sessionRouteAllowed, invalidateSessionPolicyCache } from '../services/sessionSecurity.service.js';
+import { getSessionSecurity, sessionRouteAllowed, invalidateSessionPolicyCache, sessionSecurityKey } from '../services/sessionSecurity.service.js';
 import { enforceAccountSecurity } from './accountSecurity.middleware.js';
 import { enforceSchoolCareBridgeScope } from './schoolCareBridgeScope.middleware.js';
 import { recordAccountSession } from '../services/personalSessionHistory.service.js';
@@ -95,6 +95,7 @@ async function resolveEffectiveRole(req) {
 
   try {
     const agency = await Agency.findById(agencyId);
+    req.__resolvedAgency = { id: agencyId, agency };
     const orgType = String(agency?.organization_type || '').toLowerCase();
 
     if (orgType === 'affiliation') {
@@ -102,7 +103,9 @@ async function resolveEffectiveRole(req) {
       req.user.effectiveRole = membership?.club_role ?? inferLegacyClubRole(req.user.role);
     } else {
       if (req.user.role === 'club_manager') {
-        const dbUser = await User.findById(req.user.id);
+        const dbUser = (req.__authSnapshot?.user && Number(req.__authSnapshot.user.id) === Number(req.user.id))
+          ? req.__authSnapshot.user
+          : await User.findById(req.user.id);
         req.user.effectiveRole = dbUser?.work_role ?? 'provider';
       } else {
         req.user.effectiveRole = req.user.role;
@@ -127,6 +130,104 @@ export const requireBackofficeAdminOrClubManager = (req, res, next) => {
   }
   return res.status(403).json({ error: { message: 'Admin access required' } });
 };
+
+async function loadPerRequestAuthSnapshot(decoded, token) {
+  const userId = Number(decoded?.id);
+  if (!Number.isSafeInteger(userId) || userId < 1 || decoded?.type === 'approved_employee' || isNonUserStationToken(decoded)) {
+    return null;
+  }
+  const sessionKey = sessionSecurityKey(decoded, token);
+  try {
+    const [rows] = await pool.execute(
+      `SELECT
+         u.id, u.role, u.work_role, u.status, u.is_active, u.is_archived,
+         u.identity_product, u.is_hourly_worker, u.email,
+         u.password_changed_at, u.temporary_password_set_at,
+         u.login_is_group_email, u.passwordless_token_purpose, u.completed_at,
+         u.work_email, u.sso_password_override,
+         (u.password_hash IS NOT NULL AND u.password_hash <> '') AS app_password_ready,
+         r.reject_issued_before,
+         ass.session_key AS ass_session_key, ass.user_id AS ass_user_id,
+         ass.last_activity_at AS ass_last_activity_at, ass.locked_at AS ass_locked_at,
+         ass.revoked_at AS ass_revoked_at, ass.absolute_expires_at AS ass_absolute_expires_at,
+         ass.failed_pin_attempts AS ass_failed_pin_attempts, ass.end_reason AS ass_end_reason,
+         ass.session_ref AS ass_session_ref, ass.started_at AS ass_started_at, ass.ip_source AS ass_ip_source,
+         m.enabled_at AS mfa_enabled_at, m.factor_version AS mfa_factor_version,
+         ams.verified_at AS mfa_verified_at, ams.factor_version AS mfa_session_version, ams.device_id AS mfa_device_id,
+         amd.revoked_at AS mfa_device_revoked_at, amd.expires_at AS mfa_device_expires_at
+       FROM users u
+       LEFT JOIN user_auth_revocations r ON r.user_id = u.id
+       LEFT JOIN auth_session_security ass ON ass.session_key = ?
+       LEFT JOIN account_mfa m ON m.user_id = u.id
+       LEFT JOIN account_mfa_sessions ams ON ams.user_id = u.id AND ams.session_key = ?
+       LEFT JOIN account_mfa_devices amd ON amd.id = ams.device_id AND amd.user_id = u.id
+       WHERE u.id = ?
+       LIMIT 1`,
+      [sessionKey, sessionKey, userId]
+    );
+    const row = rows?.[0];
+    if (!row) return null;
+    const user = {
+      id: row.id,
+      role: row.role,
+      work_role: row.work_role,
+      status: row.status,
+      is_active: row.is_active,
+      is_archived: row.is_archived,
+      identity_product: row.identity_product,
+      is_hourly_worker: row.is_hourly_worker,
+      email: row.email,
+      password_changed_at: row.password_changed_at,
+      temporary_password_set_at: row.temporary_password_set_at,
+      login_is_group_email: row.login_is_group_email,
+      passwordless_token_purpose: row.passwordless_token_purpose,
+      completed_at: row.completed_at,
+      work_email: row.work_email,
+      sso_password_override: row.sso_password_override,
+      app_password_ready: row.app_password_ready
+    };
+    const sessionRow = row.ass_session_key ? {
+      session_key: row.ass_session_key,
+      user_id: row.ass_user_id,
+      last_activity_at: row.ass_last_activity_at,
+      locked_at: row.ass_locked_at,
+      revoked_at: row.ass_revoked_at,
+      absolute_expires_at: row.ass_absolute_expires_at,
+      failed_pin_attempts: row.ass_failed_pin_attempts,
+      end_reason: row.ass_end_reason,
+      session_ref: row.ass_session_ref,
+      started_at: row.ass_started_at,
+      ip_source: row.ass_ip_source
+    } : undefined;
+    const mfaRow = {
+      role: row.role,
+      email: row.email,
+      password_changed_at: row.password_changed_at,
+      temporary_password_set_at: row.temporary_password_set_at,
+      enabled_at: row.mfa_enabled_at,
+      factor_version: row.mfa_factor_version,
+      verified_at: row.mfa_verified_at,
+      session_version: row.mfa_session_version,
+      device_id: row.mfa_device_id,
+      device_revoked_at: row.mfa_device_revoked_at,
+      device_expires_at: row.mfa_device_expires_at,
+      reject_issued_before: row.reject_issued_before
+    };
+    return {
+      user,
+      sessionKey,
+      reject_issued_before: row.reject_issued_before ?? null,
+      is_hourly_worker: row.is_hourly_worker,
+      sessionRow,
+      mfaRow
+    };
+  } catch (error) {
+    if (error?.code === 'ER_BAD_FIELD_ERROR' || error?.code === 'ER_NO_SUCH_TABLE') {
+      return null;
+    }
+    return null;
+  }
+}
 
 export const authenticate = async (req, res, next) => {
   const perfAuth0 = isPerfInstrumentationEnabled() ? performance.now() : 0;
@@ -286,9 +387,11 @@ export const authenticate = async (req, res, next) => {
     }
 
     const decoded = jwt.verify(token, config.jwt.secret);
+    const authSnapshot = await loadPerRequestAuthSnapshot(decoded, token);
+    if (authSnapshot) req.__authSnapshot = authSnapshot;
     const gateChecks = await Promise.allSettled([
-      assertFullSuitePrincipal(decoded),
-      assertHireStaffAccess(decoded),
+      assertFullSuitePrincipal(decoded, pool, { preloadedUser: authSnapshot?.user }),
+      assertHireStaffAccess(decoded, { preloadedUser: authSnapshot?.user }),
       assertPasskeySession(decoded)
     ]);
     for (const check of gateChecks) {
@@ -297,9 +400,11 @@ export const authenticate = async (req, res, next) => {
     req.authClaims = decoded;
     await req.auditIdentify?.(decoded);
     res.set('Cache-Control', 'no-store');
-    if (['/api/auth/session-lock-config', '/api/auth/verify-session-pin'].includes(requestPath) || (requestPath === '/api/auth/session-activity' && req.body?.action === 'resume')) invalidateSessionPolicyCache();
+    if (['/api/auth/session-lock-config', '/api/auth/verify-session-pin'].includes(requestPath) || (requestPath === '/api/auth/session-activity' && req.body?.action === 'resume')) invalidateSessionPolicyCache(decoded.id || decoded.email);
     // Validate deadlines even when no browser timer/heartbeat has run.
-    if (req.sessionSecurity === undefined) req.sessionSecurity = await getSessionSecurity(decoded, token);
+    if (req.sessionSecurity === undefined) {
+      req.sessionSecurity = await getSessionSecurity(decoded, token, authSnapshot ? { preloaded: authSnapshot } : undefined);
+    }
     if (!req.sessionSecurity?.metadataRecorded) await recordAccountSession(decoded, req);
     if (!sessionRouteAllowed(req.sessionSecurity, req.method, requestPath)) {
       const expired = req.sessionSecurity.state.phase === 'expired';

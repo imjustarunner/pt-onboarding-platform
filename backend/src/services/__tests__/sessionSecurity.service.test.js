@@ -130,4 +130,33 @@ describe('server session transitions', () => {
     await expect(changeSessionSecurity(security(), 1, 'resume', '123456')).rejects.toMatchObject({ code: 'PIN_NOT_SET' });
     expect(mocks.connection.rollback).toHaveBeenCalled();
   });
+  it('scopes invalidateSessionPolicyCache(userId) to that user without wiping other users', async () => {
+    invalidateSessionPolicyCache();
+    mocks.execute.mockResolvedValue([[]]);
+    await loadSessionPolicy({ id: 101, role: 'admin' });
+    await loadSessionPolicy({ id: 202, role: 'admin' });
+    const callsAfterWarm = mocks.execute.mock.calls.length;
+    invalidateSessionPolicyCache(101);
+    // User 202 remains cached (0 new SQL queries).
+    await loadSessionPolicy({ id: 202, role: 'admin' });
+    expect(mocks.execute.mock.calls.length).toBe(callsAfterWarm);
+    // User 101 reloads from DB.
+    await loadSessionPolicy({ id: 101, role: 'admin' });
+    expect(mocks.execute.mock.calls.length).toBeGreaterThan(callsAfterWarm);
+  });
+  it('reuses preloaded per-request auth snapshot without duplicate revocation/session queries', async () => {
+    invalidateSessionPolicyCache();
+    mocks.execute.mockResolvedValue([[]]);
+    const activeRow = { ...row, last_activity_at: new Date(), locked_at: null, revoked_at: null, session_ref: 'ref', started_at: new Date(), ip_source: 'x' };
+    const result = await getSessionSecurity(
+      { id: 303, role: 'admin', sessionId: 'signed-snap', iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600 },
+      'tok',
+      { preloaded: { reject_issued_before: null, is_hourly_worker: 0, sessionRow: activeRow } }
+    );
+    expect(result.state.phase).toBe('active');
+    const sqls = mocks.execute.mock.calls.map(([sql]) => sql);
+    expect(sqls.some(s => s.includes('user_auth_revocations'))).toBe(false);
+    expect(sqls.some(s => s.includes('auth_session_security'))).toBe(false);
+    expect(sqls.some(s => s.startsWith('SELECT is_hourly_worker'))).toBe(false);
+  });
 });

@@ -16,7 +16,12 @@ export function requireAccountSession(req) {
 export async function accountSecurityState(req) {
   if (req.accountSecurityState) return req.accountSecurityState;
   if (!req.user?.id) return { enabled: false, verified: false, required: true };
-  const [rows] = await pool.execute(`SELECT u.role, u.email, u.password_changed_at, u.temporary_password_set_at, m.enabled_at, m.factor_version,
+  let row;
+  const snap = req.__authSnapshot;
+  if (snap?.mfaRow && snap.user?.id === Number(req.user.id) && snap.sessionKey === (req.sessionSecurity?.key || '')) {
+    row = snap.mfaRow;
+  } else {
+    const [rows] = await pool.execute(`SELECT u.role, u.email, u.password_changed_at, u.temporary_password_set_at, m.enabled_at, m.factor_version,
     s.verified_at, s.factor_version session_version, s.device_id,
     d.revoked_at device_revoked_at, d.expires_at device_expires_at,
     r.reject_issued_before
@@ -24,7 +29,8 @@ export async function accountSecurityState(req) {
     LEFT JOIN account_mfa_sessions s ON s.user_id=u.id AND s.session_key=?
     LEFT JOIN account_mfa_devices d ON d.id=s.device_id AND d.user_id=u.id
     LEFT JOIN user_auth_revocations r ON r.user_id=u.id WHERE u.id=?`, [req.sessionSecurity?.key || '', req.user.id]);
-  const row = rows[0];
+    row = rows[0];
+  }
   if (!row) throw securityError('ACCOUNT_NOT_FOUND', 'Sign in again.', 401);
   const afterReset = at => at && new Date(at).getTime() >= Math.max(new Date(row.password_changed_at || 0).getTime(), new Date(row.temporary_password_set_at || 0).getTime(), Number(row.reject_issued_before || 0) * 1000);
   let verified = !!row.enabled_at && row.session_version === row.factor_version && afterReset(row.verified_at)

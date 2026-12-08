@@ -223,12 +223,20 @@ function onStorage(event) {
   // Confirm unlocks with the server; no code/token is placed in shared storage.
   // A verification response must not echo a peer's storage update back to it.
   // Otherwise two open tabs continuously verify and rebroadcast serverNow.
-  if (state?.phase === 'active') void refresh({ broadcast: false }).catch(() => {});
+  // Hidden background tabs do not need to hammer /session-lock-config on every
+  // 15-second peer activity flush; onVisibility verifies as soon as they return.
+  if (state?.phase === 'active' && document.visibilityState === 'visible') {
+    void refresh({ broadcast: false }).catch(() => {});
+  }
 }
 function onVisibility() {
   if (!isTracking || document.visibilityState !== 'visible') return;
   readShared(); reconcile();
-  if (!timeoutInFlight) void refresh().catch(() => {});
+  if (timeoutInFlight) return;
+  const now = Date.now();
+  const nearDeadline = state && Number.isFinite(state.lockAt) && (state.lockAt - now < 120000);
+  if (initialized && state?.phase === 'active' && !nearDeadline && (now - lastConfigFetchedAt) < 30000) return;
+  void refresh().catch(() => {});
 }
 function onSecurityResponse(event) {
   if (!isTracking) return;

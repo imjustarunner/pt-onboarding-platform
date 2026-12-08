@@ -4,17 +4,27 @@ import pool from '../config/database.js';
 import { normalizeSessionRole, resolveSessionPolicy, sessionSecurityState } from '../utils/sessionSecurityPolicy.js';
 
 const policyCache = new Map();
-export function invalidateSessionPolicyCache() { policyCache.clear(); }
+export function invalidateSessionPolicyCache(userKey = null) {
+  if (userKey == null || userKey === '') {
+    policyCache.clear();
+    return;
+  }
+  const prefix = `${userKey}:`;
+  for (const key of policyCache.keys()) {
+    if (key.startsWith(prefix)) policyCache.delete(key);
+  }
+}
 
 export function sessionSecurityError(code, message, status = 423, session = null) {
   return Object.assign(new Error(message), { code, status, session });
 }
 
-export async function loadSessionPolicy(user) {
+export async function loadSessionPolicy(user, { preloadedHourly } = {}) {
   const cacheKey = `${user.id || user.email}:${user.role || user.type}`;
   const cached = policyCache.get(cacheKey);
   if (cached && cached.until > Date.now()) return cached.policy;
-  const [[preferences], [agencies], [branding], [employees]] = await Promise.all([
+  const hasPreloadedHourly = preloadedHourly !== undefined;
+  const [[preferences], [agencies], [branding], employeeRes] = await Promise.all([
     pool.execute('SELECT session_lock_enabled, inactivity_timeout_minutes FROM user_preferences WHERE user_id = ? LIMIT 1', [user.id || null]),
     normalizeSessionRole(user.role) === 'super_admin'
       ? pool.execute('SELECT session_settings_json FROM agencies WHERE is_active = 1')
@@ -22,8 +32,11 @@ export async function loadSessionPolicy(user) {
       INNER JOIN user_agencies ua ON ua.agency_id = a.id WHERE ua.user_id = ? AND a.is_active = 1 AND COALESCE(ua.is_active, 1) = 1`, [user.id])
       : pool.execute('SELECT session_settings_json FROM agencies WHERE id = ?', [user.agencyId || null]),
     pool.execute('SELECT max_inactivity_timeout_minutes FROM platform_branding ORDER BY id DESC LIMIT 1'),
-    pool.execute('SELECT is_hourly_worker FROM users WHERE id = ? LIMIT 1', [user.id || null])
+    hasPreloadedHourly
+      ? Promise.resolve([[{ is_hourly_worker: preloadedHourly }]])
+      : pool.execute('SELECT is_hourly_worker FROM users WHERE id = ? LIMIT 1', [user.id || null])
   ]);
+  const [employees] = employeeRes;
   const settings = agencies.map(a => typeof a.session_settings_json === 'string'
     ? JSON.parse(a.session_settings_json || '{}') : (a.session_settings_json || {}));
   // Read employment status from storage, not a client field or stale JWT claim.
@@ -35,20 +48,41 @@ export async function loadSessionPolicy(user) {
   return policy;
 }
 
-export async function getSessionSecurity(decoded, token) {
+export function sessionSecurityKey(decoded, token) {
+  return crypto.createHash('sha256').update(`${decoded.id || decoded.email}:${decoded.sessionId || token}`).digest('hex');
+}
+
+export async function getSessionSecurity(decoded, token, { preloaded } = {}) {
   if (decoded.id || (decoded.type === 'approved_employee' && decoded.email)) {
-    const [cutoffs] = decoded.id
-      ? await pool.execute('SELECT reject_issued_before FROM user_auth_revocations WHERE user_id = ?', [decoded.id])
-      : await pool.execute('SELECT r.reject_issued_before FROM user_auth_revocations r JOIN users u ON u.id = r.user_id WHERE u.email = ?', [decoded.email]);
-    if (cutoffs[0] && (!Number.isFinite(Number(decoded.iat)) || Number(decoded.iat) < Number(cutoffs[0].reject_issued_before))) {
+    let rejectIssuedBefore;
+    if (preloaded && Object.hasOwn(preloaded, 'reject_issued_before')) {
+      rejectIssuedBefore = preloaded.reject_issued_before;
+    } else {
+      const [cutoffs] = decoded.id
+        ? await pool.execute('SELECT reject_issued_before FROM user_auth_revocations WHERE user_id = ?', [decoded.id])
+        : await pool.execute('SELECT r.reject_issued_before FROM user_auth_revocations r JOIN users u ON u.id = r.user_id WHERE u.email = ?', [decoded.email]);
+      rejectIssuedBefore = cutoffs[0]?.reject_issued_before;
+    }
+    if (rejectIssuedBefore != null && (!Number.isFinite(Number(decoded.iat)) || Number(decoded.iat) < Number(rejectIssuedBefore))) {
       throw sessionSecurityError('SESSION_EXPIRED', 'An administrator ended your sessions. Sign in again.', 401);
     }
   }
   if ((!decoded.id && decoded.type !== 'approved_employee') || ['kiosk', 'school_events_kiosk', 'event_day_kiosk', 'program_event_kiosk', 'skill_builders_kiosk'].includes(decoded.type)) return null;
-  const key = crypto.createHash('sha256').update(`${decoded.id || decoded.email}:${decoded.sessionId || token}`).digest('hex');
-  const policy = await loadSessionPolicy(decoded);
-  const [rows] = await pool.execute('SELECT * FROM auth_session_security WHERE session_key = ?', [key]);
-  let row = rows[0];
+  const key = sessionSecurityKey(decoded, token);
+  const preloadedHourly = preloaded && Object.hasOwn(preloaded, 'is_hourly_worker') ? preloaded.is_hourly_worker : undefined;
+  let policy;
+  let row;
+  if (preloaded && Object.hasOwn(preloaded, 'sessionRow')) {
+    policy = await loadSessionPolicy(decoded, { preloadedHourly });
+    row = preloaded.sessionRow;
+  } else {
+    const [loadedPolicy, [rows]] = await Promise.all([
+      loadSessionPolicy(decoded, { preloadedHourly }),
+      pool.execute('SELECT * FROM auth_session_security WHERE session_key = ?', [key])
+    ]);
+    policy = loadedPolicy;
+    row = rows[0];
+  }
   if (!row) {
     // A page reload must never start a new idle clock. JWT issuance anchors first use.
     const issued = new Date(Number(decoded.iat) * 1000);

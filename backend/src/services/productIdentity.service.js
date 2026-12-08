@@ -24,10 +24,16 @@ export async function assertFullSuiteIdentity(userId, db = pool) {
   if (!(await fullSuiteIdentityAllowed(userId, db)))
     throw Object.assign(new Error('Use the sign-in for your account product.'), { status: 403, code: 'PRODUCT_SESSION_MISMATCH' });
 }
-export async function assertFullSuitePrincipal(claims, db = pool) {
+export async function assertFullSuitePrincipal(claims, db = pool, { preloadedUser } = {}) {
   if (claims?.product && claims.product !== 'full_suite')
     throw Object.assign(new Error('This session cannot access the full suite.'), { status: 403, code: 'PRODUCT_SESSION_MISMATCH' });
-  if (claims?.id != null) await assertFullSuiteIdentity(claims.id, db);
+  if (claims?.id != null) {
+    if (preloadedUser && Object.hasOwn(preloadedUser, 'identity_product')) {
+      if (preloadedUser.identity_product === 'full_suite' && preloadedUser.status !== 'EHR_ONLY') return;
+      throw Object.assign(new Error('Use the sign-in for your account product.'), { status: 403, code: 'PRODUCT_SESSION_MISMATCH' });
+    }
+    await assertFullSuiteIdentity(claims.id, db);
+  }
 }
 export async function signFullSuiteToken(claims, secret, options) {
   await assertFullSuitePrincipal(claims);

@@ -39,7 +39,9 @@ function soleDirectAlternative(memberships, preferredId) {
 export async function scopeAgencyRequest(req) {
   if (!req.user?.id || req.user.demoMode || req.assistantIdentity) return;
   if (!await accessProfileSchemaReady()) return;
-  const user = await User.findById(req.user.id, { raw: true });
+  const user = (req.__authSnapshot?.user && Number(req.__authSnapshot.user.id) === Number(req.user.id))
+    ? req.__authSnapshot.user
+    : await User.findById(req.user.id, { raw: true });
   if (!isStaffAccount(user)) return;
   // NoteWorthy uses explicit owner/employee mappings at each endpoint. An
   // employee's stable payroll identity can differ from their existing login.
@@ -66,7 +68,15 @@ export async function scopeAgencyRequest(req) {
   req.user.platformRole = user.role;
   req.user.agencyScopeResolved = true;
   // Global superadmin authority is deliberate and is never granted by an agency.
-  if (user.role === 'super_admin') { req.user.role = 'super_admin'; req.user.effectiveRole = 'super_admin'; req.user.scopedAgencyId = agencyId; return; }
+  if (user.role === 'super_admin') {
+    req.user.role = 'super_admin';
+    req.user.effectiveRole = 'super_admin';
+    req.user.scopedAgencyId = agencyId;
+    if (req.__resolvedAgency && Number(req.__resolvedAgency.id) === agencyId) {
+      req.scopedAgencyFeatureFlags = req.__resolvedAgency.agency?.feature_flags || {};
+    }
+    return;
+  }
   if (!Number.isSafeInteger(agencyId) || agencyId < 1) {
     const memberships = await User.getAgencies(user.id);
     scopeSource = 'membership_default';
@@ -82,7 +92,9 @@ export async function scopeAgencyRequest(req) {
     req.user = {...req.user,...permissions,agencyAccess:{role:'provider',permissions}};
     return;
   }
-  const agency = await Agency.findById(agencyId);
+  const agency = (req.__resolvedAgency && Number(req.__resolvedAgency.id) === agencyId)
+    ? req.__resolvedAgency.agency
+    : await Agency.findById(agencyId);
   req.scopedAgencyFeatureFlags=agency?.feature_flags || {};
   if (String(agency?.organization_type).toLowerCase() === 'affiliation') {
     req.user.role = req.user.effectiveRole || 'member';
