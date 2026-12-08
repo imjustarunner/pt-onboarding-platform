@@ -2089,6 +2089,12 @@ const routes = [
     }
   },
   {
+    path: '/:organizationSlug/admin/diagnosis-review',
+    name: 'DiagnosisReview',
+    component: () => import('../views/admin/DiagnosisReview.vue'),
+    meta: { requiresAuth: true, organizationSlug: true, requiresRole: ['admin','agency_admin','super_admin','provider','provider_plus','supervisor','intern','intern_plus','clinical_practice_assistant'] }
+  },
+  {
     path: '/:organizationSlug/admin/medical-billing',
     name: 'OrganizationMedicalBilling',
     component: () => import('../views/admin/BillingWorkspaceView.vue'),

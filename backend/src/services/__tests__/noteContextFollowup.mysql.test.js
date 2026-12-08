@@ -89,6 +89,45 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and int
   expect((await getIntakeSectionAmendments(user,scope)).diagnoses[0].code).toBe('F41.9');expect((await readClientClinicalContext(scope)).diagnoses).toEqual([]);
   await approveIntakeSectionAmendment({id:99},scope,{amendmentId:saved.amendmentId,contentHash:saved.contentHash,attested:true});expect((await readClientClinicalContext(scope)).diagnoses[0].icd10_code).toBe('F41.1');
  });
+ it.each([null,99])('isolates the six-entry historical review on initial signing and approval (supervisor %s)',async(supervisor)=>{
+  fixture.supervisor=supervisor;
+  const original=Array.from({length:6},(_,i)=>({code:['F32.1','F41.1','F43.2','F43.2','F32.0','F41.9'][i],description:'Fixture '+(i+1),justification:i===0?'Source wording':'',isPrimary:i===0}));
+  fixture.source.confirmed_dx_json=JSON.stringify({diagnoses:original});
+  const before=structuredClone(fixture.source);
+  const {reviewEntries,reviewedEntries,amendedReviewDiagnoses}=await import('../diagnosisReviewEntries.service.js');
+  const all=reviewEntries(original,'intake_confirmed');
+  const edits=all.slice(2).map((r,i)=>({...r,copiedFrom:all[0].id,confirmed:true,justification:i===1?'Independent edited wording':'Source wording'}));
+  const reviewed=reviewedEntries(edits,all,all,true),diagnoses=amendedReviewDiagnoses(original,reviewed,'intake_confirmed');
+  await expect(async()=>reviewedEntries(edits,all,all,false)).rejects.toMatchObject({status:403});
+  await fixture.db.query('CREATE TABLE IF NOT EXISTS clinical_claims (id INT PRIMARY KEY, agency_id INT, client_id INT, claim_lifecycle VARCHAR(40), diagnosis_codes_json JSON, amount_cents INT, billing_revision INT)');
+  await fixture.db.query('CREATE TABLE IF NOT EXISTS clinical_claim_lines (id INT PRIMARY KEY, clinical_claim_id INT, diagnosis_pointers VARCHAR(40), units INT, charge_cents INT)');
+  await fixture.db.query("REPLACE INTO clinical_claims VALUES (1,2,7,'draft',JSON_ARRAY('F32.1','F41.1'),10000,2)");
+  await fixture.db.query("REPLACE INTO clinical_claim_lines VALUES (1,1,'AB',4,10000)");
+  const readPending=async()=>({claim:(await fixture.db.query('SELECT * FROM clinical_claims WHERE agency_id=2 AND client_id=7'))[0],
+    line:(await fixture.db.query('SELECT * FROM clinical_claim_lines WHERE clinical_claim_id=1'))[0]});
+  const priorClaim=await readPending();
+  expect(priorClaim.claim).toHaveLength(1);
+  expect(priorClaim.line).toHaveLength(1);
+  const priorChart=await readClientClinicalContext(scope);
+  const signed=await signIntakeSectionAmendment(user,scope,{...await input([]),diagnoses},{historicalReview:{diagnoses}});
+  if(supervisor){
+    expect(signed.awaitingSupervisor).toBe(true);
+    expect((await getIntakeSectionAmendments(user,scope)).diagnoses).toHaveLength(6);
+    expect(await readClientClinicalContext(scope)).toEqual(priorChart);
+    expect(await readPending()).toEqual(priorClaim);
+    await approveIntakeSectionAmendment({id:supervisor},scope,{amendmentId:signed.amendmentId,contentHash:signed.contentHash,attested:true});
+  }
+  const reopened=await getIntakeSectionAmendments(user,scope);
+  expect(reopened.diagnoses).toHaveLength(4);
+  expect(reopened.diagnoses.map(d=>d.reviewEntryId)).toEqual(['entry-3','entry-4','entry-5','entry-6']);
+  expect(reopened.diagnoses.map(d=>d.isPrimary)).toEqual([true,false,false,false]);
+  expect(reopened.diagnoses.filter(d=>d.code==='F43.2')).toHaveLength(2);
+  expect(reopened.diagnoses.map(d=>d.justification)).toEqual(['Source wording','Independent edited wording','Source wording','Source wording']);
+  expect(reopened.diagnoses.every(d=>d.reviewCopiedFrom==='entry-1' && d.reviewCopyConfirmed)).toBe(true);
+  expect(await readPending()).toEqual(priorClaim);
+  expect(fixture.source).toEqual(before);
+  expect(await readClientClinicalContext(scope)).toEqual(priorChart);
+ });
  it('retains a prior same-code justification and does not advance diagnostic chronology for a medication edit',async()=>{
   const diagnoses=[{icd10Code:'F41.1',description:'Anxiety',justification:'Earlier rationale',isPrimary:true}];
   await saveClientClinicalContext({...scope,actorUserId:12,input:{revision:0,diagnoses}},fixture.db);

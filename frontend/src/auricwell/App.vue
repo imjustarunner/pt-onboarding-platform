@@ -22,6 +22,7 @@
         <slot v-else-if="demoContext && section === 'clients' && $slots.clients" name="clients" />
         <slot v-else-if="demoContext && section === 'providers' && $slots.providers" name="providers" />
         <Overview v-else-if="section === 'overview' || section === 'reports'" :key="context.practice.id" :agency="context.practice" :actor="actor" :slug="slug" :can-document="canDocument" :report="section === 'reports'" :demo="!!demoContext" />
+        <DiagnosisReview v-else-if="section === 'diagnosis-review' && !demoContext" :key="context.practice.id" :agency-id="context.practice.id" />
         <NarrivaComplianceReportsView v-else-if="section === 'compliance' && canManageCompliance" :key="context.practice.id" embedded />
         <section v-else-if="section === 'compliance'" class="aw-welcome"><h1>Compliance</h1><p role="alert">Compliance reports require an authorized agency administrator.</p></section>
         <WorkspaceTools v-else-if="['account','settings','payroll','notifications'].includes(section)" :section="section" :agency="context.practice" :actor="actor" :slug="slug" :notifications="notificationItems" :loading="notificationsLoading" :error="notificationsError" @refresh="loadNotifications" />
@@ -70,6 +71,7 @@ import { auricwellAppBase, auricwellWebsiteBase } from './paths';
 import { QA_SLUG, qaSections } from './qaAccess';
 import { canManageComplianceReports } from './workspace';
 const appBase = auricwellAppBase(), websiteBase = auricwellWebsiteBase();
+const DiagnosisReview = defineAsyncComponent(() => import('../views/admin/DiagnosisReview.vue'));
 const ClinicalNoteGeneratorView = defineAsyncComponent(() => import('../views/admin/ClinicalNoteGeneratorView.vue'));
 const BillingWorkspaceView = defineAsyncComponent(() => import('../views/admin/BillingWorkspaceView.vue'));
 const NarrivaComplianceReportsView = defineAsyncComponent(() => import('../views/admin/NarrivaComplianceReportsView.vue'));
@@ -86,7 +88,7 @@ const loginUrl = computed(() => `${slug.value===QA_SLUG?`/${QA_SLUG}`:''}/login?
 const canDocument=computed(()=>!context.value?.qaWorkspace||qaSections(actor.value?.role).includes('documentation'));
 const canManageCompliance=computed(()=>!props.demoContext && !context.value?.qaWorkspace && canManageComplianceReports(actor.value));
 const qaSectionAllowed = computed(()=>qaSections(actor.value?.role).includes(section.value));
-const navigation = computed(() => [{key:'overview',label:'Overview',icon:'dashboard'},{key:'appointments',label:'My Schedule',icon:'sessions'},{key:'clients',label:'Clients',icon:'people'},...(!props.demoContext?[{key:'portal',label:'Portal',icon:'documents'}]:[]),{key:'documentation',label:'Notes & Documentation',icon:'documents'},{key:'billing',label:'Billing',icon:'billing'},{key:'providers',label:'Providers',icon:'providers'},{key:'reports',label:'Reports',icon:'plan'}, ...(canManageCompliance.value ? [{key:'compliance',label:'Compliance',icon:'shield'}] : []), ...(props.demoContext ? [{key:'tasks',label:'Tasks & To-do',icon:'tasks'}] : []), ...(!props.demoContext ? [{key:'settings',label:'Settings',icon:'settings'}] : []), ...(!props.demoContext ? [{key:'announcements',label:'Announcements',icon:'notifications'}] : [])].filter(item=>!context.value?.qaWorkspace||qaSections(actor.value?.role).includes(item.key)));
+const navigation = computed(() => [{key:'overview',label:'Overview',icon:'dashboard'},{key:'appointments',label:'My Schedule',icon:'sessions'},{key:'clients',label:'Clients',icon:'people'},...(!props.demoContext?[{key:'portal',label:'Portal',icon:'documents'}]:[]),{key:'documentation',label:'Notes & Documentation',icon:'documents'},...(!props.demoContext && canDocument.value?[{key:'diagnosis-review',label:'Diagnosis Review',icon:'documents'}]:[]),{key:'billing',label:'Billing',icon:'billing'},{key:'providers',label:'Providers',icon:'providers'},{key:'reports',label:'Reports',icon:'plan'}, ...(canManageCompliance.value ? [{key:'compliance',label:'Compliance',icon:'shield'}] : []), ...(props.demoContext ? [{key:'tasks',label:'Tasks & To-do',icon:'tasks'}] : []), ...(!props.demoContext ? [{key:'settings',label:'Settings',icon:'settings'}] : []), ...(!props.demoContext ? [{key:'announcements',label:'Announcements',icon:'notifications'}] : [])].filter(item=>!context.value?.qaWorkspace||qaSections(actor.value?.role).includes(item.key)));
 const notificationItems=ref([]),unread=ref(null),notificationsLoading=ref(false),notificationsError=ref('');
 let notificationRequestId=0;
 async function loadNotifications(){
