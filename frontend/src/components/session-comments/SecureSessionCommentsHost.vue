@@ -7,7 +7,8 @@ import { trapDialogKey } from './dialogFocus';
 const props = defineProps({ userId: [Number, String], enabled: { type: Boolean, default: true }, family: Boolean, schedulePath: String, scopeKey: [String, Number], scheduleQuery: { type: Object, default: () => ({}) } });
 const api = inject('secureSessionCommentsApi', commentApi), route = useRoute(), router = useRouter();
 const today = ref(null), now = ref(Date.now()), mode = ref(''), error = ref(''), busy = ref(false), dialog = ref(null);
-let generation = 0, timer, priorFocus, openedFor = '', scheduledWake, lastFetchedAt = 0, forbiddenForScope = false;
+const FORBIDDEN_COOLDOWN_MS = 10 * 60 * 1000;
+let generation = 0, timer, priorFocus, openedFor = '', scheduledWake, lastFetchedAt = 0, forbiddenUntil = 0;
 const rows = computed(() => activeTodayAppointments(today.value, now.value));
 const attentionAvailable = computed(() => rows.value.length && !today.value?.dismissed && !(+new Date(today.value?.snoozedUntil) > now.value));
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Denver';
@@ -28,19 +29,26 @@ async function showList() {
 }
 async function focus() { priorFocus ||= document.activeElement; await nextTick(); dialog.value?.focus(); }
 async function load(automatic = true) {
-  if (automatic && (forbiddenForScope || document.visibilityState === 'hidden')) return;
+  if (automatic && (Date.now() < forbiddenUntil || document.visibilityState === 'hidden')) return;
   const own = ++generation;
   if (!props.enabled || !props.userId) { today.value = null; mode.value = ''; return; }
   try {
     const { data } = await api.get(`${commentRoot}/today`, { params: { timeZone: browserZone() }, skipGlobalLoading: true });
     lastFetchedAt = Date.now();
     if (own !== generation) return;
+    forbiddenUntil = 0;
     today.value = data; now.value = Date.now();
     const key = `${props.userId}:${data.dayKey}:${data.attentionToken || data.watermark || 0}`;
     if (automatic && data.showSplash && attentionAvailable.value && !secureCommentState.selected && openedFor !== key) { mode.value = 'splash'; openedFor = key; focus(); }
     if (!rows.value.length && mode.value === 'splash') mode.value = '';
   } catch (e) {
-    if (own === generation && Number(e?.response?.status) === 403) forbiddenForScope = true;
+    const status = Number(e?.response?.status);
+    if (own === generation && (status === 401 || status === 403)) {
+      today.value = null;
+      mode.value = '';
+      openedFor = '';
+      if (status === 403) forbiddenUntil = Date.now() + FORBIDDEN_COOLDOWN_MS;
+    }
     /* Nonblocking: the session button exposes errors on explicit open. */
   }
 }
@@ -78,7 +86,7 @@ async function consumeLink() {
   if (id > 0) { mode.value = ''; openSecureSessionComment(id, Number(route.query.secureCommentClientId) || null); }
   else if (route.query.secureSessionComments === 'today') { const scope = secureCommentState.scopeKey; await load(false); if (scope === secureCommentState.scopeKey && props.enabled) { mode.value = 'list'; focus(); } }
 }
-watch(() => [props.userId, props.enabled, props.scopeKey], () => { generation++; forbiddenForScope = false; lastFetchedAt = 0; today.value = null; mode.value = ''; openedFor = ''; busy.value = false; error.value = ''; setSecureCommentsScope(`${props.userId || 0}:${props.scopeKey || ''}:${props.enabled}`, !!props.enabled && !!props.userId); if (props.enabled && props.userId) { load(); consumeLink(); } }, { immediate: true });
+watch(() => [props.userId, props.enabled, props.scopeKey], () => { generation++; forbiddenUntil = 0; lastFetchedAt = 0; today.value = null; mode.value = ''; openedFor = ''; busy.value = false; error.value = ''; setSecureCommentsScope(`${props.userId || 0}:${props.scopeKey || ''}:${props.enabled}`, !!props.enabled && !!props.userId); if (props.enabled && props.userId) { load(); consumeLink(); } }, { immediate: true });
 watch(() => [route.query.secureSessionComments, route.query.secureCommentAppointmentId, route.query.secureCommentClientId], consumeLink);
 watch(() => secureCommentState.revision, () => load(false));
 watch(rows, () => { if (!rows.value.length && mode.value === 'splash') mode.value = ''; });

@@ -284,3 +284,33 @@ it('provides a dismissible client-specific example without a real child’s deta
 it('excludes school and support role preloads without broadening server rights', () => {
   expect(canUseSessionComments('school_staff')).toBe(false); expect(canUseSessionComments('support')).toBe(false); expect(canUseSessionComments('client_guardian')).toBe(true);
 });
+it('clears prior today state on 403, cools down background polls, and recovers after permission regrant', async () => {
+  vi.useFakeTimers();
+  try {
+    let phase = 'allowed';
+    api.get.mockImplementation(async url => {
+      if (!url.endsWith('/today')) return { data: thread() };
+      if (phase === 'denied') throw { response: { status: 403 } };
+      return { data: { dayKey: '2026-12-08', showSplash: true, attentionToken: phase === 'regranted' ? 2 : 1, appointments: [{ ...appointment(), unreadCount: 1, comments: [comment()] }] } };
+    });
+    await render(Host, { userId: 7, scopeKey: 450 });
+    expect(wrapper.find('[role=dialog]').exists()).toBe(true);
+    // Mid-session revocation must clear rendered splash/today state immediately.
+    phase = 'denied';
+    await vi.advanceTimersByTimeAsync(120000);
+    await flushPromises();
+    expect(wrapper.find('[role=dialog]').exists()).toBe(false);
+    const callsAfter403 = api.get.mock.calls.length;
+    // Automatic polls during 10-minute cooldown do not hammer the server with 403s.
+    await vi.advanceTimersByTimeAsync(120000);
+    await flushPromises();
+    expect(api.get.mock.calls.length).toBe(callsAfter403);
+    // After cooldown expires and permission is regranted, automatic attention recovers cleanly.
+    phase = 'regranted';
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    await flushPromises();
+    expect(wrapper.find('[role=dialog]').exists()).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});

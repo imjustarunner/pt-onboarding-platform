@@ -477,6 +477,8 @@ export const authenticate = async (req, res, next) => {
       return res.status(401).json({ error: { message: 'Token expired' } });
     }
     return res.status(401).json({ error: { message: 'Invalid token' } });
+  } finally {
+    endAuthPerf();
   }
 };
 
