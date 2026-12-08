@@ -26,3 +26,14 @@ it.each([false,true])('only the internal all-queue adapter can remove the 50-not
  expect(requestedNotes).toEqual(Array.from({length:all?51:50},(_,index)=>({agencyId:20,noteId:101+index})));
  const [sql,params]=mocks.execute.mock.calls.find(([sql])=>sql.includes('FROM clinical_note_signoffs cns'));expect(params).toEqual([7,20]);expect(sql.includes('LIMIT 50')).toBe(!all);
 });
+
+it('degrades Narriva review status to unavailable when the batched lookup rejects',async()=>{
+ mocks.status.mockRejectedValueOnce(new Error('Narriva review store unavailable'));
+ const json=vi.fn(),next=vi.fn();
+ await listNotesToSign({user:{id:7},auricwellPreview:{agencyId:20},query:{}},{json},next);
+ expect(next).not.toHaveBeenCalled();
+ const payload=json.mock.calls[0][0];
+ expect(payload.isSupervisor).toBe(true);
+ expect(payload.notes).toHaveLength(50);
+ expect(payload.notes.every((row)=>row.narriva?.status==='unavailable'&&row.narriva?.quickSignEligible===false&&row.narriva?.reviewId===null)).toBe(true);
+});

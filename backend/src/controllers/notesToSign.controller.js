@@ -75,15 +75,26 @@ export const listNotesToSign = async (req, res, next) => {
     if (!req.notesCountOnly) {
       if (req.notesIncludeAll !== true) rows = rows.slice(0, 50);
       const nonRevisionRows = rows.filter((row) => !row.clinical_revision_id);
-      const batchMap = nonRevisionRows.length
-        ? await latestNarrivaStatusBatch(
+      let batchMap = new Map();
+      let batchLookupFailed = false;
+      if (nonRevisionRows.length) {
+        try {
+          batchMap = (await latestNarrivaStatusBatch(
             req.user,
             nonRevisionRows.map((r) => ({ agencyId: r.agency_id, noteId: r.clinical_note_id }))
-          )
-        : new Map();
+          )) || new Map();
+        } catch (err) {
+          batchLookupFailed = true;
+          console.warn('[notesToSign] Narriva status batch lookup failed:', err?.message || err);
+        }
+      }
       for (const row of rows) {
         row.narriva = { status: 'pending', quickSignEligible: false, reviewId: null };
         if (row.clinical_revision_id) continue;
+        if (batchLookupFailed) {
+          row.narriva.status = 'unavailable';
+          continue;
+        }
         const entry = batchMap.get(`${Number(row.agency_id)}:${Number(row.clinical_note_id)}`);
         if (!entry || entry.error) {
           if (entry?.error) row.narriva.status = 'unavailable';
