@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { SMS } from '@vonage/sms';
 import {loadSource} from './source-fixture.mjs';
 import * as attempt from '../../src/services/clinicalSmsAttempt.service.js';
+import * as perfIsolation from '../../src/utils/perfIsolation.js';
 
 async function carrier(messages, count = messages.length) {
   const sdk = Object.create(SMS.prototype);
@@ -10,6 +11,7 @@ async function carrier(messages, count = messages.length) {
   sdk.sendPostRequest = async () => ({ data: { 'message-count': count, messages } });
   const {default: transport} = await loadSource('services/vonage.service.js', {
     './clinicalSmsAttempt.service.js': attempt,
+    '../utils/perfIsolation.js': perfIsolation,
     './notifyre.service.js': {smsTransport: () => 'vonage'},
     './smsCompliance.service.js': {prepareSmsDelivery: async () => ({})},
     './vonage10dlc.service.js': {verifyCarrierSmsDelivery: async () => {}},
@@ -28,6 +30,7 @@ test('installed Vonage SDK distinguishes refused, partial and incomplete multipa
 test('Notifyre malformed IDs and inconsistent invalid recipient lists are review outcomes',async()=>{
   const {sendNotifyreSms}=await loadSource('services/notifyre.service.js',{
     './clinicalSmsAttempt.service.js':attempt,
+    '../utils/perfIsolation.js':perfIsolation,
     '../utils/smsCarrierPolicy.js':{CLIENT_SMS_PURPOSES:[],assertSmsCarrierPurpose:()=> 'notifyre',assertNotifyreAgencyCampaign(){}},
     '../utils/smsCompliancePolicy.js':{validateSmsRegistration:()=>[],smsPolicyError:(code,message)=>Object.assign(new Error(message),{code})}
   });
@@ -39,6 +42,7 @@ test('Notifyre malformed IDs and inconsistent invalid recipient lists are review
 test('Notifyre sync or async tracking failure never prevents or turns accepted carrier delivery into a retry',async()=>{
   const {sendNotifyreSms}=await loadSource('services/notifyre.service.js',{
     './clinicalSmsAttempt.service.js':attempt,
+    '../utils/perfIsolation.js':perfIsolation,
     '../utils/smsCarrierPolicy.js':{CLIENT_SMS_PURPOSES:[],assertSmsCarrierPurpose:()=> 'notifyre',assertNotifyreAgencyCampaign(){}},
     '../utils/smsCompliancePolicy.js':{validateSmsRegistration:()=>[],smsPolicyError:(code,message)=>Object.assign(new Error(message),{code})},
     './guardianSmsFailureTracking.service.js':{beginGuardianSmsTracking(){throw new Error('sync tracking error');},finishGuardianSmsTracking:async()=>{}}
