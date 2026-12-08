@@ -5418,6 +5418,13 @@
 
                 <div v-if="item.detailText && scheduleEventEditId !== Number(item.eventId || 0)" class="stack-details-detail">{{ item.detailText }}</div>
 
+                <ClinicalSessionNoteReview
+                  v-if="Number(item.clinicalSessionId || 0) > 0 && Number(item.agencyId || 0) > 0 && !(isEditableScheduleStackItem(item) && scheduleEventEditId === Number(item.eventId || 0))"
+                  :agency-id="Number(item.agencyId)"
+                  :clinical-session-id="Number(item.clinicalSessionId)"
+                  :active="showStackDetailsModal"
+                />
+
                 <div
                   v-if="isEditableScheduleStackItem(item) && scheduleEventEditId === Number(item.eventId || 0)"
                   class="stack-details-edit nr-appt-edit"
@@ -6301,6 +6308,7 @@ import AppointmentPackageSettlement from './AppointmentPackageSettlement.vue';
 import AppointmentClinicalPanel from './AppointmentClinicalPanel.vue';
 import AppointmentLiveAssessments from '../clinical/AppointmentLiveAssessments.vue';
 import OfficeEventSessionNotePanel from './OfficeEventSessionNotePanel.vue';
+import ClinicalSessionNoteReview from './ClinicalSessionNoteReview.vue';
 import ClinicalSessionBody from './ClinicalSessionBody.vue';
 import ServiceInformation from '../notes/ServiceInformation.vue';
 import MeetingParticipantsPicker from './MeetingParticipantsPicker.vue';
@@ -29631,6 +29639,7 @@ const buildScheduleStackItemFromEvent = (ev, overrides = {}) => {
     detailText: buildScheduleEventDetailText(ev),
     description: String(ev?.description || '').trim() || '',
     agencyId: Number(ev?.agencyId || ev?._agencyId || 0) || null,
+    clinicalSessionId: Number(ev?.clinicalSessionId || ev?.clinical_session_id || 0) || null,
     ...scheduleAppointmentContext(ev),
     clientId: clientId || null,
     isClientSession: isClientSessionScheduleEvent(ev),

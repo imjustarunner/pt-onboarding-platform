@@ -960,6 +960,17 @@ class StorageService {
     // Unique prefix so two candidates uploading "Cover Letter.pdf" cannot overwrite each other.
     const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const key = `admin_docs/${unique}-${sanitizedFilename}`;
+    if (!process.env.PTONBOARDFILES && process.env.NODE_ENV !== 'production') {
+      const { default: fsSync } = await import('fs');
+      const { default: pathMod } = await import('path');
+      const { fileURLToPath } = await import('url');
+      const __dirname = pathMod.dirname(fileURLToPath(import.meta.url));
+      const localDir = pathMod.resolve(__dirname, '../../uploads/admin_docs');
+      if (!fsSync.existsSync(localDir)) fsSync.mkdirSync(localDir, { recursive: true });
+      const localPath = pathMod.join(localDir, `${unique}-${sanitizedFilename}`);
+      fsSync.writeFileSync(localPath, fileBuffer);
+      return { path: key, key, filename: sanitizedFilename, relativePath: key };
+    }
     const bucket = await this.getGCSBucket();
     const file = bucket.file(key);
 
@@ -1532,6 +1543,18 @@ class StorageService {
     await protectStorageResource(key);
     const k = String(key || '').trim();
     if (!k) throw new Error('Missing storage key');
+    if (!process.env.PTONBOARDFILES && process.env.NODE_ENV !== 'production') {
+      const { default: fsSync } = await import('fs');
+      const { default: pathMod } = await import('path');
+      const { fileURLToPath } = await import('url');
+      const __dirname = pathMod.dirname(fileURLToPath(import.meta.url));
+      const uploadsRoot = pathMod.resolve(__dirname, '../../uploads');
+      const normalized = k.replace(/^\/+/, '').replace(/^uploads\//, '');
+      const localPath = pathMod.resolve(uploadsRoot, normalized);
+      if (!localPath.startsWith(uploadsRoot + pathMod.sep)) throw new Error('Invalid local storage key');
+      if (!fsSync.existsSync(localPath)) throw new Error(`File not found in local uploads: ${k}`);
+      return fsSync.readFileSync(localPath);
+    }
     const bucket = await this.getGCSBucket();
     const file = bucket.file(k);
     const [exists] = await file.exists();
