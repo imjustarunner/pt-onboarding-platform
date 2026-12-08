@@ -236,7 +236,7 @@
           <span v-if="viewingChartNote.standalone">
             — copy sections for Therapy Notes. Not linked to a scheduled session or claim.
           </span>
-          <span v-else> — opened from the clinical chart (read-only copy).</span>
+          <span v-else> — {{ viewingChartNoteIsSigned ? 'opened from the clinical chart (read-only copy).' : 'opened from the clinical chart (unsigned).' }}</span>
           <span v-if="viewingChartNote.title"> · {{ viewingChartNote.title }}</span>
         </div>
 
@@ -338,7 +338,10 @@
           <button type="button" class="na-workspace-close" @click="closeNoteWorkspace">← Close</button>
           <div class="na-workspace-title">
             <strong>{{ workspaceTitle }}</strong>
-            <span v-if="signedNoteViewerId" class="na-finalized-badge">{{ viewingChartNote?.needsSupervisorCosign ? 'Awaiting supervisor' : 'Signed' }}</span>
+            <span v-if="signedNoteViewerId && viewingChartNoteIsSigned" class="na-finalized-badge">{{ viewingChartNote?.needsSupervisorCosign ? 'Awaiting supervisor' : 'Signed' }}</span>
+            <span v-else-if="signedNoteViewerId && viewingChartNoteReviewed" class="na-finalized-badge">Reviewed</span>
+            <span v-else-if="signedNoteViewerId && viewingChartNote" class="na-draft-badge">Unsigned</span>
+            <span v-else-if="signedNoteViewerId" class="na-draft-badge">Loading…</span>
             <span v-else-if="draftId" class="na-draft-badge">Draft</span>
           </div>
           <div class="na-workspace-actions">
@@ -1309,16 +1312,21 @@
         >
           <div class="na-output-head">
             <div>
-              <h2>{{ viewingChartNote?.needsSupervisorCosign ? 'Note awaiting supervisor co-signature' : 'Signed note' }}</h2>
-              <span class="na-ready-badge na-ready-badge--signed">Signed · read only</span>
+              <h2>{{ !viewingChartNote ? 'Clinical note' : viewingChartNoteIsSigned ? (viewingChartNote?.needsSupervisorCosign ? 'Note awaiting supervisor co-signature' : 'Signed note') : (viewingChartNoteReviewed ? 'Reviewed note' : 'Unsigned note') }}</h2>
+              <span v-if="viewingChartNote && viewingChartNoteIsSigned" class="na-ready-badge na-ready-badge--signed">Signed · read only</span>
+              <span v-else-if="viewingChartNote && viewingChartNoteReviewed" class="na-ready-badge">Review complete</span>
+              <span v-else-if="viewingChartNote" class="na-ready-badge">Unsigned</span>
             </div>
-            <button type="button" class="na-btn-outline" @click="beginAmendmentFromSignedNote">
+            <button v-if="viewingChartNoteIsSigned" type="button" class="na-btn-outline" @click="beginAmendmentFromSignedNote">
               Amend or add entry
             </button>
           </div>
-          <p class="na-field-hint">
+          <p v-if="viewingChartNoteIsSigned" class="na-field-hint">
             The original signed note remains on file. Use an addendum for new information, an amendment/correction
             for an error, or a late entry for omitted information. Each addition records its own author, signature and timestamp. Amendments follow the required review steps.
+          </p>
+          <p v-else-if="viewingChartNote && !viewingChartNoteReviewed" class="na-field-hint">
+            This note is unsigned.
           </p>
           <p v-if="approvalError" class="na-delete-err">{{ approvalError }}</p>
           <ClinicalNoteDetailFetcher
@@ -4668,6 +4676,13 @@ const viewingChartNote = ref(null);
 const signedNoteDetail = ref(null);
 const signedNoteViewerId = ref(null);
 const signedNoteViewerAgencyId = ref(null);
+const viewingChartNoteIsSigned = computed(() => Boolean(
+  viewingChartNote.value?.providerSignedAt
+  || String(viewingChartNote.value?.status || '').toUpperCase() === 'SIGNED'
+));
+const viewingChartNoteReviewed = computed(() => Boolean(
+  !viewingChartNoteIsSigned.value && viewingChartNote.value?.providerReview
+));
 const chartNoteReadOnly = computed(() => !!viewingChartNote.value || !!signedNoteViewerId.value);
 
 function clearSignedNoteViewer() {
@@ -11528,6 +11543,10 @@ const loadClinicalNoteIntoWorkspace = async (
       title: note.title || '',
       standalone: !!note.standalone,
       noteType: note.noteType || null,
+      status: note.status || null,
+      providerSignedAt: note.providerSignedAt || null,
+      supervisorCosignedAt: note.supervisorCosignedAt || null,
+      providerReview: note.providerReview || null,
       needsSupervisorCosign: note.needsSupervisorCosign === true
     };
     csNoteBuildState.value = createEmptyCsNoteBuildState();

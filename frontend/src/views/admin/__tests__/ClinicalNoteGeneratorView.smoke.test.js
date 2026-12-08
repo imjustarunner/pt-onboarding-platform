@@ -3513,4 +3513,35 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally { wrapper.unmount(); }
   });
 
+  it('displays Unsigned note labels and hides amendment actions when opening an unsigned note via noteId', async () => {
+    api.get.mockImplementation(async url => ({
+      data: url === '/medical-billing/notes/3'
+        ? {
+            note: {
+              id: 3,
+              agencyId: 7,
+              clientId: 22,
+              serviceCode: '90837',
+              noteType: 'PROGRESS_NOTE',
+              providerSignedAt: null,
+              supervisorCosignedAt: null,
+              needsSupervisorCosign: false,
+              outputJson: { sections: { Subjective: 'Unsigned note text' }, meta: {} }
+            }
+          }
+        : {}
+    }));
+    const { wrapper, state } = await workspace('', { preserveSelection: true, query: { agencyId: '7', noteId: '3' } });
+    try {
+      expect(state.signedNoteViewerId).toBe(3);
+      expect(state.viewingChartNote.providerSignedAt).toBeNull();
+      const text = wrapper.text();
+      expect(text).toContain('Unsigned note');
+      expect(text).toContain('Unsigned');
+      expect(text).not.toContain('Signed note');
+      expect(text).not.toContain('Signed · read only');
+      expect(text).not.toContain('Amend or add entry');
+    } finally { wrapper.unmount(); }
+  });
+
 });
