@@ -304,6 +304,14 @@ export const getMessagesHubPerson = async (req, res, next) => {
 /**
  * GET /api/messages/hub/people/:personKey/timeline?agencyId=
  */
+const nativeDraftDispatchEnabled = () => process.env.CONVERSA_NATIVE_DRAFTS_ENABLED === 'true' && process.env.CONVERSA_NATIVE_DRAFTS_V2_ENABLED === 'true';
+async function existingNativeHubDraftTarget(req, person, agencyId) {
+  if (!nativeDraftDispatchEnabled() || req.quickView || req.guardianPreviewMode) return null;
+  const { resolveHubNativeDraftTarget } = await import('../services/conversaNativeDraft.service.js');
+  const { requireCurrentChatThreadAccess } = await import('../services/chatResourceAccess.service.js');
+  return resolveHubNativeDraftTarget({db:pool,authorizeThread:requireCurrentChatThreadAccess,actor:req.user,person,agencyId});
+}
+
 export const getMessagesHubTimeline = async (req, res, next) => {
   try {
     const agencyId = parseAgencyId(req);
@@ -336,7 +344,14 @@ export const getMessagesHubTimeline = async (req, res, next) => {
         person: data.person, channel: req.query?.channel || 'internal', visibleItems: data.items || [], observedReadEpoch: readEpoch
       }).catch((e) => console.warn('[hub timeline] markRead:', e?.message || e));
     }
-    res.json({...data,readEpoch});
+    let nativeDraftTarget;
+    if (nativeDraftDispatchEnabled() && req.query?.nativeDraftTarget === '1' && req.query?.channel === 'internal' && !req.query?.beforeId) {
+      // The displayed timeline may include authorized other-agency history.
+      // Resolve the actual send destination, not the newest timeline message.
+      // No new thread is created merely by reading a conversation.
+      nativeDraftTarget = await existingNativeHubDraftTarget(req,data.person,agencyId);
+    }
+    res.json({...data,readEpoch,...(nativeDraftTarget!==undefined?{nativeDraftTarget}:{})});
   } catch (e) {
     next(e);
   }
@@ -570,6 +585,9 @@ export const postMessagesHubSend = async (req, res, next) => {
     const subject = String(req.body?.subject || '').trim();
     const attachments = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
 
+    if (req.body?.nativeDraftDispatch != null && (method !== 'internal' || req.body?.newTopic || req.body?.topicId || req.body?.legacyRootMessageId || req.body?.parentMessageId || req.body?.parent_message_id)) {
+      return res.status(409).json({error:{code:'DRAFT_REVISION_CONFLICT',message:'The saved draft does not match this message type.'}});
+    }
     if (!personKey) return res.status(400).json({ error: { message: 'personKey is required' } });
     if (!['secure', 'sms', 'email', 'internal'].includes(method)) {
       return res.status(400).json({ error: { message: 'method must be secure, sms, email, or internal' } });
@@ -728,6 +746,10 @@ export const postMessagesHubSend = async (req, res, next) => {
           chatThreadId = shared.threadId;
         }
         req.body.clientId = clientId;
+      } else if (req.body?.nativeDraftDispatch != null) {
+        const target = await existingNativeHubDraftTarget(req,person,agencyId);
+        if (!target || target.threadId !== Number(req.body.nativeDraftDispatch.threadId)) throw Object.assign(new Error('The saved draft no longer matches the sending conversation. Reopen and review it.'),{status:409,code:'DRAFT_REVISION_CONFLICT'});
+        chatThreadId = target.threadId;
       } else {
         chatThreadId = (!req.body?.newTopic && await findExistingTopicThread({ userId: req.user.id, otherUserId: person.userId, topicId: req.body?.topicId, legacyRootMessageId: req.body?.legacyRootMessageId, agencyId, messageChannel: method })) || await ensureHubChatThread({ agencyId, userId: req.user.id, otherUserId: person.userId, messageChannel: method });
       }
@@ -790,6 +812,7 @@ export const postMessagesHubSend = async (req, res, next) => {
           subject: subject || null,
           payload: {
             clientId: req.body?.clientId || person.clientId || null, serviceId: req.body?.serviceId || null, topicId: chatTopicId, parentMessageId: chatParentMessageId, threadId: chatThreadId, smsThreadKey: req.body?.smsThreadKey || null,
+            ...(req.body?.nativeDraftDispatch != null ? { nativeDraftBoundRecipientUserId:Number(person.userId) } : {}),
             ...(method === 'secure' ? { secureSubjectRequired: true } : {}),
             ...(method === 'secure' && person.userId ? { recipientPersonKey: `user:${Number(person.userId)}@${Number(agencyId)}` } : {}),
             expectedRecipientUserIds:req.body?.expectedRecipientUserIds || null,
@@ -803,6 +826,13 @@ export const postMessagesHubSend = async (req, res, next) => {
           scheduledSendAt: when,
           queueReason: reason
         });
+        // The bound direct thread is already resolved. Reserve the revision
+        // before accepting a queue row; the worker consumes that row, not the
+        // browser's draft ticket. Existing queued history is never replayed.
+        if (req.body?.nativeDraftDispatch != null) {
+          const { claimNativeDraftDispatch } = await import('./conversaNativeDraft.controller.js');
+          await claimNativeDraftDispatch(req,{threadId:chatThreadId,agencyId,body});
+        }
         const queued = method === 'sms' && submissionIntent ? await withConversaSendIntent(submissionIntent, enqueue,
           { database: pool, summarize: row => ({ queueId: row.id }) }) : await enqueue(null);
         return res.json({
@@ -904,7 +934,7 @@ export const postMessagesHubSend = async (req, res, next) => {
     return sendChatMessage(req, res, next);
   } catch (e) {
     if (e?.status) {
-      if (isConversaIntentError(e) || ['RECIPIENT_AVAILABILITY_CHOICE_REQUIRED','SUPPORT_EMAIL_STALE_THREAD','SMS_NOT_SUBMITTED','SMS_PROVIDER_REJECTED'].includes(e.code)) {
+      if (isConversaIntentError(e) || ['RECIPIENT_AVAILABILITY_CHOICE_REQUIRED','SUPPORT_EMAIL_STALE_THREAD','SMS_NOT_SUBMITTED','SMS_PROVIDER_REJECTED','DRAFT_ACCESS_DENIED','DRAFT_REVISION_CONFLICT','DRAFT_INVALID','DRAFT_NOT_SUPPORTED','DRAFT_UNAVAILABLE'].includes(e.code)) {
         return res.status(e.status).json({ error: { message: e.message, code: e.code,
           ...(e.availability ? { availability: e.availability } : {}), ...(e.details ? { details: e.details } : {}) } });
       }
@@ -1372,7 +1402,15 @@ export async function processHubMessageQueue({ limit = 40 } = {}) {
           shared={...shared,threadId:Number(payload.threadId)};
         }
         if (shared && !shared.audienceUserIds.includes(Number(person.userId))) throw new Error('Recipient no longer has access to this client conversation');
-        const threadId = shared?.threadId || await findExistingTopicThread({ userId: row.user_id, otherUserId: person.userId, topicId: payload.topicId, threadId: payload.threadId, agencyId: row.agency_id, messageChannel: row.channel }) || await ensureHubChatThread({
+        let boundDraftThreadId = null;
+        if(payload.nativeDraftBoundRecipientUserId != null){
+          const { resolveHubNativeDraftTarget } = await import('../services/conversaNativeDraft.service.js');
+          const { requireCurrentChatThreadAccess } = await import('../services/chatResourceAccess.service.js');
+          const target = await resolveHubNativeDraftTarget({db:pool,authorizeThread:requireCurrentChatThreadAccess,actor:user,person,agencyId:row.agency_id});
+          if(row.channel!=='internal'||!target||target.threadId!==Number(payload.threadId)||target.recipientId!==Number(payload.nativeDraftBoundRecipientUserId))throw Object.assign(new Error('The queued draft no longer matches its reviewed direct conversation. Do not resend.'),{status:409,code:'CONVERSA_SEND_REVIEW_REQUIRED'});
+          boundDraftThreadId=target.threadId;
+        }
+        const threadId = boundDraftThreadId || shared?.threadId || await findExistingTopicThread({ userId: row.user_id, otherUserId: person.userId, topicId: payload.topicId, threadId: payload.threadId, agencyId: row.agency_id, messageChannel: row.channel }) || await ensureHubChatThread({
           agencyId: row.agency_id,
           userId: row.user_id,
           otherUserId: person.userId, messageChannel: row.channel

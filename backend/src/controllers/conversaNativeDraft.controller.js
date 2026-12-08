@@ -50,9 +50,29 @@ function respondError(res, next, error) {
   if (Number(error?.status)>=400 && Number(error?.status)<500) return res.status(error.status).json({error:{code:'DRAFT_ACCESS_DENIED',message:'This draft is not available to your account.'}});
   return next(Object.assign(new Error('Native draft operation failed'),{status:503}));
 }
+// Separate, default-off rollout for Hub persistence and single-use dispatch.
+// Do not advertise it until the additive dispatch column has been verified.
+export function nativeDraftDispatchEnabled() {
+  return process.env.CONVERSA_NATIVE_DRAFTS_ENABLED === 'true' && process.env.CONVERSA_NATIVE_DRAFTS_V2_ENABLED === 'true';
+}
+export async function claimNativeDraftDispatch(req, { threadId, agencyId, body, isRoot = true }) {
+  const ticket = req.body?.nativeDraftDispatch;
+  if (ticket == null) return false; // older clients / unsupported contexts
+  if (!nativeDraftDispatchEnabled() || !isChatEncryptionConfigured()) throw Object.assign(new Error('Draft dispatch is temporarily unavailable. Review the saved draft before sending.'),{status:503,code:'DRAFT_UNAVAILABLE'});
+  if (!isRoot || req.quickView || req.guardianPreviewMode || !ticket || typeof ticket !== 'object' || Number(ticket.threadId) !== Number(threadId) || Number(ticket.agencyId) !== Number(agencyId)) throw Object.assign(new Error('The saved draft does not match this conversation.'),{status:409,code:'DRAFT_REVISION_CONFLICT'});
+  try {
+    await drafts.claimDispatch({ actor:req.user, expectedActorId:ticket.expectedActorId, agencyId, threadId, revision:ticket.revision, body });
+    return true;
+  } catch (e) {
+    if (['DRAFT_ACCESS_DENIED','DRAFT_REVISION_CONFLICT','DRAFT_INVALID','DRAFT_UNAVAILABLE','DRAFT_NOT_SUPPORTED'].includes(e?.code)) throw e;
+    if (Number(e?.status)>=400&&Number(e?.status)<500)throw Object.assign(new Error('This draft is not available to your account.'),{status:403,code:'DRAFT_ACCESS_DENIED'});
+    // SQL/crypto details can include sensitive parameters; keep them out of logs.
+    throw Object.assign(new Error('Draft dispatch could not be confirmed. Review the saved draft before sending.'),{status:503,code:'DRAFT_UNAVAILABLE'});
+  }
+}
 export async function readNativeDraft(req,res,next) {
   res.set('Cache-Control','private, no-store');
-  try { res.json(await drafts.read(input(req))); } catch(e) { respondError(res,next,e); }
+  try { const data = await drafts.read(input(req)); res.json(nativeDraftDispatchEnabled() ? {...data,dispatchFence:true} : data); } catch(e) { respondError(res,next,e); }
 }
 export async function writeNativeDraft(req,res,next) {
   res.set('Cache-Control','private, no-store');

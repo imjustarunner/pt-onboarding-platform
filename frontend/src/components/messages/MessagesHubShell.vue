@@ -1112,9 +1112,26 @@
                 v-model="composeBody"
                 rows="3"
                 :placeholder="composerPlaceholder"
+                :disabled="sending || (sendMethod==='internal' && (hubDraftLookupPending || hubDraftState==='loading' || hubDraftState==='review'))"
                 @keydown.meta.enter.prevent="send"
                 @keydown.ctrl.enter.prevent="send"
               />
+              <div v-if="hubDraftState || hubDraftLookupPending" class="msg-hub-draft-hint" role="status">
+                <span v-if="hubDraftLookupPending || hubDraftState==='loading'">Checking saved draft…</span>
+                <span v-else-if="hubDraftState==='saved' && composeBody">Text draft saved privately</span>
+                <span v-else-if="hubDraftState==='dirty' || hubDraftState==='saving'">Saving text draft…</span>
+                <span v-else-if="hubDraftState==='unsupported'">This conversation does not support saved text drafts across reload.</span>
+                <span v-else-if="hubDraftState==='target_changed'">The saved draft destination changed or is unavailable. Do not send this writing from another thread; reopen the original conversation or contact Support.</span>
+                <span v-else-if="hubDraftState==='error'">Saved draft unavailable. Keep this page open. <button type="button" :disabled="sending" @click="retryHubDraft">Retry save / check</button></span>
+                <span v-else-if="hubDraftState==='conflict'">Saved draft changed. <button type="button" :disabled="sending" @click="resolveHubDraft('local')">Keep my writing</button> <button type="button" :disabled="sending" @click="resolveHubDraft('remote')">Use saved draft</button></span>
+                <span v-else-if="hubDraftState==='review'">Previous send requires review. <button type="button" :disabled="sending" @click="loadTimeline(selected.personKey,{markRead:false})">Check conversation</button> <button type="button" :disabled="sending" @click="resolveHubDraft('remote')">Use saved text</button> <button type="button" :disabled="sending" @click="resolveHubSendReview(false)">I checked — not sent</button> <button type="button" :disabled="sending" @click="resolveHubSendReview(true)">I checked — discard draft</button></span>
+                <span v-if="hubDraftTarget && chatStagedAttachments.length"> Attachments are not saved across reload.</span>
+              </div>
+              <div v-if="hubSendStatus" role="alert" class="msg-hub-error inline">{{ hubSendStatus.message }}
+                <button v-if="canRetryConversaSend(hubSendStatus) && hubDraftState!=='review'" type="button" :disabled="sending" @click="send()">Retry</button>
+                <button v-if="hubSendStatus.kind==='review' && hubDraftState!=='review'" type="button" :disabled="sending" @click="resolveHubSendReview(false)">I checked — not sent</button>
+                <button v-if="['review','recorded'].includes(hubSendStatus.kind) && hubDraftState!=='review'" type="button" :disabled="sending" @click="resolveHubSendReview(true)">Discard reviewed draft</button>
+              </div>
               <MessageLinkControl v-if="sendMethod !== 'email'" :textarea="composeEl" :disabled="sending" />
               <div
                 v-if="sendMethod === 'internal' || sendMethod === 'secure'"
@@ -1795,6 +1812,8 @@ import { isClientRecipient, resolveClientEmail, composeClientEmail } from '../..
 import StartConversationModal from './StartConversationModal.vue';
 import HubSmsComposer from './HubSmsComposer.vue';
 import { prepareConversaSubmission } from '../../utils/conversaSubmissionReview.js';
+import { createConversaNativeDraftSync } from '../../utils/conversaNativeDraftSync.js';
+import { beforeConversaDispatch, conversaDispatchFailure, createConversaSendRecovery, canRetryConversaSend, blocksConversaSend } from '../../utils/conversaSendRecovery.js';
 import ResolveUnknownSenderModal from './ResolveUnknownSenderModal.vue';
 import HubEmailBodyEditor from './HubEmailBodyEditor.vue';
 import GroupEmailBadge from '../unifiedInbox/GroupEmailBadge.vue';
@@ -3232,6 +3251,63 @@ function privateDraftScope(method = sendMethod.value) {
     topic: method === 'secure' ? activeEmailThreadKey.value || 'new' : '' };
   return { ...scope, key: JSON.stringify(scope) };
 }
+const hubDraftTarget = ref(null);
+const nativeHubOwners = new Map();
+const hubDraftState = ref(null);
+const hubDraftLookupPending = ref(false);
+const hubSendRecovery = createConversaSendRecovery();
+const hubSendStatus = ref(null);
+const hubDraftIdentity = () => JSON.stringify([authStore.user?.id,authStore.loginVisitId,authStore.user?.role,authStore.user?.scopedAgencyId,agencyId.value]);
+let restoringHubDraft = false;
+const hubDraftSync = createConversaNativeDraftSync({ api,
+  canUse: scope => scope.identity===hubDraftIdentity() && !inboxReadsSuspended.value,
+  onChange: state => {
+    if (!hubDraftTarget.value || hubDraftTarget.value.ownerKey!==privateDraftScope()?.key) return;
+    hubDraftState.value=state.state;
+    restoringHubDraft=true;
+    composeBody.value=state.body;
+    restoringHubDraft=false;
+    if (privateDraftOwner?.key===hubDraftTarget.value.ownerKey) rememberPrivateDraft();
+  }
+});
+function leaveHubDraft() {
+  hubDraftSync.deactivate(); hubDraftTarget.value=null; hubDraftState.value=null; hubDraftLookupPending.value=false;
+}
+function setHubSendStatus(key,status) { hubSendRecovery.set(key,status); if(key===privateDraftScope()?.key)hubSendStatus.value=status; }
+function hubChatSendBlocked() {
+  return ['internal','secure'].includes(sendMethod.value) && (blocksConversaSend(hubSendStatus.value) || (sendMethod.value==='internal' && (hubDraftLookupPending.value || ['loading','error','target_changed','conflict','review'].includes(hubDraftState.value))));
+}
+function applyHubDraftTarget(target,requestedKey) {
+  const owner=privateDraftScope();
+  if(!owner||owner.key!==requestedKey||owner.method!=='internal')return;
+  if(target===undefined||target===null){
+    // An existing bound draft must not silently downgrade after a changed
+    // server target/flag. Leave the writing in place for explicit review.
+    if(hubDraftTarget.value||nativeHubOwners.has(owner.key)){hubDraftSync.deactivate();hubDraftState.value='target_changed';return;}
+    hubDraftState.value=target===null?'unsupported':null;
+    return;
+  }
+  if(Number(target.actorId)!==owner.actorId || Number(target.agencyId)!==owner.agencyId || target.personKey!==owner.personKey || Number(target.recipientId)!==Number(selected.value?.userId) || !Number.isSafeInteger(Number(target.threadId)) || Number(target.threadId)<1){hubDraftState.value='error';return;}
+  if((hubDraftTarget.value&&Number(hubDraftTarget.value.threadId)!==Number(target.threadId))||(nativeHubOwners.has(owner.key)&&nativeHubOwners.get(owner.key)!==Number(target.threadId))){hubDraftSync.deactivate();hubDraftState.value='target_changed';return;}
+  const scope={actorId:owner.actorId,agencyId:owner.agencyId,threadId:Number(target.threadId),ownerKey:owner.key,personKey:target.personKey,identity:hubDraftIdentity()};
+  hubDraftTarget.value=scope;nativeHubOwners.set(owner.key,scope.threadId);
+  void hubDraftSync.open(scope,composeBody.value);
+}
+function warnUnsavedHubDraft(event){if(hubDraftSync.hasUnsaved()){event.preventDefault();event.returnValue='';}}
+watch(hubDraftIdentity,()=>{hubDraftSync.reset();nativeHubOwners.clear();hubDraftTarget.value=null;hubDraftState.value=null;hubDraftLookupPending.value=false;hubSendRecovery.clear();hubSendStatus.value=null;},{flush:'sync'});
+watch(()=>privateDraftScope()?.key, key=>{leaveHubDraft();hubSendStatus.value=hubSendRecovery.get(key);},{flush:'sync'});
+watch(composeBody,body=>{if(!restoringHubDraft&&hubDraftTarget.value&&hubDraftTarget.value.ownerKey===privateDraftScope()?.key&&privateDraftOwner?.key===hubDraftTarget.value?.ownerKey)hubDraftSync.edit(body);},{flush:'sync'});
+async function resolveHubDraft(choice){if(sending.value||!hubDraftTarget.value)return;if(window.confirm(choice==='local'?'Replace the saved draft with your current writing?':'Use the saved draft for this conversation?'))await hubDraftSync.resolve(choice);}
+async function retryHubDraft(){if(sending.value)return;if(hubDraftState.value==='target_changed')return;if(hubDraftTarget.value&&hubDraftState.value==='error'&&hubDraftSync.active())await hubDraftSync.retry();else if(selected.value?.personKey)await loadTimeline(selected.value.personKey,{markRead:false});}
+async function resolveHubSendReview(discard){
+  if(sending.value)return;
+  const key=privateDraftScope()?.key;
+  if(!key||!window.confirm(discard?'Confirm you reviewed the original submission and want to discard this draft.':'Confirm from the original conversation, queue or authorized support evidence that the prior send did not occur. If uncertain, do not unlock or resend. This does not send a message.'))return;
+  if(hubDraftSync.active()&&!await hubDraftSync.resolveReview(discard))return;
+  if(key!==privateDraftScope()?.key)return;
+  if(discard){composeBody.value='';composeSubject.value='';chatStagedAttachments.value=[];privateDrafts.delete(key);}
+  setHubSendStatus(key,null);
+}
 watch(() => JSON.stringify([authStore.user?.id,authStore.loginVisitId,authStore.user?.role,authStore.user?.scopedAgencyId]),()=>{privateDrafts.clear();lastSecureDraftTopics.clear();privateDraftOwner=null;},{flush:'sync'});
 const privateDraftKey = method => privateDraftScope(method)?.key || '';
 function secureDraftContext(scope){if(!scope||scope.method!=='secure')return null;const {topic,key,...context}=scope;return JSON.stringify(context);}
@@ -3244,7 +3320,7 @@ function rememberPrivateDraft() {
   // The owner was captured before navigation; never derive the outgoing key
   // from a recipient, organization or account that has already changed.
   if (privateDraftOwner?.actorId !== Number(authStore.user?.id) || privateDraftOwner?.visit !== (authStore.loginVisitId || null) || privateDraftOwner?.role !== authStore.user?.role || privateDraftOwner?.scopedAgencyId !== (authStore.user?.scopedAgencyId || null)) return;
-  privateDrafts.set(privateDraftOwner.key, { body: composeBody.value, subject: composeSubject.value,
+  privateDrafts.set(privateDraftOwner.key, { body: nativeHubOwners.has(privateDraftOwner.key)?'':composeBody.value, subject: composeSubject.value,
     attachments: [...chatStagedAttachments.value] });
 }
 function activatePrivateDraft(method = sendMethod.value) {
@@ -4117,6 +4193,7 @@ const newSecureSubject = computed(() => sendMethod.value === 'secure' && (emailC
 const newSecureReviewed = ref(false);
 watch(() => [selected.value?.personKey, selectedClientId.value, activeEmailThreadKey.value, emailComposeMode.value, sendMethod.value], () => { newSecureReviewed.value = false; });
 const canSendCompose = computed(() => {
+  if (hubChatSendBlocked()) return false;
   if (sendMethod.value === 'email' && preparingEmailComposer.value) return false;
   if(sendMethod.value==='secure' && loadingTimeline.value)return false;
   if (newSecureSubject.value && (!composeSubject.value.trim() || Array.from(composeSubject.value.trim()).length > 200 || /[\r\n]/.test(composeSubject.value) || familySecureCompose.value && !newSecureReviewed.value)) return false;
@@ -5346,6 +5423,7 @@ watch(detailsCollapsed, collapsed => {
 });
 
 function closePerson({ keepFullscreen = false } = {}) {
+  leaveHubDraft();
   rememberSecureDraftTopic();
   rememberEmailDraft();
   rememberPrivateDraft();
@@ -5605,6 +5683,7 @@ async function refreshUnreadAfterOpen() {
 }
 
 async function pickPerson(person, opts = {}) {
+  leaveHubDraft();
   rememberSecureDraftTopic();
   rememberPrivateDraft();
   privateDraftOwner = null;
@@ -5808,7 +5887,10 @@ let loadedTimelinePersonKey = null;
 let loadedTimelineScope = null;
 async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) {
   if (personKey && selected.value?.personKey !== personKey) return false;
+  if(quiet && hubDraftLookupPending.value)return false;
   const request = timelineReads.begin();
+  const requestedDraftKey=privateDraftScope()?.key;
+  const draftLookup = !quiet && sendMethod.value==='internal';
   if (!personKey) {
     timeline.value = [];
     return false;
@@ -5816,12 +5898,14 @@ async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) 
   if (inboxReadsSuspended.value || selected.value?.personKey !== personKey) return false;
   const samePerson = loadedTimelineScope === request.scope && (timeline.value || []).length > 0;
   if (!quiet && !samePerson) loadingTimeline.value = true;
+  if(draftLookup)hubDraftLookupPending.value=true;
   try {
     const aid = selected.value?.agencyId || agencyId.value;
     const reqParams = { markRead: '0', channel: sendMethod.value, clientId: clientMessaging.value?.clientId || selectedClientId.value || selected.value?.clientId || undefined };
     const conversationId = Number(selectedConversation.value?.conversationId || selectedConversation.value?.id);
     if (conversationId > 0) reqParams.conversationId = conversationId;
     if (aid) reqParams.agencyId = aid;
+    if(draftLookup)reqParams.nativeDraftTarget='1';
     const { data } = await api.get(`/messages/hub/people/${encodeURIComponent(personKey)}/timeline`, {
       params: reqParams,
       signal: request.signal,
@@ -5876,6 +5960,10 @@ async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) 
     // must not leave the reader behind its loading state.
     if (request.isLatest()) loadingTimeline.value = false;
     await nextTick();
+    if(request.isCurrent() && draftLookup && sendMethod.value==='internal'){
+      applyHubDraftTarget(data?.nativeDraftTarget,requestedDraftKey);
+      hubDraftLookupPending.value=false;
+    }
     if (request.isCurrent() && markRead && typeof document !== 'undefined'
         && document.visibilityState === 'visible' && document.hasFocus()
         && sendMethod.value === 'internal' && chatThreadId.value) {
@@ -5894,10 +5982,14 @@ async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) 
   } catch (e) {
     if (!request.isCurrent()) return false;
     if (!quiet || [401, 403, 404].includes(e?.response?.status)) timeline.value = [];
+    if(sendMethod.value==='internal' && [401,403,404].includes(e?.response?.status)){
+      hubDraftSync.reset();hubDraftTarget.value=null;hubDraftState.value='error';
+      privateDrafts.delete(privateDraftScope()?.key);composeBody.value='';chatStagedAttachments.value=[];
+    }else if(draftLookup)hubDraftState.value='error';
     timelineError.value = e?.response?.data?.error?.message || 'Could not load timeline';
     return false;
   } finally {
-    if (request.isLatest()) loadingTimeline.value = false;
+    if (request.isLatest()) {loadingTimeline.value = false;if(draftLookup)hubDraftLookupPending.value=false;}
     if (!quiet && request.isCurrent()) {
       await nextTick();
       if (request.isCurrent()) scrollTimelineToBottom();
@@ -6053,6 +6145,10 @@ async function send({ deliveryChoice = null } = {}) {
   if (sending.value) return;
   if (!selected.value?.personKey) return;
   if (!canSendCompose.value) return;
+  if (['internal', 'secure'].includes(sendMethod.value)) {
+    const offline = beforeConversaDispatch();
+    if (offline) { setHubSendStatus(privateDraftScope()?.key, offline); return; }
+  }
   const sendAgencyId =
     (sendMethod.value === 'email' && composeAgencyId.value
       ? Number(composeAgencyId.value)
@@ -6110,8 +6206,17 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
   const selection = personSelectionRequest;
   const composerScope = privateDraftScope()?.key;
   const draft = buildStoredDraft();
-  const currentDraft = () => selection === personSelectionRequest && privateDraftScope()?.key === composerScope
-    && selected.value?.personKey === sendingPersonKey && authStore.user?.id === viewer && buildStoredDraft() === draft;
+  const sentText = composeBody.value, sentTitle = composeSubject.value, methodAtSend = sendMethod.value;
+  const sentAttachments=[...chatStagedAttachments.value];
+  const identity = hubDraftIdentity();
+  const sameSession = () => identity===hubDraftIdentity()&&!inboxReadsSuspended.value;
+  const sameComposer = () => sameSession() && selection===personSelectionRequest && privateDraftScope()?.key===composerScope && selected.value?.personKey===sendingPersonKey && authStore.user?.id===viewer;
+  let nativeCleared=false, draftTicket=null, dispatched=false, accepted=false, preflightRefusal=false;
+  const currentDraft = () => sameComposer() && (buildStoredDraft()===draft || nativeCleared && composeBody.value==='' && composeSubject.value===sentTitle) && (!nativeChannel || (sentAttachments.length===chatStagedAttachments.value.length && sentAttachments.every((item,i)=>item===chatStagedAttachments.value[i])));
+  const nativeChannel = ['internal','secure'].includes(methodAtSend);
+  if(nativeChannel && hubChatSendBlocked())return;
+  const offline = nativeChannel && beforeConversaDispatch();
+  if(offline){setHubSendStatus(composerScope,offline);return;}
   let performedSend = false;
   const sendAgencyId =
     (sendMethod.value === 'email' && composeAgencyId.value
@@ -6257,6 +6362,18 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
       if (familySecureCompose.value) { payload.expectedRecipientUserIds = [...(secureFamilyAudience.value?.recipientUserIds || [])]; payload.serviceId = secureFamilyAudience.value?.serviceId || undefined; }
       currentSubmission=['email','sms'].includes(payload.method) ? await prepareConversaSubmission({actorId:authStore.user?.id,scope:'hub/send',payload},api,{multiple:targets.length>1}) : null;
       if (!currentDraft()) return;
+      if (nativeChannel && hubDraftTarget.value) {
+        if(targets.length!==1 || personKey!==hubDraftTarget.value.personKey || Number(sendAgencyId)!==hubDraftTarget.value.agencyId){sendError.value='The saved draft destination changed. Reopen the intended conversation before sending.';return;}
+        draftTicket=await hubDraftSync.prepareSend();
+        if(!currentDraft())return;
+        if(draftTicket===false){setHubSendStatus(composerScope,{kind:'not_sent',message:'Not sent — resolve the saved draft first.'});return;}
+        if(draftTicket && !draftTicket.dispatch){setHubSendStatus(composerScope,{kind:'not_sent',message:'Not sent — the draft dispatch service is unavailable. Check the saved draft.'});return;}
+        if(draftTicket?.dispatch)payload.nativeDraftDispatch=draftTicket.dispatch;
+      }
+      if(nativeChannel){
+        const lateOffline=beforeConversaDispatch();if(lateOffline){setHubSendStatus(composerScope,lateOffline);return;}
+        dispatched=true;setHubSendStatus(composerScope,{kind:'sending',message:'Sending — waiting for confirmation…'});
+      }
       if (currentSubmission?.closeWithoutSending) {
         recordedSubmissions.push(currentSubmission);
         currentSubmission=null;
@@ -6265,6 +6382,19 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
       const { data } = await api.post('/messages/hub/send', currentSubmission?.payload || payload, { skipGlobalLoading: true });
       if (data?.error?.message) {
         throw Object.assign(new Error(data.error.message), { response: { data } });
+      }
+      if(nativeChannel){
+        const receipt=Number(data?.queueId || data?.chat?.id);
+        if(data?.ok!==true || !Number.isSafeInteger(receipt) || receipt<1)throw new Error('No confirmed message or queue receipt');
+        accepted=true;
+        if(!sameSession())return;
+        if(draftTicket){
+          if(!await hubDraftSync.clearSent(draftTicket)){setHubSendStatus(composerScope,{kind:'recorded',message:'Submission recorded. Saved draft could not be cleared. Do not send the same writing again.'});return;}
+          nativeCleared=true;
+          if(privateDrafts.get(composerScope)?.body===sentText)privateDrafts.delete(composerScope);
+        }
+        if(!currentDraft()){setHubSendStatus(composerScope,{kind:'recorded',message:'Submission recorded. Check the original conversation before composing again.'});return;}
+        setHubSendStatus(composerScope,null);
       }
       performedSend = true;
       if(currentSubmission)recordedSubmissions.push(currentSubmission);
@@ -6279,10 +6409,11 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
     if (!currentDraft()) return;
     const data = lastData || {};
     const wasScheduledPreset = !!schedulePreset.value;
-    const sentBody = composeBody.value.trim();
-    const sentSubject = composeSubject.value.trim();
-    const sentMethod = sendMethod.value;
-    const draftCleared = await clearConversationDraft();
+    const sentBody = sentText.trim();
+    const sentSubject = sentTitle.trim();
+    const sentMethod = methodAtSend;
+    // Native sends must never clear the selected email conversation's draft.
+    const draftCleared = nativeChannel ? true : await clearConversationDraft();
     if (!currentDraft()) return;
     if (!draftCleared && recordedSubmissions.length) {
       sendError.value = 'Check the recorded submission. Your saved draft could not be cleared.';
@@ -6426,10 +6557,18 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
     }
   } catch (e) {
     const submissionError=currentSubmission?.failure(e);
+    if(nativeChannel && sameSession()){
+      // This one exact server guard runs before queue/dispatch; all other
+      // post-request failures are uncertain and must remain reviewable.
+      preflightRefusal=!accepted && e?.response?.status===409 && e?.response?.data?.error?.code==='RECIPIENT_AVAILABILITY_CHOICE_REQUIRED';
+      setHubSendStatus(composerScope,preflightRefusal?null:conversaDispatchFailure(e,{dispatched,accepted}));
+    }
+    if(!sameComposer())return;
     if (['FAMILY_SHARED_AUDIENCE_REVIEW_REQUIRED','FAMILY_SHARED_AUDIENCE_CHANGED'].includes(e.response?.data?.error?.code)) await secureFamilyAudience.value?.refreshAfterAudienceChange();
     if (e?.response?.data?.error?.code === 'RECIPIENT_AVAILABILITY_CHOICE_REQUIRED') { availabilityPrompt.value=e.response.data.error.availability; return; }
     sendError.value = submitted ? 'Submission recorded. Refresh to see its status.' : submissionError || e?.response?.data?.error?.message || e?.message || 'Send failed';
   } finally {
+    if(draftTicket && (!dispatched||preflightRefusal) && sameSession())await hubDraftSync.cancelPrepared(draftTicket);
     sending.value = false;
   }
 }
@@ -6558,6 +6697,7 @@ watch(() => [route.query.conversationId, route.query.smsNotificationId, sessionB
 
 watch(inboxReadsSuspended, (blocked, wasBlocked) => {
   if (blocked) {
+    if(hubDraftTarget.value){leaveHubDraft();composeBody.value='';chatStagedAttachments.value=[];}
     personSelectionRequest++;
     cancelPersonReads();
     if (sessionBlocked.value) readerFullscreen.value = false;
@@ -6570,7 +6710,8 @@ watch(inboxReadsSuspended, (blocked, wasBlocked) => {
     nextBackgroundReadAt = -Infinity;
     if (!workspaceStarted) void nextTick(initializeMessagesWorkspace);
     else {
-      if (selectedConversation.value && !conversationPreview.value && !loadingEmail.value) void pickConversation(selectedConversation.value);
+      if(selected.value?.personKey&&sendMethod.value==='internal')void loadTimeline(selected.value.personKey,{markRead:false});
+      else if (selectedConversation.value && !conversationPreview.value && !loadingEmail.value) void pickConversation(selectedConversation.value);
       void loadGroupMemberships();
       if (!refreshMailInBackground()) scheduleMailRefresh();
     }
@@ -6635,6 +6776,7 @@ function initializeMessagesWorkspace() {
   loadSendDelayPrefs();
 }
 onMounted(() => {
+  window.addEventListener('beforeunload',warnUnsavedHubDraft);
   window.addEventListener('keydown', onReaderEscape);
   window.addEventListener('scroll', onGroupPageScroll, { capture: true, passive: true });
   hubMounted = true;
@@ -6646,6 +6788,7 @@ onMounted(() => {
   initializeMessagesWorkspace();
 });
 onUnmounted(() => {
+  leaveHubDraft();window.removeEventListener('beforeunload',warnUnsavedHubDraft);
   personSelectionRequest++;
   cancelPersonReads();
   linkedSecureRequest++;

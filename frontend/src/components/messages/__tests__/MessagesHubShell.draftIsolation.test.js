@@ -7,7 +7,7 @@ import Hub from '../MessagesHubShell.vue';
 import api from '../../../services/api';
 import { openEmailComposer } from '../../../utils/emailComposerWindow';
 vi.mock('../../../utils/emailComposerWindow',()=>({openEmailComposer:vi.fn()}));
-vi.mock('../../../services/api', () => ({ default: { post: vi.fn(), get: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../../services/api', () => ({ default: { post: vi.fn(), get: vi.fn(), patch: vi.fn(), put: vi.fn() } }));
 const workspaceFixture = vi.hoisted(() => ({ ids:[2],role:'provider',auth:null,agency:null }));
 vi.mock('../../../store/agency', () => ({
   useAgencyStore: () => workspaceFixture.agency
@@ -120,4 +120,44 @@ it('restores the last secure subject only from a fresh authorized person timelin
   await state.openEmailSubjectThread(state.secureSubjectThreads[0]);await writeDraft('only original secure audience');
   await select(12);await pick();expect(state.activeEmailThreadKey).toBe('topic:101');expect(state.composeBody).toBe('only original secure audience');
   await select(12);allowed=false;await pick();expect(state.composeBody).toBe('');expect(state.activeEmailThreadKey).not.toBe('topic:101');
+});
+
+// 09B-1 actual mounted component contract; synthetic API only. Native MySQL,
+// authenticated HTTP and browser acceptance are separate mandatory gates.
+describe('09B existing-direct-thread persistent draft and bound send',()=>{
+ function draftApi({wrongRecipient=false}={}){
+  let row={revision:0,body:'',reviewRequired:false,dispatchFence:true};
+  const oldGet=api.get.getMockImplementation();
+  api.get.mockImplementation(async(url,options)=>{
+   if(url.includes('/timeline')&&options?.params?.nativeDraftTarget==='1'&&decodeURIComponent(url).includes('user:11@2')){
+    const personKey='user:11@2';return {data:{items:[],nativeDraftTarget:{actorId:5,agencyId:2,threadId:111,personKey,recipientId:wrongRecipient?12:11}}};
+   }
+   if(url==='/chat/threads/111/draft')return {data:{...row}};
+   return oldGet(url,options);
+  });
+  api.put.mockImplementation(async(url,payload)=>{
+   expect(url).toBe('/chat/threads/111/draft');expect(payload.revision).toBe(row.revision);
+   row={revision:row.revision+1,body:payload.body,reviewRequired:payload.reviewRequired,dispatchFence:true};
+   return {data:{revision:row.revision,reviewRequired:row.reviewRequired}};
+  });
+  return ()=>({...row});
+ }
+ it('restores acknowledged text after a full Hub remount, not into a different recipient',async()=>{
+  const row=draftApi();await select(11);await writeDraft('persistent synthetic direct text');expect(await state.hubDraftSync.flush()).toBe(true);expect(row().body).toBe('persistent synthetic direct text');
+  wrapper.unmount();wrapper=shallowMount(Hub,{props:{active:true},global:{stubs:{RouterLink:true,Teleport:false}}});state=wrapper.vm.$.setupState;await flushPromises();await select(11);expect(state.composeBody).toBe('persistent synthetic direct text');
+  await select(12);expect(state.composeBody).not.toBe('persistent synthetic direct text');
+ });
+ it('does not request a draft using a mismatched server recipient',async()=>{
+  draftApi({wrongRecipient:true});await select(11);expect(state.hubDraftState).toBe('error');expect(api.get.mock.calls.filter(([url])=>url==='/chat/threads/111/draft')).toHaveLength(0);
+ });
+ it('sends a bound revision to the existing queue and clears text only on a real receipt',async()=>{
+  const row=draftApi();await select(11);await writeDraft('one queued text');await state.hubDraftSync.flush();
+  const oldPost=api.post.getMockImplementation() || (async()=>({data:{}}));api.post.mockImplementation(async(url,payload,config)=>url==='/messages/hub/send'?{data:{ok:true,queued:true,scheduled:true,queueId:17,threadRef:{threadId:111},undoDelaySeconds:20}}:oldPost(url,payload,config));
+  await state.executeSend();await flushPromises();const sends=api.post.mock.calls.filter(([url])=>url==='/messages/hub/send');expect(sends).toHaveLength(1);expect(sends[0][1].nativeDraftDispatch).toEqual({expectedActorId:5,agencyId:2,threadId:111,revision:2});expect(row().body).toBe('');expect(row().reviewRequired).toBe(false);
+ });
+ it('keeps the review latch and blocks another click after an unconfirmed queue POST',async()=>{
+  const row=draftApi();await select(11);await writeDraft('uncertain queued text');await state.hubDraftSync.flush();
+  const oldPost=api.post.getMockImplementation() || (async()=>({data:{}}));api.post.mockImplementation(async(url,payload,config)=>{if(url==='/messages/hub/send')throw Error('response lost');return oldPost(url,payload,config);});
+  await state.executeSend();await state.executeSend();expect(api.post.mock.calls.filter(([url])=>url==='/messages/hub/send')).toHaveLength(1);expect(row().body).toBe('uncertain queued text');expect(row().reviewRequired).toBe(true);expect(state.hubSendStatus.kind).toBe('review');
+ });
 });

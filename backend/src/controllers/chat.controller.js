@@ -1659,6 +1659,16 @@ export const sendMessage = async (req, res, next) => {
       columns.push('body_ciphertext', 'body_iv', 'body_auth_tag', 'encryption_key_id');
       values.push(bodyCipher, bodyIv, bodyTag, bodyKeyId);
     }
+    // A bound send must reserve its exact saved revision before inserting a
+    // native message. The queue worker never forwards the client ticket.
+    if (req.body?.nativeDraftDispatch != null) {
+      const { claimNativeDraftDispatch } = await import('./conversaNativeDraft.controller.js');
+      try { await claimNativeDraftDispatch(req,{threadId,agencyId,body,isRoot:!rootParentId&&!topicId&&!isSecureMessage}); }
+      catch(error){
+        if(['DRAFT_ACCESS_DENIED','DRAFT_REVISION_CONFLICT','DRAFT_INVALID','DRAFT_NOT_SUPPORTED'].includes(error?.code))return res.status(error.status).json({error:{code:error.code,message:error.message}});
+        throw error;
+      }
+    }
     let insertedMessageId;
     const messageDb = isSecureMessage ? await pool.getConnection() : pool;
     try {

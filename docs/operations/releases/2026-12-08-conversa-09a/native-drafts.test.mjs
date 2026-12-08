@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { createConversaNativeDraftService } from '../../../../backend/src/services/conversaNativeDraft.service.js';
+import { createConversaNativeDraftService, resolveHubNativeDraftTarget } from '../../../../backend/src/services/conversaNativeDraft.service.js';
 import { createConversaNativeDraftSync } from '../../../../frontend/src/utils/conversaNativeDraftSync.js';
 import { beforeConversaDispatch, conversaDispatchFailure, createConversaSendRecovery, canRetryConversaSend, blocksConversaSend } from '../../../../frontend/src/utils/conversaSendRecovery.js';
 
@@ -18,13 +18,15 @@ function fixture(){
     if(sql.includes('FROM chat_thread_participants'))return [[f.family?{yes:1}:undefined]];
     if(sql.startsWith('SELECT revision')){const r=rows.get(key(p[0],p[1]));return [[r?.agency_id===p[2]?{...r}:undefined]];}
     if(sql.startsWith('INSERT')){const [u,t,a,revision,review_required,ciphertext,iv,auth_tag,key_id]=p;const k=key(u,t);if(rows.has(k))throw Object.assign(Error('duplicate'),{code:'ER_DUP_ENTRY'});rows.set(k,{agency_id:a,revision,review_required,ciphertext,iv,auth_tag,key_id});return [{affectedRows:1}];}
-    if(sql.startsWith('UPDATE')){const [revision,review_required,ciphertext,iv,auth_tag,key_id,u,t,a,old,resolve]=p;const k=key(u,t),r=rows.get(k);if(!r||r.agency_id!==a||r.revision!==old||(r.review_required&&!resolve))return [{affectedRows:0}];rows.set(k,{agency_id:a,revision,review_required,ciphertext,iv,auth_tag,key_id});return [{affectedRows:1}];}
+    if(sql.startsWith('UPDATE conversa_native_thread_drafts SET dispatch_revision')){const [claimed,u,t,a,rev,previous]=p;const r=rows.get(key(u,t));if(!r||r.agency_id!==a||r.revision!==rev||!r.review_required||r.dispatch_revision===previous)return [{affectedRows:0}];r.dispatch_revision=claimed;return [{affectedRows:1}];}
+    if(sql.startsWith('UPDATE')){const [revision,review_required,ciphertext,iv,auth_tag,key_id,u,t,a,old,resolve]=p;const k=key(u,t),r=rows.get(k);if(!r||r.agency_id!==a||r.revision!==old||(r.review_required&&!resolve))return [{affectedRows:0}];rows.set(k,{...r,agency_id:a,revision,review_required,ciphertext,iv,auth_tag,key_id});return [{affectedRows:1}];}
     throw Error('Unexpected synthetic query');
   }};
   f.service=createConversaNativeDraftService({db:f.db,authorizeThread:async()=>{if(!f.allowed)throw Object.assign(Error('denied'),{status:403});},authorizePost:async()=>{if(!f.postAllowed)throw Object.assign(Error('denied'),{status:403});}});
   f.input={actor:{id:1,role:'provider'},expectedActorId:1,agencyId:10,threadId:11};
   f.write=(body,revision,reviewRequired=false,extra={})=>f.service.write({...f.input,body,revision,reviewRequired,...extra});
   f.read=()=>f.service.read(f.input);
+  f.claim=(body,revision,extra={})=>f.service.claimDispatch({...f.input,body,revision,...extra});
   return f;
 }
 const code=c=>e=>e.code===c;
@@ -50,3 +52,66 @@ test('known unsupported conversation retains existing send path, not a false dra
 test('ordinary errors cannot silently downgrade to unsupported',async()=>{const x=syncFixture();x.api.get=async()=>{throw {response:{status:503}};};const a=x.make();await a.open(x.scope,'text');assert.equal(x.snapshot().state,'error');assert.equal(await a.prepareSend(),false);a.reset();});
 test('known offline and pre-dispatch failures allow explicit retry; unknown POST never auto retries',()=>{assert.equal(canRetryConversaSend(beforeConversaDispatch(false)),true);assert.equal(beforeConversaDispatch(true),null);assert.equal(canRetryConversaSend(conversaDispatchFailure(Error(),{dispatched:false})),true);for(const e of [Error('offline'),{response:{status:409}},{response:{status:500}}]){const s=conversaDispatchFailure(e,{dispatched:true});assert.equal(s.kind,'review');assert.equal(canRetryConversaSend(s),false);assert.equal(blocksConversaSend(s),true);}assert.equal(conversaDispatchFailure(Error(),{accepted:true}).kind,'recorded');});
 test('send recovery is scoped and cleared at identity change',()=>{const m=createConversaSendRecovery();m.set('actor:1:thread:2',{kind:'review'});assert.equal(m.get('actor:1:thread:3'),null);assert.equal(m.get('actor:2:thread:2'),null);m.clear();assert.equal(m.get('actor:1:thread:2'),null);});
+
+// 09B-1: one exact reviewed revision reserves at most one dispatch. These
+// execute the real service with a deterministic SQL adapter, not native locks.
+test('09B: unarmed, wrong-text, stale and wrong-scope dispatches are refused',async()=>{
+  const f=fixture();await f.write('message',0);
+  await assert.rejects(f.claim('message',1),code('DRAFT_REVISION_CONFLICT'));
+  await f.write('message',1,true);
+  for(const [body,revision,extra] of [['different',2,{}],['message',1,{}]])await assert.rejects(f.claim(body,revision,extra),code('DRAFT_REVISION_CONFLICT'));
+  for(const extra of [{expectedActorId:2},{agencyId:99}])await assert.rejects(f.claim('message',2,extra),code('DRAFT_ACCESS_DENIED'));
+  await assert.rejects(f.claim('message',2,{actor:{id:2,role:'provider'},expectedActorId:2}),code('DRAFT_REVISION_CONFLICT'));
+  f.allowed=false;await assert.rejects(f.claim('message',2),e=>e.status===403);
+  assert.equal(f.rows.get('1:11').dispatch_revision,undefined);
+});
+test('09B: competing native and queue submissions using the same revision have a single winner',async()=>{
+  const f=fixture();await f.write('message',0);await f.write('message',1,true);
+  const results=await Promise.allSettled([f.claim('message',2),f.claim('message',2)]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(results.find(r=>r.status==='rejected').reason.code,'DRAFT_REVISION_CONFLICT');
+  assert.equal(f.rows.get('1:11').dispatch_revision,2);assert.equal((await f.read()).reviewRequired,true);
+});
+test('09B: claim acknowledgement loss is not permission to dispatch again',async()=>{
+  const f=fixture();await f.write('message',0);await f.write('message',1,true);
+  const execute=f.db.execute;f.db.execute=async(sql,params)=>{const result=await execute(sql,params);if(sql.startsWith('UPDATE conversa_native_thread_drafts SET dispatch_revision'))throw Error('claim response lost');return result;};
+  await assert.rejects(f.claim('message',2));f.db.execute=execute;
+  await assert.rejects(f.claim('message',2),code('DRAFT_REVISION_CONFLICT'));assert.equal((await f.read()).reviewRequired,true);
+});
+test('09B: a later explicit resolution and new revision do not revive a prior ticket',async()=>{
+  const f=fixture();await f.write('message',0);await f.write('message',1,true);await f.claim('message',2);
+  await f.write('',2,false,{resolveReview:true});await f.write('new message',3);await f.write('new message',4,true);
+  await assert.rejects(f.claim('message',2),code('DRAFT_REVISION_CONFLICT'));
+  await f.claim('new message',5);assert.equal(f.rows.get('1:11').dispatch_revision,5);
+});
+test('09B: target resolver never creates a thread and refuses ambiguity or mismatched agency',async()=>{
+  const f={calls:[],rows:[{id:11,client_id:null,company_event_id:null}],authorized:[]};
+  const input={db:{execute:async(sql,params)=>{f.calls.push({sql,params});return [f.rows];}},authorizeThread:async(...args)=>f.authorized.push(args),actor:{id:1,role:'provider'},agencyId:10,person:{personKey:'user:2@10',agencyId:10,userId:2,kinds:['staff']}};
+  assert.deepEqual(await resolveHubNativeDraftTarget(input),{actorId:1,agencyId:10,threadId:11,personKey:'user:2@10',recipientId:2});
+  assert.deepEqual(f.calls[0].params,[1,2,10]);assert.match(f.calls[0].sql,/organization_id IS NULL/);assert.match(f.calls[0].sql,/COUNT\(\*\).*?=2 LIMIT 2/);assert.deepEqual(f.authorized,[[1,11]]);
+  for(const patch of [{agencyId:20},{actor:{id:1,role:'client_guardian'}},{person:{...input.person,clientId:9}},{person:{...input.person,userId:1}},{person:{...input.person,kinds:['guardian']}}])assert.equal(await resolveHubNativeDraftTarget({...input,...patch}),null);
+  assert.equal(f.calls.length,1);
+  for(const rows of [[],[{id:11},{id:12}],[{id:11,client_id:7}],[{id:11,company_event_id:2}]]){f.rows=rows;assert.equal(await resolveHubNativeDraftTarget(input),null);}
+  f.rows=[{id:11}];await assert.rejects(resolveHubNativeDraftTarget({...input,authorizeThread:async()=>{throw Object.assign(Error('denied'),{status:403});}}),e=>e.status===403);
+  assert.ok(f.calls.every(c=>c.sql.trim().startsWith('SELECT')));
+});
+test('09B: reopening a clean cached draft honors a tombstone from the other surface',async()=>{
+  const x=syncFixture(),a=x.make(),b=x.make();await a.open(x.scope);a.edit('previous draft');await a.flush();a.deactivate();
+  await b.open(x.scope);const ticket=await b.prepareSend();await b.clearSent(ticket);
+  await a.open(x.scope,'previous draft');assert.equal(x.snapshot().body,'');assert.equal(x.snapshot().state,'saved');assert.equal((await x.f.read()).body,'');a.reset();b.reset();
+});
+test('09B: new unsaved local text conflicts with a remote tombstone rather than resurrecting it silently',async()=>{
+  const x=syncFixture();await x.f.write('old',0);await x.f.write('',1);const a=x.make();await a.open(x.scope,'unsaved local text');
+  assert.equal(x.snapshot().state,'conflict');assert.equal(x.snapshot().body,'unsaved local text');assert.equal((await x.f.read()).body,'');assert.equal(await a.resolve('remote'),true);assert.equal(x.snapshot().body,'');a.reset();
+});
+test('09B: a capability-advertised ticket is bound to its exact actor, agency, thread and revision',async()=>{
+  const x=syncFixture(),get=x.api.get;x.api.get=async(...args)=>{const {data}=await get(...args);return {data:{...data,dispatchFence:true}};};
+  const a=x.make();await a.open(x.scope);a.edit('message');const ticket=await a.prepareSend();assert.deepEqual(ticket.dispatch,{expectedActorId:1,agencyId:10,threadId:11,revision:2});
+  await x.f.claim('message',ticket.dispatch.revision);assert.equal(await a.clearSent(ticket),true);a.reset();
+});
+test('09B: late completion cannot clear a newer reviewed revision even when text matches',async()=>{
+  const x=syncFixture(),a=x.make();await a.open(x.scope);a.edit('same text');const old=await a.prepareSend();await a.resolveReview(false);const newer=await a.prepareSend();assert.notEqual(old.revision,newer.revision);assert.equal(await a.clearSent(old),false);assert.equal((await x.f.read()).reviewRequired,true);assert.equal(await a.clearSent(newer),true);a.reset();
+});
+test('09B: revocation on save removes cached draft text and does not authorize sending',async()=>{
+  const x=syncFixture(),a=x.make();await a.open(x.scope);a.edit('private draft');x.f.allowed=false;assert.equal(await a.flush(),false);assert.equal(x.snapshot().body,'');assert.equal(await a.prepareSend(),false);a.reset();
+});

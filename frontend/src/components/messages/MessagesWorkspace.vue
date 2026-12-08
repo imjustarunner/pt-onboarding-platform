@@ -1067,7 +1067,7 @@
                 <div v-if="nativeDraftState" class="composer-destination" role="status">
                   <span v-if="nativeDraftState==='saved' && draft">Draft saved privately</span>
                   <span v-else-if="nativeDraftState==='saving'||nativeDraftState==='dirty'||nativeDraftState==='loading'">{{ nativeDraftState==='loading'?'Checking saved draft…':'Saving draft…' }}</span>
-                  <span v-else-if="nativeDraftState==='review'">A previous send requires review. <button type="button" @click="loadMessages({markRead:false,scrollToBottom:false})">Check conversation</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending'" @click="resolveNativeSendReview(false)">I checked — not sent</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending'" @click="resolveNativeSendReview(true)">I checked — discard draft</button></span>
+                  <span v-else-if="nativeDraftState==='review'">A previous send requires review. <button type="button" @click="loadMessages({markRead:false,scrollToBottom:false})">Check conversation</button> <button type="button" :disabled="sending" @click="resolveNativeDraft('remote')">Use saved text</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending'" @click="resolveNativeSendReview(false)">I checked — not sent</button> <button type="button" :disabled="sending || sendStatus?.kind==='sending'" @click="resolveNativeSendReview(true)">I checked — discard draft</button></span>
                   <span v-else-if="nativeDraftState==='error'">Draft not saved. Keep this page open. <button type="button" @click="nativeDraftSync.retry()">Retry save</button></span>
                   <span v-else-if="nativeDraftState==='unsupported'">Drafts for this conversation are not saved across reload.</span>
                   <span v-else-if="nativeDraftState==='conflict'">Saved draft changed. <button type="button" @click="resolveNativeDraft('local')">Keep my writing</button> <button type="button" @click="resolveNativeDraft('remote')">Use saved draft</button></span>
@@ -3472,6 +3472,7 @@ const send = async () => {
     mentionSuggestions.value = [];
     reactionPickerFor.value = null;
     const payload = { body };
+    if (draftTicket?.dispatch) payload.nativeDraftDispatch = draftTicket.dispatch;
     if (activeMessageChannel.value === 'secure') payload.expectedRecipientUserIds = [...(sharedAudience.value?.recipientUserIds || [])];
     if (attachments.length) payload.attachments = attachments;
     if (replyRoot.value?.id) payload.parentMessageId = replyRoot.value.id;

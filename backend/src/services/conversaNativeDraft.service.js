@@ -8,6 +8,21 @@ const positive = value => Number.isSafeInteger(Number(value)) && Number(value) >
 const same = (a, b) => positive(a) && positive(b) && Number(a) === Number(b);
 const maxBodyBytes = 65535;
 
+// A Hub person timeline can contain several agencies' authorized history.
+// Only an exact, unique organization-null direct thread is a draft target.
+// This read-only resolver never creates a chat or changes unread state.
+export async function resolveHubNativeDraftTarget({ db, authorizeThread, actor, person, agencyId }) {
+  if (!isStaffAccount(actor) || !positive(actor?.id) || !positive(person?.userId) || !same(person?.agencyId,agencyId) || same(actor.id,person.userId) || person.clientId || person.kinds?.some(kind=>['client','guardian','school_staff'].includes(kind))) return null;
+  const [rows] = await db.execute(`SELECT t.id,t.client_id,t.company_event_id FROM chat_threads t
+    JOIN chat_thread_participants me ON me.thread_id=t.id AND me.user_id=?
+    JOIN chat_thread_participants other ON other.thread_id=t.id AND other.user_id=?
+    WHERE t.agency_id=? AND t.organization_id IS NULL AND t.thread_type='direct' AND t.message_channel='internal'
+      AND (SELECT COUNT(*) FROM chat_thread_participants p WHERE p.thread_id=t.id)=2 LIMIT 2`, [Number(actor.id),Number(person.userId),Number(agencyId)]);
+  if (rows.length!==1 || !positive(rows[0].id) || rows[0].client_id || rows[0].company_event_id) return null;
+  await authorizeThread(Number(actor.id),Number(rows[0].id));
+  return {actorId:Number(actor.id),agencyId:Number(agencyId),threadId:Number(rows[0].id),personKey:person.personKey,recipientId:Number(person.userId)};
+}
+
 // The expected actor is a mismatch fence only, never authentication. No draft
 // row is read until the existing current-thread access policy authorizes it.
 export function createConversaNativeDraftService({ db, authorizeThread, authorizePost, confirmAccess, withWriteTransaction = action => action(db) }) {
@@ -45,6 +60,27 @@ export function createConversaNativeDraftService({ db, authorizeThread, authoriz
         WHERE user_id=? AND thread_id=? AND agency_id=?`, ids);
       if (row && confirmAccess) await confirmAccess(ids, db);
       return decode(row, ids);
+    },
+    // A reservation is single-use for a specific persisted review revision.
+    // Losing its acknowledgement is never permission to dispatch again.
+    // It does not certify delivery; the native message/queue receipt remains
+    // authoritative. The review latch survives a crash or uncertain outcome.
+    async claimDispatch(input) {
+      const ids = await scope(input);
+      const { revision, body } = input;
+      if (!Number.isSafeInteger(revision) || revision < 1 || typeof body !== 'string') throw failure(400, 'DRAFT_INVALID', 'A valid saved draft revision is required.');
+      return withWriteTransaction(async connection => {
+        const [[row]] = await connection.execute(`SELECT revision,review_required,ciphertext,iv,auth_tag,key_id,dispatch_revision FROM conversa_native_thread_drafts
+          WHERE user_id=? AND thread_id=? AND agency_id=? FOR UPDATE`, ids);
+        const saved = decode(row, ids);
+        if (saved.revision !== revision || !saved.reviewRequired || saved.body.trim() !== body.trim() || Number(row?.dispatch_revision) === revision) throw conflict();
+        if (confirmAccess) await confirmAccess(ids, connection);
+        const [result] = await connection.execute(`UPDATE conversa_native_thread_drafts SET dispatch_revision=?
+          WHERE user_id=? AND thread_id=? AND agency_id=? AND revision=? AND review_required=1
+          AND (dispatch_revision IS NULL OR dispatch_revision<>?)`, [revision,...ids,revision,revision]);
+        if (Number(result?.affectedRows) !== 1) throw conflict();
+        return { revision };
+      });
     },
     async write(input) {
       const ids = await scope(input);

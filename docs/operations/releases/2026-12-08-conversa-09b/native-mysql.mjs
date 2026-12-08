@@ -1,0 +1,43 @@
+// Disposable loopback-only fixture. Never use application DB settings or real records.
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { createConversaNativeDraftService, resolveHubNativeDraftTarget } from '../../../../backend/src/services/conversaNativeDraft.service.js';
+const require=createRequire(new URL('../../../../backend/package.json',import.meta.url));
+const mysql=require('mysql2/promise');
+const port=Number(process.env.CONVERSA_09B_LOCAL_MYSQL_PORT);
+if(process.env.CONVERSA_09B_DISPOSABLE_MYSQL!=='yes'||!Number.isInteger(port)||port<1||port>65535)throw Error('Explicit disposable loopback MySQL authorization and port required');
+const dbName='conversa09b_'+randomBytes(8).toString('hex');
+const opts={host:'127.0.0.1',port,user:process.env.CONVERSA_09B_LOCAL_MYSQL_USER||'root',password:process.env.CONVERSA_09B_LOCAL_MYSQL_PASSWORD||'',multipleStatements:true};
+const root=await mysql.createConnection(opts);let db;
+process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64=randomBytes(32).toString('base64');
+try{
+ await root.query(`CREATE DATABASE \`${dbName}\``);
+ db=mysql.createPool({...opts,database:dbName,connectionLimit:6});
+ await db.query(`CREATE TABLE users(id INT PRIMARY KEY,role VARCHAR(50)) ENGINE=InnoDB;
+ CREATE TABLE chat_threads(id INT PRIMARY KEY,agency_id INT,organization_id INT NULL,message_channel VARCHAR(40),thread_type VARCHAR(40),client_id INT NULL,company_event_id INT NULL) ENGINE=InnoDB;
+ CREATE TABLE chat_thread_participants(thread_id INT,user_id INT,PRIMARY KEY(thread_id,user_id)) ENGINE=InnoDB;
+ INSERT INTO users VALUES(1,'provider'),(2,'support'),(3,'provider');
+ INSERT INTO chat_threads VALUES(11,10,NULL,'internal','direct',NULL,NULL),(12,20,NULL,'internal','direct',NULL,NULL);
+ INSERT INTO chat_thread_participants VALUES(11,1),(11,2),(12,1),(12,2);`);
+ for(const name of ['1949_conversa_native_thread_drafts.sql','1950_conversa_native_draft_dispatch_revision.sql'])await db.query(await readFile(new URL('../../../../database/migrations/'+name,import.meta.url),'utf8'));
+ const authorize=async(uid,tid,conn=db)=>{const [[r]]=await conn.execute('SELECT 1 AS allowed FROM chat_thread_participants WHERE thread_id=? AND user_id=?',[tid,uid]);if(!r)throw Object.assign(Error('denied'),{status:403});};
+ const transaction=async action=>{const c=await db.getConnection();try{await c.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');await c.beginTransaction();const value=await action(c);await c.commit();return value;}catch(e){await c.rollback();throw e;}finally{c.release();}};
+ const svc=createConversaNativeDraftService({db,authorizeThread:authorize,authorizePost:(tid,uid)=>authorize(uid,tid),confirmAccess:([uid,tid],c)=>authorize(uid,tid,c),withWriteTransaction:transaction});
+ const input={actor:{id:1,role:'provider'},expectedActorId:1,agencyId:10,threadId:11};
+ const save=(body,revision,reviewRequired,resolveReview=false)=>svc.write({...input,body,revision,reviewRequired,resolveReview});
+ const claim=(body,revision)=>svc.claimDispatch({...input,body,revision});
+ const target=()=>resolveHubNativeDraftTarget({db,authorizeThread:authorize,actor:input.actor,agencyId:10,person:{personKey:'user:2@10',userId:2,agencyId:10,kinds:['staff']}});
+ assert.equal((await target()).threadId,11);
+ await save('synthetic confidential draft',0,false);await save('synthetic confidential draft',1,true);
+ await assert.rejects(claim('wrong body',2),e=>e.code==='DRAFT_REVISION_CONFLICT');
+ const results=await Promise.allSettled(Array.from({length:6},()=>claim('synthetic confidential draft',2)));
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.ok(results.filter(r=>r.status==='rejected').every(r=>r.reason.code==='DRAFT_REVISION_CONFLICT'));
+ const [[stored]]=await db.execute('SELECT ciphertext,dispatch_revision,review_required FROM conversa_native_thread_drafts WHERE user_id=1 AND thread_id=11');
+ assert.ok(stored.ciphertext&&!stored.ciphertext.includes('synthetic confidential draft'));assert.equal(Number(stored.dispatch_revision),2);assert.equal(Number(stored.review_required),1);
+ await save('',2,false,true);await save('new synthetic text',3,false);await save('new synthetic text',4,true);await assert.rejects(claim('synthetic confidential draft',2),e=>e.code==='DRAFT_REVISION_CONFLICT');
+ await claim('new synthetic text',5);await db.execute('DELETE FROM chat_thread_participants WHERE thread_id=11 AND user_id=1');await assert.rejects(svc.read(input),e=>e.status===403);
+ assert.equal(await target(),null);
+ const [[v]]=await db.query('SELECT VERSION() AS version');console.log(JSON.stringify({passed:true,version:v.version,concurrentAttempts:6,successfulReservations:1,syntheticOnly:true,checks:['unique exact target','wrong body refusal','concurrent single-use reservation','encrypted row','review latch','stale ticket refusal','later revision','revocation']},null,2));
+}finally{if(db)await db.end();try{await root.query(`DROP DATABASE IF EXISTS \`${dbName}\``);}finally{await root.end();}}
