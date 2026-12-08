@@ -103,10 +103,10 @@ export async function resolveAppointmentForClientReply({ agencyId, clientId } = 
 }
 
 async function notifyProviderInApp(appt, title, message) {
-  if (!appt?.providerUserId) return;
+  if (!appt?.providerUserId) return false;
   try {
     const NotificationDispatcher = (await import('./notificationDispatcher.service.js')).default;
-    await NotificationDispatcher.createNotificationAndDispatch({
+    const notice = await NotificationDispatcher.createNotificationAndDispatch({
       userId: appt.providerUserId,
       agencyId: appt.agencyId,
       type: 'client_appointment_reply',
@@ -115,8 +115,10 @@ async function notifyProviderInApp(appt, title, message) {
       relatedEntityType: 'appointment',
       relatedEntityId: appt.id
     },{context:{appointmentReply:{intent:appt.staffReplyIntent,startAt:appt.startAt,timeZone:appt.sourceTimezone||'America/Denver',applied:title==='Client canceled appointment'}}});
+    return Boolean(notice?.id);
   } catch {
-    /* optional */
+    console.warn('[appointment reply] Provider notification unavailable', { appointmentId: appt.id, agencyId: appt.agencyId });
+    return false;
   }
 }
 
@@ -307,16 +309,18 @@ export async function applyAppointmentReply({
         [channel, appt.id]
       );
     } catch { /* ignore */ }
-    await pool.execute(
-      `UPDATE appointment_reply_reviews SET status = 'applied', reviewed_at = NOW() WHERE id = ?`,
-      [reviewId]
-    );
     clientReply = 'reschedule';
-    ackMessage = 'Got it — we marked a reschedule request. Someone will contact you to pick a new time.';
-    await notifyProviderInApp(
+    ackMessage = 'We received your reschedule request. Your current appointment stays scheduled until a new time is confirmed.';
+    const notified = await notifyProviderInApp(
       appt,
       'Client requested reschedule',
       `Client requested to reschedule appointment #${appt.id} (${appt.title || 'session'} on ${appt.startAt}).`
+    );
+    // The inbound review was saved as pending. Keep it actionable if the provider inbox write failed.
+    if (!notified) return { reviewId, intent, status: 'pending_review', appointmentId: appt.id, clientReply, ackMessage };
+    await pool.execute(
+      `UPDATE appointment_reply_reviews SET status = 'applied', reviewed_at = NOW() WHERE id = ?`,
+      [reviewId]
     );
   }
 

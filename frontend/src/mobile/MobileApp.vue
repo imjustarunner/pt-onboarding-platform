@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
 import { LockKeyhole, UserRound, Fingerprint, Bell, ArrowRight, LogOut } from '@lucide/vue';
 import AuricWellBrand from '../components/auricwell/AuricWellBrand.vue';
+import { notificationDestination } from '../utils/notificationActions.js';
 import {mobileLinkTarget,familySessionCommentQuery} from './mobileLinks.js';
 import {mobileScheduleHandoffFields} from './mobileCalendar.js';
 import {activateClinicalRecovery,clearClinicalRecovery} from './clinicalRecovery.js';
@@ -54,6 +55,16 @@ async function openMainWorkspace(target){
  document.body.appendChild(form);form.submit();form.remove();
 }
 async function openNotificationEmail(item){
+ if(item.type==='client_appointment_reply' && item.related_entity_type==='appointment'){
+  const agency=profile.value?.agencies?.find(a=>Number(a.id)===Number(item.agency_id));
+  const target=notificationDestination(item);
+  if(agency?.loginUrl && target){
+    const url=new URL(accountUrl(agency,'my-schedule'));
+    url.search=new URLSearchParams(target.query).toString();
+    window.open(url.href,'_blank','noopener,noreferrer');
+  }
+  return;
+ }
  if(item.type==='kiosk_feedback_ready' && item.related_entity_type==='office_checkin_submission'){
   const id=Number(item.related_entity_id),agency=profile.value?.agencies?.find(a=>Number(a.id)===Number(item.agency_id));
   if(Number.isSafeInteger(id) && id>0 && agency?.loginUrl)window.open(accountUrl(agency,`office-checkin-responses/${id}`),'_blank','noopener,noreferrer');

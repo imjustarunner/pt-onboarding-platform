@@ -1,7 +1,14 @@
+import { clientAppointmentRoute } from './clientChartNavigation.js';
 import { schoolCareBridgePath } from './schoolCareBridge.js';
 export function notificationDestination(notification, { organizationSlug = null, role = null } = {}) {
   const n = notification || {};
   const base = organizationSlug ? `/${organizationSlug}` : '';
+  if (n.type === 'client_appointment_reply' && n.related_entity_type === 'appointment') {
+    const id = Number(n.related_entity_id);
+    const agencyId = Number(n.agency_id);
+    return Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(agencyId) && agencyId > 0
+      ? clientAppointmentRoute({ id }, { agencyId, organizationSlug }) : null;
+  }
   if (n.type === 'kiosk_feedback_ready' && n.related_entity_type === 'office_checkin_submission') {
     const id = Number(n.related_entity_id);
     return Number.isSafeInteger(id) && id > 0 ? `${base}/office-checkin-responses/${id}` : null;

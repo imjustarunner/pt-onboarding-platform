@@ -137,3 +137,11 @@ it('takes a provider directly to the specific check-in feedback, including an ex
   expect(notificationDestination(notice)).toBe('/office-checkin-responses/42');
   expect(notificationDestination({...notice,related_entity_id:'bad'})).toBeNull();
 });
+
+it('opens a provider reply on the exact agency appointment', () => {
+  const notice = {type:'client_appointment_reply', related_entity_type:'appointment', related_entity_id:12, agency_id:6};
+  expect(notificationDestination(notice,{organizationSlug:'example'})).toEqual({path:'/example/my-schedule',query:{
+    scheduleAction:'appointment',scheduleAppointmentId:'12',scheduleAgencyId:'6',scheduleMode:'self'
+  }});
+  expect(notificationDestination({...notice,related_entity_id:0})).toBeNull();
+});

@@ -50,3 +50,15 @@ it('denies a guardian who lost appointment access',async()=>{
  await expect(applyAppointmentReply({appointmentId:68,agencyId:450,clientId:2271,guardianUserId:92,rawBody:'N'})).rejects.toThrow('Access revoked');
  expect(m.execute).not.toHaveBeenCalled();expect(m.cancel).not.toHaveBeenCalled();
 });
+
+it.each([true, false])('keeps the visit booked and completes the R review only after provider inbox creation (%s)', async available => {
+  m.execute.mockResolvedValue([{insertId:91,affectedRows:1}]);
+  if (available) m.notify.mockResolvedValue({id:61});
+  else m.notify.mockRejectedValue(new Error('fixture notification unavailable'));
+  const reply = await applyAppointmentReply({appointmentId:68,agencyId:450,clientId:2271,rawBody:'R'});
+  expect(reply).toMatchObject({clientReply:'reschedule',status:available ? 'applied' : 'pending_review'});
+  expect(m.notify).toHaveBeenCalledWith(expect.objectContaining({userId:1433,agencyId:450,relatedEntityId:68}), expect.anything());
+  expect(m.execute.mock.calls.some(([sql]) => sql.includes("reviews SET status = 'applied'"))).toBe(available);
+  expect(m.cancel).not.toHaveBeenCalled();
+  expect(reply.ackMessage).toContain('stays scheduled');
+});
