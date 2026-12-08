@@ -60,6 +60,12 @@ it('rechecks the current appointment rather than relying on stale clinical conte
   await expect(linkDraftAppointment(draft,166,true,deps)).rejects.toThrow('appointment changed');
   expect(deps.drafts.updateForUser).not.toHaveBeenCalled();
 });
+it('allows an exact outstanding reschedule request to be documented with the original encounter',async()=>{
+  const appointment=await deps.appointments.findById(104);
+  deps.appointments.findById.mockResolvedValue({...appointment,status:'reschedule_requested'});
+  await linkDraftAppointment(draft,166,true,deps);
+  expect(deps.drafts.updateForUser).toHaveBeenCalledWith({draftId:293,userId:1433,patch:{clinicalSessionId:166,officeEventId:null},expectedSnapshot:draft});
+});
 it('refuses a target that became a synthetic note-only source after the choices loaded',async()=>{
   deps.sessions.findById.mockImplementation(async id=>Number(id)===166?{...target,appointment_id:null,office_event_id:null,billing_encounter_id:null}:{id:167});
   await expect(linkDraftAppointment(draft,166,true,deps)).rejects.toMatchObject({status:409,code:'NOTE_SESSION_CONTEXT_REQUIRED'});

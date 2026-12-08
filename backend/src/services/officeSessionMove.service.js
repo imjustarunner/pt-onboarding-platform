@@ -130,7 +130,7 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
   const roomBlock = appointments.length ? roomBlockForSession(startAt, endAt, timeZone) : { startAt, endAt };
   const sameRoomContained = Number(newRoomId) === Number(event.room_id)
     && utc(roomBlock.startAt) >= utc(event.start_at) && utc(roomBlock.endAt) <= utc(event.end_at);
-  if (appointments.some((a) => !['scheduled', 'confirmed', 'client_confirmed','checked_in','completed'].includes(a.status)||a.status==='completed'&&['learning','tutoring'].includes(a.business_type))) throw fail('The linked session cannot be moved in its current status.');
+  if (appointments.some((a) => !['scheduled', 'confirmed', 'client_confirmed','reschedule_requested','checked_in','completed'].includes(a.status)||a.status==='completed'&&['learning','tutoring'].includes(a.business_type))) throw fail('The linked session cannot be moved in its current status.');
   const [notes] = await clinicalPool.execute(`SELECT n.id FROM clinical_notes n JOIN clinical_sessions s ON s.id = n.clinical_session_id
     WHERE s.office_event_id = ? AND n.is_deleted = 0 AND n.provider_signed_at IS NOT NULL LIMIT 1`, [eventId]);
   if (notes.length) throw fail('A signed note is attached to this session. Preserve that record and book a new session.');

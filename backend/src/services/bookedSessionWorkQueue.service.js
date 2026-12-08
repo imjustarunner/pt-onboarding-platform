@@ -45,7 +45,7 @@ export async function reconcileBookedSessionWork(user, {agencyId=null,db=pool,cl
     (SELECT d.created_at FROM clinical_note_drafts d WHERE d.user_id=a.provider_user_id AND d.clinical_session_id=a.clinical_session_id
       AND d.archived_at IS NULL ORDER BY d.updated_at DESC,d.id DESC LIMIT 1) AS draft_created_at
     FROM appointments a WHERE a.provider_user_id=? AND a.clinical_session_id IS NOT NULL
-    AND a.start_at<=? AND a.status IN ('scheduled','confirmed','client_confirmed','checked_in','completed')
+    AND a.start_at<=? AND a.status IN ('scheduled','confirmed','client_confirmed','reschedule_requested','checked_in','completed')
     ${agencyId?'AND a.agency_id=?':''}
     AND NOT EXISTS (SELECT 1 FROM note_aid_work_queue_items q WHERE q.user_id=a.provider_user_id AND q.clinical_session_id=a.clinical_session_id)
     ORDER BY a.start_at,a.id`,agencyId?[user.id,eligibleThrough,agencyId]:[user.id,eligibleThrough]);

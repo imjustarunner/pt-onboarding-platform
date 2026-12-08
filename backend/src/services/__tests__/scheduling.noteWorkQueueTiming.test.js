@@ -13,6 +13,8 @@ it('uses the moved appointment time for an existing draft and hides it until doc
     ...item, appointmentId: 5, date: '2026-11-21', timeLabel: '11:00 AM', scheduledStart: '2026-11-21T18:00:00.000Z', durationMinutes: 60
   });
   expect(projectWorkQueueSchedule({ ...row, live_status: 'canceled_by_provider' }, item, Date.parse('2026-11-21T18:00:00Z'))).toBeNull();
+  expect(projectWorkQueueSchedule({ ...row, live_status: 'reschedule_requested' }, item, Date.parse('2026-11-21T18:00:00Z'))).toMatchObject({appointmentId:5,draftId:73});
+  expect(projectWorkQueueSchedule({ ...row, live_status: 'rescheduled' }, item, Date.parse('2026-11-21T18:00:00Z'))).toBeNull();
 });
 
 
