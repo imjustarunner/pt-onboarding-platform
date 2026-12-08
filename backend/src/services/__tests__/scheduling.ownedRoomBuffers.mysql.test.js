@@ -31,14 +31,18 @@ vi.mock('../appointment.service.js', () => ({
 }));
 
 const socketPath = process.env.OWNED_ROOM_TEST_SOCKET;
-describe.skipIf(!socketPath)('owned room buffers on a private MySQL socket', () => {
+const ciPort = process.env.GITHUB_ACTIONS === 'true' && process.env.CI === 'true'
+  ? Number(process.env.SCHEDULING_TEST_MYSQL_PORT) : 0;
+describe.skipIf(!socketPath && !ciPort)('owned room buffers in disposable MySQL', () => {
   const schema = 'owned_room_' + randomUUID().replaceAll('-', '');
   let server;
   beforeAll(async () => {
-    if (!/^\/private\/tmp\/aw-schedule-test-db\.[\w-]+\/mysql\.sock$/.test(socketPath)) throw Error('Use a disposable scheduling fixture.');
-    server = await mysql.createConnection({ user:'root', socketPath });
+    if (socketPath && !/^\/private\/tmp\/aw-schedule-test-db\.[\w-]+\/mysql\.sock$/.test(socketPath)) throw Error('Use a disposable scheduling fixture.');
+    if (!socketPath && (!Number.isInteger(ciPort) || ciPort < 1 || ciPort > 65535 || ciPort === 3307)) throw Error('Invalid CI fixture port.');
+    const connection = socketPath ? {socketPath} : {host:'127.0.0.1',port:ciPort};
+    server = await mysql.createConnection({ user:'root', ...connection });
     await server.query('CREATE DATABASE ' + schema);
-    state.db = mysql.createPool({ user:'root', socketPath, database:schema, dateStrings:true, timezone:'Z', multipleStatements:true });
+    state.db = mysql.createPool({ user:'root', ...connection, database:schema, dateStrings:true, timezone:'Z', multipleStatements:true });
     await state.db.query(`
       CREATE TABLE office_events (id INT AUTO_INCREMENT PRIMARY KEY, office_location_id INT,room_id INT,start_at DATETIME,end_at DATETIME,
         status VARCHAR(20),slot_state VARCHAR(30),assigned_provider_id INT,booked_provider_id INT,client_id INT,clinical_session_id INT,
