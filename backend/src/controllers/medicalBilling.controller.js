@@ -1,3 +1,4 @@
+import { approvedH0004Units, checkH0004Lines } from '../services/h0004ClaimUnits.service.js';
 import {loadCurrentClinicalDiagnoses} from '../services/currentClinicalDiagnoses.service.js';
 import { chartDocumentationContext } from '../services/chartDocumentationContext.service.js';
 import { chartPlanSummary } from '../services/clientChartPlanSummary.service.js';
@@ -3007,6 +3008,10 @@ export const createMedicalClaim = async (req, res, next) => {
       return Math.round((b - a) / 60000);
     })();
 
+    const approvedMetadata = parseObject(approvedNote?.metadata_json);
+    const h0004 = String(approvedMetadata.serviceCode || sessionRow?.service_code || '').toUpperCase() === 'H0004';
+    const h0004Quantity = h0004 ? await approvedH0004Units(agencyId, approvedMetadata) : null;
+    if (h0004 && lines.length) checkH0004Lines(lines, h0004Quantity.units);
     if (!lines.length && noteId) {
       try {
         let meta = {};
@@ -3026,7 +3031,8 @@ export const createMedicalClaim = async (req, res, next) => {
         const durationMins = Number(approvedDetails?.durationMinutes ?? meta.structuredChart?.durationMinutes ?? meta.durationMinutes ?? sessionDurationMinutes ?? 0) || 0;
 
         // Resolve units / overflow from agency medical service codes when duration is known.
-        if (primary && durationMins > 0) {
+        if (h0004Quantity) primaryUnits = h0004Quantity.units;
+        else if (primary && durationMins > 0) {
           try {
             const AgencyMedicalServiceCode = (await import('../models/AgencyMedicalServiceCode.model.js')).default;
             const {

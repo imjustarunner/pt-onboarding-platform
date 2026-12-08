@@ -331,6 +331,8 @@ async function claimPayload(ctx, claim, db = pool) {
       409,
       "Review practice billing identity before submitting claims.",
     );
+  if (note.data.serviceCode === "H0004" && (!Number.isSafeInteger(claim.data.units) || claim.data.units < 1))
+    throw fail(409, "Review the saved H0004 quantity before transmission.");
   const lines = [
     {
       id: `${claim.id}-1`,

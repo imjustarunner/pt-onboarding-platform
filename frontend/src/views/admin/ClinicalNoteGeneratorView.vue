@@ -10785,7 +10785,8 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   sessionDurationMinutes.value = null;
   sessionStartTimeLocal.value = '';
   sessionEndTimeLocal.value = '';
-  billingPrimaryUnits.value = Number(savedMeta.billingPrimaryUnits) >= 2 ? 2 : 1;
+  const savedUnits = Number(savedMeta.billingPrimaryUnits);
+  billingPrimaryUnits.value = Number.isSafeInteger(savedUnits) && savedUnits > 0 ? savedUnits : 1;
   const persistedSession = savedMeta.sessionContext || {};
   sessionSourceTimezone.value = persistedSession.sourceTimezone || '';
   sessionAppointmentId.value = null;

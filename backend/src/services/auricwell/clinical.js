@@ -563,6 +563,8 @@ export async function prepareClaim(ctx, input) {
         c.data.noteId === note.id || c.data.appointmentId === appointment.id,
     );
     if (existing) return existing;
+    if (note.data.serviceCode === "H0004" && (!Number.isSafeInteger(input.units) || input.units < 1))
+      throw fail(409, "Review and enter the documented H0004 quantity for this payer and service date.");
     const units = input.units ?? 1,
       modifiers = input.modifiers || [],
       placeOfService = input.placeOfService || "11";

@@ -1,3 +1,4 @@
+import { approvedH0004Units, checkH0004Lines } from './h0004ClaimUnits.service.js';
 import crypto from 'node:crypto';
 import {linkedServiceRelationship,resolveLinkedServiceBilling,linkedServiceLineBlockers} from '../../../frontend/src/navigation/linkedServiceBilling.js';
 import clinicalPool from '../config/clinicalDatabase.js';
@@ -14,6 +15,8 @@ export async function approvedClinicalClaimPlan({ note, session = {}, agencyId =
   const current = approved.note, metadata = parseObject(current.metadata_json), context = current.clinical_version_encounter_context || {};
   const legacyCorrectionPending = (metadata.serviceDetailAmendments || []).some(amendment => !amendment.approvedAt && !amendment.supersededByAmendmentId && !amendment.supersededByRevisionId);
   if (!current.clinical_version_id || isNonBillableDocument(current)) throw policyError(409, 'An approved billable clinical version is required.');
+  const h0004 = String(metadata.serviceCode || context.serviceCode || approved.session.service_code || '').toUpperCase() === 'H0004'
+    ? await approvedH0004Units(agencyId, metadata) : null;
   const recorded = context.serviceLines || metadata.serviceLines;
   let lines;
   if (Array.isArray(recorded) && recorded.length) {
@@ -23,12 +26,13 @@ export async function approvedClinicalClaimPlan({ note, session = {}, agencyId =
     const family=linkedServiceRelationship(primary);
     const linked=family && !family.isAddon ? resolveLinkedServiceBilling(primary,metadata.structuredChart?.durationMinutes ?? metadata.durationMinutes ?? approved.session.duration_minutes,{modifiers:metadata.modifiers}) : null;
     if(linked && !linked.claimable)throw policyError(409,linked.reason);
-    lines = [{ procedureCode: primary, units: linked?.units ?? Number(metadata.billingPrimaryUnits || 1) }];
+    lines = [{ procedureCode: primary, units: h0004?.units ?? linked?.units ?? Number(metadata.billingPrimaryUnits || 1) }];
     for (const addon of [...(metadata.billingAddons || []).filter(addon=>!linked || String(addon.code || addon.serviceCode || '').toUpperCase()!==family.addon),...(linked?.addons || [])]) {
       const code = String(addon.code || addon.serviceCode || addon.procedureCode || '').toUpperCase();
       if (code && code !== primary) lines.push({ procedureCode: code, units: Number(addon.units || 1) });
     }
   }
+  if (h0004) checkH0004Lines(lines,h0004.units);
   const linkedBlockers=linkedServiceLineBlockers(lines,metadata.structuredChart?.durationMinutes ?? metadata.durationMinutes ?? approved.session.duration_minutes,metadata.serviceCode || context.serviceCode || approved.session.service_code);
   if(linkedBlockers.length)throw policyError(409,linkedBlockers[0]);
   if (!lines.length || lines.length > 50 || lines.some(line => !/^[A-Z0-9]{5}$/.test(line.procedureCode) || !Number.isInteger(line.units) || line.units < 1 || line.units > 999)) throw policyError(409, 'Complete the approved version’s service codes and units before reconciling billing.');

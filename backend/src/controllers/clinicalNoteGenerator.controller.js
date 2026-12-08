@@ -1876,6 +1876,8 @@ export const generateClinicalNote = async (req, res, next) => {
     const planEligibilitySummary = { ...(treatmentPlanEligibility || {}) };
     delete planEligibilitySummary.plan;
     delete planEligibilitySummary.referencePlan;
+    const billingMinutes = req.body?.durationMinutes ?? savedGenerationMeta.structuredChart?.durationMinutes ?? savedGenerationMeta.sessionContext?.durationMinutes;
+    const generatedBilling = resolveNoteAidBillingCodes({primaryCode:serviceCode,durationMinutes:billingMinutes,includeInteractiveComplexity:!!applyInteractiveComplexity,sessionStartAt:validatedGenerationSession?.scheduled_start_at,timeZone:validatedGenerationSession?.source_timezone,metadata:documentationMeta});
     const outputObj = {
       sections,
       meta: {
@@ -1898,9 +1900,9 @@ export const generateClinicalNote = async (req, res, next) => {
         intakeSources: intakeTool ? intakeSources : undefined,
         encounterAge: intakeTool ? encounterAge : null,
         assessmentContext,
-        sessionContext: { ...(writerContext ? savedGenerationMeta.sessionContext : {}), durationMinutes: Number(req.body?.durationMinutes) || savedGenerationMeta.sessionContext?.durationMinutes || null },
-        billingPrimaryUnits: resolveNoteAidBillingCodes({primaryCode:serviceCode,durationMinutes:req.body?.durationMinutes,includeInteractiveComplexity:!!applyInteractiveComplexity,sessionStartAt:validatedGenerationSession?.scheduled_start_at,timeZone:validatedGenerationSession?.source_timezone,metadata:documentationMeta}).primaryUnits,
-        billingAddons: resolveNoteAidBillingCodes({primaryCode:serviceCode,durationMinutes:req.body?.durationMinutes,includeInteractiveComplexity:!!applyInteractiveComplexity,sessionStartAt:validatedGenerationSession?.scheduled_start_at,timeZone:validatedGenerationSession?.source_timezone,metadata:documentationMeta}).addons,
+        sessionContext: { ...(writerContext ? savedGenerationMeta.sessionContext : {}), durationMinutes: Number(billingMinutes) || null },
+        billingPrimaryUnits: generatedBilling.primaryUnits,
+        billingAddons: generatedBilling.addons,
         model: modelName,
         aidId: aidIdRaw || null,
         latencyMs,
