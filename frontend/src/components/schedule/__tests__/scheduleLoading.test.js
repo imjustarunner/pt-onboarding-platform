@@ -1083,3 +1083,20 @@ it('keeps verified publication services when the separate agency-wide booking ch
   expect(state.editorServiceChoices).toEqual([{value:'counseling',label:'Counseling'}]);
   expect(state.clientSessionBookingEnabled).toBe(false);
 });
+
+it('lets the assigned provider prepare documentation after a reschedule request and distinguishes each visit end', async () => {
+  const state = await mount();
+  state.requestType = 'edit_schedule_event';
+  state.scheduleEventEditId = 80;
+  state.stackDetailsItems = [{ eventId:80,eventKind:'PERSONAL_EVENT',appointmentId:20,clientId:5,canEdit:true }];
+  state.scheduleEventEditForm = { clientId:5 };
+  state.editorAppointmentId = 20;
+  state.editorStatusBaseline = 'reschedule_requested';
+  state.editorAppointmentBaseline = { id:20, providerUserId:7, endAt:new Date(Date.now()-3600000).toISOString() };
+  expect(state.editorCanPrepareClinicalSession).toBe(true);
+  expect(state.editorPendingVisitEnded).toBe(true);
+  state.editorAppointmentBaseline = { ...state.editorAppointmentBaseline, endAt:new Date(Date.now()+3600000).toISOString() };
+  expect(state.editorPendingVisitEnded).toBe(false);
+  state.editorStatusBaseline = 'rescheduled';
+  expect(state.editorCanPrepareClinicalSession).toBe(false);
+});

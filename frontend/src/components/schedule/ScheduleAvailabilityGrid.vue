@@ -1955,6 +1955,16 @@
               'supv-info-layout--with-workspace': showSupervisionAgendaWorkspace
             }"
           >
+            <aside v-if="editorCanPrepareClinicalSession && !editorIsLearning && editorStatusBaseline === 'reschedule_requested'" class="appt-workspace-panel">
+              <strong>Reschedule requested</strong>
+              <p>The original appointment time is still reserved.</p>
+              <template v-if="editorPendingVisitEnded">
+                <p>If the visit took place, open its note. To record attendance, choose Review as attended, check the visit, then save your changes.</p>
+                <button type="button" class="btn btn-secondary btn-sm" @click="editorWorkspaceTab = 'session'">Open session note</button>
+                <button v-if="!editorOutcomeReadOnly && Number(editorAppointmentBaseline?.providerUserId) === Number(authStore.user?.id)"
+                  type="button" class="btn btn-secondary btn-sm" @click="onEditorStatus('completed'); editorWorkspaceTab = 'edit'">Review as attended</button>
+              </template>
+            </aside>
             <aside v-if="isAppointmentEditMode && editorIsClinical && editorChartLoaded && !editorChartLatestPlan" class="booking-plan-reminder" role="status">
               <strong>{{editorChartPlanFile?.onFile ? 'Treatment plan on file · review needed' : 'No treatment plan on file'}}</strong>
               <p>{{editorChartPlanFile?.onFile ? 'A plan exists in the chart. Open it to review its completion and approval status.' : 'Complete a treatment plan as soon as possible before providing services.'}}</p>
@@ -15544,7 +15554,11 @@ const editorStatus = ref('scheduled');
 const editorStatusBaseline = ref('scheduled');
 const editorCanPrepareClinicalSession = computed(() => editorIsClinical.value
   && Number(editorAppointmentId.value) > 0 && Number(editorInfoClientId.value) > 0
-  && ['scheduled', 'confirmed', 'client_confirmed', 'checked_in', 'completed'].includes(editorStatusBaseline.value));
+  && ['scheduled', 'confirmed', 'client_confirmed', 'reschedule_requested', 'checked_in', 'completed'].includes(editorStatusBaseline.value));
+const editorPendingVisitEnded = computed(() => {
+  const end = parseScheduleInstant(editorAppointmentBaseline.value?.endAt);
+  return editorStatusBaseline.value === 'reschedule_requested' && end && end.getTime() <= joinPromptNowMs.value;
+});
 
 const editorOutcomeReadOnly=computed(()=>{
   if(isScheduleEventEditMode.value && editingScheduleStackItem.value?.canEdit===false && !canRescheduleScheduleStackItem(editingScheduleStackItem.value))return true;
