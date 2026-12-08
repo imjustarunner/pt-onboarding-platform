@@ -1,6 +1,8 @@
 import mysql from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
+import { removeCancelledAppointmentOfficeCopies } from '../appointmentGoogleCancellation.service.js';
+import { markOfficeCopyForRemoval } from '../../utils/officeGoogleCancellation.js';
 import { bookSessionInOwnedOffice, reviewOwnedOfficeRoom } from '../ownedOfficeSession.service.js';
 
 const state = vi.hoisted(() => ({ db: null }));
@@ -41,7 +43,7 @@ describe.skipIf(!socketPath)('owned room buffers on a private MySQL socket', () 
       CREATE TABLE office_events (id INT AUTO_INCREMENT PRIMARY KEY, office_location_id INT,room_id INT,start_at DATETIME,end_at DATETIME,
         status VARCHAR(20),slot_state VARCHAR(30),assigned_provider_id INT,booked_provider_id INT,client_id INT,clinical_session_id INT,
         note_context_id INT,billing_context_id INT,status_outcome VARCHAR(30),standing_assignment_id INT,booking_plan_id INT,source VARCHAR(50),
-        created_by_user_id INT,session_context_json JSON,google_sync_status VARCHAR(30),updated_at DATETIME,appointment_type_code VARCHAR(20),
+        created_by_user_id INT,session_context_json JSON,google_sync_status VARCHAR(30),google_provider_event_id VARCHAR(80),google_provider_calendar_id VARCHAR(80),google_sync_error TEXT,google_synced_at DATETIME,updated_at DATETIME,appointment_type_code VARCHAR(20),
         service_code VARCHAR(20),modality VARCHAR(20),service_location_id INT,notes TEXT, UNIQUE KEY slot(room_id,start_at,status));
       CREATE TABLE appointments (id INT AUTO_INCREMENT PRIMARY KEY,office_event_id INT UNIQUE,agency_id INT,provider_user_id INT,office_location_id INT,
         room_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(30),source VARCHAR(100),service_code VARCHAR(20));
@@ -80,4 +82,23 @@ describe.skipIf(!socketPath)('owned room buffers on a private MySQL socket', () 
     expect(parts[3].session_context_json.officeSessionLeadEventId).toBe(visits[1].office_event_id);
     expect(parts[4].session_context_json.officeSessionBufferEventId).toBe(visits[1].office_event_id);
   });
+  it('quietly removes only explicitly canceled linked copies and preserves failed and active copies', async () => {
+    await state.db.execute("INSERT INTO office_events (id,room_id,status,google_provider_event_id,google_provider_calendar_id) VALUES (501,20,'BOOKED','old','fixture@example.test'),(502,21,'BOOKED','retained','fixture@example.test'),(503,22,'CANCELLED','historical','fixture@example.test'),(504,23,'BOOKED','retained','fixture@example.test')");
+    await state.db.execute(`UPDATE office_events SET status='CANCELLED',${markOfficeCopyForRemoval} WHERE id IN (501,502)`);
+    const google = { deleteEvent:vi.fn().mockResolvedValueOnce({ok:false,skipped:true}).mockResolvedValueOnce({ok:true}) };
+    const options = { db:state.db, google, lock:async (_, work) => {
+      const conn=await state.db.getConnection();
+      try { await conn.beginTransaction(); const result=await work(conn); await conn.commit(); return result; }
+      catch(error){ await conn.rollback(); throw error; } finally { conn.release(); }
+    }};
+    expect(await removeCancelledAppointmentOfficeCopies(options)).toBe(0);
+    expect(await removeCancelledAppointmentOfficeCopies(options)).toBe(1);
+    expect(await removeCancelledAppointmentOfficeCopies(options)).toBe(0);
+    expect(google.deleteEvent.mock.calls.map(([payload])=>payload)).toEqual(Array(2).fill({
+      subjectEmail:'fixture@example.test',eventId:'old',sendUpdates:'none'
+    }));
+    const [rows]=await state.db.execute('SELECT google_provider_event_id FROM office_events WHERE id>=501 ORDER BY id');
+    expect(rows.map(row=>row.google_provider_event_id)).toEqual([null,'retained','historical','retained']);
+  });
+
 });

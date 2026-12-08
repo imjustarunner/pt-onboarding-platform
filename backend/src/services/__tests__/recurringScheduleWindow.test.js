@@ -167,3 +167,12 @@ it.each([
  });
  await syncRecurringCalendars();expect(m.google).toHaveBeenCalledOnce();
 });
+
+it('retains the saved Google ID for a canceled session when calendar access is disabled', async () => {
+ const row = session({ status:'CANCELLED', client_id:4, recurrence_calendar_pending:1, google_event_id:'saved-session', host_email:'host@example.test' });
+ m.execute.mockImplementation(async sql => sql.startsWith('SELECT e.*') && sql.includes('provider_schedule_events') ? [[row]] : [[]]);
+ m.remove.mockResolvedValue({ok:false,skipped:true,reason:'non_sso_calendar_subscription'});
+ await syncRecurringCalendars();
+ expect(m.remove).toHaveBeenCalledWith(expect.objectContaining({eventId:'saved-session',sendUpdates:'none'}));
+ expect(m.execute.mock.calls.some(([sql]) => sql.includes('SET google_event_id='))).toBe(false);
+});
