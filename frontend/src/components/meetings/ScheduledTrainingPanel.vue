@@ -21,7 +21,7 @@
     <p v-if="myInvitation?.rsvp_decline_reason" class="saved-reason">Reason: {{myInvitation.rsvp_decline_reason}}</p>
     <div v-if="!declining" class="rsvp-actions">
      <button type="button" :disabled="rsvpSaving || (cutoff && Date.parse(cutoff) <= Date.now())" @click="rsvp('accepted')">I’m attending</button>
-     <button type="button" :disabled="rsvpSaving" @click="startDecline">{{Number(myInvitation?.is_required) ? 'Decline' : 'Decline and stop reminders'}}</button>
+     <button type="button" :disabled="rsvpSaving || (state.trainingRsvpLeadMinutes === 30 && cutoff && Date.parse(cutoff) <= Date.now())" @click="startDecline">{{Number(myInvitation?.is_required) ? 'Decline' : 'Decline and stop reminders'}}</button>
     </div>
     <form v-else class="training-decline-form" @submit.prevent="rsvp('declined')">
      <label :for="`training-decline-${eventId}`">Reason for not attending{{Number(myInvitation?.is_required) ? ' (required)' : ' (optional)'}}</label>

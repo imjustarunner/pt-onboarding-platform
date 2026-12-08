@@ -6,8 +6,10 @@ export const INVITATION_SNOOZE_MS = 12 * 60 * 60 * 1000;
 // Existing trainings close at their start time unless an earlier deadline is configured.
 export function trainingRegistrationClosesAt(event) {
   const start = parseUtcDate(event.registration_start_at ?? event.start_at ?? event.startAt);
-  const configured = parseUtcDate(parseMeetingSettings(event.meeting_settings_json).registrationClosesAt);
-  const deadline = configured && (!start || configured < start) ? configured : start;
+  const settings = parseMeetingSettings(event.meeting_settings_json);
+  const limit = start && settings.trainingRsvpLeadMinutes === 30 ? new Date(+start - 30*60000) : start;
+  const configured = parseUtcDate(settings.registrationClosesAt);
+  const deadline = configured && (!limit || configured < limit) ? configured : limit;
   return deadline && Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
 }
 
@@ -16,7 +18,7 @@ export function sessionRegistrationClosesAt(event) {
   const settings = parseMeetingSettings(event.meeting_settings_json);
   return trainingRegistrationClosesAt({
     start_at: event.start_at,
-    meeting_settings_json: { registrationClosesAt: settings.sessionRegistrationClosesAt ?? settings.registrationClosesAt }
+    meeting_settings_json: { trainingRsvpLeadMinutes:settings.trainingRsvpLeadMinutes, registrationClosesAt: settings.sessionRegistrationClosesAt ?? settings.registrationClosesAt }
   });
 }
 

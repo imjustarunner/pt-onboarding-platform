@@ -1,5 +1,6 @@
 import mysql from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cancelEmptyTrainingSessions } from '../emptyTrainingCancellation.service.js';
 import { randomUUID } from 'node:crypto';
 
 const fixture = vi.hoisted(() => ({db:null}));
@@ -8,8 +9,9 @@ vi.mock('../../config/database.js', () => ({ default:{
   getConnection:()=>fixture.db.getConnection()
 }}));
 vi.mock('../storage.service.js', () => ({default:{}}));
+vi.mock('../meetingInvitations.service.js',()=>({sendMeetingScheduleChange:vi.fn(),queueMeetingInvitations:vi.fn()}));
 vi.mock('../vonageVideo.service.js', () => ({default:{}}));
-import { getTraining, trainingRsvp, updateSessionRegistration } from '../../controllers/scheduledTraining.controller.js';
+import { getTraining, trainingRsvp, updateSessionRegistration, updateTrainingSeriesPolicy } from '../../controllers/scheduledTraining.controller.js';
 import { cancelMeetingOccurrences } from '../recurringScheduleCancellation.service.js';
 
 const socketPath = process.env.TRAINING_SESSION_TEST_SOCKET;
@@ -29,6 +31,7 @@ describe.skipIf(!socketPath)('calendar actions on a three-date scheduled trainin
     await server.query('CREATE DATABASE '+schema);
     fixture.db = mysql.createPool({socketPath,user:'root',database:schema,timezone:'Z',multipleStatements:true});
     await fixture.db.query(`
+      CREATE TABLE provider_schedule_event_join_presence(event_id INT PRIMARY KEY);
       CREATE TABLE agencies(id INT PRIMARY KEY,is_active BOOL,is_archived BOOL);
       CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),preferred_name VARCHAR(50),
         role VARCHAR(50),email VARCHAR(80),is_assistant_account BOOL DEFAULT 0,is_active BOOL DEFAULT 1,is_demo BOOL DEFAULT 0,is_archived BOOL DEFAULT 0,status VARCHAR(30) DEFAULT 'ACTIVE');
@@ -96,4 +99,26 @@ describe.skipIf(!socketPath)('calendar actions on a three-date scheduled trainin
     const [dates] = await fixture.db.query('SELECT status FROM provider_schedule_events ORDER BY id');
     expect(dates.map(d=>d.status)).toEqual(['ACTIVE','CANCELLED','ACTIVE']);
   });
+  it('sets an opt-in series cutoff and cancels only unstarted empty dates with no attendee Yes', async()=>{
+    const notify=vi.fn();
+    const db=fixture.db;
+    await db.query("UPDATE provider_schedule_events SET status='ACTIVE',start_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 90 MINUTE),meeting_settings_json=JSON_OBJECT('rsvpEnabled',true),meeting_completed_at=NULL");
+    await db.query('DELETE FROM meeting_participant_preferences');
+    const policy={trainingRsvpLeadMinutes:30,autoCancelEmptyTraining:true};
+    await expect(invoke(updateTrainingSeriesPolicy,4,policy)).rejects.toMatchObject({status:403});
+    await invoke(updateTrainingSeriesPolicy,1,policy);
+    expect(await cancelEmptyTrainingSessions({notify})).toBe(0);
+    await db.query("UPDATE provider_schedule_events SET start_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 29 MINUTE)");
+    await db.query("INSERT INTO meeting_participant_preferences(event_id,user_id,rsvp,is_cohost) VALUES (11,3,'accepted',0),(12,2,'accepted',0),(12,3,'accepted',1)");
+    await db.query('INSERT INTO provider_schedule_event_join_presence VALUES(13)');
+    await expect(invoke(trainingRsvp,3,{scope:'single',response:'accepted'},12)).rejects.toMatchObject({status:409});
+    await expect(invoke(trainingRsvp,3,{scope:'single',response:'declined'},12)).rejects.toMatchObject({status:409});
+    expect(await cancelEmptyTrainingSessions({notify})).toBe(1);
+    const [events]=await db.query('SELECT id,status,updated_by_user_id,recurrence_calendar_pending FROM provider_schedule_events ORDER BY id');
+    expect(events.map(e=>e.status)).toEqual(['ACTIVE','CANCELLED','ACTIVE']);
+    expect(events[1]).toMatchObject({updated_by_user_id:null,recurrence_calendar_pending:1});
+    expect(await cancelEmptyTrainingSessions({notify})).toBe(0);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
 });

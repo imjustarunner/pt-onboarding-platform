@@ -16,7 +16,7 @@ export async function withRecurringScheduleEdit(work) {
   }
 }
 
-export async function cancelMeetingOccurrences({ kind, eventId, scope = 'single', actorUserId = null, cancelReason = null, cancelAttribution = null }) {
+export async function cancelMeetingOccurrences({ kind, eventId, scope = 'single', actorUserId = null, cancelReason = null, cancelAttribution = null, confirmSingle = null }) {
   if (!['meeting', 'supervision'].includes(kind) || !['single', 'future', 'others'].includes(scope)
       || (kind === 'supervision' && scope === 'others')) {
     throw Object.assign(new Error('Choose this occurrence or this and all future occurrences.'), { status: 400 });
@@ -31,7 +31,7 @@ export async function cancelMeetingOccurrences({ kind, eventId, scope = 'single'
       if (scope !== 'single' && !anchor.recurrence_series_id) throw Object.assign(new Error('This meeting is not part of a recurring series.'), { status: 400 });
       if (kind === 'meeting' && (!['TEAM_MEETING', 'HUDDLE', 'SCHEDULE_HOLD'].includes(anchor.kind) || anchor.client_id)) throw Object.assign(new Error('Use the appointment cancellation workflow for client sessions.'), { status: 409 });
       let rows;
-      if (scope === 'single') rows = [anchor];
+      if (scope === 'single') rows = !confirmSingle || await confirmSingle(db,anchor) ? [anchor] : [];
       else {
         const boundary = scope === 'others' ? 'id<>?' : '(start_at>=? OR (all_day=1 AND start_date>=?))';
         const predicate = kind === 'supervision' && scope === 'future' ? 'start_at>=?' : boundary;

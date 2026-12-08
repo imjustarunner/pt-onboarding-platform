@@ -1,4 +1,4 @@
-import { meetingRsvpEnabled } from './meetingSettingsPolicy.js';
+import { meetingRsvpEnabled, parseMeetingSettings } from './meetingSettingsPolicy.js';
 import { sessionRegistrationClosesAt, trainingRegistrationClosesAt } from './trainingRegistrationPolicy.js';
 import pool from '../config/database.js';
 import { canJoinTeamMeeting } from './meetingJoinPolicy.service.js';
@@ -25,7 +25,7 @@ async function saveInvitedSessionRsvp(eventId,userId,response,reason) {
         AND (e.provider_id=? OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees a WHERE a.event_id=e.id AND a.user_id=?))
       FOR UPDATE`, [eventId,userId,userId]);
     if (!event || !meetingRsvpEnabled(event)) throw Object.assign(new Error('This session is no longer available for RSVP.'), {status:409});
-    if (response === 'accepted' && Date.parse(sessionRegistrationClosesAt(event)) <= Date.now()) {
+    if ((response==='accepted' || parseMeetingSettings(event.meeting_settings_json).trainingRsvpLeadMinutes===30) && Date.parse(sessionRegistrationClosesAt(event)) <= Date.now()) {
       throw Object.assign(new Error('Registration for this session has closed.'), {status:409});
     }
     const declineReason = await trainingDeclineReason(db,event,userId,response,reason);
@@ -39,6 +39,8 @@ async function saveInvitedSessionRsvp(eventId,userId,response,reason) {
 }
 
 // The JSON override is written as an ISO UTC instant by the session settings endpoint.
+const leadTimeOpenSql = `(NOT COALESCE(JSON_CONTAINS(e.meeting_settings_json,'30','$.trainingRsvpLeadMinutes'),0)
+  OR e.start_at > DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 MINUTE))`;
 const sessionCutoffOpenSql = `(JSON_EXTRACT(e.meeting_settings_json,'$.sessionRegistrationClosesAt') IS NULL
   OR CAST(LEFT(JSON_UNQUOTE(JSON_EXTRACT(e.meeting_settings_json,'$.sessionRegistrationClosesAt')),23) AS DATETIME(3)) > UTC_TIMESTAMP(3))`;
 
@@ -62,6 +64,7 @@ export async function saveTrainingRsvp(event, userId, response, reason = '', sco
     JOIN provider_schedule_events e ON e.id=t.event_id
     WHERE e.status='ACTIVE' AND e.meeting_completed_at IS NULL AND e.end_at>UTC_TIMESTAMP()
       AND NOT COALESCE(JSON_CONTAINS(e.meeting_settings_json,'false','$.rsvpEnabled'),0)
+      AND ${leadTimeOpenSql}
       ${response === 'accepted' ? `AND ${sessionCutoffOpenSql}` : ''}
       AND (e.provider_id=? OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees a WHERE a.event_id=e.id AND a.user_id=?))
     ON DUPLICATE KEY UPDATE rsvp=VALUES(rsvp),rsvp_at=VALUES(rsvp_at),rsvp_decline_reason=VALUES(rsvp_decline_reason)`, [userId,response,declineReason || null,event.id,userId,userId]);
@@ -91,12 +94,13 @@ export async function saveOpenTrainingRsvp(eventId, userId, response, scope = 's
     if (!meetingRsvpEnabled(events[0])) throw Object.assign(new Error('RSVP is turned off for this training.'), {status:409});
     const single = scope === 'single';
     const closesAt = single ? sessionRegistrationClosesAt(events[0]) : trainingRegistrationClosesAt(events[0]);
-    if (response === 'accepted' && Date.parse(closesAt) <= Date.now()) throw Object.assign(new Error('Registration for this training has closed.'), {status:409});
+    if ((response === 'accepted' || parseMeetingSettings(events[0].meeting_settings_json).trainingRsvpLeadMinutes===30) && Date.parse(closesAt) <= Date.now()) throw Object.assign(new Error('Registration for this training has closed.'), {status:409});
     const [dates] = await db.execute(`SELECT e.id,COALESCE(p.is_required,0) is_required FROM scheduled_trainings t
       JOIN provider_schedule_events e ON e.id=t.event_id
       LEFT JOIN meeting_participant_preferences p ON p.event_id=e.id AND p.user_id=?
       WHERE t.series_key=? AND t.agency_visible=1 AND e.status='ACTIVE' AND e.meeting_completed_at IS NULL AND e.start_at>UTC_TIMESTAMP()
         AND NOT COALESCE(JSON_CONTAINS(e.meeting_settings_json,'false','$.rsvpEnabled'),0)
+      AND ${leadTimeOpenSql}
       ${response === 'accepted' ? `AND ${sessionCutoffOpenSql}` : ''}
       ${single ? 'AND e.id=?' : ''}
       ORDER BY e.start_at FOR UPDATE`, [userId,events[0].series_key,...(single ? [eventId] : [])]);

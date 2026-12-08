@@ -27,13 +27,27 @@ export const getTraining = async(req,res,next) => {
     const visibleParticipants = visibleMeetingRsvpParticipants(participants,canSeeDeclined);
     const [approvals]=await pool.execute("SELECT user_id FROM scheduled_training_hands WHERE event_id=? AND status='approved'",[event.id]);
     const rsvpEnabled = meetingRsvpEnabled(event);
+    const policy = parseMeetingSettings(event.meeting_settings_json);
     const canJoin = proctor || !!event.actor_invited || !!openAttendance;
     const upcoming = event.status === 'ACTIVE' && !event.meeting_completed_at && Number(parseUtcDate(event.start_at)) > Date.now();
     const sessionDeadline = sessionRegistrationClosesAt(event);
-    res.json({sessionUpcoming:upcoming,canManageSchedule:upcoming && !!canManageSchedule,canManageSessionRsvp:upcoming && (proctor || !!canManageSchedule),
+    res.json({trainingRsvpLeadMinutes:policy.trainingRsvpLeadMinutes || 0,autoCancelEmptyTraining:policy.autoCancelEmptyTraining===true,canManageTrainingSeriesPolicy:Number(event.provider_id)===Number(req.user.id) || (canManageSchedule && Number(event.created_by_user_id)===Number(req.user.id)),sessionUpcoming:upcoming,canManageSchedule:upcoming && !!canManageSchedule,canManageSessionRsvp:upcoming && (proctor || !!canManageSchedule),
       sessionRegistrationClosesAt:sessionDeadline,canRegisterForSession:upcoming && rsvpEnabled && Date.parse(sessionDeadline)>Date.now() && !!event.agency_visible,
       rsvpEnabled,canJoin,viewerUserId:Number(req.user.id),viewerInvitation:self || null,invited:proctor || !!event.actor_invited,registrationClosesAt:trainingRegistrationClosesAt(event),canRegister:rsvpEnabled && !proctor && Date.parse(trainingRegistrationClosesAt(event)) > Date.now() && (!!event.actor_invited || !!event.agency_visible),reminderDescription:trainingReminderDescription(event,{isRequired:Number(self?.is_required)===1}),approvedIds:approvals.map(p=>Number(p.user_id)),event:{providerId:event.provider_id,notifyParticipants:Number(event.notify_participants ?? 1)!==0,rsvpEnabled,transitionSequence:Number(event.agency_id)===2&&(typeof event.meeting_settings_json==='string'?JSON.parse(event.meeting_settings_json):event.meeting_settings_json)?.transitionSequence==='itsco-auricwell-2026-11-30-v2',id:event.id,title:event.title,topic:event.topic,startAt:event.start_at,endAt:event.end_at,timeZone:event.event_timezone,agencyVisible:!!event.agency_visible,videoDefaultOn:!!event.video_default_on,videoAllowed:!!event.video_allowed,muteAll:!!event.mute_all},proctor,assets,hands,log:log[0] || null,participants:visibleParticipants,canSeeDeclined});
   }catch(e){next(e);}
+};
+export const updateTrainingSeriesPolicy = async(req,res,next) => {
+  try {
+    const {event,proctor,canManageSchedule}=await trainingAccess(Number(req.params.eventId),req.user,{visible:true});
+    if (!(proctor && Number(event.provider_id)===Number(req.user.id)) && !(canManageSchedule && Number(event.created_by_user_id)===Number(req.user.id))) throw trainingError(403,'Only the organizer or lead trainer may change the series policy.');
+    const {trainingRsvpLeadMinutes,autoCancelEmptyTraining}=req.body;
+    if (![0,30].includes(trainingRsvpLeadMinutes) || typeof autoCancelEmptyTraining!=='boolean' || (autoCancelEmptyTraining && trainingRsvpLeadMinutes!==30)) throw trainingError(400,'Choose a 30-minute cutoff to cancel empty training sessions.');
+    const [result]=await pool.execute(`UPDATE provider_schedule_events e JOIN scheduled_trainings t ON t.event_id=e.id
+      SET e.meeting_settings_json=JSON_SET(COALESCE(e.meeting_settings_json,JSON_OBJECT()),'$.trainingRsvpLeadMinutes',CAST(? AS UNSIGNED),'$.autoCancelEmptyTraining',CAST(? AS JSON)),e.updated_by_user_id=?
+      WHERE t.series_key=? AND e.agency_id=? AND e.status='ACTIVE' AND e.meeting_completed_at IS NULL
+        AND e.start_at>DATE_ADD(UTC_TIMESTAMP(),INTERVAL ? MINUTE)`,[trainingRsvpLeadMinutes,JSON.stringify(autoCancelEmptyTraining),req.user.id,event.series_key,event.agency_id,autoCancelEmptyTraining?30:0]);
+    res.json({updated:result.affectedRows});
+  } catch(error){next(error);}
 };
 export const updateSessionRegistration = async (req,res,next) => {
   try {

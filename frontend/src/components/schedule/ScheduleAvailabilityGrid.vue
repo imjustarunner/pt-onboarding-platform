@@ -13148,6 +13148,8 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       attendees: Array.isArray(ev?.attendees) ? ev.attendees : [],
       attendeeUserIds: Array.isArray(ev?.attendeeUserIds) ? ev.attendeeUserIds : [],
       canRsvp: ev.canRsvp === true,
+      trainingRsvpClosesAt: ev.trainingRsvpClosesAt,
+      trainingDeclineReasonRequired: ev.trainingDeclineReasonRequired,
       myRsvp: ev.myRsvp || null,
       companyEventId: ev.companyEventId || null,
       timedSlice,
@@ -29549,6 +29551,7 @@ const scheduleEventStackExtras = (ev) => {
   if (kind === 'COMPANY_EVENT_INVITATION') return {
     companyEventId: Number(ev?.companyEventId || 0) || null,
     isInvitedCompanyEvent: ev?.isInvitedCompanyEvent === true,
+    trainingRsvpClosesAt: ev?.trainingRsvpClosesAt, trainingDeclineReasonRequired: ev?.trainingDeclineReasonRequired,
     myRsvp: ev?.myRsvp || null, canRsvp: ev?.canRsvp === true,
     mandatory: ev?.mandatory === true, staffPageUrl: ev?.staffPageUrl || null
   };

@@ -33,6 +33,7 @@ import { isClientCalendarEvent, isLinkedClientCalendarCopy } from '../services/c
 import { randomUUID } from 'node:crypto';
 import { captureMeetingChange, queueMeetingChange } from '../services/meetingScheduleChanges.service.js';
 import { saveEventMeetingSettings, assertMeetingCompensationSetting } from '../services/meetingSettings.service.js';
+import { sessionRegistrationClosesAt } from '../services/trainingRegistrationPolicy.js';
 import { ADMIN_ONLY_MEETING_TYPES, isAgencyOpenTeamMeeting, meetingRsvpEnabled, meetingTypeForEvent, normalizeMeetingSettings, parseMeetingSettings, resolveAgencyOpenMeeting } from '../services/meetingSettingsPolicy.js';
 import { getPasswordRecoverySsoState, passwordRecoveryRequiresSupport } from '../services/passwordRecoveryPolicy.service.js';
 import { tenantMeetingBase } from '../utils/tenantMeetingUrl.js';
@@ -4982,6 +4983,7 @@ export const getUserScheduleSummary = async (req, res, next) => {
           isCancelled: String(r.status || '').trim().toUpperCase() === 'CANCELLED',
           isTrainingPayEligible: Number(r.is_training_pay_eligible || 0) === 1,
           meetingSubtype: meetingSubtypeNorm,
+          ...(meetingSubtypeNorm === 'training' ? { trainingAgencyVisible: !!Number(r.training_agency_visible), trainingRsvpClosesAt: sessionRegistrationClosesAt(r) } : {}),
           agencyOpen,
           rsvpEnabled: meetingRsvpEnabled(r),
           platformVideoEnabled: r.platform_video_link == null ? null : Number(r.platform_video_link) === 1,
@@ -5042,10 +5044,11 @@ export const getUserScheduleSummary = async (req, res, next) => {
             const ProviderScheduleEventAttendee = (await import('../models/ProviderScheduleEventAttendee.model.js')).default;
             const byEvent = await ProviderScheduleEventAttendee.listDetailsByEventIds(meetingEventIds);
             const [responses] = await pool.execute(
-              'SELECT event_id,rsvp FROM meeting_participant_preferences WHERE user_id=? AND event_id IN (' + meetingEventIds.map(() => '?').join(',') + ')',
+              'SELECT event_id,rsvp,is_required FROM meeting_participant_preferences WHERE user_id=? AND event_id IN (' + meetingEventIds.map(() => '?').join(',') + ')',
               [actorId, ...meetingEventIds]
             );
             const myResponses = new Map(responses.map(row => [Number(row.event_id), row.rsvp]));
+            const mandatoryTraining = new Set(responses.filter(row => Number(row.is_required)).map(row => Number(row.event_id)));
             const interviewIds = next.filter(event => event.meetingSubtype === 'interview'
               && (Number(event.providerId) === actorId || (byEvent.get(Number(event.id)) || []).some(person => Number(person.userId) === actorId)))
               .map(event => Number(event.id)).filter(id => id > 0);
@@ -5090,8 +5093,12 @@ export const getUserScheduleSummary = async (req, res, next) => {
                 !!e?.canEdit
                 || (isAdminMeeting && actorIsInvitee)
               );
-              const canRsvp = e.rsvpEnabled && !cancelled && !e.meetingCompleted && e.meetingSubtype !== 'training'
-                && (actorIsInvitee || (e.agencyOpen && actorId === Number(providerId)));
+              const isTraining = e.meetingSubtype === 'training';
+              const audienceOpen = isTraining ? e.trainingAgencyVisible : e.agencyOpen;
+              const canRsvp = e.rsvpEnabled && !cancelled && !e.meetingCompleted
+                && (actorIsInvitee || (audienceOpen && actorId === Number(providerId)));
+              if (isTraining) e.trainingDeclineReasonRequired = mandatoryTraining.has(eid)
+                && !(Number(e.agencyId) === 2 && e.meetingSettings?.transitionSequence === 'itsco-auricwell-2026-11-30-v2');
               if (e.agencyOpen && !actorIsInvitee && !e.canEdit) {
                 return { ...e, htmlLink: null, attendeeUserIds: [], invitedGroupIds: [], attendees: [], canRsvp,
                   myRsvp: myResponses.get(eid) || null, canReschedule: false };

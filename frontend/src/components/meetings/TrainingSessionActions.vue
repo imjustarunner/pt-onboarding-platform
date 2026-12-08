@@ -1,8 +1,9 @@
 <template>
-  <section v-if="state.canManageSchedule || state.canManageSessionRsvp" aria-label="Manage this training session">
+  <section v-if="state.canManageSchedule || state.canManageSessionRsvp || state.canManageTrainingSeriesPolicy" aria-label="Manage this training session">
     <div class="session-actions">
       <button v-if="state.canManageSchedule" type="button" :disabled="saving" @click="open('edit')">Edit this session</button>
       <button v-if="state.canManageSessionRsvp" type="button" :disabled="saving" @click="open('registration')">RSVP settings</button>
+      <button v-if="state.canManageTrainingSeriesPolicy" type="button" :disabled="saving" @click="open('series')">Series RSVP policy</button>
       <button v-if="state.canManageSchedule" type="button" :disabled="saving" @click="open('cancel')">Cancel this session</button>
     </div>
     <form v-if="mode" @submit.prevent="save">
@@ -15,13 +16,18 @@
         <label><input v-model="enabled" type="checkbox" /> Allow RSVPs for this session</label>
         <label v-if="enabled">RSVP deadline ({{ zone }})<input v-model="deadline" type="datetime-local" required /></label>
       </template>
+      <template v-else-if="mode==='series'">
+        <label><input v-model="closeEarly" type="checkbox" @change="!closeEarly && (autoCancel=false)" /> Close RSVP 30 minutes before each remaining session</label>
+        <label v-if="closeEarly"><input v-model="autoCancel" type="checkbox" /> Automatically cancel dates with zero attending participants. Trainers do not count.</label>
+        <p>Enabling automatic cancellation applies to RSVP-enabled dates more than 30 minutes away.</p>
+      </template>
       <template v-else>
         <label>Reason for cancelling this session<textarea v-model.trim="reason" required maxlength="500" /></label>
         <label><input v-model="notify" type="checkbox" /> Notify participants about this cancellation</label>
       </template>
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="session-actions">
-        <button type="submit" :disabled="saving">{{ mode === 'cancel' ? 'Confirm cancellation' : 'Save this session' }}</button>
+        <button type="submit" :disabled="saving">{{ mode === 'cancel' ? 'Confirm cancellation' : mode==='series' ? 'Save series policy' : 'Save this session' }}</button>
         <button type="button" :disabled="saving" @click="mode=''">Back</button>
       </div>
     </form>
@@ -41,10 +47,13 @@ const event = computed(() => props.state.event);
 const zone = computed(() => event.value.timeZone || 'America/Denver');
 const mode = ref(''), title = ref(''), start = ref(''), end = ref('');
 const enabled = ref(false), deadline = ref(''), reason = ref(''), notify = ref(true);
+const closeEarly=ref(false), autoCancel=ref(false);
 const saving = ref(false), error = ref(''), message = ref('');
 
 function open(action) {
   mode.value = action;
+  closeEarly.value = props.state.trainingRsvpLeadMinutes===30;
+  autoCancel.value = props.state.autoCancelEmptyTraining===true;
   title.value = event.value.title;
   start.value = trainingDateTimeLocal(event.value.startAt, zone.value);
   end.value = trainingDateTimeLocal(event.value.endAt, zone.value);
@@ -79,13 +88,16 @@ async function save() {
     } else if (action === 'registration') {
       const registrationClosesAt = enabled.value ? instant(deadline.value, props.state.sessionRegistrationClosesAt) : undefined;
       await api.patch(`/team-meetings/${session.id}/training/registration`, {rsvpEnabled:enabled.value,registrationClosesAt});
+    } else if (action === 'series') {
+      const {data}=await api.patch(`/team-meetings/${session.id}/training/series-policy`,{trainingRsvpLeadMinutes:closeEarly.value?30:0,autoCancelEmptyTraining:autoCancel.value});
+      message.value=`Series policy saved for ${data.updated} upcoming dates.`;
     } else if (action === 'cancel') {
       const {data} = await api.delete(path,{params:{scope:'single',notifyParticipants:notify.value},data:{cancelReason:reason.value}});
       if (!data?.cancelledCount) throw Error('This session could not be cancelled. Refresh its details.');
       emit('cancelled');
     }
     mode.value = '';
-    message.value = action === 'cancel' ? 'Session cancelled.' : 'Session updated.';
+    if(action!=='series') message.value = action === 'cancel' ? 'Session cancelled.' : 'Session updated.';
     if (action !== 'cancel') emit('changed');
   } catch (e) {
     error.value = e.response?.data?.error?.message || e.message || 'Could not save this session.';

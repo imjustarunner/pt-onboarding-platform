@@ -76,6 +76,11 @@ export async function createScheduledTraining(input, actor) {
   if (input.agenda && (!Array.isArray(input.agenda) || input.agenda.length>50)) throw trainingError(400,'Choose up to 50 agenda items.');
   if (input.goals && (!Array.isArray(input.goals) || input.goals.length>50)) throw trainingError(400,'Choose up to 50 goals.');
   const settings = normalizeMeetingSettings(input.meetingSettings, defaultMeetingSettings('training'));
+  if (input.trainingRsvpLeadMinutes !== undefined && ![0,30].includes(input.trainingRsvpLeadMinutes)) throw trainingError(400,'Choose a supported RSVP cutoff.');
+  if (input.autoCancelEmptyTraining !== undefined && typeof input.autoCancelEmptyTraining !== 'boolean') throw trainingError(400,'Choose whether to cancel empty sessions.');
+  settings.trainingRsvpLeadMinutes = input.trainingRsvpLeadMinutes ?? 30;
+  settings.autoCancelEmptyTraining = input.autoCancelEmptyTraining === true;
+  if (settings.autoCancelEmptyTraining && (!settings.rsvpEnabled || settings.trainingRsvpLeadMinutes !== 30)) throw trainingError(400,'Automatic cancellation requires RSVP with a 30-minute cutoff.');
   const firstStart = Math.min(...value.sessions.map(session => parseUtcDate(session.startAt).getTime()));
   if (settings.registrationClosesAt && Date.parse(settings.registrationClosesAt) > firstStart) throw trainingError(400, 'Registration must close by the first training date.');
   // With no explicit cutoff, series invitations close at the first date and
