@@ -4,6 +4,7 @@ import { assertSmsCarrierPurpose, assertNotifyreAgencyCampaign } from '../utils/
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { tagSmsSubmissionError } from './clinicalSmsAttempt.service.js';
 import { isPerfIsolationEnabled, perfSyntheticBlockedResult } from '../utils/perfIsolation.js';
+import { beginGuardianSmsTracking, finishGuardianSmsTracking } from './guardianSmsFailureTracking.service.js';
 
 export { CLIENT_SMS_PURPOSES } from '../utils/smsCarrierPolicy.js';
 export function smsTransport(delivery, env = process.env) {
@@ -28,6 +29,12 @@ export async function sendNotifyreSms(delivery, { fetchImpl = fetch, env = proce
   try {
     if (smsTransport(delivery, env) !== 'notifyre') throw new Error('A Notifyre registration is required.');
   } catch (error) { throw tagSmsSubmissionError(error, 'not_submitted', 'notifyre'); }
+  // Failure to record a notification must never convert a carrier acceptance into a retry.
+  const trackingWarning = () => console.warn('[guardian-sms] Failure notice tracking needs review.');
+  const notice = delivery.guardianFailureTarget
+    ? await Promise.resolve().then(() => beginGuardianSmsTracking(delivery)).catch(trackingWarning)
+    : null;
+  const finishNotice = (state, sid) => (notice ? finishGuardianSmsTracking(notice, state, sid).catch(trackingWarning) : Promise.resolve());
   let response, data;
   try {
     response = await fetchImpl('https://api.notifyre.com/sms/send', {
@@ -39,6 +46,7 @@ export async function sendNotifyreSms(delivery, { fetchImpl = fetch, env = proce
     });
     data = await response.json();
   } catch {
+    await finishNotice('review');
     // An uncertain network result must never trigger a second carrier send.
     throw tagSmsSubmissionError(smsPolicyError('notifyre_delivery_uncertain', 'Notifyre did not confirm acceptance. Check message activity before retrying.'), 'uncertain', 'notifyre');
   }
@@ -50,10 +58,13 @@ export async function sendNotifyreSms(delivery, { fetchImpl = fetch, env = proce
     // Contradictory or incomplete responses are not evidence of non-delivery.
     const explicitRejection = (data?.success ?? data?.Success) === false && !id && response.ok;
     if (explicitRejection) {
+      await finishNotice('failed');
       throw tagSmsSubmissionError(smsPolicyError('notifyre_send_rejected', 'Notifyre did not accept this message. Check the campaign, sender and recipient in Notifyre.'), 'rejected', 'notifyre');
     }
+    await finishNotice('review');
     throw tagSmsSubmissionError(smsPolicyError('notifyre_delivery_uncertain', 'Notifyre did not confirm acceptance. Check message activity before retrying.'), 'uncertain', 'notifyre');
   }
+  await finishNotice('waiting', `notifyre:${id}`);
   return { sid: `notifyre:${id}`, status: 'queued', to: delivery.to, provider: 'notifyre' };
 }
 

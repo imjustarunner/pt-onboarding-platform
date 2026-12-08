@@ -1791,26 +1791,34 @@ const sessionDraftScope = () => JSON.stringify([meId.value, authStore.loginVisit
   authStore.user?.role, authStore.user?.scopedAgencyId, agencyId.value, isAuthenticated.value]);
 let authorizedDraftThread = null;
 const draftThreadScope = () => JSON.stringify([sessionDraftScope(), activeThreadAgencyId.value, activeThreadId.value]);
+const composerDraftScope = () => {
+  if (!isAuthenticated.value || !activeThreadId.value || !activeThreadAgencyId.value) return null;
+  return JSON.stringify([draftThreadScope(), activeMessageChannel.value, replyRoot.value?.id || null]);
+};
 function currentDraftKey() {
   if (!isAuthenticated.value || !activeThreadId.value || !activeThreadAgencyId.value
       || authorizedDraftThread !== draftThreadScope()) return null;
   return JSON.stringify([authorizedDraftThread, activeMessageChannel.value, replyRoot.value?.id || null]);
 }
-let editingDraftKey = null;
+let editingDraftScope = null;
+let editingDraftAuthorized = false;
 watch(sessionDraftScope, () => {
   threadDrafts.clear();
   authorizedDraftThread = null;
-  editingDraftKey = null;
+  editingDraftScope = null;
+  editingDraftAuthorized = false;
   draft.value = '';
 }, { flush: 'sync' });
 watch(workspaceComposerScope, () => {
   ++workspaceComposerGeneration;
-  if (editingDraftKey) {
-    if (draft.value.trim()) threadDrafts.set(editingDraftKey, draft.value);
-    else threadDrafts.delete(editingDraftKey);
+  if (editingDraftScope) {
+    if (draft.value.trim()) threadDrafts.set(editingDraftScope, draft.value);
+    else if (editingDraftAuthorized) threadDrafts.delete(editingDraftScope);
   }
-  editingDraftKey = currentDraftKey();
-  draft.value = threadDrafts.get(editingDraftKey) || '';
+  const authorizedKey = currentDraftKey();
+  editingDraftScope = composerDraftScope();
+  editingDraftAuthorized = !!authorizedKey;
+  draft.value = threadDrafts.get(authorizedKey) || '';
   stagedAttachments.value = [];
   attachError.value = '';
   uploadingAttach.value = false;
@@ -3339,8 +3347,9 @@ const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scr
     activeMessageChannel.value = resp.data?.[0]?.message_channel || resp.headers?.['x-message-channel'] || (threads.value || []).find((t) => Number(t.thread_id) === Number(threadId))?.message_channel || 'internal';
     authorizedDraftThread = draftThreadScope();
     const restoredKey = currentDraftKey();
-    if (restoredKey !== editingDraftKey) {
-      editingDraftKey = restoredKey;
+    editingDraftAuthorized = !!restoredKey;
+    if (restoredKey !== editingDraftScope || !draft.value) {
+      editingDraftScope = restoredKey;
       if (!draft.value) draft.value = threadDrafts.get(restoredKey) || '';
     }
     chatMessages.value = resp.data || [];
@@ -3378,7 +3387,8 @@ const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scr
         }
       }
       authorizedDraftThread = null;
-      editingDraftKey = null;
+      editingDraftScope = null;
+      editingDraftAuthorized = false;
       draft.value = '';
       stagedAttachments.value = [];
     }

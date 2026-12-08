@@ -6019,6 +6019,9 @@ router.beforeEach(async (to, from, next) => {
     // for the new org — even before fetchAgencyTheme resolves.
     const previousBrandSlug = brandingStore.activeRouteSlug;
     brandingStore.setActiveRouteSlug(typeof slug === 'string' ? slug : '');
+    if (typeof slug === 'string' && slug && authStore.isAuthenticated) {
+      brandingStore.syncDocumentThemeFromSelectedAgency();
+    }
 
     // Query-only updates (e.g. Skill Builders event portal hub cards set ?section=) must not re-run
     // theme + org hydration — that caused repeated global loading and "stuck" section switches.

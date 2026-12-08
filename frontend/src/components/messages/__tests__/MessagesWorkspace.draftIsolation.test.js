@@ -108,4 +108,25 @@ describe('authorized in-memory Team Chat drafts', () => {
     fixture.get.mockResolvedValue(response([]));
     await open(11); expect(state.draft).toBe('');
   });
+  it('preserves a draft typed before initial thread messages settle and keeps it when switching away mid-return', async () => {
+    const heldFirst = deferred();
+    fixture.get.mockImplementation(url => url === '/chat/threads/11/messages' ? heldFirst.promise : Promise.resolve(response([])));
+    const openingA = open(11);
+    await flushPromises();
+    state.draft = 'synthetic typed while loading A';
+    await open(22);
+    expect(state.draft).toBe('');
+    heldFirst.resolve(response([]));
+    await openingA;
+    const heldReturn = deferred();
+    fixture.get.mockImplementation(url => url === '/chat/threads/11/messages' ? heldReturn.promise : Promise.resolve(response([])));
+    const returningA = open(11);
+    await flushPromises();
+    expect(state.draft).toBe('');
+    await open(22);
+    heldReturn.resolve(response([]));
+    await returningA;
+    await open(11);
+    expect(state.draft).toBe('synthetic typed while loading A');
+  });
 });

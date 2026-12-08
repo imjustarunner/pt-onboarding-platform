@@ -1084,6 +1084,7 @@ export async function sendEmailFromIdentity({
   privateReferralRequestId = null,
   qaDocumentRedirect = false,
   portalTransitionDeliveryId = null,
+  guardianSmsFailureNoticeId = null,
   automationContext = null
 }) {
   let payrollAudit = {};
@@ -1109,6 +1110,13 @@ export async function sendEmailFromIdentity({
   const identity = await EmailSenderIdentity.findById(senderIdentityId);
   if (!identity) throw new Error('Sender identity not found');
   const transitionCampaign = templateType === 'portal_transition_campaign';
+  const guardianFailureNotice = templateType === 'guardian_sms_failure_notice';
+  const checkGuardianFailureNotice = async () => {
+    if (!guardianFailureNotice) return;
+    const { assertGuardianFailureEmailEnvelope } = await import('../guardianSmsFailureTracking.service.js');
+    await assertGuardianFailureEmailEnvelope({noticeId:guardianSmsFailureNoticeId,agencyId:identity.agency_id,clientId,userId,to,cc,bcc});
+  };
+  await checkGuardianFailureNotice();
   let transitionAudit = {};
   const checkTransition = async () => {
     if (!transitionCampaign) return;
@@ -1380,6 +1388,7 @@ export async function sendEmailFromIdentity({
     userId: resolvedUserId,
     clientId
   });
+  if (guardianFailureNotice && redirected.redirected) return {skipped:true,reason:'guardian_notice_recipient_redirected'};
   if(isPrivateDocument&&(redirected.redirected||qaDocumentRedirect)){
     const expected=qaDocumentRedirect&&redirected.redirected&&Number(identity.agency_id)===450&&redirected.to===QA_EMAIL_INBOX
       &&!redirected.cc&&!redirected.bcc;
@@ -1501,8 +1510,13 @@ export async function sendEmailFromIdentity({
       templateType: resolvedTemplateType,
       usedFallbackSender
     }));
-  if (needsApproval && transitionCampaign) {
-    await pool.execute("UPDATE user_communications SET delivery_status='skipped',error_message='Campaign held: approval required' WHERE id=? AND sent_at IS NULL",[comm.id]);
+  if (needsApproval && (transitionCampaign || guardianFailureNotice)) {
+    await pool.execute(
+      guardianFailureNotice
+        ? "UPDATE user_communications SET delivery_status='skipped',error_message='SMS failure notice held: approval required' WHERE id=? AND sent_at IS NULL"
+        : "UPDATE user_communications SET delivery_status='skipped',error_message='Campaign held: approval required' WHERE id=? AND sent_at IS NULL",
+      [comm.id]
+    );
     return {skipped:true,reason:'requires_approval',communicationId:comm.id};
   }
   if (needsApproval) {
@@ -1531,6 +1545,7 @@ export async function sendEmailFromIdentity({
     const { assertQueuedTreatmentGoalProgressRecipient } = await import('../treatmentGoalProgress.service.js');
     await assertQueuedTreatmentGoalProgressRecipient({ communicationId: existingCommunicationId, agencyId: identity.agency_id, clientId, userId, to, claim: true });
   }
+  await checkGuardianFailureNotice();
   const gmail = await getGmailClient();
   if (internetMessageIdOverride && !/^<[^<>\s]+@[^<>\s]+>$/.test(internetMessageIdOverride)) throw new Error('Invalid RFC Message-ID');
   let internetMessageId = internetMessageIdOverride || `<${randomUUID()}@${String(identity.from_email).split('@').pop()}>`;

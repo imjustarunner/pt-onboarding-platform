@@ -29,10 +29,11 @@ it('shows a saved attestation as pending and updates when the same guardian enro
   const w = mount(Preferences, { props: { guardianId: 20, clients: [{ client_id: 4 }], canEdit: true } });
   await flushPromises();
   expect(w.findAll('tbody tr')[0].text()).toContain('Consent saved · activation pending');
-  w.getComponent(Consent).vm.$emit('consent-updated', { id: 20, textChoices: { reminders: { state: 'verbal' }, care: { state: 'no_consent' } } });
+  w.getComponent(Consent).vm.$emit('consent-updated', { id: 20, textChoices: { reminders: { state: 'verbal', lastDelivery: {status:'failed', reason:'invalid_number', emailState:'accepted'} }, care: { state: 'no_consent' } } });
   await w.vm.$nextTick();
   expect(w.findAll('tbody tr')[0].findAll('td').at(-1).text()).toBe('On');
   expect(w.text()).toContain('Appointment reminder texts: On · verbal consent');
+  expect(w.text()).toContain('Delivery failed (invalid number) · Parent email accepted for delivery');
   expect(w.findAll('tbody tr')[3].text()).toContain('Awaiting consent');
   w.unmount();
 });

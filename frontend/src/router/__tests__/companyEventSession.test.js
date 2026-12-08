@@ -11,6 +11,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 it('recovers a valid cookie on a public event before deciding whether to show sign-in', async () => {
+  localStorage.setItem('currentAgency', JSON.stringify({ id: 999, slug: 'stale-org', organization_type: 'agency' }));
   api.get.mockImplementation(async url => ({ data: url === '/users/me' ? { id: 712, role: 'staff', status: 'active', email: 'synthetic@example.test' } : {} }));
   expect(useAuthStore().isAuthenticated).toBe(false);
   await router.push('/conversa/events/itsco/potluck-8#event-potluck');
