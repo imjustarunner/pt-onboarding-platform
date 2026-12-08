@@ -51,7 +51,16 @@
       </template>
     </dialog>
     <ScheduledTrainingEditor v-if="trainingEditorOpen && canScheduleTraining(authStore.user)" :agency-id="trainingDraft.agencyId" :initial="trainingDraft" @close="trainingEditorOpen=false" @saved="refreshScheduleSummaryInBackground()" />
-    <Teleport to="body"><div v-if="selectedTrainingEventId" class="training-detail-backdrop" @click.self="selectedTrainingEventId=null"><section class="training-detail-dialog" role="dialog" aria-modal="true" aria-label="Scheduled training" @keydown.esc="selectedTrainingEventId=null"><button type="button" class="btn btn-secondary" @click="selectedTrainingEventId=null">Close</button><router-link v-if="selectedTrainingInvited" :to="`/join/team-meeting/${selectedTrainingEventId}`" class="btn btn-primary">Open training</router-link><ScheduledTrainingPanel :event-id="selectedTrainingEventId" @state="selectedTrainingInvited=$event.canJoin ?? $event.invited" /></section></div></Teleport>
+    <Teleport to="body">
+      <div v-if="selectedTrainingEventId" class="training-detail-backdrop" @click.self="selectedTrainingEventId=null">
+        <section class="training-detail-dialog" role="dialog" aria-modal="true" aria-label="Scheduled training" @keydown.esc="selectedTrainingEventId=null">
+          <button type="button" class="btn btn-secondary" @click="selectedTrainingEventId=null">Close</button>
+          <ScheduledTrainingPanel :key="selectedTrainingEventId" session-only show-join :event-id="selectedTrainingEventId" :initial-title="selectedTrainingTitle"
+            @changed="refreshScheduleSummaryInBackground" @rsvp-saved="refreshScheduleSummaryInBackground"
+            @cancelled="selectedTrainingEventId=null;refreshScheduleSummaryInBackground()" />
+        </section>
+      </div>
+    </Teleport>
     <div class="sched-toolbar" data-tour="my-schedule-toolbar">
       <div v-if="viewingAnotherSchedule" class="schedule-subject-banner" role="status" data-testid="schedule-subject-banner">
         <UserAvatar :key="userId" :photo-path="scheduleSubject?.profilePhotoUrl" :first-name="scheduleSubject?.firstName" :last-name="scheduleSubject?.lastName" size="md" />
@@ -2660,7 +2669,8 @@
           />
 
           <OpenSlotPlusOfficeRequestBody
-            v-if="editorIsOpenSlot || requestType === 'attach_open_for_booking'"
+            v-if="editorIsOpenSlot && editorServiceChoices.length"
+            :preserve-service="!!editingOpenSlot"
             v-model:service-type="editorOpeningServiceType"
             :service-options="editorServiceChoices"
             @open-childcare="openChildcareFromCalendar"
@@ -2678,7 +2688,7 @@
             :accepting-new-clients-hint="editorAcceptingNewClientsHint"
             :disabled="submitting"
           />
-          <p v-if="editorIsOpenSlot && !editorServiceChoices.length" role="status" class="muted">{{bookingAccessReason || 'No service is currently enabled for this provider in this organization. Review the provider’s service offerings before publishing.'}} <button type="button" class="btn btn-secondary btn-sm" @click="recheckBookingAccess" :disabled="checkingBookingAccess">Refresh service access</button></p>
+          <p v-if="editorIsOpenSlot && !editorServiceChoices.length" role="status" class="muted">{{ openingServiceIssue }} <button type="button" class="btn btn-secondary btn-sm" @click="recheckBookingAccess" :disabled="checkingBookingAccess">Refresh service access</button></p>
           <p
             v-if="editorIsOpenSlot && editorPreferredRoomsHint && !editorAttachOfficeRequest"
             class="osorb-linked-room-hint muted"
@@ -6451,7 +6461,12 @@ const { fullscreenActive, fullscreenFallback, toggleFullscreen } = useScheduleFu
 const trainingEditorOpen = ref(false);
 const trainingDraft = ref(null);
 const selectedTrainingEventId = ref(null);
-const selectedTrainingInvited = ref(false);
+const selectedTrainingTitle = ref('');
+function openTrainingSession(item) {
+  selectedTrainingTitle.value = item.label || item.title || 'Scheduled training';
+  selectedTrainingEventId.value = Number(item.eventId);
+  showRequestModal.value = false;
+}
 const agencyStore = useAgencyStore();
 const brandingStore = useBrandingStore();
 
@@ -9860,16 +9875,24 @@ const editorOpeningServiceType=ref('');
 const selectedProviderOfferings = ref(null);
 const publicAgencyServices = ref(null);
 const editorServiceChoices=computed(()=>{
- const workspace=serviceWorkspace(authStore.user,agencyStore.currentAgency||{});
- const offers = selectedProviderOfferings.value;
+ const offers = selectedProviderOfferings.value || [];
+ const labels = {tutoring:'Tutoring',counseling:'Counseling',coaching:'Coaching',consulting:'Consulting'};
+ const choices = offers.filter(type => labels[type]).map(value => ({value,label:labels[value]}));
  const isSelf = Number(scheduleActorUserId.value) === Number(authStore.user?.id);
- const kind=String(agencyStore.currentAgency?.organization_type||'');
- if(['life_coach','consultant'].includes(kind))return [{value:kind==='life_coach'?'coaching':'consulting',label:kind==='life_coach'?'Coaching':'Consulting'}];
- return [
-   ...((offers?.includes('tutoring') ?? (isSelf && workspace.canTutor)) ? [{value:'tutoring',label:'Tutoring'}] : []),
-   ...((offers?.includes('counseling') ?? (isSelf && workspace.canClinical)) ? [{value:'counseling',label:'Counseling'}] : []),
-   ...(isSelf && workspace.canChildcare ? [{value:'childcare',label:'Childcare'}] : [])
- ];
+ if (isSelf && serviceWorkspace(authStore.user,{id:clientSessionBookingAgencyId.value}).canChildcare) choices.push({value:'childcare',label:'Childcare'});
+ return choices;
+});
+const publicationAccessIssue = ref('');
+const openingServiceIssue = computed(() => {
+  if (selectedProviderOfferings.value === null) {
+    return publicationAccessIssue.value || (clientSessionBookingAgencyId.value && scheduleActorUserId.value
+      ? 'Checking which services this provider can publish…' : 'Select an organization and provider.');
+  }
+  if (!editorServiceChoices.value.length) {
+    return publicationAccessIssue.value || 'Review the provider’s service offerings for this organization before publishing.';
+  }
+  if (!editorServiceChoices.value.some(service => service.value === editorOpeningServiceType.value)) return 'Choose a service for this opening.';
+  return editorOpeningServiceType.value === 'childcare' ? 'Open childcare scheduling to book a shift.' : '';
 });
 const bookingAccessReason = ref('');
 const checkingBookingAccess = ref(false);
@@ -9891,6 +9914,7 @@ const clientSessionBookingAgencyId = computed(() => Number(selectedActionAgencyI
 let bookingAccessGeneration = 0;
 const refreshClientSessionBookingAccess = async () => {
   const generation = ++bookingAccessGeneration;
+  let providerAccessVerified = false;
   const agencyId = clientSessionBookingAgencyId.value;
   const providerUserId = scheduleActorUserId.value;
   if (!agencyId || !providerUserId) {
@@ -9905,8 +9929,11 @@ const refreshClientSessionBookingAccess = async () => {
     };
     const providerAccess = await api.get('/appointments/booking-access', bookingAccessConfig);
     if (generation !== bookingAccessGeneration) return false;
+    providerAccessVerified = true;
     const access = providerAccess.data || {};
     selectedProviderOfferings.value = Array.isArray(access.serviceOfferings) ? access.serviceOfferings : null;
+    publicationAccessIssue.value = Array.isArray(access.serviceOfferings)
+      ? access.publicationAccessReason || '' : 'Service offerings could not be verified. Refresh service access.';
     publicAgencyServices.value = access.enabledPublicationServices || null;
     providerSessionBookingEnabled.value = access.enabled === true;
     bookingAccessReason.value = access.reason || '';
@@ -9922,8 +9949,13 @@ const refreshClientSessionBookingAccess = async () => {
       bookingAccessReason.value = error.response?.status === 423
         ? 'Unlock your session, then try scheduling again.'
         : 'Booking access could not be verified for this provider. Try scheduling again.';
-      selectedProviderOfferings.value = [];
-      providerSessionBookingEnabled.value = clientSessionBookingEnabled.value = false;
+      clientSessionBookingEnabled.value = false;
+      if (!providerAccessVerified) {
+        selectedProviderOfferings.value = null;
+        publicAgencyServices.value = null;
+        publicationAccessIssue.value = bookingAccessReason.value;
+        providerSessionBookingEnabled.value = false;
+      }
     }
     return false;
   }
@@ -9933,7 +9965,7 @@ async function recheckBookingAccess() {
   checkingBookingAccess.value = true;
   try {
     await refreshClientSessionBookingAccess();
-    modalError.value = providerSessionBookingEnabled.value ? '' : bookingAccessReason.value;
+    modalError.value = editorIsOpenSlot.value ? '' : providerSessionBookingEnabled.value ? '' : bookingAccessReason.value;
   } finally {
     checkingBookingAccess.value = false;
   }
@@ -9943,6 +9975,7 @@ watch([clientSessionBookingAgencyId, scheduleActorUserId, tutoringWorkspaceOnly]
   clientSessionBookingEnabled.value = false;
   providerSessionBookingEnabled.value = false;
   selectedProviderOfferings.value = null;
+  publicationAccessIssue.value = '';
   publicAgencyServices.value = null;
   bookingAccessReason.value = '';
   void refreshClientSessionBookingAccess();
@@ -18041,7 +18074,7 @@ function openAppointmentEditor({ mode = 'create', kind = '', id = 0, defaults = 
     modality: editorModality.value
   };
   editorAttachOfficeRequest.value = !!defaults.attachOfficeRequest;
-  editorOpeningServiceType.value=defaults.serviceType || (tutoringWorkspaceOnly.value?'tutoring':editorServiceChoices.value.length===1?editorServiceChoices.value[0].value:'');
+  editorOpeningServiceType.value=defaults.serviceType || (editorServiceChoices.value.length===1 ? editorServiceChoices.value[0].value : '');
   editorCareTypes.value=defaults.careTypes||['INDIVIDUAL','COUPLES','FAMILY'];
   editorOpenPurpose.value=defaults.purpose==='MEETING'?'MEETING':'INTAKE';
   editorOpenSlotEnabled.value = defaults.openSlotEnabled !== false;
@@ -18206,7 +18239,7 @@ const requestSubmitBlockedReason = computed(() => {
   if(editorOutcomeReadOnly.value)return 'This appointment has an attendance outcome. Its schedule is read-only.';
   if (submitting.value) return submitBusyLabel.value;
   if (virtualSessionScheduledSessionKey.value.startsWith('external-appointment:')) return '';
-  if(editorIsOpenSlot.value&&!editorServiceChoices.value.some(service => service.value === editorOpeningServiceType.value && service.value !== 'childcare'))return 'Choose Tutoring or Counseling, or open Childcare scheduling.';
+  if (editorIsOpenSlot.value && openingServiceIssue.value) return openingServiceIssue.value;
   if(editorIsOpenSlot.value&&editorRecurrenceFrequency.value!=='ONCE'&&editorRecurrenceEndMode.value==='until'&&(!editorRecurrenceUntilDate.value||editorRecurrenceUntilDate.value<editorDateYmd.value))return 'Choose an end date on or after the first opening.';
   if(editorIsLearning.value&&!Number(editorTenantServiceId.value))return 'Choose the tutoring service for this session.';
   if(editorIsClinical.value&&mixedSessionServices.value&&!editorPracticeCategory.value)return 'Choose whether this session is tutoring or counseling.';
@@ -24345,7 +24378,7 @@ const submitRequest = async () => {
     return;
   }
   if(editorOutcomeReadOnly.value){modalError.value='This appointment has a final or pending attendance outcome. Its schedule is read-only.';return;}
-  if(editorIsOpenSlot.value&&!editorServiceChoices.value.some(service => service.value === editorOpeningServiceType.value && service.value !== 'childcare')){modalError.value='Choose Tutoring or Counseling, or open Childcare to schedule a shift.';return;}
+  if (editorIsOpenSlot.value && openingServiceIssue.value) { modalError.value = openingServiceIssue.value; return; }
   bookingSubmitAttempted.value = true;
   if (uncoveredReservationDates.value.length) {
     modalError.value = 'Choose appointment dates covered by the room reservation.';
@@ -28940,9 +28973,7 @@ const openAppointmentEditInScheduleModal = async ({
     || list[0];
 
   if (normalizeMeetingSubtype(target?.meetingSubtype)==='training') {
-    selectedTrainingInvited.value=false;
-    selectedTrainingEventId.value=Number(target.eventId);
-    showRequestModal.value=false;
+    openTrainingSession(target);
     return;
   }
   const targetKind = String(target?.eventKind || '').trim().toUpperCase();
@@ -29006,9 +29037,7 @@ const openAppointmentEditInScheduleModal = async ({
 const pickScheduleEventForEdit = async (item) => {
   if (!item) return;
   if (normalizeMeetingSubtype(item.meetingSubtype)==='training') {
-    selectedTrainingInvited.value=false;
-    selectedTrainingEventId.value=Number(item.eventId);
-    showRequestModal.value=false;
+    openTrainingSession(item);
     return;
   }
   const kind = String(item?.eventKind || '').trim().toUpperCase();
