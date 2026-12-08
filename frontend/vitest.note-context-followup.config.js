@@ -1,5 +1,6 @@
 import base from './vitest.pm-plans-learning.config.js';
 export default {...base,test:{...base.test,maxWorkers:2,include:[
+ 'src/views/admin/__tests__/DiagnosisReview.conflict.test.js',
  'src/components/clinical/__tests__/NoteAidObjectiveRatings.test.js',
  'src/components/clinical/__tests__/NoteAidQuickSessionBar.test.js',
  'src/components/clinical/__tests__/ClientClinicalContextEditor.test.js',
