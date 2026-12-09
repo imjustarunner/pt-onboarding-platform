@@ -648,6 +648,7 @@
 </template>
 
 <script setup>
+import { psychotherapyCodeOptionLabel } from '../../utils/noteAidSessionQueue.js';
 import { officeRoomTitle } from '../../utils/officeRoomTitle.js';
 import ServiceInformation from '../notes/ServiceInformation.vue';
 import { computed, ref, watch } from 'vue';
@@ -909,6 +910,7 @@ function formatCodeLabel(opt) {
   const code = String(opt?.code || '').trim().toUpperCase();
   let label = String(opt?.label || '').trim();
   if (!code) return label || '';
+  if (['90832', '90834', '90837'].includes(code)) return psychotherapyCodeOptionLabel(code).replace(' (', ' — Psychotherapy (');
   if (!label) return code;
   const upper = label.toUpperCase();
   if (upper === code || upper.startsWith(`${code} `) || upper.startsWith(`${code}—`) || upper.startsWith(`${code} -`)) {
