@@ -18,9 +18,9 @@
         </label>
         <label>
           Find a client or guardian
-          <input v-model="query" type="search" placeholder="Search this list by client or guardian name" :disabled="sending" />
+          <input v-model="query" type="search" placeholder="Search by client or guardian name" :disabled="sending" />
         </label>
-        <p v-if="!recipient" class="sms-browse-help">Choose a client below, or search by client or guardian name. Only confirmed text recipients for this organization are listed.</p>
+        <p v-if="!recipient" class="sms-browse-help">Only recipients you can start a new text with on this line are listed.</p>
         <p v-if="searching && !recipient" role="status">Checking text eligibility…</p>
         <ul v-if="recipients.length && !recipient" class="sms-recipients" aria-label="Clients and confirmed text recipients">
           <li v-for="item in recipients" :key="recipientKey(item)">
@@ -30,7 +30,7 @@
             </button>
           </li>
         </ul>
-        <p v-if="!searching && !recipients.length && !recipient && !error" role="status">{{ nextCursor ? 'No confirmed recipients in this part of the list. Load more clients to continue.' : query.trim() ? 'No confirmed recipients match this search on this line.' : 'No confirmed text recipients are available on this line.' }}</p>
+        <p v-if="!searching && !recipients.length && !recipient && !error" role="status">{{ nextCursor ? 'No confirmed recipients in this part of the list. Load more clients to continue.' : query.trim() ? 'No eligible recipients match this search. Check the family contact and texting permissions in the client chart.' : 'No confirmed text recipients are available on this line.' }}</p>
         <button v-if="nextCursor && !recipient" type="button" class="btn btn-secondary" :disabled="searching || sending" @click="loadRecipients({ append: true })">Load more clients</button>
         <button v-if="error && !recipient && line" type="button" class="btn btn-secondary" :disabled="searching || sending" @click="loadRecipients({ append: !!recipients.length })">Try again</button>
         <template v-if="recipient">

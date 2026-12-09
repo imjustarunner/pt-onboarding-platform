@@ -11,7 +11,7 @@ vi.mock('../clinicalSmsLine.service.js',()=>({availableClinicalSmsLine:async()=>
 vi.mock('../communicationRouting.service.js',()=>({resolveClientCaregivers:(...args)=>state.caregivers(...args)}));
 vi.mock('../clinicalSmsSend.service.js',()=>({sendClinicalSms:(...args)=>state.preview(...args)}));
 import pool from '../../config/database.js';
-import {findConfirmedSmsRecipients as find} from '../clinicalSmsDirectory.service.js';
+import {browseConfirmedSmsRecipients as browse, findConfirmedSmsRecipients as find} from '../clinicalSmsDirectory.service.js';
 let fixture;
 const options={userId:900,agencyId:10,numberId:60};
 beforeAll(async()=>{
@@ -24,6 +24,7 @@ beforeAll(async()=>{
  await state.db.query(await readFile(new URL('../../../../database/migrations/100_create_clients_table.sql',import.meta.url),'utf8'));
  await state.db.query('ALTER TABLE clients ADD full_name VARCHAR(255),ADD contact_phone VARCHAR(30),ADD compliance_archived_at TIMESTAMP NULL');
  await state.db.query('CREATE TABLE client_guardians(client_id INT,guardian_user_id INT,access_enabled TINYINT,relationship_type VARCHAR(20),relationship_title VARCHAR(40),permissions_json JSON)');
+ await state.db.query('CREATE TABLE client_provider_assignments (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NOT NULL, provider_user_id INT NOT NULL, is_active BOOLEAN NOT NULL, KEY(client_id, is_active, provider_user_id))');
  await state.db.query('INSERT INTO agencies VALUES(10),(20)');
  await state.db.query("INSERT INTO users(id,first_name,last_name,role,status,phone) VALUES(900,'Synthetic','Provider','provider','ACTIVE_EMPLOYEE',NULL),(901,'Rowan','Parent','client_guardian','ACTIVE','+13035550102'),(902,'Unverified','Parent','client_guardian','ACTIVE','+13035550109')");
  await state.db.query('INSERT INTO user_agencies VALUES(900,10,1)');
@@ -34,6 +35,7 @@ beforeAll(async()=>{
   [7,'Alpine Optout','A7','ACTIVE',10,null,'+13035550107'],[8,'Failure Service','F8','ACTIVE',10,null,'+13035550108'],[9,'Unverified Child','U9','ACTIVE',10,null,null]
  ])await state.db.execute("INSERT INTO clients(id,organization_id,agency_id,initials,status,submission_date,source,full_name,contact_phone,compliance_archived_at) VALUES(?,?,?,?,?,'2026-12-01','ADMIN_CREATED',?,?,?)",[id,agency,agency,initials,status,name,phone,archived]);
  await state.db.query("INSERT INTO client_guardians VALUES(2,901,1,'guardian','Parent',JSON_OBJECT()),(9,902,0,'guardian','Parent',JSON_OBJECT())");
+ await state.db.query('UPDATE clients SET provider_id=900');
 });
 afterAll(async()=>{await fixture?.close();});
 beforeEach(async()=>{
@@ -83,4 +85,30 @@ it('propagates unexpected eligibility failures and allows a fresh search instead
  const failure=Object.assign(new Error('Synthetic unavailable'),{status:503});state.preview.mockRejectedValueOnce(failure);
  await expect(find({...options,query:'Failure'})).rejects.toBe(failure);
  expect(await find({...options,query:'Failure'})).toHaveLength(1);
+});
+
+it('pages a provider’s own caseload before limiting results and preserves the agency-wide staff view', async () => {
+ const ids = Array.from({length:28}, (_, i) => 100+i);
+ try {
+  await state.db.query(
+   'INSERT INTO clients(id,organization_id,agency_id,initials,status,submission_date,source,full_name,contact_phone,provider_id) VALUES ?',
+   [ids.map(id=>[id,10,10,'QA','ACTIVE','2026-12-01','ADMIN_CREATED','Synthetic roster '+id,'+13035550190',900])]
+  );
+  await state.db.query('INSERT INTO client_provider_assignments(client_id,provider_user_id,is_active) VALUES ?',
+   [ids.filter(id=>id!==127).map(id=>[id,901,1])]);
+  // 126 has a secondary active assignment; 127 uses the legacy referral column.
+  await state.db.query('INSERT INTO client_provider_assignments(client_id,provider_user_id,is_active) VALUES(126,900,1),(127,901,0)');
+  state.caregivers.mockImplementation(async id=>({caregiverIds:id>=126?[900]:[901]}));
+  const search={...options,query:'Synthetic roster'};
+  expect((await browse(search)).recipients.map(r=>r.clientId)).toEqual([126,127]);
+  expect((await find(search)).map(r=>r.clientId)).toEqual([126,127]);
+  await state.db.query("UPDATE users SET role='support' WHERE id=900");
+  const first=await browse(search);
+  expect(first.recipients).toHaveLength(25);
+  expect((await browse({...search,cursor:first.nextCursor})).recipients.map(r=>r.clientId)).toEqual([125,126,127]);
+ } finally {
+  await state.db.query("UPDATE users SET role='provider' WHERE id=900");
+  await state.db.query('DELETE FROM client_provider_assignments WHERE client_id BETWEEN 100 AND 127');
+  await state.db.query('DELETE FROM clients WHERE id BETWEEN 100 AND 127');
+ }
 });

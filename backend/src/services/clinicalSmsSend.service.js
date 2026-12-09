@@ -82,7 +82,7 @@ export async function sendClinicalSms({
     if (guardianUserId != null) recipient = await resolveGuardianTextRecipient(client, guardianUserId);
     else if (phoneThread) {
       recipient = await resolveRelayFamily(client, phoneThread.toNumber);
-      if (!recipient) throw Object.assign(new Error('This family number is no longer verified for the client. Start a new text to choose a confirmed recipient.'), { status: 409 });
+      if (!recipient) throw Object.assign(new Error('Replies are blocked because this number could not be verified for this client. Ask the care team to check the family contact and texting permissions in the client chart.'), { status: 409 });
     }
     if (!recipient && client.contact_phone) {
       recipient = await resolveRelayFamily(client, client.contact_phone);

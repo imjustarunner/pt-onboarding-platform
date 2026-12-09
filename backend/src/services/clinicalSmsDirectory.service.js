@@ -5,7 +5,7 @@ import User from '../models/User.model.js';
 import UserCallSettings from '../models/UserCallSettings.model.js';
 import { isCommunicationStaffActive } from '../utils/communicationReceptionPolicy.js';
 import { availableClinicalSmsLine } from './clinicalSmsLine.service.js';
-import { assertClinicalSmsRecipient } from './clinicalSmsAccess.service.js';
+import { assertClinicalSmsRecipient, canTextAcrossCaseloads } from './clinicalSmsAccess.service.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { resolveRelayFamily } from './providerSmsRelayIdentity.service.js';
 import { sendClinicalSms } from './clinicalSmsSend.service.js';
@@ -46,13 +46,28 @@ async function readConfirmedSmsRecipients({ userId, agencyId, numberId, query, b
   if (!line || Number(line.numberId) !== numberId) return empty;
 
   const like = `%${q}%`;
+  // Select the provider's caseload before pagination. As in resolveClientCaregivers,
+  // the legacy provider is current only while there are no active assignments.
+  // Each row still passes the live access, family identity and send-preview checks.
+  const restrictToAssignments = !canTextAcrossCaseloads(user);
+  const assignmentFilter = restrictToAssignments ? `AND (
+    EXISTS (SELECT 1 FROM client_provider_assignments assigned
+      WHERE assigned.client_id=c.id AND assigned.provider_user_id=? AND assigned.is_active=TRUE)
+    OR (c.provider_id=? AND NOT EXISTS (
+      SELECT 1 FROM client_provider_assignments current_assignment
+      WHERE current_assignment.client_id=c.id AND current_assignment.is_active=TRUE
+        AND current_assignment.provider_user_id>0
+    ))
+  )` : '';
+  const params = [agencyId, like, like, like];
+  if (restrictToAssignments) params.push(user.id, user.id);
   const [candidates] = await pool.execute(`SELECT c.id,c.full_name,c.initials FROM clients c
     WHERE c.agency_id=? AND UPPER(COALESCE(c.status,''))<>'ARCHIVED'
     AND c.compliance_archived_at IS NULL
     AND (c.full_name LIKE ? OR c.initials LIKE ? OR EXISTS (
       SELECT 1 FROM client_guardians cg JOIN users g ON g.id=cg.guardian_user_id
       WHERE cg.client_id=c.id AND cg.access_enabled=1 AND CONCAT_WS(' ',g.first_name,g.last_name) LIKE ?
-    )) ORDER BY c.full_name,c.id LIMIT 25 OFFSET ${offset}`, [agencyId, like, like, like]);
+    )) ${assignmentFilter} ORDER BY c.full_name,c.id LIMIT 25 OFFSET ${offset}`, params);
   const results = [];
   for (const candidate of candidates) {
     const client = await Client.findById(candidate.id, { includeSensitive: true });
