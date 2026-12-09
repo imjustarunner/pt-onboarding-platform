@@ -115,3 +115,17 @@ it.each([['en',null,'Create my password'],['es',30,'Crear mi contraseña']])('in
  expect(send.mock.calls[0][0].html).toContain(label);expect(send.mock.calls[0][0].html).toContain('/new_account/private-setup');
  expect(send.mock.calls[0][0].text).not.toContain('Request a password setup link');expect(records).toHaveLength(1);
 });
+
+it('honors no automatic email for staff recovery without inventing a family signature time', async () => {
+  delete cp.signedAt; cp.processedAt = '2026-12-09T17:00:00Z'; cp.noAutomaticEmail = true;
+  submission.intake_data.staffAcceptance = { source: 'saved_family_draft', staffUserId: 7 };
+  expect(await deliver()).toMatchObject({ skipped: true, reason: 'enrollment_automatic_email_off' });
+  expect(send).not.toHaveBeenCalled(); expect(cp.signedAt).toBeUndefined();
+});
+it('uses a minimal completion receipt for a staff-recovered saved choice', async () => {
+  delete cp.signedAt; cp.processedAt = '2026-12-09T17:00:00Z';
+  submission.intake_data.staffAcceptance = { source: 'saved_family_draft', staffUserId: 7 };
+  expect(await deliver()).toMatchObject({ sent: true });
+  expect(send.mock.calls[0][0]).toMatchObject({ templateType: 'enrollment_submission_confirmation', attachments: null });
+  expect(cp.signedAt).toBeUndefined();
+});

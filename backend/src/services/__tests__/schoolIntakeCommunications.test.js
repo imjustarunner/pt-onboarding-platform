@@ -175,3 +175,15 @@ it('rejects a changed tutoring notice and preserves old open forms with their or
   cp.emailDisclosure = d.officeEmailText; cp.emailNoticeVersion = d.emailNoticeVersion;
   await submit(); expect(cp.emailDisclosure).toBe(d.officeEmailText);
 });
+
+it('preserves original communication signature evidence when processing a staff acceptance', async () => {
+  cp.signedAt = '2026-10-01T15:00:00Z';
+  await validateAndStampIntakeCommunications({ link: { create_client: 1, scope_type: 'school' }, agencyId: 2, intakeData: data,
+    submittedAt: new Date('2026-12-09T17:00:00Z'), preserveSignatureEvidence: true });
+  expect(cp.signedAt).toBe('2026-10-01T15:00:00Z'); expect(cp.processedAt).toBe('2026-12-09T17:00:00.000Z');
+});
+it('does not invent a missing historical signature time during staff acceptance', async () => {
+  await validateAndStampIntakeCommunications({ link: { create_client: 1, scope_type: 'school' }, agencyId: 2, intakeData: data,
+    submittedAt: new Date('2026-12-09T17:00:00Z'), preserveSignatureEvidence: true });
+  expect(cp.signedAt).toBeUndefined();
+});

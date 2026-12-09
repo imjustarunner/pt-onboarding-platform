@@ -1,3 +1,4 @@
+import { staffEnrollmentAcceptance } from '../../services/staffEnrollmentAcceptanceContext.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -132,6 +133,7 @@ test('finalize rejects missing shared-signature consent before updating the subm
   const signing = await import('../../utils/multiChildIntake.js');
   let updates = 0;
   const deps = {
+    staffEnrollmentAcceptance,
     ...signing,
     assertPortalEnrollmentIdentity,
     assertIssuedRoiSessionBinding,

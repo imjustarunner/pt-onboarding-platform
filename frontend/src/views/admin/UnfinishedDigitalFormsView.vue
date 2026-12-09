@@ -81,6 +81,21 @@
       </button>
     </nav>
 
+    <section v-if="canAccept" class="acceptance-toolbar" aria-label="Saved enrollment acceptance">
+      <button type="button" class="btn btn-secondary" :disabled="checkingReadiness || loading || !rows.length" @click="checkReadiness">
+        {{ checkingReadiness ? `Checking saved forms… ${readinessChecked}/${schoolRows.length}` : 'Check submission readiness' }}
+      </button>
+      <label>Submission readiness
+        <select v-model="readinessFilter" class="toolbar-select">
+          <option value="all">All saved forms</option>
+          <option value="ready">Ready to accept</option>
+          <option value="needs_family_action">Needs family action</option>
+          <option value="submitted">Already submitted</option>
+        </select>
+      </label>
+      <p class="meta">Check saved school forms, then open a ready enrollment to review and accept it. Missing signatures require family action.</p>
+      <p v-if="readinessError" role="alert" class="error-banner">{{ readinessError }}</p>
+    </section>
     <div class="table-wrap">
       <input v-model="search" class="search" type="search" placeholder="Search name, email, or school…" />
 
@@ -99,6 +114,7 @@
             <th @click="sortBy('reminder2SentAt')">R2 (72h)</th>
             <th @click="sortBy('reminder3SentAt')">R3 (7d)</th>
             <th @click="sortBy('currentStage')">Stage</th>
+            <th v-if="canAccept">Submission readiness</th>
           </tr>
         </thead>
         <tbody>
@@ -142,9 +158,10 @@
             <td>
               <span class="pill pill-stage">{{ stageLabel(row.currentStage) }}</span>
             </td>
+            <td v-if="canAccept"><span class="pill" :class="reviews[row.id]?.ready ? 'pill-ok' : 'pill-muted'">{{ readinessLabel(reviews[row.id]) }}</span></td>
           </tr>
           <tr v-if="!visibleRows.length">
-            <td colspan="12" class="empty">
+            <td :colspan="canAccept ? 13 : 12" class="empty">
               {{ loading ? 'Loading…' : 'No unfinished enrollment forms match this filter.' }}
             </td>
           </tr>
@@ -193,6 +210,34 @@
         </dl>
         <p class="follow-up">{{ followUp(selected) }}</p>
         <p class="meta">Resume link: {{ selected.resumeAvailable ? 'Available' : 'Unavailable — support review needed' }}. Saved answers are retained.</p>
+        <section v-if="canAccept && selected.scope === 'school'" class="acceptance-review" aria-label="Submission review">
+          <h3>Submission review · Reference {{ selected.id }}</h3>
+          <p v-if="detailLoading">Checking saved answers and agreements…</p>
+          <p v-if="acceptanceError" role="alert" class="error-banner">{{ acceptanceError }}</p>
+          <template v-if="selectedReview">
+            <p><strong>{{ readinessLabel(selectedReview) }}</strong></p>
+            <p>Parent: {{ selectedReview.parentName }} · Confirmation address: {{ selectedReview.email || 'Missing' }}</p>
+            <p>Children: {{ selectedReview.childNames.join(', ') || 'Missing' }}</p>
+            <p>Last saved page: {{ selectedReview.lastSavedStepLabel || 'Not recorded' }}</p>
+            <ul v-if="selectedReview.status !== 'submitted' && selectedReview.problems.length">
+              <li v-for="problem in selectedReview.problems" :key="problem">{{ problem }}</li>
+            </ul>
+            <p v-if="selectedReview.insuranceFollowUp" class="meta">Insurance member details still need follow-up. Accepting enrollment does not mark insurance verified or authorize a charge.</p>
+            <p v-if="!selectedReview.automaticEmailAllowed" class="meta">The family disabled automatic email. Acceptance will respect that choice and will not send a confirmation email.</p>
+            <template v-if="selectedReview.status === 'submitted'">
+              <p role="status">Enrollment submitted. {{ packetStatusLabel(selectedReview.packetStatus) }}</p>
+              <p role="status">{{ confirmationLabel(selectedReview.confirmation) }}</p>
+            </template>
+            <template v-else-if="selectedReview.ready">
+              <p>{{ selectedReview.explanation }}</p>
+              <label class="review-check"><input v-model="reviewedForAcceptance" type="checkbox" :disabled="accepting" /> I reviewed the parent, children and confirmation address for this enrollment.</label>
+              <button type="button" class="btn btn-primary" :disabled="accepting || acceptanceUncertain || !reviewedForAcceptance" :aria-busy="accepting" @click="acceptEnrollment">
+                {{ accepting ? 'Submitting enrollment…' : selectedReview.automaticEmailAllowed ? 'Accept enrollment & send confirmation' : 'Accept enrollment' }}
+              </button>
+            </template>
+          </template>
+          <button type="button" class="btn btn-secondary" :disabled="detailLoading || accepting" @click="refreshSelectedReview">Refresh submission status</button>
+        </section>
         <h3 class="timeline-title">Enrollment and notification history</h3>
         <ol class="timeline">
           <li v-for="ev in selected.timeline || []" :key="ev.id" class="timeline-item">
@@ -215,11 +260,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../../store/auth';
 import { useAgencyStore } from '../../store/agency';
-import { fetchUnfinishedDigitalFormsSnapshot } from '../../services/unfinishedDigitalFormsApi.js';
+import { fetchUnfinishedDigitalFormsSnapshot, checkSavedEnrollmentReadiness, acceptSavedEnrollment } from '../../services/unfinishedDigitalFormsApi.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -250,6 +295,24 @@ const search = ref('');
 const sortKey = ref('startedAt');
 const sortDir = ref('desc');
 const selected = ref(null);
+const canAccept = computed(() => ['super_admin', 'admin', 'support', 'clinical_practice_assistant'].includes(String(authStore.user?.role || '').toLowerCase()));
+const reviews = ref({});
+const schoolRows = computed(() => rows.value.filter(row => row.scope === 'school'));
+const readinessFilter = ref('all');
+const checkingReadiness = ref(false);
+const readinessChecked = ref(0);
+const readinessError = ref('');
+const detailLoading = ref(false);
+const acceptanceError = ref('');
+const accepting = ref(false);
+const acceptanceUncertain = ref(false);
+const reviewedForAcceptance = ref(false);
+const selectedReview = computed(() => selected.value ? reviews.value[selected.value.id] || null : null);
+let reviewGeneration = 0;
+let detailGeneration = 0;
+let receiptTimer;
+onBeforeUnmount(() => { reviewGeneration++; detailGeneration++; clearTimeout(receiptTimer); });
+watch(agencyId, () => { reviewGeneration++; detailGeneration++; reviews.value = {}; selected.value = null; checkingReadiness.value = false; clearTimeout(receiptTimer); });
 
 const scopeTabs = [
   { id: 'all', label: 'All' },
@@ -287,6 +350,7 @@ const backLabel = computed(() => (
 const visibleRows = computed(() => {
   const q = String(search.value || '').trim().toLowerCase();
   let list = rows.value;
+  if (canAccept.value && readinessFilter.value !== 'all') list = list.filter(row => reviews.value[row.id]?.status === readinessFilter.value);
   if (q) {
     list = list.filter((row) => {
       const hay = [row.displayName, row.email, row.schoolName, row.scope, row.linkTitle, ...(row.childNames || [])]
@@ -435,6 +499,69 @@ function followUp(row) {
 
 function openDetails(row) {
   selected.value = row;
+  reviewedForAcceptance.value = false;
+  acceptanceError.value = ''; acceptanceUncertain.value = false;
+  clearTimeout(receiptTimer);
+  if (canAccept.value && row.scope === 'school') refreshSelectedReview();
+}
+function readinessLabel(review) {
+  return ({ ready: 'Ready to accept', needs_family_action: 'Needs family action', submitted: 'Already submitted' })[review?.status] || 'Not checked';
+}
+function packetStatusLabel(status) {
+  return status === 'ready' ? 'Completion packet is ready.' : status === 'needs_review' ? 'Packet processing needs staff review.' : 'Completion packet is processing.';
+}
+function confirmationLabel(delivery) {
+  if (delivery?.status === 'delivered') return 'Confirmation delivered according to the email service.';
+  if (delivery?.sent) return 'Confirmation accepted by the email service. Inbox delivery is not yet verified.';
+  if (['automatic_email_opt_out', 'enrollment_automatic_email_off'].includes(delivery?.reason)) return 'No confirmation email sent: automatic email is disabled for this family.';
+  if (['failed', 'bounced', 'blocked', 'undelivered'].includes(delivery?.status)) return `Confirmation needs follow-up (${delivery.status}).`;
+  if (['queued', 'pending', 'sending'].includes(delivery?.status)) return 'Confirmation is awaiting email processing.';
+  return 'Confirmation has not been verified as sent. Refresh the status before considering another send.';
+}
+async function checkReadiness() {
+  const generation = ++reviewGeneration;
+  const currentAgency = agencyId.value;
+  checkingReadiness.value = true; readinessChecked.value = 0; readinessError.value = '';
+  try {
+    const ids = schoolRows.value.map(row => row.id);
+    for (let index = 0; index < ids.length; index += 10) {
+      const results = await checkSavedEnrollmentReadiness(currentAgency, ids.slice(index, index + 10));
+      if (generation !== reviewGeneration) return;
+      for (const review of results) reviews.value[review.submissionId] = review;
+      readinessChecked.value = Math.min(index + 10, ids.length);
+    }
+  } catch (e) { if (generation === reviewGeneration) readinessError.value = e?.response?.data?.error?.message || e?.message || 'Submission readiness could not be checked.'; }
+  finally { if (generation === reviewGeneration) checkingReadiness.value = false; }
+}
+async function refreshSelectedReview() {
+  if (!selected.value || selected.value.scope !== 'school' || accepting.value) return;
+  const id = selected.value.id, generation = ++detailGeneration;
+  detailLoading.value = true; reviewedForAcceptance.value = false;
+  try {
+    const results = await checkSavedEnrollmentReadiness(agencyId.value, [id]);
+    if (generation !== detailGeneration || selected.value?.id !== id) return;
+    reviews.value[id] = results[0]; acceptanceError.value = ''; acceptanceUncertain.value = false;
+  } catch (e) { if (generation === detailGeneration && selected.value?.id === id) acceptanceError.value = e?.response?.data?.error?.message || e?.message || 'Submission review is unavailable.'; }
+  finally { if (generation === detailGeneration) detailLoading.value = false; }
+}
+async function acceptEnrollment() {
+  const review = selectedReview.value;
+  if (accepting.value || acceptanceUncertain.value || !review?.ready || !reviewedForAcceptance.value) return;
+  const id = review.submissionId, currentAgency = agencyId.value;
+  accepting.value = true; acceptanceError.value = '';
+  try {
+    const result = await acceptSavedEnrollment(currentAgency, id, review.revision);
+    if (agencyId.value !== currentAgency) return;
+    reviews.value[id] = result.review;
+    reviewedForAcceptance.value = false;
+    // Refresh the existing receipt only. No retry can send another message.
+    if (selected.value?.id === id) receiptTimer = setTimeout(() => refreshSelectedReview(), 5000);
+  } catch (e) {
+    if (agencyId.value !== currentAgency) return;
+    if (e?.response?.data?.review) reviews.value[id] = e.response.data.review;
+    reviewedForAcceptance.value = false; acceptanceUncertain.value = true;
+    acceptanceError.value = e?.response?.data?.error?.message || e?.message || 'Submission status is uncertain. Refresh before retrying.';
+  } finally { accepting.value = false; }
 }
 
 function csvEscape(v) {
@@ -534,6 +661,10 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.acceptance-toolbar, .acceptance-review { padding: 16px; margin: 12px 0; border: 1px solid #cbd5e1; border-radius: 8px; }
+.review-check { display: block; margin: 16px 0; }
+.acceptance-review .btn { margin: 8px 8px 0 0; }
+
 .udf-page {
   padding: 24px 24px 48px;
   max-width: 1400px;

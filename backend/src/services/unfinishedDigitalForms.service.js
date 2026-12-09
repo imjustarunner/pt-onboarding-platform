@@ -61,7 +61,7 @@ function excludedFormTypeSql(alias = 'il') {
   return `LOWER(COALESCE(${alias}.form_type, 'intake')) NOT IN (${list})`;
 }
 
-function agencyMatchSql() {
+export function agencyMatchSql() {
   return `(
     CASE
       WHEN il.scope_type = 'agency' THEN il.organization_id

@@ -13,3 +13,12 @@ export async function fetchUnfinishedDigitalFormsSnapshot(agencyId, {
   const { data } = await api.get('/unfinished-digital-forms/snapshot', { params, ...quiet });
   return data;
 }
+
+export async function checkSavedEnrollmentReadiness(agencyId, submissionIds) {
+  const { data } = await api.post('/unfinished-digital-forms/readiness', { agencyId, submissionIds }, quiet);
+  return data.reviews;
+}
+export async function acceptSavedEnrollment(agencyId, submissionId, revision) {
+  const { data } = await api.post(`/unfinished-digital-forms/${submissionId}/accept`, { agencyId, revision, reviewed: true }, quiet);
+  return data;
+}

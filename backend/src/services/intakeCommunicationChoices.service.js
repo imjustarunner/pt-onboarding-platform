@@ -53,7 +53,7 @@ export function getIntakeCommunicationChoices(intakeData) {
 
 // Persist this inside the existing encrypted, hashed intake envelope. A Yes is
 // evidence for review, not permission to bypass the campaign/STOP gate.
-export async function validateAndStampIntakeCommunications({ link, agencyId, intakeData, submittedAt }) {
+export async function validateAndStampIntakeCommunications({ link, agencyId, intakeData, submittedAt, preserveSignatureEvidence = false }) {
   const cp = getIntakeCommunicationChoices(intakeData);
   const required = ensureEnrollmentCommunicationStep(link, link.intake_steps).some(s => s.type === 'communications');
   if (!required && !cp) return;
@@ -109,7 +109,8 @@ export async function validateAndStampIntakeCommunications({ link, agencyId, int
   cp.recipientPhone = normalizeSmsPhone(cp.recipientPhone) || null;
   cp.signerName = String(cp.signerName).trim().slice(0, 200);
   cp.disclosureHash = createHash('sha256').update(JSON.stringify(disclosure)).digest('hex');
-  cp.signedAt = submittedAt.toISOString();
+  if (!preserveSignatureEvidence) cp.signedAt = submittedAt.toISOString();
+  else cp.processedAt = submittedAt.toISOString();
   cp.activationStatus = cp.smsPreference === 'no' ? 'declined' : 'awaiting_recipient_and_campaign_review';
   cp.emailActivationStatus = cp.emailPreference === 'no' ? 'declined' : 'selected_subject_to_agency_controls';
   cp.providerTextingActivationStatus = cp.providerTextingOptIn === 'yes' ? 'awaiting_recipient_and_campaign_review' : 'declined';

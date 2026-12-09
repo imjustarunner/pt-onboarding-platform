@@ -847,6 +847,7 @@ export function normalizeSmartDisclosureResponse({ disclosureContext = {}, intak
   return {
     locale: normalizeLocale(payload.locale || disclosureContext.locale || 'en'),
     signedAt: signedAt instanceof Date ? signedAt.toISOString() : String(signedAt || ''),
+    staffAcceptance: intakeData?.staffAcceptance || null,
     acknowledged: payload.acknowledged === true || payload.acknowledged === 1,
     signerName: String(payload.signerName || payload.signer?.name || '').trim() || null,
     signerEmail: String(payload.signerEmail || payload.signer?.email || '').trim() || null,
@@ -932,7 +933,7 @@ export function buildSmartDisclosureHtml({ disclosureContext = {}, response = {}
     : (sig.length > 80 ? `data:image/png;base64,${sig}` : '');
   const signedBlock = (response.acknowledged || sigImg || response.signerName)
     ? `${sigImg ? `<div class="sig"><img src="${escapeHtml(sigImg)}" alt="Signature" /></div>` : ''}
-    <p><strong>Signed:</strong> ${escapeHtml(response.signerName || '')}${when ? ` · ${escapeHtml(when)}` : ''}</p>`
+    <p><strong>${response.staffAcceptance ? label('Saved family signature; processed by staff:', 'Firma familiar guardada; procesada por el personal:') : 'Signed:'}</strong> ${escapeHtml(response.signerName || '')}${when ? ` · ${escapeHtml(when)}` : ''}</p>`
     : `<p>${label('This version is awaiting acknowledgment.', 'Esta versión está pendiente de confirmación.')}</p>`;
   return `<!DOCTYPE html><html lang="${spanish ? 'es' : 'en'}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>${escapeHtml(copy.title)}</title>
   <style>

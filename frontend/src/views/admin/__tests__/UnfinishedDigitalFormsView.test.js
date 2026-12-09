@@ -4,7 +4,7 @@ const m = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { scope: 'school' }, params: { organizationSlug: 'itsco' } }), useRouter: () => ({ replace: async () => {} }) }));
 vi.mock('../../../store/auth', () => ({ useAuthStore: () => ({ user: { role: 'support' } }) }));
 vi.mock('../../../store/agency', () => ({ useAgencyStore: () => ({ currentAgency: { id: 2 }, agencies: [{ id: 2, name: 'ITSCO' }], userAgencies: [{ id: 2, name: 'ITSCO' }] }) }));
-vi.mock('../../../services/unfinishedDigitalFormsApi', () => ({ fetchUnfinishedDigitalFormsSnapshot: m.fetch }));
+vi.mock('../../../services/unfinishedDigitalFormsApi', () => ({ fetchUnfinishedDigitalFormsSnapshot: m.fetch, checkSavedEnrollmentReadiness: async () => [], acceptSavedEnrollment: vi.fn() }));
 import View from '../UnfinishedDigitalFormsView.vue';
 beforeEach(() => {
   m.fetch.mockResolvedValue({ totals: { unfinished: 1, needsAttention: 1 }, schools: [], rows: [{ id: 22, displayName: 'Alex Example', email: 'parent@example.test', childNames: ['Avery Example'], scope: 'school', currentStage: 'reminders_stopped', resumeAvailable: true, lastSavedAt: '2026-10-28T14:44:00Z', lastNotifiedAt: '2026-10-28T14:16:00Z', timeline: [{ id: 'email_1', label: 'Support recovery email', status: 'sent', at: '2026-10-28T14:16:00Z' }] }] });

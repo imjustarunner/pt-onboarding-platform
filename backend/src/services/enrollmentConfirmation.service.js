@@ -37,7 +37,11 @@ export async function sendEnrollmentReceiptOnce(message, send, deps = {}) {
   }
   const cp = getIntakeCommunicationChoices(submission.intake_data);
   if (cp?.agencyId && Number(cp.agencyId) !== Number(message.agencyId)) throw new Error('The enrollment belongs to a different agency.');
-  const modern = cp?.emailNoticeVersion === ENROLLMENT_EMAIL_NOTICE_VERSION && cp.signatureAccepted === true && !!cp.signedAt
+  const storedData = typeof submission.intake_data === 'string' ? JSON.parse(submission.intake_data) : submission.intake_data;
+  // Staff recovery preserves an unknown historical signature time. Its separate
+  // server-owned processing annotation still enforces essential-mail choices.
+  const reviewedSavedChoice = storedData?.staffAcceptance?.source === 'saved_family_draft' && !!cp?.processedAt;
+  const modern = cp?.emailNoticeVersion === ENROLLMENT_EMAIL_NOTICE_VERSION && cp.signatureAccepted === true && (!!cp.signedAt || reviewedSavedChoice)
     && Number(cp.agencyId) === Number(message.agencyId);
   let content = { templateType: message.templateType, subject: message.subject, text: message.text, html: message.html, attachments: message.attachments };
   if (modern) content = enrollmentConfirmationContent();

@@ -1,3 +1,4 @@
+import { preserveStaffAcceptance } from '../services/staffEnrollmentAcceptanceContext.js';
 import pool from '../config/database.js';
 import crypto from 'node:crypto';
 import { preservePortalEnrollmentBinding } from '../utils/portalEnrollmentBinding.js';
@@ -58,7 +59,7 @@ class IntakeSubmission {
       sessionToken = null
     } = data;
     const intakeData = suppliedIntakeData || data.portalEnrollment
-      ? preservePortalEnrollmentBinding(null, suppliedIntakeData, data.portalEnrollment) : null;
+      ? preserveStaffAcceptance(null, preservePortalEnrollmentBinding(null, suppliedIntakeData, data.portalEnrollment)) : null;
 
     let signerNameCol = signerName;
     let signerInitialsCol = signerInitials;
@@ -188,7 +189,7 @@ class IntakeSubmission {
     return row;
   }
 
-  static async updateById(id, updates, { draftSessionToken, expectedIntakeDataHash = null } = {}) {
+  static async updateById(id, updates, { draftSessionToken, expectedIntakeDataHash = null, claimFinalization = false, staffAcceptanceContext = null } = {}) {
     if (!id || !updates) return this.findById(id);
     if (Object.hasOwn(updates, 'co_guardian_invite_id')) {
       throw Object.assign(new Error('An enrollment invitation binding cannot be edited.'), { status: 409 });
@@ -229,7 +230,8 @@ class IntakeSubmission {
       if ('intake_data' in effectiveUpdates) {
         const binding = existingDecrypted?.intake_data?.portalEnrollment;
         if (merged.intake_data || binding) {
-          merged.intake_data = preservePortalEnrollmentBinding(existingDecrypted?.intake_data, merged.intake_data);
+          merged.intake_data = preserveStaffAcceptance(existingDecrypted?.status === 'submitted' ? existingDecrypted.intake_data : null,
+            preservePortalEnrollmentBinding(existingDecrypted?.intake_data, merged.intake_data), staffAcceptanceContext);
           effectiveUpdates.intake_data_hash = crypto.createHash('sha256').update(JSON.stringify(merged.intake_data)).digest('hex');
         }
       }
@@ -257,13 +259,14 @@ class IntakeSubmission {
     }
     if (!fields.length) return this.findById(id);
     values.push(id);
-    const draftGuard = draftSessionToken
-      ? ` AND BINARY session_token = ? AND submitted_at IS NULL AND status <> 'submitted'
+    const draftGuard = (draftSessionToken || claimFinalization)
+      ? ` ${draftSessionToken ? 'AND BINARY session_token = ?' : ''} AND submitted_at IS NULL AND status <> 'submitted'
           AND (draft_expires_at IS NULL OR draft_expires_at > NOW()) AND intake_data_hash <=> ?`
       : '';
-    if (draftSessionToken) values.push(draftSessionToken, expectedIntakeDataHash);
+    if (draftSessionToken) values.push(draftSessionToken);
+    if (draftSessionToken || claimFinalization) values.push(expectedIntakeDataHash);
     const [result] = await pool.execute(`UPDATE intake_submissions SET ${fields.join(', ')} WHERE id = ?${draftGuard}`, values);
-    if (draftSessionToken && !result.affectedRows) return null;
+    if ((draftSessionToken || claimFinalization) && !result.affectedRows) return null;
     if (hasAnySensitive(updates) || updates.client_id || updates.status === 'submitted') {
       const { markIntakeRegistrationDemos } = await import('../services/clientTotalsHygiene.service.js');
       await markIntakeRegistrationDemos(id, { db: pool });

@@ -1,3 +1,4 @@
+import { staffEnrollmentAcceptance } from '../../services/staffEnrollmentAcceptanceContext.js';
 import {expect,it,vi} from 'vitest';
 import {enrollmentSignerIdentity} from '../../utils/enrollmentSignerIdentity.js';
 import { assertCoachingIntakeResponses, isDocumentFreeCoachingInquiry } from '../../utils/coachingIntakeValidation.js';
@@ -46,7 +47,7 @@ function setup({allowResume=false,bundles=[],failed=false,templates=[],signedDoc
  const reachedAcceptance=new Error('reached verified account acceptance');
  const accept=vi.fn(async()=>{throw reachedAcceptance;});
  const update=vi.fn(async(_id,updates)=>({...submission,...updates}));
- const deps={enrollmentSignerIdentity,...ordinaryPacketBoundary,clientUpdatePacketService:ordinaryPacketBoundary,...signing,assertInvitedEnrollmentChildren,assertPortalEnrollmentIdentity,assertIssuedRoiSessionBinding,submittedChildCount,submissionArtifactsComplete,validateTutoringIntakeSubmission,
+ const deps={staffEnrollmentAcceptance,enrollmentSignerIdentity,...ordinaryPacketBoundary,clientUpdatePacketService:ordinaryPacketBoundary,...signing,assertInvitedEnrollmentChildren,assertPortalEnrollmentIdentity,assertIssuedRoiSessionBinding,submittedChildCount,submissionArtifactsComplete,validateTutoringIntakeSubmission,
   restoreSubmissionRoster:async()=>{throw reachedAcceptance;},
   validationResult:()=>({isEmpty:()=>true}),
   resolvePublicIntakeContext:async()=>({link:{id:8,is_active:true,scope_type:'agency',form_type:'intake',organization_id:2,create_client:1,create_guardian:1,intake_steps:requiredSteps,master_channel:masterChannel}}),

@@ -382,6 +382,7 @@ export function normalizeSmartSchoolRoiResponse({ roiContext = {}, intakeData = 
   return {
     locale: normalizeLanguageCode(roiContext?.locale || roiContext?.documentTemplate?.languageCode || 'en'),
     signedAt: formatDateTime(signedAt),
+    staffAcceptance: intakeData?.staffAcceptance || null,
     clientFullName: String(
       roi?.clientFullName
       || intakeData?.clients?.[0]?.fullName
@@ -715,7 +716,7 @@ export function buildSmartSchoolRoiHtml({ roiContext = {}, response = {}, signed
       <div class="header">
         <div>
           <h1>${escapeHtml(docTitle)}</h1>
-          <div class="muted">${escapeHtml(labels.signedWindow)} ${escapeHtml(schoolRoiSignedTimestamp(signedAt, roiContext?.agency?.timezone, response.locale))} ${escapeHtml(labels.signedWindowSuffix)}</div>
+          <div class="muted">${escapeHtml(response.staffAcceptance ? (isSpanish ? 'Firma familiar guardada; procesada por el personal:' : 'Saved family signature; processed by staff:') : labels.signedWindow)} ${escapeHtml(schoolRoiSignedTimestamp(signedAt, roiContext?.agency?.timezone, response.locale))} ${response.staffAcceptance ? '' : escapeHtml(labels.signedWindowSuffix)}</div>
           <div class="muted">${isSpanish ? "Fecha de vigencia" : "Effective date"}: ${escapeHtml(dates.effectiveDate)} · ${isSpanish ? "Fecha de vencimiento" : "Expiration date"}: ${escapeHtml(dates.roiExpiresAt)}</div>
           <div class="muted">${escapeHtml(response.signer?.fullName || '')}${response.signer?.email ? ` · ${escapeHtml(response.signer.email)}` : ''}</div>
         </div>

@@ -1,3 +1,5 @@
+import { savedEnrollmentRevision, savedEnrollmentProblems } from '../services/savedSchoolEnrollmentReview.service.js';
+import { staffEnrollmentAcceptance, staffAcceptanceMetadata } from '../services/staffEnrollmentAcceptanceContext.js';
 import { enrollmentClinicalSource } from '../utils/enrollmentClinicalSource.js';
 import { projectClientPscFields } from '../utils/clinicalPscProjection.js';
 import { linkVerifiedPortalEnrollment } from '../services/clientChartIdentity.service.js';
@@ -268,7 +270,8 @@ ${body}
 <div style="margin-top:32px;border-top:1px solid #ccc;padding-top:16px;">
   <p><strong>Acknowledged and signed electronically</strong></p>
   <p>Signer: ${signerName || '—'}</p>
-  <p>Signed at: ${when}</p>
+  <p>${response?.staffAcceptance ? 'Saved family signature processed by staff at' : 'Signed at'}: ${when}</p>
+  ${response?.staffAcceptance ? '<p>The family signature was retained from a saved enrollment. This processing time is not a new family signature time.</p>' : ''}
   ${sigImg}
 </div>
 </body></html>`;
@@ -401,7 +404,8 @@ async function persistPacketSectionFromIntakeData({
       response: {
         ...response,
         signerName: response.signerName || updatedSubmission.signer_name || null,
-        snapshotHtml: response.snapshotHtml || sectionContext.html
+        snapshotHtml: response.snapshotHtml || sectionContext.html,
+        staffAcceptance: intakeData?.staffAcceptance || null
       },
       signedAt: now,
       timeZone: signingTimeZone
@@ -421,6 +425,7 @@ async function persistPacketSectionFromIntakeData({
       auditTrail: {
         timeZone: signingTimeZone,
         packetSection: true,
+        staffAcceptance: intakeData?.staffAcceptance || null,
         clientId: boundClient.id,
         clientName: boundClient.full_name || intakeData?.clients?.[0]?.fullName,
         multiClientSignatureConsent: intakeData?.multiClientSignatureConsent || null,
@@ -2058,6 +2063,7 @@ export const persistChildIntakeData = async ({
   }
 
   let insuranceCardsMissing = [];
+  let insuranceDetailsNeedFollowUp = false;
   // 3) Primary insurer + charge fields from the insurance step.
   try {
     const normalizedForInsurance = normalizeIntakeDataShape(intakeData);
@@ -2073,6 +2079,8 @@ export const persistChildIntakeData = async ({
     const clientCount = Math.max(1, normalizedForInsurance?.responses?.clients?.length || normalizedForInsurance?.clients?.length || 1);
     const coverage = insuranceForIntakeClient(insuranceInfo, clientIndex, clientCount);
     insuranceCardsMissing = missingInsuranceCards(coverage);
+    insuranceDetailsNeedFollowUp = !!intakeData?.staffAcceptance && insuranceInfo?.isSelfPay !== true
+      && (!coverage?.primary?.insurerName || !coverage?.primary?.memberId);
     if (coverage && agencyId) {
       let profileId = null;
       if (guardianUserId) {
@@ -2195,8 +2203,8 @@ export const persistChildIntakeData = async ({
       clientId: cid,
       completedAt: completedAt || new Date(),
       note: intakeCompletionNote,
-      neededKeys: insuranceCardsMissing.length ? ['new_insurance'] : [],
-      actorUserId: null
+      neededKeys: insuranceCardsMissing.length || insuranceDetailsNeedFollowUp ? ['new_insurance'] : [],
+      actorUserId: intakeData?.staffAcceptance?.staffUserId || null
     });
     result.checklistMarked = true;
   } catch (intakeCompletionErr) {
@@ -3654,11 +3662,12 @@ const buildSignerFromSubmission = (submission) => {
 
 const buildWorkflowData = ({ submission }) => ({
   consent_given_at: submission.consent_given_at,
-  intent_to_sign_at: submission.submitted_at,
+  intent_to_sign_at: submission.intake_data?.staffAcceptance ? null : submission.submitted_at,
   identity_verified_at: null,
   finalized_at: submission.submitted_at,
   consent_ip: submission.ip_address || null,
-  intent_ip: submission.ip_address || null
+  intent_ip: submission.intake_data?.staffAcceptance ? null : submission.ip_address || null,
+  staffAcceptance: submission.intake_data?.staffAcceptance || null
 });
 
 const buildAuditTrail = async ({ link, submission }) => {
@@ -3669,6 +3678,7 @@ const buildAuditTrail = async ({ link, submission }) => {
     timeZone: agency?.timezone || 'America/Denver',
     intakeLinkId: link.id,
     submissionId: submission.id,
+    staffAcceptance: submission.intake_data?.staffAcceptance || null,
     signerRole: submission.signer_role || 'guardian',
     signerName: submission.signer_name,
     signerInitials: submission.signer_initials,
@@ -7921,6 +7931,36 @@ export const signPublicIntakeDocument = async (req, res, next) => {
   }
 };
 
+export async function validateSavedSchoolEnrollment({ link, submission, intakeData, agencyId, documents }) {
+  const signatureError = validateRequiredSharedSignatures(link.intake_steps || [], intakeData)
+    || validateMultiChildSigning({ intakeData, clients: intakeData.clients }) || validateSharedSigningCaptures(intakeData);
+  if (signatureError) throw Object.assign(new Error(signatureError), { status: 400 });
+  await validateIntakeBilling({ link, submission, intakeData, agencyId });
+  await validateAndStampIntakeCommunications({ link, agencyId, intakeData, submittedAt: new Date(), preserveSignatureEvidence: true });
+  await validatePacketEditionsBeforeSubmission({ link, intakeData });
+  validateIntakeMatchingPreferences(intakeData);
+  await validateSubmittedProviderPreferences(link, intakeData);
+  await validateQaIntakeGuardian({ agencyId, email: intakeData.guardian?.email });
+  const org = await resolveIntakeOrgContext(link);
+  if (intakeData.smartSchoolRoi) {
+    const context = await buildSmartSchoolRoiContext({ link, ...org, locale: intakeData.smartSchoolRoi.locale || link.language_code });
+    const response = normalizeSmartSchoolRoiResponse({ roiContext: context, intakeData });
+    const validation = validateSmartSchoolRoiResponse(response);
+    if (!validation.valid) throw Object.assign(new Error(`Complete the saved school release: ${validation.missing.join(', ')}`), { status: 400 });
+  }
+  if (intakeData.smartDisclosure) {
+    const context = await buildSmartDisclosureContext({ link, ...org, locale: intakeData.smartDisclosure.locale || link.language_code });
+    if (intakeData.smartDisclosure.contentHash && context.contentHash !== intakeData.smartDisclosure.contentHash) throw Object.assign(new Error('The disclosure has changed. The family must review and sign the current disclosure.'), { status: 409 });
+    const validation = validateSmartDisclosureResponse(normalizeSmartDisclosureResponse({ disclosureContext: context, intakeData }));
+    if (!validation.valid) throw Object.assign(new Error(`Complete the saved disclosure: ${validation.missing.join(', ')}`), { status: 400 });
+  }
+  const templates = await loadAllowedTemplates(link);
+  const signed = new Map((documents || []).map(doc => [Number(doc.document_template_id), doc]));
+  const missing = filterPacketDocumentTemplates(link, templates, intakeData).find(template => template.document_action_type === 'signature'
+    && !signedPacketTemplate(template, templates, signed, link.document_translation_map || {}));
+  if (missing) throw Object.assign(new Error(`The family must sign ${missing.name || 'the required document'}.`), { status: 400 });
+}
+
 export const finalizePublicIntake = async (req, res, next) => {
   try {
     const emailDelivery = {
@@ -7994,6 +8034,15 @@ export const finalizePublicIntake = async (req, res, next) => {
     if (!submission || submission.intake_link_id !== link.id) {
       return res.status(404).json({ error: { message: 'Submission not found' } });
     }
+    const staffAcceptance = staffEnrollmentAcceptance(req, submissionId, link.id);
+    if (staffAcceptance) {
+      if (Number(link.organization_id) !== staffAcceptance.schoolOrganizationId || Number(await resolveAgencyIdForLink(link)) !== staffAcceptance.agencyId) return res.status(403).json({ error: { message: 'This enrollment school or agency changed. Refresh and review its current scope before accepting.' } });
+      if (savedEnrollmentRevision(submission) !== staffAcceptance.revision) return res.status(409).json({ error: { message: 'The saved enrollment changed. Refresh and review it again before accepting.' } });
+      const problems = savedEnrollmentProblems(submission, link, req.body);
+      if (problems.length) return res.status(409).json({ error: { message: problems.join(' ') } });
+      await validateSavedSchoolEnrollment({ link, submission, intakeData: structuredClone(req.body.intakeData), agencyId: staffAcceptance.agencyId,
+        documents: await IntakeSubmissionDocument.listBySubmissionId(submissionId) });
+    }
     const coGuardianToken = String(req.body?.coGuardianToken || '').trim();
     const issuedGuardianId = issuedRoiLink?.id
       ? await resolveIssuedRoiConsentSigner({ req, issuedLink: issuedRoiLink, clientId: issuedRoiLink.client_id, submissionGuardianId: submission.guardian_user_id })
@@ -8002,7 +8051,7 @@ export const finalizePublicIntake = async (req, res, next) => {
       sessionToken: String(req.body?.sessionToken || req.headers?.['x-intake-session'] || '').trim() });
     await assertClientUpdateSubmissionContext(link,{coGuardianToken,coGuardianInviteId:submission.co_guardian_invite_id});
     const boundClientUpdate=await assertClientUpdateSubmissionContext(link,{coGuardianToken,coGuardianInviteId:submission.co_guardian_invite_id});
-    assertPortalEnrollmentIdentity(submission, req.body, req.body?.sessionToken || req.headers?.['x-intake-session']);
+    if (!staffAcceptance) assertPortalEnrollmentIdentity(submission, req.body, req.body?.sessionToken || req.headers?.['x-intake-session']);
     const coGuardianScope = { agencyId: (coGuardianToken || submission.co_guardian_invite_id) ? await resolveAgencyIdForLink(link) : null, publicKey };
     const resumeSessionToken = String(req.body?.sessionToken || req.headers['x-intake-session'] || '').trim();
     const coGuardianBinding = coGuardianToken
@@ -8025,7 +8074,7 @@ export const finalizePublicIntake = async (req, res, next) => {
 
     const billingSteps = (Array.isArray(link.intake_steps) ? link.intake_steps : []).some(step => ['insurance_info','payment_collection'].includes(step.type));
     if (billingSteps) {
-      if (!matchesIntakeSession(String(req.body?.sessionToken || req.headers['x-intake-session'] || ''), submission.session_token)) return res.status(403).json({ error: { message: 'A valid intake session is required' } });
+      if (!staffAcceptance && !matchesIntakeSession(String(req.body?.sessionToken || req.headers['x-intake-session'] || ''), submission.session_token)) return res.status(403).json({ error: { message: 'A valid intake session is required' } });
       if (String(submission.status) !== 'submitted') await validateIntakeBilling({ link, submission, intakeData: req.body?.intakeData || submission.intake_data, agencyId: await resolveAgencyIdForLink(link), insuranceOnFileApproved: !!coGuardianBinding?.clients?.length && coGuardianBinding.clients.every(c => c.insurance_on_file) });
     }
 
@@ -8040,7 +8089,7 @@ export const finalizePublicIntake = async (req, res, next) => {
     );
     const isStandaloneSmartDisclosure = isSmartDisclosureForm(link);
     if (isSubmissionExpired(submission, { templatesCount: allAllowedTemplates.length })) {
-      await deleteSubmissionData(submissionId);
+      if (!staffAcceptance) await deleteSubmissionData(submissionId);
       return res.status(410).json({ error: { message: 'This intake session has expired. Please restart the intake.' } });
     }
 
@@ -8195,7 +8244,11 @@ export const finalizePublicIntake = async (req, res, next) => {
     const now = new Date();
     let intakeData = req.body?.intakeData ? { ...req.body.intakeData } : null;
     assertCoachingIntakeResponses(link, intakeData);
-    if (intakeData) delete intakeData.guardianSubmission;
+    if (intakeData) {
+      delete intakeData.guardianSubmission;
+      delete intakeData.staffAcceptance;
+      if (staffAcceptance) intakeData.staffAcceptance = staffAcceptanceMetadata(staffAcceptance);
+    }
     let assignedDisclosureMarker=link.custom_messages||{};if(typeof assignedDisclosureMarker==='string'){try{assignedDisclosureMarker=JSON.parse(assignedDisclosureMarker);}catch{assignedDisclosureMarker={};}}
     const assignedSmartDisclosure=!!(boundClientUpdate&&isStandaloneSmartDisclosure&&assignedDisclosureMarker.disclosureContentHash);
     if(assignedSmartDisclosure){
@@ -8210,7 +8263,7 @@ export const finalizePublicIntake = async (req, res, next) => {
     const hiringChoiceInput = intakeData?.applicantProfile?.hiringNotifications || intakeData?.responses?.submission?.applicantProfile?.hiringNotifications || intakeData?.submission?.applicantProfile?.hiringNotifications || {channel:'email'};
     if(isJobApplication)validateHiringChoice(hiringChoiceInput,await hiringCommunicationContext(await resolveAgencyIdForLink(link)));
     validateIntakeMatchingPreferences(intakeData);
-    await validateAndStampIntakeCommunications({ link, agencyId: await resolveAgencyIdForLink(link), intakeData, submittedAt: now });
+    await validateAndStampIntakeCommunications({ link, agencyId: await resolveAgencyIdForLink(link), intakeData, submittedAt: now, preserveSignatureEvidence: !!staffAcceptance });
     const sharedSigningError = validateMultiChildSigning({ intakeData: intakeData || {}, clients: req.body?.clients })
       || validateSharedSigningCaptures(intakeData || {});
     if (sharedSigningError) return res.status(400).json({ error: { message: sharedSigningError } });
@@ -8242,7 +8295,7 @@ export const finalizePublicIntake = async (req, res, next) => {
     // status poll, retry, or rebuildIntakeBundle picks up the same event
     // without needing to know about the link binding separately.
     ensureLinkBoundCompanyEventSelection(intakeData, link);
-    stampInsuranceAuthorizationSignatureMeta(intakeData, req, now);
+    if (!staffAcceptance) stampInsuranceAuthorizationSignatureMeta(intakeData, req, now);
     const packetDocumentTemplates = filterPacketDocumentTemplates(link, allAllowedTemplates, intakeData);
     if (coGuardianBinding || currentRoster.length > 1) {
       const signed = new Map((await IntakeSubmissionDocument.listBySubmissionId(submissionId)).map(doc => [Number(doc.document_template_id), doc]));
@@ -8259,8 +8312,9 @@ export const finalizePublicIntake = async (req, res, next) => {
       intake_data: intakeData ? JSON.stringify(intakeData) : null,
       intake_data_hash: intakeDataHash,
       retention_expires_at: retentionExpiresAt,
-      session_token: String(req.body?.sessionToken || '').trim() || null
-    });
+      ...(staffAcceptance ? {} : { session_token: String(req.body?.sessionToken || '').trim() || null })
+    }, { claimFinalization: String(submission.status).toLowerCase() !== 'submitted', expectedIntakeDataHash: submission.intake_data_hash ?? null, staffAcceptanceContext: staffAcceptance });
+    if (!updatedSubmission) return res.status(409).json({ error: { message: 'This saved enrollment changed or was submitted elsewhere. Refresh and review its current status before trying again.' } });
 
     if (isDocumentFreeCoachingInquiry(link, allAllowedTemplates)) {
       try { await notifyCoachingInquiry(link, updatedSubmission); }
@@ -10888,6 +10942,7 @@ export const submitPublicIntake = async (req, res, next) => {
 
     const now = new Date();
     let intakeData = req.body?.intakeData ? { ...req.body.intakeData } : null;
+    if (intakeData) delete intakeData.staffAcceptance;
     assertCoachingIntakeResponses(link, intakeData);
     if (intakeData) delete intakeData.guardianSubmission;
     validateIntakeMatchingPreferences(intakeData);
@@ -10932,7 +10987,8 @@ export const submitPublicIntake = async (req, res, next) => {
       intake_data: intakeData ? JSON.stringify(intakeData) : null,
       intake_data_hash: intakeDataHash,
       retention_expires_at: retentionExpiresAt
-    });
+    }, { claimFinalization: String(submission.status).toLowerCase() !== 'submitted', expectedIntakeDataHash: submission.intake_data_hash ?? null });
+    if (!updatedSubmission) return res.status(409).json({ error: { message: 'This saved enrollment changed or was submitted elsewhere. Refresh and review its current status before trying again.' } });
 
     let newGuardianCreated = false;
     let newGuardianTemporaryPassword = null;

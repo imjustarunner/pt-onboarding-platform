@@ -18,7 +18,7 @@ beforeEach(()=>{
 });
 it('completes an inquiry without signatures, PDF generation or account creation',async()=>{
  await finalizePublicIntake(req,res,next);expect(next).not.toHaveBeenCalled();
- expect(m.update).toHaveBeenCalledWith(10,expect.objectContaining({status:'submitted'}));expect(m.notify).toHaveBeenCalledOnce();
+ expect(m.update).toHaveBeenCalledWith(10,expect.objectContaining({status:'submitted'}),expect.objectContaining({claimFinalization:true}));expect(m.notify).toHaveBeenCalledOnce();
  expect(res.json).toHaveBeenCalledWith({success:true,status:'submitted',submissionId:10,documentFreeSubmission:true});
 });
 it('returns an idempotent receipt without repeating notifications',async()=>{
