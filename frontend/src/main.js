@@ -42,7 +42,10 @@ router.onError((error, to) => { chunkRecovery.recover(error, to?.fullPath || pen
 async function bootstrap() {
   const isEmploymentNotice = window.location.pathname === '/employment-notice';
   const priorShell = localStorage.getItem('appShellVersion');
-  if (priorShell !== APP_SHELL_VERSION) {
+  if (!priorShell) {
+    // First-time / cold browser visit: record shell version without forcing a full double page reload.
+    localStorage.setItem('appShellVersion', APP_SHELL_VERSION);
+  } else if (priorShell !== APP_SHELL_VERSION) {
     localStorage.setItem('appShellVersion', APP_SHELL_VERSION);
     if (sessionStorage.getItem('appShellReload') !== APP_SHELL_VERSION) {
       sessionStorage.setItem('appShellReload', APP_SHELL_VERSION);

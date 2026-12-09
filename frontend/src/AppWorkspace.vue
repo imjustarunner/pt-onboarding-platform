@@ -4,7 +4,7 @@
     <FamilySharingNoticeHost v-if="isAuthenticated && user?.id && !isLoginEntry && !secureCommunicationRouteExcluded && !isPublicOfficeRoute" :user-id="user.id" :scope-key="secureCommentsScopeGeneration" :enabled="!sessionLockStore.isLocked && !sessionLockStore.warningActive" />
     <SecureSessionCommentsHost v-if="isAuthenticated && canUseSessionComments(user?.role) && user?.id && !isLoginEntry && !secureCommunicationRouteExcluded && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred" :user-id="user.id" :family="isFamilyPortalAccount" :scope-key="secureCommentsScopeGeneration" :enabled="!sessionLockStore.isLocked && !sessionLockStore.warningActive" />
     <InsuranceVerificationGate v-if="isAuthenticated && !sessionLockStore.isLocked && !sessionLockStore.warningActive" />
-    <OfficeArrivalSplash v-if="isAuthenticated && !isFamilyPortalAccount && user?.id && !isLoginEntry && !sessionLockStore.isLocked && !sessionLockStore.warningActive && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred" :key="user.id" />
+    <OfficeArrivalSplash v-if="isAuthenticated && !isFamilyPortalAccount && user?.id && !isLoginEntry && !(sessionLockStore.isLocked && !sessionLockStore.bootVerifying) && !sessionLockStore.warningActive && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred" :key="user.id" />
     <BillingFollowupSplash v-if="!appRemindersSnoozed && !route.meta?.auricwellPreview && canSeeMedicalBilling && isAuthenticated && user?.id && !isLoginEntry && !sessionLockStore.isLocked && !sessionLockStore.warningActive && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred" :key="`billing-followup-${user.id}`" />
     <SchoolContactPlanSplash
       v-if="isAuthenticated && !isFamilyPortalAccount && user?.id && !isLoginEntry && !isImmersiveJoinRoute && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred && !['AccountSecurity', 'OrganizationAccountSecurity'].includes(route.name)"
@@ -2113,7 +2113,7 @@
         :login-trigger="privilegedLoginBriefingTrigger"
       />
       <ProviderUpdateReminderSplash
-        v-if="!appRemindersSnoozed && isAuthenticated && !isFamilyPortalAccount && !sessionLockStore.isLocked && !isImmersiveJoinRoute && !route.meta?.familyCommandCenter"
+        v-if="!appRemindersSnoozed && isAuthenticated && !isFamilyPortalAccount && !(sessionLockStore.isLocked && !sessionLockStore.bootVerifying) && !isImmersiveJoinRoute && !route.meta?.familyCommandCenter"
         :login-trigger="privilegedLoginBriefingTrigger"
       />
       <PoweredByFooter v-if="isAuthenticated && !['GuardianPortal', 'OrganizationGuardianPortal'].includes(route.name) && !isImmersiveJoinRoute && !isPublicIntakeRoute && !route.meta?.fundthred" />
@@ -4720,6 +4720,8 @@ const goToPayrollStage = () => {
 // ---- Hiring attention toasts (pre-hire + applicants) ----
 const canSeeHiringToasts = computed(() =>
   isAuthenticated.value &&
+  !isFamilyPortalAccount.value &&
+  String(user.value?.role || '').toLowerCase() !== 'school_staff' &&
   hasHiringFeature.value &&
   hasCapability('canManageHiring') &&
   !!currentAgencyId.value
@@ -6764,47 +6766,41 @@ onMounted(async () => {
     }
   });
 
-  const bootId = beginLoading('Loading…');
-  try {
-
-    // Initialize superadmin preview mode (if enabled locally).
-    if (isSuperAdminUser.value) {
-      loadPreviewViewport();
-    }
+  // Initialize superadmin preview mode (if enabled locally).
+  if (isSuperAdminUser.value) {
+    loadPreviewViewport();
+  }
 
   window.addEventListener('superadmin-preview-updated', onPreviewUpdated);
 
-  // Load organization context if route has organization slug
-  if (route.params.organizationSlug) {
-    await organizationStore.fetchBySlug(route.params.organizationSlug);
-  }
-  // Initialize portal host context on app load (for subdomain detection).
-  // IMPORTANT: if we're already on a slug route (e.g. /nlu/admin/*), re-apply that slug theme
-  // afterward so host-portal branding (e.g. app.itsco.health) does not override the active route branding.
-  if (!isSchoolOnboardingDemoRoute(route)) {
-    await brandingStore.initializePortalTheme();
-    try {
-      const routeSlug = typeof route.params.organizationSlug === 'string'
-        ? String(route.params.organizationSlug).trim()
-        : '';
-      if (routeSlug && initialOrganizationIsCurrent()) {
-        await brandingStore.fetchAgencyTheme(routeSlug);
-      }
-    } catch {
-      // best effort
-    }
-  }
+  // Hydrate organization context and portal theme concurrently without blocking first paint
+  // behind a full-screen loading overlay (main.js and router.beforeEach already prime them).
+  const routeSlug = typeof route.params.organizationSlug === 'string'
+    ? String(route.params.organizationSlug).trim()
+    : '';
+  void Promise.allSettled([
+    routeSlug ? organizationStore.fetchBySlug(routeSlug) : Promise.resolve(),
+    !isSchoolOnboardingDemoRoute(route)
+      ? brandingStore.initializePortalTheme().then(() => (
+          routeSlug && initialOrganizationIsCurrent()
+            ? brandingStore.fetchAgencyTheme(routeSlug)
+            : null
+        ))
+      : Promise.resolve()
+  ]);
 
   // Do not hold the global loader on agency catalog / prefs / refreshUser.
   // These were sequentially awaited and blocked first paint for ~6–9s on ITSCO (esp. super_admin GET /agencies).
   if (isAuthenticated.value && !route.meta?.familyCommandCenter) {
-    startActivityTracking();
+    void startActivityTracking();
 
     void (async () => {
       try {
         if (authStore.user?.role === 'super_admin') {
-          await agencyStore.fetchAgencies();
-        } else {
+          if (!Array.isArray(agencyStore.agencies) || agencyStore.agencies.length === 0) {
+            await agencyStore.fetchAgencies();
+          }
+        } else if (!Array.isArray(agencyStore.userAgencies) || agencyStore.userAgencies.length === 0) {
           await agencyStore.fetchUserAgencies();
         }
       } catch {
@@ -6850,17 +6846,13 @@ onMounted(async () => {
       }
 
       try {
-        if (authStore.user && authStore.refreshUser) {
+        if (authStore.user && authStore.refreshUser && !authStore.isRecentlyVerified?.()) {
           await authStore.refreshUser();
         }
       } catch (err) {
         console.error('Error checking user role:', err);
       }
     })();
-  }
-
-  } finally {
-    endLoading(bootId);
   }
 });
 

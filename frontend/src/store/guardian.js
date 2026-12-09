@@ -27,5 +27,41 @@ export const useGuardianStore = defineStore('guardian', () => {
     else localStorage.removeItem(STORAGE_KEY);
   });
 
-  return { selectedChildId, setSelectedChild, clearSelectedChild };
+  let _loginOverviewCache = null;
+
+  function seedLoginOverview(data, userId, sessionId) {
+    if (!data || !userId) {
+      _loginOverviewCache = null;
+      return;
+    }
+    _loginOverviewCache = {
+      userId: Number(userId),
+      sessionId: sessionId ? String(sessionId) : null,
+      fetchedAt: Date.now(),
+      data
+    };
+  }
+
+  function consumeLoginOverview(userId, sessionId, maxAgeMs = 15000) {
+    const entry = _loginOverviewCache;
+    _loginOverviewCache = null;
+    if (!entry) return null;
+    if (Number(entry.userId) !== Number(userId)) return null;
+    if ((entry.sessionId || null) !== (sessionId ? String(sessionId) : null)) return null;
+    if ((Date.now() - entry.fetchedAt) > maxAgeMs) return null;
+    return entry.data;
+  }
+
+  function clearLoginOverview() {
+    _loginOverviewCache = null;
+  }
+
+  return {
+    selectedChildId,
+    setSelectedChild,
+    clearSelectedChild,
+    seedLoginOverview,
+    consumeLoginOverview,
+    clearLoginOverview
+  };
 });

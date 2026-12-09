@@ -6108,21 +6108,19 @@ router.beforeEach(async (to, from, next) => {
           // full branding via setPortalThemeFromLoginTheme. Skip the guard's /theme call to avoid
           // a redundant round-trip that causes a visible flash before the richer theme loads.
           const isLoginRoute = to.name === 'OrganizationLogin' || to.name === 'ParentOrganizationLogin';
-          if (!skipRedundantTheme && !isLoginRoute) {
-            await brandingStore.fetchAgencyTheme(slug, pageContext ? { pageContext } : {});
-          }
-        } catch (e) {
-          // best effort: do not block navigation
-        }
-
-        if (!organizationIsCurrent()) return next(false);
-
-        // Keep organization store aligned to the slug for portal pages.
-        // Nested orgs (school/program/learning/book club) must NOT become currentAgency —
-        // keep the parent tenant for nav/theme/data scoping.
-        try {
-          const org = await organizationStore.fetchBySlug(slug);
+          // Fetch theme and organization slug concurrently rather than sequentially.
+          const [ , orgResult ] = await Promise.allSettled([
+            (!skipRedundantTheme && !isLoginRoute)
+              ? brandingStore.fetchAgencyTheme(slug, pageContext ? { pageContext } : {})
+              : Promise.resolve(null),
+            organizationStore.fetchBySlug(slug)
+          ]);
           if (!organizationIsCurrent()) return next(false);
+
+          // Keep organization store aligned to the slug for portal pages.
+          // Nested orgs (school/program/learning/book club) must NOT become currentAgency —
+          // keep the parent tenant for nav/theme/data scoping.
+          const org = orgResult.status === 'fulfilled' ? orgResult.value : null;
           const roleLower = String(authStore.user?.role || '').toLowerCase();
           const isSuperAdminUser = roleLower === 'super_admin' || roleLower === 'superadmin';
           if (org && authStore.isAuthenticated && isSuperAdminUser) {

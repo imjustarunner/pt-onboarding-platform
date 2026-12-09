@@ -68,6 +68,79 @@ export async function guardianCareContexts(client, userId,db=pool){
  const services=(await listClientServices(client.client_id,null,db)).filter(service=>guardianServiceAllowed(client,service));
  return agencies.map(a=>{const own=services.filter(e=>Number(e.agency_id)===Number(a.agency_id));return {...a,services:own.map(s=>({...s,service_status:s.portal_status,status_label:s.portal_status_label})),portal_access:servicePortalAccess(client,own)};}).filter(context=>!restriction||context.services.length>0);
 }
+export async function guardianCareContextsBatch(clients, db = pool) {
+ const list = Array.isArray(clients) ? clients : [];
+ const result = new Map();
+ const visible = [];
+ for (const client of list) {
+  const cid = Number(client?.client_id || 0);
+  if (!cid || ClientGuardian.isNoView(client.permissions_json)) {
+   if (cid) result.set(cid, []);
+   continue;
+  }
+  visible.push(client);
+ }
+ const uniqueIds = [...new Set(visible.map(c => Number(c.client_id)).filter(Boolean))];
+ if (!uniqueIds.length) return result;
+ const placeholders = uniqueIds.map(() => '?').join(',');
+ const [[agencyRows], [serviceRows]] = await Promise.all([
+  db.execute(
+   `SELECT DISTINCT c.id AS client_id, a.id AS agency_id, a.name AS agency_name, a.slug AS agency_slug, a.organization_type,
+    COALESCE(NULLIF(a.logo_url,''),CONCAT('/api/',NULLIF(TRIM(LEADING '/' FROM a.logo_path),''))) AS agency_logo_url
+    FROM clients c
+    JOIN agencies a ON a.is_active=1 AND (a.id=c.agency_id OR EXISTS (
+      SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=a.id AND ca.is_active=1
+    ))
+    WHERE c.id IN (${placeholders})
+    ORDER BY c.id, a.id`,
+   uniqueIds
+  ),
+  db.execute(
+   `SELECT e.*, CONCAT_WS(' ',u.first_name,u.last_name) AS provider_name, o.name AS organization_name, o.organization_type
+    FROM client_service_enrollments e
+    JOIN clients c ON c.id=e.client_id
+    LEFT JOIN users u ON u.id=e.provider_user_id
+    LEFT JOIN agencies o ON o.id=e.organization_id
+    WHERE e.client_id IN (${placeholders})
+    AND (c.agency_id=e.agency_id OR EXISTS (
+      SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=e.agency_id AND ca.is_active=1
+    ))
+    ORDER BY e.client_id, e.is_active DESC, e.label, u.first_name, e.id`,
+   uniqueIds
+  )
+ ]);
+ const agenciesByClient = new Map();
+ for (const row of (Array.isArray(agencyRows) ? agencyRows : [])) {
+  const cid = Number(row.client_id);
+  const { client_id: _omit, ...agency } = row;
+  if (!agenciesByClient.has(cid)) agenciesByClient.set(cid, []);
+  agenciesByClient.get(cid).push(agency);
+ }
+ const servicesByClient = new Map();
+ for (const row of (Array.isArray(serviceRows) ? serviceRows : [])) {
+  const cid = Number(row.client_id);
+  if (!servicesByClient.has(cid)) servicesByClient.set(cid, []);
+  servicesByClient.get(cid).push(decorateService(row));
+ }
+ for (const client of visible) {
+  const cid = Number(client.client_id);
+  const restriction = guardianServiceRestrictions(client);
+  const agencies = agenciesByClient.get(cid) || [];
+  const services = (servicesByClient.get(cid) || []).filter(service => guardianServiceAllowed(client, service));
+  const contexts = agencies
+   .map(a => {
+    const own = services.filter(e => Number(e.agency_id) === Number(a.agency_id));
+    return {
+     ...a,
+     services: own.map(s => ({ ...s, service_status: s.portal_status, status_label: s.portal_status_label })),
+     portal_access: servicePortalAccess(client, own)
+    };
+   })
+   .filter(context => !restriction || context.services.length > 0);
+  result.set(cid, contexts);
+ }
+ return result;
+}
 export async function guardianServiceContext({userId,clientId,agencyId,serviceId,scope='session_frequency',allowEndedServices=false}){
  const rows=await ClientGuardian.listClientsForGuardian({guardianUserId:userId});
  const client=rows.find(c=>Number(c.client_id)===Number(clientId)&&!ClientGuardian.isNoView(c.permissions_json));

@@ -227,6 +227,21 @@ api.interceptors.request.use(
       let currentHiringAgency = null;
       try { currentHiringAgency = JSON.parse(localStorage.getItem('currentAgency') || 'null'); } catch { /* no stored context */ }
       const isNluHiringForm = isNluPrehireWorkspace(window.location.pathname, currentHiringAgency);
+      const method = String(config?.method || 'get').toLowerCase();
+      const isLocalizedPortalRead = method === 'get' && (
+        url.includes('/guardian-portal/')
+        || url.includes('/family-billing/')
+        || url.includes('/portal-migration/')
+        || url.includes('/dependent-portal/')
+        || url.includes('/learning-progress/')
+        || url.includes('/learning-recommendations/')
+        || url.includes('/hiring/')
+        || url.includes('/document-templates')
+        || url.includes('/on-demand-training/')
+        || url.includes('/onboarding-packages')
+        || url.includes('/dashboard/school-overview')
+        || /\/clients\/\d+\/daily-notes/.test(url)
+      );
       const isBackgroundWidgetApi =
         /\/notifications(\?|$|\/)/.test(url)
         || /\/kudos\//.test(url)
@@ -237,7 +252,7 @@ api.interceptors.request.use(
         || /\/agencies\/\d+\/(users|departments)(\?|$)/.test(url)
         || url.includes('/supervision/providers')
         || /\/availability\//.test(url);
-      if (!config?.skipGlobalLoading && (isNluHiringForm || isPayrollWorkspacePath(window.location.pathname) || isClientProfilePage || isUserProfilePage || isSchoolPortalShellActive.value || isSchoolPortalApi || isOfficeKioskApi || isPublicIntakeApi || isBackgroundWidgetApi)) {
+      if (!config?.skipGlobalLoading && (isNluHiringForm || isPayrollWorkspacePath(window.location.pathname) || isClientProfilePage || isUserProfilePage || isSchoolPortalShellActive.value || isSchoolPortalApi || isOfficeKioskApi || isPublicIntakeApi || isLocalizedPortalRead || isBackgroundWidgetApi)) {
         config.skipGlobalLoading = true;
       }
       if (!config?.skipGlobalLoading) {

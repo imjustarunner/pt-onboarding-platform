@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 
 export const useSessionLockStore = defineStore('sessionLock', () => {
   const isLocked = ref(false);
+  const bootVerifying = ref(false);
   const lockConfig = ref(null);
   const verificationFailed = ref(false);
   const rateLimitedUntil = ref(0);
@@ -85,6 +86,7 @@ export const useSessionLockStore = defineStore('sessionLock', () => {
 
   return {
     isLocked,
+    bootVerifying,
     lockConfig,
     verificationFailed,
     rateLimitedUntil,

@@ -29,7 +29,15 @@ export function useSessionPolling(onResume) {
   if(disposed||scheduled||!canPollWorkspace())return;
   scheduled=true;queueMicrotask(()=>{try{if(!disposed&&canPollWorkspace())onResume();}finally{releaseTimer=setTimeout(()=>scheduled=false,0);}});
  };
- const stop=lock?watch(()=>!!(lock.isLocked||lock.warningActive||lock.verificationFailed),(paused,previous)=>{if(!paused&&previous)schedule();},{flush:'sync'}):()=>{};
+ const stop=lock?watch(
+   ()=>!!(lock.isLocked||lock.warningActive||lock.verificationFailed),
+   (paused,previous)=>{
+     // Completing initial startup session verification cleanly (with no real lock,
+     // warning, or verification failure) must not re-fire every widget's mount reads.
+     if(!paused&&previous&&!lock.bootVerifying)schedule();
+   },
+   {flush:'sync'}
+ ):()=>{};
  window.addEventListener('pt:session-resumed',schedule);
  const dispose=()=>{disposed=true;clearTimeout(releaseTimer);stop();window.removeEventListener('pt:session-resumed',schedule);};
  if(getCurrentScope())onScopeDispose(dispose);

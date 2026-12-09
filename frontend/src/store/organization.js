@@ -28,7 +28,7 @@ const findStoredOrgBySlug = (slug) => {
   }) || null;
 };
 
-const SLUG_CACHE_TTL_MS = 5000;
+const SLUG_CACHE_TTL_MS = 60000;
 // After a slug lookup fails (e.g. 403 from an edge rate-block), don't refetch the
 // same slug for this long — otherwise a reactive re-trigger loops on
 // /agencies/slug/:slug and keeps the edge block alive.

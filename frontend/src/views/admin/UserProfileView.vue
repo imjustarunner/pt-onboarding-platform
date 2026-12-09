@@ -2565,17 +2565,10 @@
 <script setup>
 import { isAgencyOrganization } from '../../utils/agencyOrganization.js';
 import { agencyCardStyle } from '../../utils/agencyCardScope.js';
-import GuardianContactCard from '../../components/admin/GuardianContactCard.vue';
 import PeopleFollowupButton from '../../components/hiring/PeopleFollowupButton.vue';
 import { guardianNotificationDelivery } from '../../utils/guardianDirectory.js';
-import GuardianFamilyWorkspace from '../../components/admin/GuardianFamilyWorkspace.vue';
-import GuardianFinancialWorkspace from '../../components/admin/GuardianFinancialWorkspace.vue';
-import GuardianNotificationPreferences from '../../components/admin/GuardianNotificationPreferences.vue';
-import GuardianRelationshipRestore from '../../components/admin/GuardianRelationshipRestore.vue';
 import {useGuardianClientSearch} from '../../composables/useGuardianClientSearch.js';
-import ClientReminderTextConsent from '../../components/admin/ClientReminderTextConsent.vue';
-import CalendarSharing from '../../components/CalendarSharing.vue';
-import { ref, onMounted, onUnmounted, computed, watch, nextTick, provide, reactive } from 'vue';
+import { ref, defineAsyncComponent, onMounted, onUnmounted, computed, watch, nextTick, provide, reactive } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
 import { useAuthStore } from '../../store/auth';
@@ -2592,43 +2585,52 @@ import { useProfileOverview } from '../../composables/useProfileOverview.js';
 import UserOverviewTab from '../../components/admin/UserOverviewTab.vue';
 import { providerBiographyPermissions, saveSchoolBiography } from '../../utils/providerBiography.js';
 import AcceptedInsuranceBadges from '../../components/admin/AcceptedInsuranceBadges.vue';
-import UserTrainingTab from '../../components/admin/UserTrainingTab.vue';
-import UserDocumentsTab from '../../components/admin/UserDocumentsTab.vue';
-import GuardianProfileDocuments from '../../components/admin/GuardianProfileDocuments.vue';
-import ClinicalInformationTab from '../../components/admin/clinical/ClinicalInformationTab.vue';
-import ProviderClientsTab from '../../components/dashboard/ProviderClientsTab.vue';
-import TasksHub from '../../components/tasks/TasksHub.vue';
-import UserAccountDashboard from '../../components/admin/account/UserAccountDashboard.vue';
-import LoginHelpPanel from '../../components/admin/account/LoginHelpPanel.vue';
-import ProviderBillingSettings from '../../components/admin/ProviderBillingSettings.vue';
-import AccountDashboardCard from '../../components/admin/account/AccountDashboardCard.vue';
 import { USER_ACCOUNT_CONTEXT_KEY } from '../../composables/userAccountContext.js';
-import CredentialingTab from '../../components/admin/CredentialingTab.vue';
-import UserCommunicationsTab from '../../components/admin/UserCommunicationsTab.vue';
-import UserAdminDocsTab from '../../components/admin/UserAdminDocsTab.vue';
-import UserActivityLogTab from '../../components/admin/UserActivityLogTab.vue';
-import UserPayrollTab from '../../components/admin/UserPayrollTab.vue';
-import ChildcareAssignmentPanel from '../../components/admin/ChildcareAssignmentPanel.vue';
-import UserDepartmentTab from '../../components/admin/UserDepartmentTab.vue';
-import AdminUserEvaluationsPanel from '../../components/evaluations/AdminUserEvaluationsPanel.vue';
-import UserSupervisionTab from '../../components/admin/UserSupervisionTab.vue';
-import UserLifecycleTab from '../../components/admin/UserLifecycleTab.vue';
-import UserBenefitsTab from '../../components/admin/UserBenefitsTab.vue';
 import ProfileContentSearch from '../../components/profile/ProfileContentSearch.vue';
 import ProfileSectionNavigation from '../../components/profile/ProfileSectionNavigation.vue';
 import { ChevronDown } from '@lucide/vue';
 import { adminSearchTargets, recordSearchTargets } from '../../navigation/profileContentSearch.js';
 import { useProfileContentSearch, revealProfileSearchTarget } from '../../composables/useProfileContentSearch.js';
-import StaffBusinessCardsButton from '../../components/admin/StaffBusinessCardsButton.vue';
-import SupervisorAssignmentManager from '../../components/admin/SupervisorAssignmentManager.vue';
-import MovePendingToActiveModal from '../../components/admin/MovePendingToActiveModal.vue';
-import LeaveOfAbsenceModal from '../../components/admin/LeaveOfAbsenceModal.vue';
-import UserPreferencesHub from '../../components/UserPreferencesHub.vue';
-import AgencyClientCareToggle from '../../components/availability/AgencyClientCareToggle.vue';
-import ProviderAvailabilitySettings from '../../components/availability/ProviderAvailabilitySettings.vue';
-import TenantRelationshipTools from '../../components/admin/TenantRelationshipTools.vue';
-import TypicalAvailabilityInput from '../../components/publicServices/TypicalAvailabilityInput.vue';
-import ScheduleAvailabilityGrid from '../../components/schedule/ScheduleAvailabilityGrid.vue';
+
+// Lazy-load secondary employee/guardian tabs and heavy schedule/supervision/payroll modules on demand.
+const GuardianContactCard = defineAsyncComponent(() => import('../../components/admin/GuardianContactCard.vue'));
+const GuardianFamilyWorkspace = defineAsyncComponent(() => import('../../components/admin/GuardianFamilyWorkspace.vue'));
+const GuardianFinancialWorkspace = defineAsyncComponent(() => import('../../components/admin/GuardianFinancialWorkspace.vue'));
+const GuardianNotificationPreferences = defineAsyncComponent(() => import('../../components/admin/GuardianNotificationPreferences.vue'));
+const GuardianRelationshipRestore = defineAsyncComponent(() => import('../../components/admin/GuardianRelationshipRestore.vue'));
+const ClientReminderTextConsent = defineAsyncComponent(() => import('../../components/admin/ClientReminderTextConsent.vue'));
+const CalendarSharing = defineAsyncComponent(() => import('../../components/CalendarSharing.vue'));
+const UserTrainingTab = defineAsyncComponent(() => import('../../components/admin/UserTrainingTab.vue'));
+const UserDocumentsTab = defineAsyncComponent(() => import('../../components/admin/UserDocumentsTab.vue'));
+const GuardianProfileDocuments = defineAsyncComponent(() => import('../../components/admin/GuardianProfileDocuments.vue'));
+const ClinicalInformationTab = defineAsyncComponent(() => import('../../components/admin/clinical/ClinicalInformationTab.vue'));
+const ProviderClientsTab = defineAsyncComponent(() => import('../../components/dashboard/ProviderClientsTab.vue'));
+const TasksHub = defineAsyncComponent(() => import('../../components/tasks/TasksHub.vue'));
+const UserAccountDashboard = defineAsyncComponent(() => import('../../components/admin/account/UserAccountDashboard.vue'));
+const LoginHelpPanel = defineAsyncComponent(() => import('../../components/admin/account/LoginHelpPanel.vue'));
+const ProviderBillingSettings = defineAsyncComponent(() => import('../../components/admin/ProviderBillingSettings.vue'));
+const AccountDashboardCard = defineAsyncComponent(() => import('../../components/admin/account/AccountDashboardCard.vue'));
+const CredentialingTab = defineAsyncComponent(() => import('../../components/admin/CredentialingTab.vue'));
+const UserCommunicationsTab = defineAsyncComponent(() => import('../../components/admin/UserCommunicationsTab.vue'));
+const UserAdminDocsTab = defineAsyncComponent(() => import('../../components/admin/UserAdminDocsTab.vue'));
+const UserActivityLogTab = defineAsyncComponent(() => import('../../components/admin/UserActivityLogTab.vue'));
+const UserPayrollTab = defineAsyncComponent(() => import('../../components/admin/UserPayrollTab.vue'));
+const ChildcareAssignmentPanel = defineAsyncComponent(() => import('../../components/admin/ChildcareAssignmentPanel.vue'));
+const UserDepartmentTab = defineAsyncComponent(() => import('../../components/admin/UserDepartmentTab.vue'));
+const AdminUserEvaluationsPanel = defineAsyncComponent(() => import('../../components/evaluations/AdminUserEvaluationsPanel.vue'));
+const UserSupervisionTab = defineAsyncComponent(() => import('../../components/admin/UserSupervisionTab.vue'));
+const UserLifecycleTab = defineAsyncComponent(() => import('../../components/admin/UserLifecycleTab.vue'));
+const UserBenefitsTab = defineAsyncComponent(() => import('../../components/admin/UserBenefitsTab.vue'));
+const StaffBusinessCardsButton = defineAsyncComponent(() => import('../../components/admin/StaffBusinessCardsButton.vue'));
+const SupervisorAssignmentManager = defineAsyncComponent(() => import('../../components/admin/SupervisorAssignmentManager.vue'));
+const MovePendingToActiveModal = defineAsyncComponent(() => import('../../components/admin/MovePendingToActiveModal.vue'));
+const LeaveOfAbsenceModal = defineAsyncComponent(() => import('../../components/admin/LeaveOfAbsenceModal.vue'));
+const UserPreferencesHub = defineAsyncComponent(() => import('../../components/UserPreferencesHub.vue'));
+const AgencyClientCareToggle = defineAsyncComponent(() => import('../../components/availability/AgencyClientCareToggle.vue'));
+const ProviderAvailabilitySettings = defineAsyncComponent(() => import('../../components/availability/ProviderAvailabilitySettings.vue'));
+const TenantRelationshipTools = defineAsyncComponent(() => import('../../components/admin/TenantRelationshipTools.vue'));
+const TypicalAvailabilityInput = defineAsyncComponent(() => import('../../components/publicServices/TypicalAvailabilityInput.vue'));
+const ScheduleAvailabilityGrid = defineAsyncComponent(() => import('../../components/schedule/ScheduleAvailabilityGrid.vue'));
 import {
   AGENCY_POSITION_ROLE_OPTIONS,
   DISCLOSURE_INCLUDE_OPTIONS,
@@ -4340,8 +4342,7 @@ const isFullyLicensedForCredentialing = computed(() => {
 
 const fetchLicenseCredentialSummary = async () => {
   try {
-    const res = await api.get(`/users/${userId.value}/user-info`, { skipGlobalLoading: true });
-    const rows = Array.isArray(res.data) ? res.data : [];
+    const rows = await getUserInfoRowsShared();
     const typeNumber = pickUserInfoFieldValue(rows, LICENSE_INFO_FIELD_KEYS.typeNumber);
     const issuedDate = formatLicenseDisplayDate(pickUserInfoFieldValue(rows, LICENSE_INFO_FIELD_KEYS.issuedDate));
     const expirationDate = formatLicenseDisplayDate(pickUserInfoFieldValue(rows, LICENSE_INFO_FIELD_KEYS.expirationDate));
@@ -5425,6 +5426,23 @@ const fetchUser = async () => {
   }
 };
 
+// Share in-flight /users/:id/user-info between fetchLicenseCredentialSummary and fetchProviderCredential.
+let userInfoInFlight = { uid: null, promise: null };
+const getUserInfoRowsShared = async () => {
+  const uid = String(userId.value || '');
+  if (!uid) return [];
+  if (userInfoInFlight.uid === uid && userInfoInFlight.promise) {
+    return userInfoInFlight.promise;
+  }
+  const p = api.get(`/users/${uid}/user-info`, { skipGlobalLoading: true })
+    .then((res) => (Array.isArray(res?.data) ? res.data : []))
+    .finally(() => {
+      if (userInfoInFlight.promise === p) userInfoInFlight = { uid: null, promise: null };
+    });
+  userInfoInFlight = { uid, promise: p };
+  return p;
+};
+
 const fetchProviderCredential = async () => {
   try {
     // Primary source is users.credential from /users/:id.
@@ -5435,8 +5453,7 @@ const fetchProviderCredential = async () => {
     }
 
     // Backward-compatible fallback for environments still storing this in user_info_values.
-    const res = await api.get(`/users/${userId.value}/user-info`);
-    const rows = Array.isArray(res.data) ? res.data : [];
+    const rows = await getUserInfoRowsShared();
     const field = rows.find((f) => String(f?.field_key || '').toLowerCase() === 'provider_credential')
       || rows.find((f) => String(f?.field_label || '').toLowerCase() === 'credential');
     if (!field) {

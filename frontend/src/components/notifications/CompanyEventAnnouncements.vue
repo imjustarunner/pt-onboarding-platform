@@ -69,7 +69,10 @@ async function reply(key){
 async function openDetails(){if(busy.value||!current.value)return;const item=current.value,id=displayId,g=generation;busy.value=true;await recordAction(item,'opened',id);if(g!==generation)return;remove(item);busy.value=false;window.location.assign(item.url);}
 function trapFocus(event){const nodes=dialog.value?.querySelectorAll('button:not(:disabled),a[href]');if(!nodes?.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(event.shiftKey&&[first,dialog.value].includes(document.activeElement)){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}
 watch(()=>current.value?.id,async(value,old)=>{displayId=value?crypto.randomUUID():null;viewPromise=null;error.value='';if(value){if(!old)previousFocus=document.activeElement;const g=generation;await nextTick();if(g!==generation)return;dialog.value?.focus();await ensureView().catch(()=>{});}});
-watch(()=>[props.userId,props.visitId,props.agencyId],()=>{generation++;items.value=[];handled.clear();retryActions.length=0;viewPromise=null;busy.value=false;refresh();});
+watch(()=>[props.userId,props.visitId,props.agencyId],(next,prev)=>{
+  if(prev && String(next[0])===String(prev[0]) && String(next[1])===String(prev[1]) && !prev[2] && next[2] && lastFetchedAt && (Date.now()-lastFetchedAt)<5000)return;
+  generation++;items.value=[];handled.clear();retryActions.length=0;viewPromise=null;busy.value=false;refresh();
+});
 function visibilityChanged(){if(document.visibilityState!=='hidden'){retryTracking();refresh(false);}}
 function onResponseUpdated(){refresh(true);}
 onMounted(()=>{refresh(true);viewTimer=setInterval(()=>{if(current.value&&!viewPromise)ensureView().catch(()=>{});},1000);timer=setInterval(()=>{retryTracking();refresh(true);},300000);document.addEventListener('visibilitychange',visibilityChanged);window.addEventListener('company-event-response-updated',onResponseUpdated);});

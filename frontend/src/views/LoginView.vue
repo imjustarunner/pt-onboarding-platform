@@ -800,6 +800,7 @@ import {
   getLoginRecoveryCaptchaToken
 } from '../utils/loginRecoveryRecaptcha.js';
 import { createLoginRecoveryCaptchaScope } from '../utils/loginRecoveryCaptchaScope.js';
+import { useGuardianStore } from '../store/guardian';
 
 // Removed hardcoded credentials for security
 const router = useRouter();
@@ -819,6 +820,7 @@ const isFundThredLogin = computed(() => isFundthredLogin(route));
 useFundThredBranding('Sign in | FundThred', isFundThredLogin);
 const authStore = useAuthStore();
 const brandingStore = useBrandingStore();
+const guardianStore = useGuardianStore();
 const nluEnrollmentPath=computed(()=>{
   const slug=String(route.params.organizationSlug||loginTheme.value?.agency?.slug||'').trim();
   const host=typeof window!=='undefined'?window.location.hostname:'';
@@ -1365,7 +1367,7 @@ const fetchLoginTheme = async (portalUrl) => {
   const isCurrent = () => request === loginThemeRequest && route.path === loginPath;
   try {
     loadingTheme.value = true;
-    const response = await api.get(`/agencies/portal/${portalUrl}/login-theme`, { skipAuthRedirect: true });
+    const response = await api.get(`/agencies/portal/${portalUrl}/login-theme`, { skipAuthRedirect: true, skipGlobalLoading: true });
     if (!isCurrent()) return;
     const data = response.data;
 
@@ -2344,8 +2346,13 @@ const handleLogin = async (passkeyResult = null) => {
   if (result.success) {
     rememberAuthenticatedPortalLanguage(authStore.user, authLocale.value);
     await runWorkspaceTransition(async () => {
-      if (String(authStore.user?.role || '').toLowerCase() !== 'kiosk') {
-        await Promise.all([startActivityTracking({ force: true }), brandingStore.prepareDashboardIcons()]);
+      const roleLowerEarly = String(authStore.user?.role || '').toLowerCase();
+      if (roleLowerEarly !== 'kiosk') {
+        // Warm staff dashboard icons non-blocking (family/school portals never render them).
+        if (!['client_guardian', 'guardian', 'client', 'school_staff'].includes(roleLowerEarly)) {
+          void brandingStore.prepareDashboardIcons();
+        }
+        await startActivityTracking({ force: true });
         requireVerifiedSession();
       }
       const currentOrgSlug = String(effectiveLoginSlug.value || '').trim().toLowerCase();
@@ -2464,6 +2471,11 @@ const handleLogin = async (passkeyResult = null) => {
       if (['client_guardian', 'client'].includes(roleNorm) && currentOrgSlug) {
         try {
           const { data } = await api.get('/guardian-portal/overview', { skipGlobalLoading: true });
+          try {
+            if (typeof guardianStore.seedLoginOverview === 'function') {
+              guardianStore.seedLoginOverview(data, authStore.user?.id, localStorage.getItem('sessionId'));
+            }
+          } catch { /* best effort handoff */ }
           const profiles = [...(Array.isArray(data?.children) ? data.children : []), ...(data?.me ? [data.me] : [])];
           const familyOrganization = resolveFamilyPortalOrganization(familyCareAgencies(profiles), currentOrgSlug);
           if (familyOrganization) {

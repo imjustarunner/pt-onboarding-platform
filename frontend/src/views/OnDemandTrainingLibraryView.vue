@@ -290,15 +290,15 @@ const generateCertificate = async (certificateType, referenceId) => {
 };
 
 onMounted(async () => {
-  // Fetch user agencies if needed
-  if (authStore.isAuthenticated && !agencyStore.currentAgency) {
-    await agencyStore.fetchUserAgencies();
-  }
-  
-  await Promise.all([
+  // Hydrate agencies in parallel with training modules instead of blocking first paint.
+  const tasks = [
     fetchModules(),
     fetchAgencyOnDemandTrainings()
-  ]);
+  ];
+  if (authStore.isAuthenticated && !agencyStore.currentAgency && (!Array.isArray(agencyStore.userAgencies) || agencyStore.userAgencies.length === 0)) {
+    tasks.push(agencyStore.fetchUserAgencies().catch(() => {}));
+  }
+  await Promise.all(tasks);
 });
 </script>
 

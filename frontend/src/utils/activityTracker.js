@@ -75,11 +75,13 @@ function reconcile() {
   const phase = phaseAt(state);
   if (phase === 'expired') { void handleTimeout(); return; }
   if (phase === 'active') {
-    const wasLocked = store.warningActive || store.isLocked;
+    const wasLocked = store.warningActive || (store.isLocked && !store.bootVerifying);
     store.unlock(); store.dismissWarning();
+    store.bootVerifying = false;
     if (wasLocked) { closePrompt(); void sendHeartbeats(true); }
     return;
   }
+  store.bootVerifying = false;
   const newlyLocked = !store.warningActive;
   if (store.useLockScreen) store.lock();
   else store.unlock();
@@ -277,6 +279,7 @@ export async function startActivityTracking({ force = false, bootstrap = null } 
   // Keep the screen covered until the server confirms this session.
   useSessionLockStore().setLockConfig(null);
   useSessionLockStore().verificationFailed = false;
+  useSessionLockStore().bootVerifying = true;
   useSessionLockStore().lock();
   EVENTS.forEach(event => document.addEventListener(event, markActivity, true));
   document.addEventListener('visibilitychange', onVisibility);
@@ -297,6 +300,7 @@ export async function startActivityTracking({ force = false, bootstrap = null } 
     // Retry transient failures without requiring a tab switch, and never extend
     // this deadline or count verification requests as user activity.
     if (currentGeneration === generation && !initialized && isTracking && !timeoutInFlight) {
+      useSessionLockStore().bootVerifying = false;
       useSessionLockStore().lock();
       useSessionLockStore().showWarning(60, handleTimeout);
       retryInitialVerification();
@@ -306,6 +310,7 @@ export async function startActivityTracking({ force = false, bootstrap = null } 
 }
 export function stopActivityTracking({ dismissWarning = true } = {}) {
   generation += 1; isTracking = false;
+  try { useSessionLockStore().bootVerifying = false; } catch { /* store unavailable */ }
   clearInterval(scheduler); clearTimeout(activityFlush); clearTimeout(verificationRetry);
   verificationRetry = null;
   scheduler = null; activityFlush = null; pendingActivity = false;

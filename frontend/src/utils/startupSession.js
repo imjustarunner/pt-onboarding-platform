@@ -16,10 +16,14 @@ export async function verifyStartupSession({ api, authStore, route, demo = false
   const stillCurrent = () => authStore.user === user &&
     read('sessionId') === sessionId && read('authToken') === bearer;
   try {
-    await api.get('/users/me', {
+    const response = await api.get('/users/me', {
       skipAuthRedirect: true, skipGlobalLoading: true, timeout: 10000
     });
-    return stillCurrent() ? 'verified' : 'superseded';
+    if (!stillCurrent()) return 'superseded';
+    if (typeof authStore.markStartupVerified === 'function') {
+      authStore.markStartupVerified(response?.data || null);
+    }
+    return 'verified';
   } catch (error) {
     if (!stillCurrent()) return 'superseded';
     const code = error.response?.data?.error?.code;

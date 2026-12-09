@@ -372,8 +372,16 @@ const AVATAR_COLORS = ['#315646', '#46725d', '#8a593b', '#817347', '#50665f', '#
 const avatarStyle = (u) => ({ background: AVATAR_COLORS[(u.id || 0) % AVATAR_COLORS.length], color: 'white' });
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
 
-watch(selectedAgencyId, () => { employees.value = []; load(); });
-onMounted(load);
+let onboardingMounted = false;
+watch(selectedAgencyId, (next, prev) => {
+  if (!onboardingMounted || String(next) === String(prev)) return;
+  employees.value = [];
+  void load();
+});
+onMounted(() => {
+  onboardingMounted = true;
+  void load();
+});
 </script>
 
 <style scoped>
