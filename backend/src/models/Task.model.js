@@ -884,7 +884,7 @@ class Task {
     await (await import('../services/treatmentPlanAchievement.service.js')).assertAchievementTaskStatus(taskId, 'completed');
     await assertProviderUpdateTaskStatus(taskId, 'completed');
     await pool.execute(
-      'UPDATE tasks SET status = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?',
+      "UPDATE tasks SET status = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ? AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.removedFromHire')), 'false') NOT IN ('true','1')",
       ['completed', taskId]
     );
     return this.findById(taskId);

@@ -1,3 +1,4 @@
+import { previewIssuedChecklist, updateAssignedTraining } from '../controllers/hireRecordPreview.controller.js';
 import { listInterviewPhotos, saveInterviewPhoto, viewInterviewPhoto } from '../controllers/hiringInterviewPhoto.controller.js';
 import { hiringFollowupSettings, completeInternalOnboarding, hireOrientation, downloadHirePackageArtifact } from '../controllers/hiring.controller.js';
 import { previewHiringPortalReminder, sendHiringPortalReminder } from '../controllers/hiringPortalReminder.controller.js';
@@ -18,7 +19,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { getPeopleFollowup,generatePeopleFollowup,revisePeopleFollowup,confirmPeopleFollowup,logPeopleFollowupContact } from '../controllers/peopleFollowup.controller.js';
 import multer from 'multer';
-import { authenticate, requireCapability } from '../middleware/auth.middleware.js';
+import { authenticate, requireBackofficeAdmin, requireCapability } from '../middleware/auth.middleware.js';
 import {
   listCandidates,
   createCandidate,
@@ -265,6 +266,9 @@ router.post('/candidates/:userId/promote', promoteCandidateToPendingSetup);
 router.post('/candidates/:userId/complete-prehire', markPrehireComplete);
 router.get('/candidates/:userId/prehire-requirements',getPrehireRequirements);
 router.post('/candidates/:userId/prehire-requirements/:stepKey/override',postPrehireRequirementOverride);
+router.post('/candidates/:userId/onboarding-training', requireBackofficeAdmin, updateAssignedTraining);
+router.delete('/candidates/:userId/onboarding-training/:taskId', requireBackofficeAdmin, updateAssignedTraining);
+router.get('/candidates/:userId/issued-checklist', previewIssuedChecklist);
 router.get('/candidates/:userId/hire-packages', candidateHirePackages);
 router.put('/candidates/:userId/hire-packages/:phase', candidateHirePackages);
 router.get('/candidates/:userId/prehire-draft', candidatePrehireDraft);

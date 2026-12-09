@@ -21,7 +21,7 @@ const revisionOf = packet => createHash('sha256').update(JSON.stringify(canonica
 export function packageClosed(phase, user, journey = {}) {
   return phase === 'pre_hire'
     ? !!journey.prehire_completed_at || !['PENDING_SETUP', 'PREHIRE_OPEN'].includes(user.status)
-    : !!journey.onboarding_completed_at || !['PENDING_SETUP', 'PREHIRE_OPEN', 'PREHIRE_REVIEW', 'ONBOARDING'].includes(user.status);
+    : !!journey.onboarding_completed_at || !['PROSPECTIVE','PENDING_SETUP', 'PREHIRE_OPEN', 'PREHIRE_REVIEW', 'ONBOARDING'].includes(user.status);
 }
 async function context(userId, agencyId, db, lock = false) {
   const [[user]] = await db.execute(`SELECT id, first_name, last_name, personal_email, email, work_email, status, role, sees_clients, has_provider_access FROM users WHERE id = ?${lock ? ' FOR UPDATE' : ''}`, [userId]);
@@ -31,7 +31,7 @@ async function context(userId, agencyId, db, lock = false) {
   const [[owner]] = await db.execute('SELECT agency_id FROM hire_portal_packets WHERE user_id = ?', [userId]);
   if (owner && Number(owner.agency_id) !== agencyId) fail('The hire package belongs to another organization.', 403);
   const packet = await portalPacket(userId, agencyId, db);
-  const [[agency]] = await db.execute('SELECT prehire_settings, id, slug, feature_flags FROM agencies WHERE id = ?', [agencyId]);
+  const [[agency]] = await db.execute('SELECT prehire_settings, id, name, slug, feature_flags FROM agencies WHERE id = ?', [agencyId]);
   const settings = jsonObject(agency?.prehire_settings);
   const [[profile]] = await db.execute('SELECT applied_role FROM hiring_profiles WHERE candidate_user_id = ? LIMIT 1', [userId]);
   const mapping = (settings.role_package_mappings || []).find(m => String(m.role || '').toLowerCase() === String(profile?.applied_role || '').toLowerCase());
@@ -46,13 +46,20 @@ async function context(userId, agencyId, db, lock = false) {
 }
 export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
   const ctx = await context(userId, agencyId, db);
-  const [tasks] = await db.execute(`SELECT id, title, task_type, document_action_type, reference_id, metadata, status,
+  const [tasks] = await db.execute(`SELECT id, title, task_type, document_action_type, reference_id, metadata, status, completed_at,
     EXISTS(SELECT 1 FROM signed_documents s WHERE s.task_id = tasks.id AND s.user_id = tasks.assigned_to_user_id AND s.signed_pdf_path IS NOT NULL) AS signed
     FROM tasks
     WHERE assigned_to_user_id = ? AND assigned_to_agency_id = ? AND task_type IN ('document','training','intake_form','custom')
     AND (task_type <> 'custom' OR JSON_EXTRACT(metadata, '$.checklistItemId') IS NOT NULL)
     AND (document_action_type IS NULL OR document_action_type <> 'countersignature')
     AND status NOT IN ('deleted','archived','overridden') ORDER BY created_at, id`, [userId, agencyId]);
+  const [removedTraining] = ctx.user.status === 'ONBOARDING' ? await db.execute(`SELECT a.id, t.title, a.created_at AS removedAt,
+    JSON_UNQUOTE(JSON_EXTRACT(a.metadata,'$.priorStatus')) AS priorStatus,
+    JSON_UNQUOTE(JSON_EXTRACT(a.metadata,'$.reason')) AS reason, CONCAT_WS(' ',u.first_name,u.last_name) AS removedBy
+    FROM task_audit_log a JOIN tasks t ON t.id=a.task_id LEFT JOIN users u ON u.id=a.actor_user_id
+    WHERE t.assigned_to_user_id=? AND t.assigned_to_agency_id=? AND a.target_user_id=t.assigned_to_user_id
+      AND a.action_type='overridden' AND JSON_UNQUOTE(JSON_EXTRACT(a.metadata,'$.source'))='hire_training_removed'
+    ORDER BY a.id DESC`, [userId,agencyId]) : [[]];
   const [submissions] = await db.execute('SELECT phase, step_key FROM hire_portal_submissions WHERE user_id = ? AND completed_at IS NOT NULL', [userId]);
   const prehireFiles = await listPrehireReceiptFiles(userId, agencyId, db);
   const workflowFiles = ctx.journey.onboarding_completed_at || ctx.journey.prehire_completed_at
@@ -85,9 +92,10 @@ export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
     COALESCE(SUM(t.seconds),0) AS seconds, COUNT(t.payroll_claim_id) AS claims
     FROM hire_onboarding_time t JOIN hire_journeys j ON j.user_id=t.user_id AND j.agency_id=?
     WHERE t.user_id=?`, [agencyId, userId]) : [[]];
-  return { candidate: ctx.user, fingerprintingAvailable, ...(fingerprintingAvailable ? { fingerprintingInstructions: ctx.fingerprintingInstructions } : {}), revision: revisionOf(ctx.packet), phases: Object.fromEntries(['pre_hire','onboarding'].map(phase => [phase, {
+  return { candidate: ctx.user, companyName: ctx.agency.name, fingerprintingAvailable, ...(fingerprintingAvailable ? { fingerprintingInstructions: ctx.fingerprintingInstructions } : {}), revision: revisionOf(ctx.packet), phases: Object.fromEntries(['pre_hire','onboarding'].map(phase => [phase, {
     closed: packageClosed(phase, ctx.user, ctx.journey), preparing: phase === 'onboarding' && ctx.preparing,
     training: phase === 'onboarding' ? ctx.training : null,
+    ...(phase === 'onboarding' ? { removedTraining } : {}),
     ...(phase === 'onboarding' ? { standardDocuments, standardDocumentsError, serviceProfiles, contractDefaults,
       ...(recorded ? { activityTime: { seconds: Number(recorded.seconds || 0), claims: Number(recorded.claims || 0) } } : {}),
       selectedServiceProfiles: ctx.packet.onboardingServiceProfiles ?? (serviceProfiles ? contractDefaults?.serviceProfiles : null) ?? (serviceProfiles && ctx.preparing && needsClinicalProfile(ctx.user) ? ['clinical'] : []), profileExperience } : {}),
@@ -102,6 +110,8 @@ export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
     ],
     tasks: tasks.filter(t => taskPhase(t, ctx.user.status) === phase).map(t => ({
       id: t.id, title: t.title, status: t.status, type: t.task_type,
+      ...(t.completed_at ? { completedAt: t.completed_at } : {}),
+      ...(t.task_type === 'training' && t.reference_id ? { moduleId: t.reference_id } : {}),
       signed: !!Number(t.signed), employmentAgreement: isEmploymentContract(t.metadata)
     }))
   }])) };
@@ -182,6 +192,30 @@ async function submittedWorkflowFiles(userId, agencyId, id, db) {
 
 export async function readHirePackageArtifact({ userId, agencyId, kind, id }, db = pool) {
   const StorageService = (await import('./storage.service.js')).default;
+  if (kind === 'assigned') {
+    // A retained assignment wins even when its file is missing. Substituting
+    // the current template could show a different version of the agreement.
+    const [[row]] = await db.execute(`SELECT t.title, t.metadata, u.id AS snapshot_id,
+      u.template_type AS snapshot_type, u.file_path AS snapshot_file, u.html_content AS snapshot_html,
+      d.template_type, d.file_path, d.html_content
+      FROM tasks t LEFT JOIN user_specific_documents u ON u.task_id=t.id AND u.user_id=t.assigned_to_user_id
+      LEFT JOIN document_templates d ON d.id=t.reference_id AND (d.agency_id=t.assigned_to_agency_id OR d.agency_id IS NULL)
+        AND (d.user_id IS NULL OR d.user_id=t.assigned_to_user_id) AND d.organization_id IS NULL
+      WHERE t.id=? AND t.assigned_to_user_id=? AND t.assigned_to_agency_id=? AND t.task_type='document'
+        AND COALESCE(t.document_action_type,'') <> 'countersignature' ORDER BY u.id DESC LIMIT 1`, [id,userId,agencyId]);
+    if (!row || (!row.snapshot_id && isEmploymentContract(row.metadata))) return null;
+    const type = row.snapshot_id ? row.snapshot_type : row.template_type;
+    const file = row.snapshot_id ? row.snapshot_file : row.file_path;
+    const html = row.snapshot_id ? row.snapshot_html : row.html_content;
+    let bytes;
+    if (type === 'pdf' && file) bytes = await StorageService.readObject(file);
+    else if (type === 'html' && html) {
+      const { default: signer } = await import('./documentSigning.service.js');
+      const branded = await signer.applyPacketBrandChromeToHtml(html, { agencyId });
+      bytes = await signer.convertHTMLToPDF(branded.html, { ...branded.pdfOptions, disableFallback: true });
+    } else return null;
+    return { bytes, filename: row.title + '.pdf', contentType: 'application/pdf' };
+  }
   if (kind === 'signed') {
     if (!Number.isSafeInteger(Number(id)) || Number(id) < 1) return null;
     const [[row]] = await db.execute(`SELECT s.user_id,s.signed_pdf_path,s.pdf_hash,s.signed_at,t.title

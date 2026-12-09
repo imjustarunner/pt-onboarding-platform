@@ -228,6 +228,9 @@ api.interceptors.request.use(
       try { currentHiringAgency = JSON.parse(localStorage.getItem('currentAgency') || 'null'); } catch { /* no stored context */ }
       const isNluHiringForm = isNluPrehireWorkspace(window.location.pathname, currentHiringAgency);
       const method = String(config?.method || 'get').toLowerCase();
+      const isHiringRecordRead = method === 'get' && isPlotlineHost(window.location.hostname)
+        && /\/admin\/(?:hiring(?:\/|$)|pre-hire(?:\/|$)|onboarding(?:\/|$))/.test(window.location.pathname)
+        && /^\/(?:hiring(?:\/|$)|tasks\/all$|users\/\d+\/admin-docs$)/.test(url);
       const isLocalizedPortalRead = method === 'get' && (
         url.includes('/guardian-portal/')
         || url.includes('/family-billing/')
@@ -253,7 +256,7 @@ api.interceptors.request.use(
         || /\/agencies\/\d+\/(users|departments)(\?|$)/.test(url)
         || url.includes('/supervision/providers')
         || /\/availability\//.test(url);
-      if (!config?.skipGlobalLoading && (isNluHiringForm || isPayrollWorkspacePath(window.location.pathname) || isClientProfilePage || isUserProfilePage || isSchoolPortalShellActive.value || isSchoolPortalApi || isOfficeKioskApi || isPublicIntakeApi || isLocalizedPortalRead || isBackgroundWidgetApi)) {
+      if (!config?.skipGlobalLoading && (isNluHiringForm || isPayrollWorkspacePath(window.location.pathname) || isClientProfilePage || isUserProfilePage || isSchoolPortalShellActive.value || isSchoolPortalApi || isOfficeKioskApi || isPublicIntakeApi || isHiringRecordRead || isLocalizedPortalRead || isBackgroundWidgetApi)) {
         config.skipGlobalLoading = true;
       }
       if (!config?.skipGlobalLoading) {

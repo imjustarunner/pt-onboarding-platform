@@ -549,7 +549,10 @@
 
                 <div v-if="activeTask.status !== 'completed'" class="review-actions">
                   <div v-if="activeTask.actionType === 'review'">
-                    <button class="btn-primary" :disabled="panelLoading || !previewReady" @click="submitAcknowledge">
+                    <label v-if="openedFormPreview && !previewReady">
+                      <input v-model="reviewedFormPreview" type="checkbox" /> I read this notice in the full PDF.
+                    </label>
+                    <button class="btn-primary" :disabled="panelLoading || !canAcknowledgeReview" @click="submitAcknowledge">
                       {{ panelLoading ? 'Saving…' : 'I have read and acknowledge this document' }}
                     </button>
                   </div>
@@ -737,7 +740,24 @@ const processClosed = computed(() => viewingPrehire.value ? ['PREHIRE_REVIEW', '
 const tasks = computed(() => viewingPrehire.value && candidate.value.status === 'ONBOARDING' ? portalData.value?.prehireTasks || [] : portalData.value?.tasks || []);
 const portalIdle = usePortalIdle();
 const resumePortal = async () => { await loadPortal(); if (!errorCode.value) portalIdle.resume(); };
-const activityEnabled = computed(() => !portalIdle.locked.value && candidate.value.status === 'ONBOARDING' && !viewingPrehire.value && !processClosed.value && !embeddedTraining.value && ['dashboard', 'tasks', 'handbook', 'submissions', 'messages', 'help'].includes(activeSection.value));
+let visitRecorded = false;
+watch(token, () => { visitRecorded = false; });
+function recordInteraction(event) {
+  if (visitRecorded || props.previewData || !event.isTrusted || !portalData.value || !token.value ||
+    portalIdle.locked.value || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+  visitRecorded = true;
+  // An uncertain response must not generate duplicate visit events.
+  void portalApi.post(`/prehire-portal/${token.value}/interaction`).catch(() => {});
+}
+onMounted(() => {
+  window.addEventListener('pointerdown', recordInteraction);
+  window.addEventListener('keydown', recordInteraction);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', recordInteraction);
+  window.removeEventListener('keydown', recordInteraction);
+});
+const activityEnabled = computed(() => !props.previewData && !portalIdle.locked.value && candidate.value.status === 'ONBOARDING' && !viewingPrehire.value && !processClosed.value && !embeddedTraining.value && ['dashboard', 'tasks', 'handbook', 'submissions', 'messages', 'help'].includes(activeSection.value));
 const activity = useOnboardingActivity({ enabled: activityEnabled, token, http: portalApi, playingVideo: embeddedVideoPlaying, onCredit: seconds => { if (portalData.value?.journey?.time) portalData.value.journey.time.seconds = Number(portalData.value.journey.time.seconds || 0) + seconds; } });
 const progress = computed(() => portalData.value?.progress || { total: 0, completed: 0, allDone: false });
 const portalPhase = computed(() => portalData.value?.portalPhase || 'pre_hire');
@@ -1452,6 +1472,8 @@ const inlinePdfFields = computed(() => entryMode.value === 'page'
   : []);
 const taskPreviewUrlForPortal = computed(() => `/prehire-portal/${token.value}/tasks/${activeTask.value?.id}/preview`);
 const taskPreviewUrl = computed(() => `${portalApi.defaults?.baseURL || '/api'}${taskPreviewUrlForPortal.value}`);
+const canAcknowledgeReview = computed(() => activeTask.value?.actionType === 'review' &&
+  (previewReady.value || (openedFormPreview.value && reviewedFormPreview.value)));
 const canReviewAndSign = computed(() => previewReady.value || (
   showFieldEntryChoice.value && entryMode.value === 'form' && reviewedFormPreview.value
 ));
@@ -1571,6 +1593,7 @@ const goToSignStep = () => {
 };
 
 const submitAcknowledge = async () => {
+  if (props.previewData || panelLoading.value || !canAcknowledgeReview.value) return;
   panelLoading.value = true;
   panelError.value = '';
   try {

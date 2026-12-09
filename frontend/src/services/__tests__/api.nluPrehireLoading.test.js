@@ -38,3 +38,14 @@ it('supports shared-app entry when the saved organization supplies only its ID o
  }
  expect(m.begin).not.toHaveBeenCalled();
 });
+
+it('keeps PlotLine hiring record reads in their panels and preserves blocking writes', async () => {
+  location('/app/itsco/admin/hiring/applicants', { id: 2, slug: 'itsco' });
+  window.location.hostname = 'plotlinepo.com';
+  for (const url of ['/hiring/candidates/42', '/hiring/candidates/42/timeline', '/tasks/all']) {
+    expect((await m.request({ method: 'get', url, headers: {} })).skipGlobalLoading).toBe(true);
+  }
+  expect(m.begin).not.toHaveBeenCalled();
+  await m.request({ method: 'put', url: '/hiring/candidates/42/hire-packages/onboarding', headers: {} });
+  expect(m.begin).toHaveBeenCalledOnce();
+});

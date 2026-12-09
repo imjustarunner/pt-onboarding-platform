@@ -8,7 +8,7 @@
         <p class="phr-subtitle">Candidates in setup, pre-hire, and ready-for-review stages</p>
       </div>
       <div class="phr-header-right"><router-link class="phr-btn phr-btn-secondary" :to="`${slug ? '/' + slug : ''}/admin/hiring/onboarding-library?agencyId=${selectedAgencyId || ''}`">Onboarding library</router-link>
-        <HiringHubSwitcher
+        <HiringHubSwitcher v-if="!selectedUser"
           active="prehire"
           :org-prefix="slug ? `/${slug}` : ''"
           :agency-id="selectedAgencyId"
@@ -272,6 +272,9 @@
           </div>
         </div>
 
+        <HiringPersonBar :user-id="selectedUser.id" :agency-id="selectedAgencyId" :name="fullName(selectedUser)" :status="selectedUser.status"
+          :company="agencyChoices.find(a => String(a.id) === String(selectedAgencyId))?.name" :job="selectedUser.applied_role" view="pre_hire" />
+
         <!-- Progress bar -->
         <div class="phr-progress-section" data-tour="prehire-tasks">
           <div class="phr-progress-header">
@@ -345,8 +348,9 @@
                 <span class="phr-token-label">Pre-Hire Portal Link</span>
                 <span v-if="selectedUser.prehire_token_expired" class="phr-token-expired-badge">Expired</span>
               </div>
+              <IssuedChecklistPreview :user-id="selectedUser.id" :agency-id="selectedAgencyId" :name="fullName(selectedUser)" />
               <div v-if="selectedUser.prehire_portal_link" class="phr-token-link-row">
-                <a class="phr-token-url" :href="selectedUser.prehire_portal_link" target="_blank" rel="noopener">Open candidate portal ↗</a>
+
                 <button class="phr-copy-btn" @click="copyPortalLink(selectedUser.prehire_portal_link)" :title="copyLabel">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                   {{ copyLabel }}
@@ -356,6 +360,7 @@
                 No active portal link — generate one below.
               </div>
               <div class="phr-token-actions">
+                <button v-if="['PREHIRE_OPEN','PENDING_SETUP'].includes(selectedUser.status)" class="phr-regen-btn" type="button" :disabled="actionLoading" @click="resendInvitation(selectedUser)">Resend invitation with new link</button>
                 <button class="phr-regen-btn" @click="resendLink(selectedUser)" :disabled="actionLoading">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
                   {{ actionLoading ? 'Generating…' : 'Generate New Portal Link' }}
@@ -580,6 +585,8 @@ import { usePlotlineCompanyScope } from '../../composables/usePlotlineCompanySco
 import { useAgencyStore } from '../../store/agency';
 import { useBrandingStore } from '../../store/branding';
 import PromoteToOnboardingModal from '../../components/hiring/PromoteToOnboardingModal.vue';
+import IssuedChecklistPreview from '../../components/hiring/IssuedChecklistPreview.vue';
+import HiringPersonBar from '../../components/hiring/HiringPersonBar.vue';
 import HiringHubSwitcher from '../../components/hiring/HiringHubSwitcher.vue';
 import PeopleOperationsNotificationRecipients from '../../components/hiring/PeopleOperationsNotificationRecipients.vue';
 import { pickDefaultAgencyChoiceId } from '../../utils/peopleOpsAgencyPicker.js';
@@ -678,6 +685,12 @@ const actionLoading = ref(false);
 const actionMsg = ref('');
 const markingNotHired = ref(false);
 const reminderCandidate = ref(null);
+watch(() => route.query?.candidateId, id => {
+  if (!id) { selectedId.value = null; return; }
+  const candidate = candidates.value.find(c => String(c.id) === String(id));
+  if (candidate) selectUser(candidate.id);
+  else if (selectedAgencyId.value) load();
+});
 watch(selectedAgencyId, () => { reminderCandidate.value = null; });
 const copyLabel = ref('Copy');
 const tasks = ref([]);
@@ -732,7 +745,10 @@ const load = async () => {
     if (version !== loadVersion) return;
     candidates.value = (data || []).map((c) => ({ ...c, status: normalizeStatus(c.status) }));
     const fromLink = candidates.value.find(candidate => String(candidate.id) === String(route.query?.candidateId || ''));
-    if (fromLink && selectedId.value !== fromLink.id) selectUser(fromLink.id);
+    if (route.query?.candidateId && !fromLink) {
+      selectedId.value = null;
+      error.value = 'This person is no longer on the pre-hire checklist for this organization.';
+    } else if (fromLink && selectedId.value !== fromLink.id) selectUser(fromLink.id);
   } catch (e) {
     if (version !== loadVersion) return;
     error.value = e.response?.data?.error?.message || 'Failed to load candidates.';
@@ -821,10 +837,13 @@ const selectUser = (id) => {
   assignDocTemplateId.value = '';
   loadTasks(id);
   loadNotes(id);
-  loadMessages(id);
 };
 
+let taskRequest = 0;
 const loadTasks = async (userId) => {
+  const request = ++taskRequest;
+  const agencyId = selectedAgencyId.value;
+  const current = () => request === taskRequest && selectedId.value === userId && selectedAgencyId.value === agencyId;
   tasksLoading.value = true;
   try {
     const [candidateRes, countersignRes, adminDocsRes] = await Promise.all([
@@ -832,6 +851,7 @@ const loadTasks = async (userId) => {
       api.get('/tasks/all', { params: { taskType: 'document', assignedToAgencyId: selectedAgencyId.value } }).catch(() => ({ data: [] })),
       api.get(`/users/${userId}/admin-docs`).catch(() => ({ data: [] }))
     ]);
+    if (!current()) return;
     const candidateTaskData = candidateRes.data || [];
     const candidateTaskIds = new Set(candidateTaskData.map((t) => t.id));
     const countersignData = (countersignRes.data || []).filter(
@@ -845,7 +865,7 @@ const loadTasks = async (userId) => {
     adminDocs.value = rawDocs.filter((d) => !d.is_deleted && !d.isDeleted);
 
   } catch { /* non-fatal */ }
-  finally { tasksLoading.value = false; }
+  finally { if (current()) tasksLoading.value = false; }
 };
 
 const formatAdminDocType = (type) => {
@@ -877,25 +897,23 @@ const openAdminDoc = async (doc) => {
   }
 };
 
-const loadNotes = async (userId) => {
+let notesRequest = 0;
+const loadNotes = async userId => {
+  const request = ++notesRequest;
+  const agencyId = selectedAgencyId.value;
+  const current = () => request === notesRequest && selectedId.value === userId && selectedAgencyId.value === agencyId;
   notesLoading.value = true;
-  try {
-    const params = selectedAgencyId.value ? { agencyId: selectedAgencyId.value } : {};
-    const { data } = await api.get(`/hiring/candidates/${userId}`, { params }).catch(() => ({ data: {} }));
-    notes.value = Array.isArray(data?.notes) ? data.notes : [];
-  } catch { /* non-fatal */ }
-  finally { notesLoading.value = false; }
-};
-
-const loadMessages = async (userId) => {
   messagesLoading.value = true;
   try {
-    const params = selectedAgencyId.value ? { agencyId: selectedAgencyId.value } : {};
-    const { data } = await api.get(`/hiring/candidates/${userId}`, { params }).catch(() => ({ data: {} }));
-    const allNotes = Array.isArray(data?.notes) ? data.notes : [];
-    messages.value = allNotes.filter((n) => n.is_portal_message);
-  } catch { /* non-fatal */ }
-  finally { messagesLoading.value = false; }
+    const { data } = await api.get(`/hiring/candidates/${userId}`, { params: { agencyId } });
+    if (!current()) return;
+    notes.value = Array.isArray(data?.notes) ? data.notes : [];
+    messages.value = notes.value.filter(note => note.is_portal_message);
+  } catch {
+    if (current()) actionMsg.value = 'Could not load notes and messages. Reopen this record to retry.';
+  } finally {
+    if (current()) { notesLoading.value = false; messagesLoading.value = false; }
+  }
 };
 
 const sendMessage = async () => {
@@ -989,6 +1007,22 @@ const resendLink = async (c) => {
   } finally { actionLoading.value = false; }
 };
 
+async function resendInvitation(person) {
+  if (actionLoading.value) return;
+  const agencyId = selectedAgencyId.value;
+  const samePerson = () => selectedUser.value?.id === person.id && selectedAgencyId.value === agencyId;
+  actionLoading.value = true; actionMsg.value = '';
+  try {
+    const { data } = await api.post('/hiring/candidates/' + person.id + '/email-prehire-link', {}, { params: { agencyId } });
+    if (!samePerson()) return;
+    person.prehire_portal_link = data.prehirePortalLink;
+    person.prehire_token_expired = false;
+    const status = data.email?.status || 'unknown';
+    actionMsg.value = 'New link issued. Invitation status: ' + status.replaceAll('_', ' ') + '.';
+  } catch(e) {
+    if (samePerson()) actionMsg.value = e.response?.data?.error?.message || 'Invitation status is unknown. Check the invitation history before trying again.';
+  } finally { actionLoading.value = false; }
+}
 const emailPortalLink = c => { if (c?.id) reminderCandidate.value = c; };
 
 const markNotHired = async (c) => {

@@ -4930,7 +4930,7 @@ export const candidateHirePackages = async (req, res, next) => {
     const [workspace, internalReview] = await Promise.all([
       getHirePackageWorkspace(userId, agencyId), internalReviewForHire(userId, agencyId, req.user.id)
     ]);
-    res.json({ ...workspace, internalReview });
+    res.json({ ...workspace, internalReview, canManageTraining: ['admin','support','super_admin'].includes(req.user.role) });
   } catch (error) { next(error); }
 };
 

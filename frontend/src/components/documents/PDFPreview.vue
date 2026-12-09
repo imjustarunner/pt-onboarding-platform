@@ -90,6 +90,7 @@ let loadingTask = null;
 let loadGeneration = 0;
 let activeRender = null;
 let renderGeneration = 0;
+let firstPageReported = false;
 let didInitialFit = false;
 let userZoomed = false;
 let lastViewport = null;
@@ -145,6 +146,10 @@ const renderPage = async (pageNum) => {
       containerRef.value.scrollTop = 0;
       containerRef.value.scrollLeft = 0;
     }
+    if (!firstPageReported && pageNum === 1 && document === pdfDoc) {
+      firstPageReported = true;
+      emit('loaded', { totalPages: totalPages.value });
+    }
     return true;
   } catch (e) {
     if (request === renderGeneration) {
@@ -198,6 +203,7 @@ const loadPdf = async () => {
   error.value = '';
   currentPage.value = 1;
   totalPages.value = 0;
+  firstPageReported = false;
   pdfDoc = null;
   didInitialFit = false;
   userZoomed = false;
@@ -211,8 +217,7 @@ const loadPdf = async () => {
     totalPages.value = pdfDoc.numPages;
     loading.value = false;
     await nextTick();
-    const ready = await renderPage(1);
-    if (generation === loadGeneration && ready) emit('loaded', { totalPages: totalPages.value });
+    await renderPage(1);
   } catch (e) {
     if (generation !== loadGeneration) return;
     console.error('PDF load error:', e);

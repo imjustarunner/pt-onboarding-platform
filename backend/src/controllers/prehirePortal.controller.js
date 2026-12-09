@@ -385,7 +385,7 @@ export const getPortalTask = async (req, res, next, { previewOnly = false } = {}
       && (metadata.contractGeneration || metadata.employmentContract || metadata.autoFromSendPreHire)) {
       return res.status(409).json({ error: { message: 'People Operations needs to regenerate this employment agreement with your completed details before you can review and sign it.' } });
     }
-    if (!previewOnly && task.status !== 'completed' && templateType === 'pdf' && filePath && !fieldDefs?.length) {
+    if (!previewOnly && task.document_action_type !== 'review' && task.status !== 'completed' && templateType === 'pdf' && filePath && !fieldDefs?.length) {
       const StorageService = (await import('../services/storage.service.js')).default;
       const { detectPdfFormFields } = await import('../utils/pdfFormFields.js');
       fieldDefs = await detectPdfFormFields(await StorageService.readObject(filePath));
@@ -1024,7 +1024,7 @@ export const completePortalModule = async (req, res, next) => {
     } catch (taskErr) {
       console.error('[prehirePortal] mark training task complete failed:', taskErr);
       await pool.execute(
-        `UPDATE tasks SET status = 'completed', completed_at = NOW() WHERE id = ?`,
+        `UPDATE tasks SET status = 'completed', completed_at = NOW() WHERE id = ? AND status IN ('pending','in_progress','waiting')`,
         [taskId]
       );
     }

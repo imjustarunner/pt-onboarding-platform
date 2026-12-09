@@ -198,7 +198,7 @@ export async function onboardingContactForAgency(agencyId) {
     email, title: 'Clinical Practice Assistant', photoPath: contact?.profile_photo_path || null };
 }
 
-export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks, extras, backgroundCheck, hireAccountMode, journey, progressOnly = false, previewPacket = null }) {
+export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks, extras, backgroundCheck, hireAccountMode, journey, progressOnly = false, staffChecklist = false, previewPacket = null }) {
   const packet = previewPacket || await portalPacket(user.id, agencyId);
   const config = packet.workflow || {};
   const submissions = previewPacket ? {} : await portalStepSubmissions(user.id, { completionOnly: progressOnly, handbookMetadata: user.status === 'ONBOARDING' });
@@ -303,7 +303,7 @@ export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks,
     profile: { provider_credential: user.credential || '', full_legal_name: [user.first_name, user.last_name].filter(Boolean).join(' '), personal_email: user.personal_email || user.email },
     profileFields: PREEMPLOYMENT_FIELDS
   };
-  if (progressOnly) return { progress: { pre_hire: summarizeSteps(steps.pre_hire), onboarding: summarizeSteps(steps.onboarding) } };
+  if (progressOnly) return { ...(staffChecklist ? { steps } : {}), progress: { pre_hire: summarizeSteps(steps.pre_hire), onboarding: summarizeSteps(steps.onboarding) } };
   const profileKeys = [...new Set([...PREEMPLOYMENT_FIELDS, ...BACKGROUND_PROFILE_FIELDS].map(field => field.key))];
   const agreementCredential = await agreementCredentialForHire(user.id, agencyId, user.credential);
   const [info] = await pool.execute(`SELECT d.field_key, v.value FROM user_info_values v

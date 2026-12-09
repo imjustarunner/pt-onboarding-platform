@@ -61,3 +61,18 @@ it('shows the inherited job onboarding package while preparing this person’s p
   await open(); expect(wrapper.get('select').element.value).toBe('42');
   expect(m.put).not.toHaveBeenCalled();
 });
+
+it('shows the current stage and keeps the record usable while document choices are still loading', async () => {
+  let releaseCatalog;
+  m.route.query.phase = 'onboarding';
+  m.get.mockImplementation(url => url === '/document-templates'
+    ? new Promise(resolve => { releaseCatalog = resolve; })
+    : Promise.resolve({ data: url.endsWith('hire-packages') ? structuredClone(data) : [] }));
+  await open();
+  expect(wrapper.text()).toContain('Current stage: Pre-Hire · Preparing onboarding');
+  expect(wrapper.get('nav.phase-tabs').exists()).toBe(true);
+  expect(wrapper.get('fieldset').element.disabled).toBe(true);
+  releaseCatalog({ data: [] });
+  await flushPromises();
+  expect(wrapper.get('fieldset').element.disabled).toBe(false);
+});

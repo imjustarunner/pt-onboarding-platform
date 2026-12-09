@@ -1,3 +1,4 @@
+import { recordPortalInteraction } from '../controllers/hireRecordPreview.controller.js';
 import { saveWorkflowStep, uploadWorkflowFile, viewWorkflowFile, previewPortalDocument } from '../controllers/hirePortalWorkflow.controller.js';
 import express from 'express';
 import { portalFingerprintingScreenshot } from '../controllers/hireFingerprintingScreenshot.controller.js';
@@ -88,6 +89,7 @@ router.post('/:token/staff-enrollments',portalStaffEnrollments);
 router.get('/:token/hiring-notifications',portalHiringChoices);
 router.put('/:token/hiring-notifications',portalHiringChoices);
 router.get('/:token', getPortal);
+router.post('/:token/interaction', recordPortalInteraction);
 router.get('/:token/messages', listPortalMessages);
 router.post(
   '/:token/messages',

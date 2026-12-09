@@ -180,6 +180,9 @@
               </div>
             </div>
 
+            <HiringPersonBar v-if="detail.user?.id && effectiveAgencyId" :user-id="detail.user.id" :agency-id="effectiveAgencyId" :name="candidateName"
+              :company="agencyChoices.find(a => Number(a.id) === Number(effectiveAgencyId))?.name" :job="detail.jobDescription?.title || detail.profile?.applied_role"
+              :status="detail.user.status" :disposition="detail.profile?.stage" view="application" />
             <div v-if="lastHireTokenLink" class="info-banner">
               <div><strong>Setup link sent — backup copy:</strong></div>
               <div class="mono">{{ lastHireTokenLink }}</div>
@@ -692,6 +695,7 @@ import { useAgencyStore } from '../../store/agency';
 import { useAuthStore } from '../../store/auth';
 import { buildPublicIntakeUrl } from '../../utils/publicIntakeUrl';
 import UserAvatar from '../../components/common/UserAvatar.vue';
+import HiringPersonBar from '../../components/hiring/HiringPersonBar.vue';
 import CandidateHireOverview from '../../components/hiring/CandidateHireOverview.vue';
 import CandidateOverviewPanel from '../../components/hiring/CandidateOverviewPanel.vue';
 import CandidateAssessmentWorkspace from '../../components/hiring/CandidateAssessmentWorkspace.vue';

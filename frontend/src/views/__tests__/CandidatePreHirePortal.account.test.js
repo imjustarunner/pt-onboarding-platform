@@ -161,3 +161,44 @@ it('opens a mapped onboarding PDF on the page and submits its data with the appl
   expect(wrapper.get('.document-save-receipt').text()).toContain('was signed and saved');
   wrapper.unmount();
 });
+
+it.each(['Colorado pregnancy accommodation notice', 'Colorado FAMLI program notice (2026)'])(
+  'allows explicit acknowledgement after reading the full PDF for an issued %s', async title => {
+    const notice = { id: 21, title, taskType: 'document', actionType: 'review', status: 'pending' };
+    const next = { ...notice, id: 22, title: 'Next notice' };
+    state.tasks = [notice, next];
+    api.get.mockImplementation(async url => ({ data: url.includes('/tasks/')
+      ? { document: { templateType: 'pdf' }, auditTrail: { portalConsent: { given: true } } } : state }));
+    api.post.mockImplementation(async () => { notice.status = 'completed'; return { data: { ok: true } }; });
+    const open = async () => {
+      const wrapper = shallowMount(Portal, { global: { stubs: { HirePortalWorkspace: {
+        props: ['data'], template: '<div><button v-for="t in data.tasks" class="open-review" @click="$emit(\'document\',t)">{{ t.title }} {{ t.status }}</button></div>'
+      } } } });
+      await flushPromises();
+      return wrapper;
+    };
+    const wrapper = await open();
+    await wrapper.get('.open-review').trigger('click');
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'HireDocumentPreview' });
+    viewer.vm.$emit('ready', false);
+    const acknowledge = () => wrapper.get('.review-actions button');
+    expect(acknowledge().element.disabled).toBe(true);
+    viewer.vm.$emit('opened');
+    await flushPromises();
+    expect(acknowledge().element.disabled).toBe(true);
+    await wrapper.get('.review-actions input').setValue(true);
+    expect(api.post).not.toHaveBeenCalled();
+    await acknowledge().trigger('click');
+    await flushPromises();
+    expect(api.post).toHaveBeenCalledWith('/prehire-portal/fixture/tasks/21/acknowledge');
+    wrapper.unmount();
+    const refreshed = await open();
+    expect(refreshed.get('.open-review').text()).toContain('completed');
+    await refreshed.findAll('.open-review')[1].trigger('click');
+    await flushPromises();
+    expect(refreshed.get('.review-actions button').element.disabled).toBe(true);
+    expect(refreshed.find('.review-actions input').exists()).toBe(false);
+    refreshed.unmount();
+  }
+);

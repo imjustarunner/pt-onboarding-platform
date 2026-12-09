@@ -148,3 +148,12 @@ it('prefills profile forms and supervision from the retained contract without ov
  let result=await getHirePackageWorkspace(8,2);expect(result.phases.onboarding.selectedServiceProfiles).toEqual(['testing']);expect(result.phases.onboarding.contractDefaults.supervisionRequired).toBe(true);
  packet.onboardingServiceProfiles=['tutoring'];result=await getHirePackageWorkspace(8,2);expect(result.phases.onboarding.selectedServiceProfiles).toEqual(['tutoring']);
 });
+
+it('saves prospective onboarding preparation without creating assignments or sending pre-hire', async () => {
+  user.status = 'PROSPECTIVE';
+  await save('onboarding', { packageId: 10 });
+  expect(user.status).toBe('PROSPECTIVE');
+  expect(written().onboardingPackageId).toBe(10);
+  expect(m.assign).not.toHaveBeenCalled();
+  expect(m.execute.mock.calls.some(([sql]) => /UPDATE users|INSERT INTO tasks|INSERT INTO user_communications/.test(sql))).toBe(false);
+});

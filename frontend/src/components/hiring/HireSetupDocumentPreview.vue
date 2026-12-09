@@ -16,7 +16,7 @@
 import { defineAsyncComponent, ref, watch, onBeforeUnmount } from 'vue';
 import api from '../../services/api';
 const PDFPreview = defineAsyncComponent(() => import('../documents/PDFPreview.vue').then(module => module.default));
-const props = defineProps({ title: String, agencyId: [Number, String], jobId: [Number, String], documentId: String, templateId: [Number, String] });
+const props = defineProps({ title: String, assignedUrl: String, agencyId: [Number, String], jobId: [Number, String], documentId: String, templateId: [Number, String] });
 const open = ref(false), loading = ref(false), error = ref(''), blobUrl = ref(''), mime = ref('');
 let generation = 0, controller;
 function clear() { if (blobUrl.value) URL.revokeObjectURL(blobUrl.value); blobUrl.value = ''; }
@@ -24,7 +24,7 @@ async function load() {
   controller?.abort(); controller = new AbortController();
   const current = ++generation; clear(); error.value = ''; loading.value = true;
   try {
-    const { data } = await api.get('/hiring/packet-preview/document', { params: { agencyId: props.agencyId, jobId: props.jobId, documentId: props.documentId, templateId: props.templateId }, responseType: 'blob', signal: controller.signal, timeout: 90000, skipGlobalLoading: true });
+    const { data } = await api.get(props.assignedUrl || '/hiring/packet-preview/document', { params: { agencyId: props.agencyId, jobId: props.jobId, documentId: props.documentId, templateId: props.templateId }, responseType: 'blob', signal: controller.signal, timeout: 90000, skipGlobalLoading: true });
     if (current !== generation) return;
     mime.value = data.type || 'application/octet-stream'; blobUrl.value = URL.createObjectURL(data);
   } catch (e) {
@@ -34,7 +34,7 @@ async function load() {
     if (current === generation) error.value = message || 'Could not open this document. Try again or check its source in the job settings.';
   } finally { if (current === generation) loading.value = false; }
 }
-watch(() => [open.value, props.agencyId, props.jobId, props.documentId, props.templateId], () => { if (open.value) load(); else { generation++; controller?.abort(); clear(); } });
+watch(() => [open.value, props.agencyId, props.jobId, props.documentId, props.templateId, props.assignedUrl], () => { if (open.value) load(); else { generation++; controller?.abort(); clear(); } });
 onBeforeUnmount(() => { generation++; controller?.abort(); clear(); });
 </script>
 <style scoped>

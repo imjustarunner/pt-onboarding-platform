@@ -4,7 +4,7 @@ import { portalPacket } from './hirePortalWorkflow.service.js';
 import { mergePrehireDocuments } from '../utils/prehireConfigSanitize.js';
 import { sanitizeJobDescriptionSections } from '../utils/jobDescriptionSectionsSanitize.js';
 
-export async function resolveJobDescriptionIdForCandidate({ userId, agencyId, hiringProfile }) {
+export async function resolveJobDescriptionIdForCandidate({ userId, agencyId, hiringProfile, readOnly = false }) {
   let jobDescriptionId = Number(hiringProfile?.job_description_id || 0) || null;
   if (jobDescriptionId) return jobDescriptionId;
 
@@ -17,16 +17,17 @@ export async function resolveJobDescriptionIdForCandidate({ userId, agencyId, hi
         WHERE s.guardian_user_id = ?
           AND il.form_type = 'job_application'
           AND il.job_description_id IS NOT NULL
+          AND (? IS NULL OR EXISTS (SELECT 1 FROM hiring_job_descriptions j WHERE j.id=il.job_description_id AND j.agency_id=?))
         ORDER BY s.id DESC
         LIMIT 1`,
-      [userId]
+      [userId, agencyId || null, agencyId || null]
     );
     jobDescriptionId = Number(rows?.[0]?.job_description_id || 0) || null;
   } catch {
     jobDescriptionId = null;
   }
 
-  if (!jobDescriptionId) return null;
+  if (!jobDescriptionId || readOnly) return jobDescriptionId;
 
   // Backfill so later portal loads and hire docs stay attached.
   try {
@@ -57,7 +58,7 @@ export async function resolveJobDescriptionIdForCandidate({ userId, agencyId, hi
   return jobDescriptionId;
 }
 
-export async function loadPortalPrehireExtras({ userId, agencyId, hiringProfile }) {
+export async function loadPortalPrehireExtras({ userId, agencyId, hiringProfile, readOnly = false }) {
   const extras = {
     jobDescription: null,
     prehireDocs: [],
@@ -66,7 +67,7 @@ export async function loadPortalPrehireExtras({ userId, agencyId, hiringProfile 
   };
   try {
     let jobConfig = null;
-    const jobDescriptionId = await resolveJobDescriptionIdForCandidate({ userId, agencyId, hiringProfile });
+    const jobDescriptionId = await resolveJobDescriptionIdForCandidate({ userId, agencyId, hiringProfile, readOnly });
     if (jobDescriptionId) {
       const [jdRows] = await pool.execute(
         `SELECT id, title, description_text, description_sections_json, schedule_text, prehire_config_json, agency_id

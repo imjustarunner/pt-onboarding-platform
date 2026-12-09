@@ -98,7 +98,10 @@
 
         <div v-if="user.status || headerServiceFocus || headerLanguages" class="ph-panel-col">
           <PeopleFollowupButton v-if="canOpenHiringApplications && !isViewingGuardian && profileOverviewAgencyId" :user-id="userId" :agency-id="profileOverviewAgencyId" :person-name="headerDisplayName" @changed="fetchUser" />
-          <router-link v-if="canOpenHiringApplications && agencyStore.currentAgency?.id && ['PENDING_SETUP', 'PREHIRE_OPEN', 'PREHIRE_REVIEW', 'ONBOARDING', 'ACTIVE_EMPLOYEE'].includes(user.status)" :to="{ path: `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/admin/hiring/people/${userId}/packages`, query: { agencyId: agencyStore.currentAgency.id, phase: ['ONBOARDING', 'ACTIVE_EMPLOYEE'].includes(user.status) ? 'onboarding' : 'pre_hire' } }" class="btn btn-secondary btn-sm">Manage hire packages</router-link>
+          <HiringPersonBar v-if="canOpenHiringApplications && !isViewingGuardian && hiringProfileAgencyId && ['PROSPECTIVE','PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW','ONBOARDING','ACTIVE_EMPLOYEE'].includes(user.status)"
+            :user-id="userId" :agency-id="hiringProfileAgencyId" :company="agencyStore.agencies?.find(a => Number(a.id) === hiringProfileAgencyId)?.name" :name="headerDisplayName"
+            :status="user.status" :view="['documents','training'].includes(activeTab) ? activeTab : 'profile'" />
+          <RouterLink v-if="canOpenHiringApplications && !isViewingGuardian && activeHiringChecklist" :to="activeHiringChecklist" class="btn btn-secondary btn-sm">Open active hiring checklist</RouterLink>
           <div class="ph-panel-item">
             <div class="ph-pl">Employee Status</div>
             <div :class="['ph-pv', user.is_active ? 'ph-pv--active' : '']">
@@ -2563,6 +2566,7 @@
 </template>
 
 <script setup>
+import HiringPersonBar from '../../components/hiring/HiringPersonBar.vue';
 import { isAgencyOrganization } from '../../utils/agencyOrganization.js';
 import { agencyCardStyle } from '../../utils/agencyCardScope.js';
 import PeopleFollowupButton from '../../components/hiring/PeopleFollowupButton.vue';
@@ -4637,6 +4641,19 @@ const profileOverviewAgencyId = computed(() => {
   return first?.id ? Number(first.id) : null;
 });
 
+const hiringProfileAgencyId = computed(() => Number(route.query.agencyId || profileOverviewAgencyId.value) || null);
+const activeHiringChecklist = computed(() => {
+  const agencyId = hiringProfileAgencyId.value;
+  if (!agencyId) return null;
+  const path = route.params.organizationSlug ? '/' + route.params.organizationSlug : '';
+  if (['PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW'].includes(user.value?.status)) {
+    return { path: path + '/admin/pre-hire', query: { agencyId, candidateId: userId.value } };
+  }
+  if (['ONBOARDING','ACTIVE_EMPLOYEE'].includes(user.value?.status)) {
+    return { path: path + '/admin/hiring/people/' + userId.value + '/packages', query: { agencyId, phase: 'onboarding' }, hash: '#assigned-items' };
+  }
+  return null;
+});
 const { overview, overviewLoading, overviewError, refreshOverview } = useProfileOverview(
   userId,
   profileOverviewAgencyId

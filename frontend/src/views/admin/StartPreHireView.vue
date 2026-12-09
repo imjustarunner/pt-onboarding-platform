@@ -16,6 +16,8 @@
     <PrehireReferenceGate v-else-if="!referenceGatePassed" :user-id="Number(userId)" :agency-id="Number(agencyId)"
       @ready="referenceGatePassed = true" @references="openCandidateReferences" />
     <template v-else>
+      <HiringPersonBar :user-id="userId" :agency-id="agencyId" :name="candidateName" :job="jobTitle" :status="detail?.user?.status"
+        :company="agencyStore.currentAgency?.name" view="pre_hire" />
       <div class="sph-context-strip"><span class="sph-avatar">{{ initials }}</span><div><strong>{{ candidateName }}</strong><span>{{ candidateEmail }}</span></div><div class="sph-context-job"><strong>{{ jobTitle || 'Job not linked' }}</strong><span>{{ locationLabel || 'Location not provided' }}</span></div><span class="sph-stage-badge">{{ stageLabel }}</span></div>
       <nav class="sph-steps" aria-label="Pre-hire setup"><button v-for="(label, i) in setupSteps" :key="label" type="button" :aria-current="setupStep === i ? 'step' : undefined" @click="setupStep = i"><span>{{ i + 1 }}</span>{{ label }}</button></nav>
       <p class="muted">Step {{ setupStep + 1 }} of {{ setupSteps.length }} · {{ setupSteps[setupStep] }}</p>
@@ -29,7 +31,7 @@
         <h3 class="sph-section-heading">Job description they will review</h3>
         <JobDescriptionSections v-if="detail?.jobDescription?.descriptionSections" :sections="detail.jobDescription.descriptionSections" :title="jobTitle" show-header compact />
         <p v-else class="sph-description">{{ detail?.jobDescription?.description_text || detail?.jobDescription?.descriptionText }}</p>
-        <p v-if="currentPortalLink"><a :href="currentPortalLink" target="_blank" rel="noopener">Open {{ candidateName }}’s current portal ↗</a></p>
+        <IssuedChecklistPreview v-if="currentPortalLink" :user-id="userId" :agency-id="agencyId" :name="candidateName" />
       </section>
 
       <section v-show="setupStep === 1" class="sph-card">
@@ -319,6 +321,8 @@
 
 <script setup>
 import PrehireReferenceGate from '../../components/hiring/PrehireReferenceGate.vue';
+import IssuedChecklistPreview from '../../components/hiring/IssuedChecklistPreview.vue';
+import HiringPersonBar from '../../components/hiring/HiringPersonBar.vue';
 import { prehireIssueDestination } from '../../utils/nluPrehireForm.js';
 import CredentialPicker from '../../components/CredentialPicker.vue';
 import { isSupervisor } from '../../utils/helpers.js';

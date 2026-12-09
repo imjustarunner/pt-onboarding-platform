@@ -4,7 +4,7 @@ import { journeyTasks, getJourney } from '../services/hireJourney.service.js';
 export async function enforcePortalWritePhase(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const path = req.path;
-  if (/^\/(messages|activity|complete|hiring-notifications|staff-enrollments)\/?$/.test(path)) return next();
+  if (/^\/(messages|activity|interaction|complete|hiring-notifications|staff-enrollments)\/?$/.test(path)) return next();
   // A legacy submitted pre-hire can still choose its missing username. This
   // never reopens signatures or password/activation steps.
   if(['PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW','ONBOARDING'].includes(req.portalUser?.status) && req.method==='POST'
