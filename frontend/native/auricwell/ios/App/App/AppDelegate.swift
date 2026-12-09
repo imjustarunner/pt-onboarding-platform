@@ -133,25 +133,14 @@ class AuricwellDevice: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPresentat
         } catch { try? FileManager.default.removeItem(at: folder); call.reject("Could not open this file.") }
     }
     @objc func pendingNotification(_ call: CAPPluginCall) { call.resolve(["url": Self.notificationURL ?? ""]); Self.notificationURL = nil }
-    @objc func reveal(_ call: CAPPluginCall) { DispatchQueue.main.async { (UIApplication.shared.delegate as? AppDelegate)?.reveal(); call.resolve() } }
+    @objc func reveal(_ call: CAPPluginCall) { DispatchQueue.main.async { (self.bridge?.viewController?.view.window?.windowScene?.delegate as? SceneDelegate)?.reveal(); call.resolve() } }
 }
 private class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    var window: UIWindow?
-    private var privacy: UIView?
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { UNUserNotificationCenter.current().delegate = self; try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("AuricwellAttachments")); return true }
-    func applicationWillResignActive(_ application: UIApplication) {
-        guard privacy == nil, let window = window else { return }
-        let cover = UIView(frame: window.bounds); cover.backgroundColor = UIColor(red: 0.95, green: 0.97, blue: 1, alpha: 1); cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        let label = UILabel(frame: cover.bounds); label.text = "AuricWell · Workspace protected"; label.textAlignment = .center; label.textColor = .systemBlue
-        cover.addSubview(label); window.addSubview(cover); privacy = cover
-    }
-    func applicationDidEnterBackground(_ application: UIApplication) { AuricwellDevice.current?.notifyListeners("deviceLocked", data: [:]) }
-    func applicationDidBecomeActive(_ application: UIApplication) { AuricwellDevice.current?.notifyListeners("privacyReady", data: [:]) }
-    func reveal() { privacy?.removeFromSuperview(); privacy = nil }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) { AuricwellDevice.current?.registeredPush(token) }
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) { AuricwellDevice.current?.failedPush() }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) { completionHandler([.banner, .sound, .list]) }
@@ -159,6 +148,42 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         if let url = response.notification.request.content.userInfo["url"] as? String { AuricwellDevice.notificationURL = url; AuricwellDevice.current?.notifyListeners("notificationTapped", data: ["url": url]) }
         completionHandler()
     }
-    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool { ApplicationDelegateProxy.shared.application(app, open: url, options: options) }
-    func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool { ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler) }
+}
+
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private var privacy: UIView?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        if let response = connectionOptions.notificationResponse,
+           let url = response.notification.request.content.userInfo["url"] as? String {
+            AuricwellDevice.notificationURL = url
+        }
+        self.scene(scene, openURLContexts: connectionOptions.urlContexts)
+        for activity in connectionOptions.userActivities {
+            self.scene(scene, continue: activity)
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        for context in contexts {
+            var options: [UIApplication.OpenURLOptionsKey: Any] = [.openInPlace: context.options.openInPlace]
+            if let source = context.options.sourceApplication { options[.sourceApplication] = source }
+            if let annotation = context.options.annotation { options[.annotation] = annotation }
+            _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: context.url, options: options)
+        }
+    }
+
+    func scene(_ scene: UIScene, continue activity: NSUserActivity) {
+        _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: activity, restorationHandler: { _ in })
+    }
+    func sceneWillResignActive(_ scene: UIScene) {
+        guard privacy == nil, let window = window else { return }
+        let cover = UIView(frame: window.bounds); cover.backgroundColor = UIColor(red: 0.95, green: 0.97, blue: 1, alpha: 1); cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        let label = UILabel(frame: cover.bounds); label.text = "AuricWell · Workspace protected"; label.textAlignment = .center; label.textColor = .systemBlue
+        cover.addSubview(label); window.addSubview(cover); privacy = cover
+    }
+    func sceneDidEnterBackground(_ scene: UIScene) { AuricwellDevice.current?.notifyListeners("deviceLocked", data: [:]) }
+    func sceneDidBecomeActive(_ scene: UIScene) { AuricwellDevice.current?.notifyListeners("privacyReady", data: [:]) }
+    func reveal() { guard window?.windowScene?.activationState == .foregroundActive else { return }; privacy?.removeFromSuperview(); privacy = nil }
 }
