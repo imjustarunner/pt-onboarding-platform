@@ -135,7 +135,7 @@ COPY frontend/src/config/teachingTools/ /frontend/src/config/teachingTools/
 COPY frontend/src/utils/treatmentPlanPathway.js /frontend/src/utils/
 COPY frontend/src/utils/treatmentPlanSections.js /frontend/src/utils/
 # Care-setting status validation shares the chart UI's pure-JS dependency chain.
-COPY frontend/src/utils/clientCareStatus.js frontend/src/utils/clientRosterContext.js frontend/src/utils/schoolClientStatusDisplay.js /frontend/src/utils/
+COPY frontend/src/utils/clientCareStatus.js frontend/src/utils/clientRosterContext.js frontend/src/utils/schoolClientStatusDisplay.js frontend/src/utils/intakeShowIf.js /frontend/src/utils/
 COPY frontend/src/config/clinicalInterventionSeed.js /frontend/src/config/clinicalInterventionSeed.js
 # Mark these files as ES modules so Node resolves named exports correctly.
 # Without this, Node treats the .js files as CommonJS and named imports fail.
