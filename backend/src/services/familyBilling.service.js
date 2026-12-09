@@ -8,7 +8,7 @@ import { getStripePublishableKey } from './stripePayments.service.js';
 import { hasMedicaidCoverage } from '../utils/insurancePaymentPolicy.js';
 import {qaPaymentSimulationConfig,qaCardMerchant} from './qaPaymentSimulator.service.js';
 
-export async function getFamilyBillingSummary(userId, agencyId) {
+async function guardianBillingLinks(userId, agencyId) {
   const [clients] = await pool.execute(`SELECT c.id, c.full_name, c.initials, c.date_of_birth, c.client_type, c.primary_insurer_name, c.billing_insurance_payload IS NOT NULL AS insurance_on_file, cg.access_enabled, cg.relationship_type, cg.permissions_json,cg.guardian_user_id,d.client_id AS personal_client_id,d.revoked_at AS personal_revoked_at,CASE WHEN r.client_id IS NULL THEN bp.guardian_user_id ELSE r.responsible_user_id END AS responsible_user_id,i.status AS independence_status,g.scopes_json AS support_scopes,
     EXISTS(SELECT 1 FROM client_service_enrollments service WHERE service.client_id=c.id AND service.agency_id=? AND service.service_kind='counseling' AND service.is_active=1) AS has_clinical_service
     FROM client_guardians cg JOIN clients c ON c.id = cg.client_id
@@ -19,9 +19,22 @@ export async function getFamilyBillingSummary(userId, agencyId) {
     LEFT JOIN client_billing_payers bp ON bp.client_id=c.id AND bp.guardian_user_id=cg.guardian_user_id AND bp.agency_id=? AND bp.status='active'
     WHERE cg.guardian_user_id = ? AND (c.agency_id = ? OR EXISTS(SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1))
     AND (cg.access_enabled=1 OR (i.status='active' AND g.helper_user_id IS NOT NULL)) AND (d.user_id IS NULL OR d.client_id=c.id) ORDER BY c.full_name`, [agencyId,agencyId,agencyId,agencyId,userId,agencyId,agencyId]);
+  return clients.filter(client => linkAllowsBillingView(client) || linkAllowsInsurance(client));
+}
+
+export async function getFamilyBillingProfiles(userId, agencyId) {
+  const clients = await guardianBillingLinks(userId, agencyId);
+  return clients.map(client => ({
+    clientId: client.id,
+    clientName: client.full_name || client.initials,
+    canSaveCard: linkAllowsBilling(client)
+  }));
+}
+
+export async function getFamilyBillingSummary(userId, agencyId) {
+  const clients = await guardianBillingLinks(userId, agencyId);
   const items = [];
   for (const c of clients) {
-    if (!linkAllowsBillingView(c) && !linkAllowsInsurance(c)) continue;
     const [payers] = await pool.execute(`SELECT p.guardian_user_id, p.payment_card_id, p.consent_id, p.recurring_limit_cents, u.first_name, u.last_name
       FROM client_billing_payers p JOIN users u ON u.id = p.guardian_user_id
       JOIN client_guardians cg ON cg.client_id = p.client_id AND cg.guardian_user_id = p.guardian_user_id

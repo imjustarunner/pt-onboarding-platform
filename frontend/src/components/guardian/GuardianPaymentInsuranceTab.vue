@@ -1,15 +1,18 @@
 <template>
-  <div class="family-billing">
+  <div class="family-billing" :class="{'wallet-first':startWithCard}">
     <header><h3>{{ ft(section === 'authorization' ? 'Payment authorization' : section === 'payment' ? 'Payment method' : learningOnly ? 'Payment methods' : 'Insurance & payment methods') }}</h3><p>{{ ft(learningOnly ? 'Your saved payment methods remain private to your account, including when another guardian also pays.' : 'Each client has a responsible payer. Your cards and insurance records remain private to your account, including when another guardian also pays.') }}</p></header>
     <p v-if="loading" role="status">{{ ft("Loading billing…") }}</p>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <p v-if="error" role="alert" class="error">{{ error }} <button v-if="!data && !loading" type="button" @click="load">{{ ft('Retry') }}</button></p>
     <p v-if="notice" role="status" class="notice">{{ notice }}</p>
     <InsuranceCardTasks v-if="section === 'all' && insurableClients.length" :key="insuranceRevision" :agency-id="agencyId" :client-id="clientId" />
     <template v-if="data">
+      <p v-if="startWithCard && !paymentEligibleClients.length" role="status">{{ ft('Adding a card is unavailable for this account at this organization.') }}</p>
       <p v-if="!data.clients.length">{{ ft(learningOnly?'No student payment profiles are available under your current access in this organization.':'No client billing profiles are available under your current access in this organization.') }}</p>
       <section class="client-grid">
         <article v-for="client in scopedClients" :key="client.clientId" class="billing-card">
           <h4>{{ client.clientName }}</h4>
+          <details class="billing-settings" :open="section === 'authorization' || undefined">
+            <summary>{{ ft('Payer & payment settings') }} · {{ ft(client.responsiblePayers.length ? 'Payer on file' : 'Payer not selected') }}</summary>
           <p><strong>{{ ft("Responsible payer:") }}</strong> {{ ft(client.responsiblePayers.map(p => p.name).join(', ') || 'Not selected') }}</p>
           <p v-if="!client.responsiblePayers.length" class="status">{{ ft("A payer has not been selected. This setup status does not mean you owe a balance.") }}</p>
           <p v-if="client.canAcceptResponsibility" class="status">{{ ft("Financial responsibility is a separate authorization for future verified charges. Reviewing it does not make a payment or turn on automatic payments.") }}</p>
@@ -26,6 +29,8 @@
             <button v-else-if="!client.medicaid" class="btn btn-secondary" type="button" :disabled="busy || !client.paymentCardId" @click="openAuthorization(client,'recurring')">{{ ft("Authorize recurring billing") }}</button>
           </template>
           <button v-else-if="!client.medicaid && client.canAcceptResponsibility" class="btn btn-secondary" type="button" @click="openAuthorization(client,'responsibility')">{{ ft("Review financial responsibility") }}</button>
+          </details>
+          <p v-if="!learningOnly && client.insuranceApplicable !== false && client.insuranceOnFile != null">{{ ft('Insurance') }} · {{ ft(client.insuranceOnFile ? 'On file' : 'None recorded') }}</p>
         </article>
       </section>
       <form v-if="authorization" class="billing-card authorization" @submit.prevent="authorize">
@@ -46,10 +51,10 @@
           <div v-for="card in data.cards" :key="card.id" class="saved-row"><span>{{ card.card_brand }} •••• {{ card.card_last4 }} <template v-if="card.simulated"> {{ ft("· Simulated ·") }} {{card.simulationScenario}}</template><template v-else> · {{ ft(expired(card) ? 'Expired' : 'Expires') }} {{ card.card_exp_month }}/{{ card.card_exp_year }}</template></span><button class="btn btn-secondary" type="button" :disabled="busy" @click="removingCard = card">{{ ft("Remove") }}</button></div>
           <div v-if="removingCard" class="notice"><p>{{ ft("Remove your card ending in") }} {{ removingCard.card_last4 }}{{ ft("? This also revokes its recurring authorizations for your clients at this agency.") }}</p><button class="btn btn-secondary" :disabled="busy" @click="removeCard">{{ ft("Remove card") }}</button> <button class="btn btn-secondary" @click="removingCard = null">{{ ft("Keep card") }}</button></div>
           <QaTestCardSetup v-if="showCard&&paymentEligibleClients.length&&data.paymentSimulator?.enabled" :key="`${agencyId}:${guardianUserId || ''}:${clientId || ''}`" :agency-id="agencyId" :terms="data.terms" :terms-version="data.termsVersion" @saved="cardSaved" />
-          <SecureCardSetup v-else-if="showCard && paymentEligibleClients.length" :key="`${agencyId}:${guardianUserId || ''}:${clientId || ''}`" :agency-id="agencyId" :owner-key="guardianUserId" :collection-allowed="paymentEligibleClients.length > 0" @saved="cardSaved" />
+          <SecureCardSetup v-else-if="showCard && data.stripe.enabled && paymentEligibleClients.length" :key="`${agencyId}:${guardianUserId || ''}:${clientId || ''}`" :agency-id="agencyId" :owner-key="guardianUserId" :collection-allowed="paymentEligibleClients.length > 0" @saved="cardSaved" />
         </section>
         <section v-if="insurableClients.length && section === 'all'" class="billing-card insurance-section">
-          <div class="section-head"><h4>{{ ft("Your insurance policies") }}</h4><button class="btn btn-secondary" type="button" @click="editInsurance()">{{ ft("Add insurance") }}</button></div>
+          <div class="section-head"><h4>{{ ft("Your insurance policies") }}</h4><button class="btn btn-secondary" type="button" :disabled="busy" @click="editInsurance()">{{ ft("Add insurance") }}</button></div>
           <p>{{ ft("You may add coverage you hold for your child without accepting payment responsibility. Additional coverage is submitted for office review and does not replace another parent’s policy.") }}</p>
           <p v-if="!scopedProfiles.length">{{ ft("No insurance policy has been assigned from your account.") }}</p>
           <article v-for="profile in scopedProfiles" :key="profile.id" class="policy-summary">
@@ -59,18 +64,18 @@
             <p>{{ ft("The office reviews coverage and determines primary and secondary billing before submitting claims.") }}</p>
             <p v-if="profile.secondary">{{ ft("Secondary:") }} {{ profile.secondary.insurerName }} {{ ft("· Member ID:") }} {{ profile.secondary.memberId }}</p>
             <details v-if="profile.missingClaimFields.length"><summary>{{ ft("Information needed for claims") }}</summary><ul><li v-for="issue in profile.missingClaimFields" :key="issue">{{ issue }}</li></ul></details>
-            <button class="btn btn-secondary" type="button" @click="editInsurance(profile)">{{ ft("Review coverage / apply to clients") }}</button>
+            <button class="btn btn-secondary" type="button" :disabled="busy" @click="editInsurance(profile)">{{ ft("Review coverage / apply to clients") }}</button>
           </article>
         </section>
         <form v-if="!learningOnly && insuranceDraft" ref="insuranceForm" class="billing-card" @submit.prevent="saveInsurance">
           <h4>{{ ft("Insurance coverage") }}</h4>
           <label>{{ ft("Policy scope") }}<select v-model="insuranceDraft.coverageScope"><option value="client">{{ ft("One client") }}</option><option value="account_holder">{{ ft("Account holder and covered dependents") }}</option></select></label>
           <fieldset><legend>{{ ft("Clients covered by this policy") }}</legend><label v-for="client in insurableClients" :key="client.clientId" class="check"><input v-model="insuranceDraft.clientIds" type="checkbox" :value="Number(client.clientId)" /> {{ client.clientName }}</label></fieldset>
-          <InsuranceCardReader :key="`primary:${draftVersion}`" :agency-id="agencyId" :client-id="insuranceDraft.clientIds[0]" :disabled="busy" @fields="applyCardFields('primary',$event)" @files="cardFiles.primary=$event"/><h5>{{ ft("Your policy") }}</h5><p>{{ ft("The office determines whether this is primary or secondary coverage for each client.") }}</p><InsurancePolicyFields :scope-key="`${insuranceDraft.clientIds.join(',')}:${draftVersion}:primary`" v-model="insuranceDraft.primary" />
+          <InsuranceCardReader :key="`primary:${draftVersion}`" :agency-id="agencyId" :client-id="insuranceDraft.clientIds[0]" :disabled="busy" @reading="reading.primary=$event" @fields="applyCardFields('primary',$event)" @files="cardFiles.primary=$event"/><h5>{{ ft("Your policy") }}</h5><p>{{ ft("The office determines whether this is primary or secondary coverage for each client.") }}</p><InsurancePolicyFields :scope-key="`${insuranceDraft.clientIds.join(',')}:${draftVersion}:primary`" v-model="insuranceDraft.primary" />
           <label class="check"><input v-model="hasSecondary" type="checkbox" /> {{ ft("Add another policy you hold") }}</label>
-          <template v-if="hasSecondary"><InsuranceCardReader :key="`secondary:${draftVersion}`" :agency-id="agencyId" :client-id="insuranceDraft.clientIds[0]" :disabled="busy" @fields="applyCardFields('secondary',$event)" @files="cardFiles.secondary=$event"/><h5>{{ ft("Additional policy") }}</h5><InsurancePolicyFields :scope-key="`${insuranceDraft.clientIds.join(',')}:${draftVersion}:secondary`" v-model="insuranceDraft.secondary" /></template>
+          <template v-if="hasSecondary"><InsuranceCardReader :key="`secondary:${draftVersion}`" :agency-id="agencyId" :client-id="insuranceDraft.clientIds[0]" :disabled="busy" @reading="reading.secondary=$event" @fields="applyCardFields('secondary',$event)" @files="cardFiles.secondary=$event"/><h5>{{ ft("Additional policy") }}</h5><InsurancePolicyFields :scope-key="`${insuranceDraft.clientIds.join(',')}:${draftVersion}:secondary`" v-model="insuranceDraft.secondary" /></template>
           <label class="check"><input v-model="coverageConfirmed" type="checkbox" required /> {{ ft("I confirm that the selected clients are covered. I have checked the subscriber and member details; I understand the office must verify benefits.") }}</label>
-          <div class="actions"><button class="btn btn-primary" :disabled="busy || !coverageConfirmed">{{ ft("Save coverage") }}</button><button class="btn btn-secondary" type="button" @click="insuranceDraft = null">{{ ft("Cancel") }}</button></div>
+          <div class="actions"><button class="btn btn-primary" :disabled="busy || reading.primary || reading.secondary || !coverageConfirmed">{{ ft("Save coverage") }}</button><button class="btn btn-secondary" type="button" :disabled="busy" @click="insuranceDraft = null">{{ ft("Cancel") }}</button></div>
         </form>
       </template>
     </template>
@@ -81,15 +86,16 @@ import {useFamilyLocale} from '../../composables/useFamilyLocale';
 const {ft,locale:familyLocale}=useFamilyLocale();
 import InsuranceCardReader from '../billing/InsuranceCardReader.vue';
 import InsuranceCardTasks from '../billing/InsuranceCardTasks.vue';
-import { ref, computed, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import api from '../../services/api';
 import SecureCardSetup from '../billing/SecureCardSetup.vue';
 import QaTestCardSetup from '../billing/QaTestCardSetup.vue';
 import QaPendingPayments from '../billing/QaPendingPayments.vue';
 import InsurancePolicyFields from '../billing/InsurancePolicyFields.vue';
+const reading = ref({primary:false, secondary:false});
 const insuranceRevision = ref(0),draftVersion=ref(0),cardFiles=ref({primary:{},secondary:{}});
 function applyCardFields(slot,fields){if(!insuranceDraft.value)return;for(const [key,value] of Object.entries(fields))if(value&&!insuranceDraft.value[slot][key])insuranceDraft.value[slot][key]=value;coverageConfirmed.value=false;}
-const props = defineProps({ agencyId:[Number,String], guardianUserId:[Number,String], clientId:[Number,String], learningOnly:Boolean, section:{type:String,default:'all'} });
+const props = defineProps({ agencyId:[Number,String], guardianUserId:[Number,String], clientId:[Number,String], learningOnly:Boolean, startWithCard:Boolean, section:{type:String,default:'all'} });
 const data = ref(null), loading = ref(false), error = ref(''), notice = ref(''), busy = ref(false), showCard = ref(false), removingCard = ref(null), authorization = ref(null), signature = ref(''), accepted = ref(false), limitDollars = ref(''), cardSelections = ref({}), insuranceDraft = ref(null), hasSecondary = ref(false), coverageConfirmed = ref(false);
 const scopedClients = computed(() => (data.value?.clients || []).filter(c => !props.clientId || Number(c.clientId) === Number(props.clientId)));
 const scopedProfiles = computed(() => (data.value?.profiles || []).filter(p => !props.clientId || p.clientIds?.some(id => Number(id) === Number(props.clientId))));
@@ -117,28 +123,73 @@ function assign(client) { return perform(() => api.post(`/guardian-billing/clien
 function revoke(client) { return perform(() => api.delete(`/guardian-billing/clients/${client.clientId}/recurring`,{params:{agencyId:props.agencyId}}),'Recurring authorization revoked.'); }
 function removeCard() { const id=removingCard.value.id; return perform(async () => {await api.delete(`/guardian-billing/payment-cards/${id}`,{params:{agencyId:props.agencyId}});removingCard.value=null;},'Card removed and its authorizations revoked.'); }
 function cardSaved() { showCard.value=false; notice.value='Card saved. Select which clients will use it.'; void load(); }
+watch(() => props.startWithCard, requested => { showCard.value = requested; });
 const insuranceForm = ref(null);
 async function editInsurance(profile) { draftVersion.value++;cardFiles.value={primary:{},secondary:{}};insuranceDraft.value={profileId:profile?.id,coverageScope:profile?.coverageScope || 'client',clientIds:[...(profile?.clientIds || (props.clientId ? [Number(props.clientId)] : []))],primary:{...(profile?.primary || {})},secondary:{...(profile?.secondary || {})}}; hasSecondary.value=!!profile?.secondary; coverageConfirmed.value=false; await nextTick(); insuranceForm.value?.scrollIntoView?.({block:"start",behavior:"smooth"}); insuranceForm.value?.querySelector("input,select")?.focus({preventScroll:true}); }
+watch([insuranceDraft, hasSecondary], () => { coverageConfirmed.value = false; }, {deep:true,flush:'sync'});
+onBeforeUnmount(() => { generation++; });
 async function saveInsurance() {
- if(busy.value||!insuranceDraft.value||!coverageConfirmed.value)return;
- const payload={...insuranceDraft.value,agencyId:props.agencyId,coverageConfirmed:coverageConfirmed.value,secondary:hasSecondary.value?insuranceDraft.value.secondary:null};
- const files=Object.entries(cardFiles.value).filter(([slot])=>slot==='primary'||hasSecondary.value).flatMap(([slot,sides])=>Object.entries(sides).map(([side,file])=>({slot:`${slot}_${side}`,file})));
- busy.value=true;error.value='';notice.value='';const current=generation;
- try{
-  const {data:result}=await api.post('/guardian-billing/insurance',payload);
-  if(current!==generation)return;
-  insuranceDraft.value.profileId=result.profileId; // retries update this policy, never create duplicates
-  if(files.length){const {data:tasks}=await api.get('/family-billing/insurance-cards',{params:{agencyId:props.agencyId}});const task=tasks.tasks.find(t=>Number(t.profileId)===Number(result.profileId));if(!task)throw new Error('Coverage saved. Card upload is unavailable; refresh and try the card upload section.');
-   for(const item of files){if(!task.uploadSlots.includes(item.slot))continue;const form=new FormData();form.append('file',item.file);form.append('slot',item.slot);form.append('cycle',task.cycle);await api.post(`/family-billing/insurance-cards/${result.profileId}/upload`,form,{params:{agencyId:props.agencyId},headers:{'Content-Type':'multipart/form-data'}});}
+  if (busy.value || reading.value.primary || reading.value.secondary || !insuranceDraft.value || !coverageConfirmed.value) return;
+  const current = generation;
+  const agencyId = props.agencyId;
+  const draft = insuranceDraft.value;
+  const payload = {...draft, agencyId, coverageConfirmed:true, secondary:hasSecondary.value ? draft.secondary : null};
+  const files = Object.entries(cardFiles.value)
+    .filter(([policy]) => policy === 'primary' || hasSecondary.value)
+    .flatMap(([policy, sides]) => Object.entries(sides).map(([side,file]) => ({policy,side,slot:policy+'_'+side,file})));
+  busy.value = true;
+  error.value = '';
+  notice.value = '';
+  let policySaved = false;
+  let uploaded = 0;
+  try {
+    const {data:result} = await api.post('/guardian-billing/insurance', payload);
+    if (current !== generation) return;
+    policySaved = true;
+    draft.profileId = result.profileId;
+    if (files.length) {
+      const {data} = await api.get('/family-billing/insurance-cards', {params:{agencyId}});
+      if (current !== generation) return;
+      const task = data.tasks.find(t => Number(t.profileId) === Number(result.profileId));
+      if (!task) throw new Error('Card upload is unavailable.');
+      for (const {policy,side,slot,file} of files) {
+        if (current !== generation) return;
+        if (!task.uploadSlots.includes(slot)) continue;
+        const form = new FormData();
+        form.append('file',file);
+        form.append('slot',slot);
+        form.append('cycle',task.cycle);
+        await api.post(`/family-billing/insurance-cards/${result.profileId}/upload`, form, {params:{agencyId}});
+        if (current !== generation) return;
+        delete cardFiles.value[policy][side];
+        uploaded++;
+      }
+    }
+    insuranceDraft.value = null;
+    cardFiles.value = {primary:{},secondary:{}};
+    insuranceRevision.value++;
+    notice.value = uploaded < files.length ? ft('Coverage saved. Only eligible card images were uploaded.') :
+      uploaded ? ft('Your coverage and selected card images were saved for billing review.') : ft('Your coverage was saved for office review.');
+    await load();
+  } catch (e) {
+    if (current === generation) error.value = policySaved ? ft('Your coverage was saved. A card upload could not finish. Review your images and retry.') :
+      e.response?.data?.error?.message || ft('Coverage could not be saved. Please try again.');
+  } finally {
+    busy.value = false;
   }
-  if(current!==generation)return;insuranceDraft.value=null;cardFiles.value={primary:{},secondary:{}};insuranceRevision.value++;notice.value='Your coverage and selected card images were saved for billing review.';await load();
- }catch(e){if(current===generation)error.value=e.response?.data?.error?.message||e.message||'Coverage could not be saved. Please try again.';}finally{busy.value=false;}
 }
-watch(()=>[props.agencyId,props.guardianUserId,props.clientId,props.section,props.learningOnly],()=>{showCard.value=false;authorization.value=null;insuranceDraft.value=null;removingCard.value=null;notice.value='';void load();},{immediate:true});
+watch(()=>[props.agencyId,props.guardianUserId,props.clientId,props.section,props.learningOnly],()=>{showCard.value=props.startWithCard;authorization.value=null;insuranceDraft.value=null;removingCard.value=null;notice.value='';void load();},{immediate:true});
 </script>
 <style scoped>
 .family-billing{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.family-billing>header,.family-billing>.client-grid,.family-billing>p,.family-billing>form{grid-column:1/-1}.family-billing>header p{font-size:14px;color:#566b84;margin-top:6px}.family-billing .section-head h4{font-size:18px;color:#1d3554}.family-billing .saved-row{background:var(--portal-tint,#f2f6fb);padding:18px;border:1px solid #e0e8f3}.family-billing .policy-summary{border-color:#dfe8f1;padding:20px}.family-billing .policy-summary h5{color:var(--portal-accent,#2459ad);font-size:20px}.family-billing .billing-card{box-shadow:0 3px 14px #193e7310}.family-billing input,.family-billing select{font:inherit}.family-billing :deep(.btn-primary){background:var(--portal-accent,#2459ad);color:var(--portal-on-accent,#fff)}
 @media(max-width:1100px){.family-billing{grid-template-columns:minmax(0,1fr)}}
 
 .family-billing { display:grid; gap:20px; color:var(--text-primary,#0f172a); } header p { max-width:850px; } h3,h4,h5 { margin:0 0 10px; } h5 {font-size:16px} p {line-height:1.5} .client-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px} .billing-card {padding:22px;border:1px solid var(--border,#cbd5e1);border-radius:14px;background:white;display:grid;gap:12px;align-content:start} .billing-card p {margin:0} .section-head,.saved-row,.actions {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap} .saved-row {padding:12px;background:#f8fafc;border-radius:8px} label {display:grid;gap:6px} input:not([type=checkbox]),select {padding:10px;border:1px solid #94a3b8;border-radius:7px;max-width:100%;color:#0f172a;background:white} .check {display:flex;align-items:flex-start;gap:10px}.check input {margin-top:4px}form.billing-card {scroll-margin-top:190px}.authorization {border-color:#2563eb}.notice {padding:14px;background:#eff6ff;border-radius:8px}.error {color:#b91c1c}.status {color:#334155;font-weight:600}.policy-summary {padding:16px;border:1px solid #cbd5e1;border-radius:10px;display:grid;gap:10px} fieldset {border:1px solid #cbd5e1;border-radius:8px;display:grid;gap:10px}button {white-space:normal;text-align:left}
+</style>
+
+<style scoped>
+.wallet-first{display:flex;flex-direction:column}
+.wallet-first header,.wallet-first>p,.wallet-first .wallet-section{order:-1}
+.billing-settings summary{min-height:44px;display:list-item;align-content:center;cursor:pointer}
+.client-grid{gap:8px}.client-grid .billing-card{padding:12px}.client-grid h4,.client-grid p{margin:3px 0}
 </style>

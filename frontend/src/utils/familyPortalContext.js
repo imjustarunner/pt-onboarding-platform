@@ -64,7 +64,13 @@ export function auricWellAccountDestination({hostname,role,organizations,request
 // The overview's flags come from the server's guardian relationship checks.
 // A linked profile is not permission to preload its private record panels.
 export function familyProfileHasRecordAccess(profile) {
-  return !!profile && !profile.no_view && !profile.guardian_portal_locked;
+  if (!profile || profile.no_view || profile.guardian_portal_locked) return false;
+  try {
+    const permissions = typeof profile.permissions_json === 'string' ? JSON.parse(profile.permissions_json) : profile.permissions_json;
+    return !permissions?.billingOnly && !permissions?.noView && !permissions?.noViewOtherGuardian;
+  } catch {
+    return false;
+  }
 }
 
 // Inspect all authorized service contexts before choosing learning-only copy.

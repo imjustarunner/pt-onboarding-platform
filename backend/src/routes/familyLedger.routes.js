@@ -72,7 +72,10 @@ router.post('/balances/:id/split',run(async(req,res)=>res.json(await requestSpli
 router.post('/splits/:id/respond',run(async(req,res)=>res.json(await respondToSplit({...req.body,...context(req),requestId:positiveId(req.params.id)}))));
 router.post('/plans/:id/accept',run(async(req,res)=>{await acceptPlan({...req.body,...context(req),planId:positiveId(req.params.id)});res.json({success:true});}));
 router.post('/plans/:id/cancel',run(async(req,res)=>{await cancelPlan({...context(req),planId:positiveId(req.params.id),staff:false});res.json({success:true});}));
-router.get('/tasks',run(async(req,res)=>res.json({tasks:await listPaymentTasks(context(req))})));
+router.get('/tasks',run(async(req,res)=>{
+  const clientId = req.query.clientId == null ? null : positiveId(req.query.clientId);
+  res.json({tasks:await listPaymentTasks({...context(req),clientId})});
+}));
 router.get('/tasks/:id',run(async(req,res)=>res.json(await getPaymentTask({...context(req),taskId:positiveId(req.params.id)}))));
 router.get('/task-link/:token',limited,run(async(req,res)=>res.json(await getPaymentTask({userId:req.user.id,token:req.params.token}))));
 for(const action of ['authorize','complete']){const fn=action==='authorize'?authorizePaymentTask:completePaymentTask;router.post(`/task-link/:token/${action}`,limited,run(async(req,res)=>res.json(await fn({...req.body,userId:req.user.id,token:req.params.token,ip:req.ip,userAgent:req.get('user-agent')}))));router.post(`/tasks/:id/${action}`,limited,run(async(req,res)=>res.json(await fn({...req.body,...context(req),taskId:positiveId(req.params.id)}))));}
