@@ -76,17 +76,22 @@ export function hasMatchingClientBirthDate(a, b) {
   return Boolean(date && date === validBirthDate(b.date_of_birth));
 }
 
+export function compatibleClientLegalNames(a,b) {
+  const names=[a,b].map(row=>fullNameMatchKey(row.full_name).split(' ').filter(Boolean));
+  if(names.some(tokens=>tokens.length<2) || [a,b].some(row=>looksLikeInitialsOnly(row.full_name,row.initials)))return false;
+  const suffix=tokens=>NAME_SUFFIXES.has(tokens.at(-1))?tokens.pop():'';
+  if(suffix(names[0])!==suffix(names[1]))return false;
+  if(names[0].length!==names[1].length)return false;
+  return names[0].every((token,index)=>token===names[1][index] || (index>0 && index<names[0].length-1
+    && (token.length===1 || names[1][index].length===1) && token[0]===names[1][index][0]));
+}
 export function hasMatchingClientIdentity(a, b) {
-  if (!hasMatchingClientBirthDate(a, b)) return false;
-  const name = fullNameMatchKey(a.full_name);
-  return Boolean(name && name === fullNameMatchKey(b.full_name)
-    && !looksLikeInitialsOnly(a.full_name) && !looksLikeInitialsOnly(b.full_name));
+  return hasMatchingClientBirthDate(a,b) && compatibleClientLegalNames(a,b);
 }
 
 export function requireMatchingClientIdentities(records) {
-  const [first, ...others] = records;
-  if (others.some(record => !hasMatchingClientIdentity(first, record))) {
-    throw Object.assign(new Error('Charts must have the same legal name and birth date before they can be merged or linked. Review and correct the chart details first.'), { status: 409 });
+  if(records.some((row,index)=>records.slice(index+1).some(other=>!hasMatchingClientIdentity(row,other)))) {
+    throw Object.assign(new Error('Charts must have the same legal name and birth date before they can be merged or linked. A middle initial may match its full middle name; conflicting names or dates require correction first.'), { status: 409 });
   }
 }
 
@@ -191,12 +196,26 @@ export function groupClientsByFirstLastName(clients, { minGroupSize = 2 } = {}) 
     groups.push({ key, firstName, lastName, confidence: confidenceForMembers(members), memberCount: members.length, members });
   }
 
+  const namedDobGroups=new Map();
+  for(const client of clients || []){
+    if(!parseFullName(client.full_name) || looksLikeInitialsOnly(client.full_name,client.initials) || !validBirthDate(client.date_of_birth))continue;
+    add(namedDobGroups,`${nameMatchKey(client.full_name)}|${validBirthDate(client.date_of_birth)}`,client);
+  }
+  for(const candidates of namedDobGroups.values()){
+    if(candidates.length<minGroupSize || !candidates.some((row,index)=>candidates.slice(index+1).some(other=>compatibleClientLegalNames(row,other)&&fullNameMatchKey(row.full_name)!==fullNameMatchKey(other.full_name))))continue;
+    const members=candidates.filter(row=>candidates.some(other=>other!==row&&compatibleClientLegalNames(row,other)));
+    if(members.length<minGroupSize)continue;
+    for(let i=groups.length-1;i>=0;i--)if(groups[i].members.every(row=>members.some(other=>Number(other.id)===Number(row.id))))groups.splice(i,1);
+    const name=parseFullName(members[0].full_name);
+    groups.push({key:`name-dob:${members[0].id}`,firstName:name.first,lastName:name.last,evidence:'name_variant_and_birth_date',confidence:'medium',memberCount:members.length,members});
+  }
+
   for (const [key, members] of initialsAndBirthDates) {
     if (members.length < minGroupSize) continue;
     const firstNameKey = nameKeysById.get(members[0].id);
     if (firstNameKey && names.get(firstNameKey).length === members.length
       && members.every((member) => nameKeysById.get(member.id) === firstNameKey)) continue;
-    if(groups.some(group=>group.members.length===members.length&&group.members.every(row=>members.some(other=>Number(other.id)===Number(row.id)))))continue;
+    if(groups.some(group=>members.every(row=>group.members.some(other=>Number(other.id)===Number(row.id)))))continue;
     // Use a chart ID for the group identifier so the key carries no birth date.
     groups.push({ key: `initials:${members[0].id}`, firstName: key.split('|')[0], lastName: '',
       evidence: 'initials_and_birth_date', confidence: 'medium', memberCount: members.length, members });

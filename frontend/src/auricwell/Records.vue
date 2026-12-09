@@ -1,7 +1,7 @@
 <template>
   <section class="aw-records aw-agenda">
     <header><div><p class="aw-eyebrow">{{ agency.name }}</p><h1>{{ title }}</h1><p class="aw-caption">{{ section==='appointments' ? 'Agenda · a read-only view of saved schedule records' : section==='clients' ? 'Find clients within your permitted caseloads' : 'Practice directory · active providers first' }}</p></div><div class="aw-record-actions"><RouterLink v-if="section==='appointments'" class="aw-schedule-link" :to="scheduleLink(slug,workspace.actorId,{},start)">Open My Schedule</RouterLink><button v-if="section==='clients' && canManageDuplicates" type="button" @click="duplicatesOpen=true">Review duplicates</button><button type="button" @click="refresh" :disabled="loading">Refresh</button></div></header>
-    <IdentityReviewDrawer v-if="duplicatesOpen" mode="duplicates" persona="clients" :agency-id="agency.id" @close="duplicatesOpen=false" @changed="refresh" />
+    <IdentityReviewDrawer v-if="duplicatesOpen" mode="duplicates" persona="clients" :agency-id="agency.id" @close="duplicatesOpen=false" @changed="refresh" @open-client="duplicatesOpen=false; router.push({path:`/${$event.agency_slug || slug}/clients`,query:{clientId:String($event.id)}})" />
     <nav v-if="section==='appointments'" class="aw-calendar-controls" aria-label="Schedule view">
       <button v-for="mode in ['agenda','week','day']" :key="mode" type="button" :aria-pressed="calendarView===mode" @click="changeView(mode)">{{ mode[0].toUpperCase()+mode.slice(1) }}</button>
       <button type="button" @click="moveDate(-1)">← Previous</button><button type="button" @click="today">Today</button><button type="button" @click="moveDate(1)">Next →</button>

@@ -41,9 +41,7 @@ function assertReviewableRecords(rows, allowed, expectedCount) {
   }
   const merged = rows.find(row => row.merged_into_client_id);
   if (merged) throw fail(409, `Chart #${merged.id} has already been merged. Open combined chart #${merged.merged_into_client_id}.`);
-  if (!schoolReconciliationIdentity(rows) && rows.some(row => String(row.status).toUpperCase() === 'ARCHIVED') && !rows.some(isSchoolChart)) {
-    throw fail(409, 'Choose active client charts.');
-  }
+
 }
 
 async function identitySets(db, records, allowed, lock = false) {
@@ -75,6 +73,9 @@ export async function reviewClientChartIdentity(user, keepId, sourceIds, {school
   const records = await loadReviewRecords(pool, ids);
   assertReviewableRecords(records, allowed, ids.length);
   const crossAgency = new Set(records.map(record => Number(record.agency_id))).size > 1;
+  if (!crossAgency && records.length !== 2 && records.some(isSchoolChart)) {
+    throw fail(409, 'Review school charts two at a time so their enrollment, appointment and paperwork history can be compared.');
+  }
   // Authorized database rows decide whether this is a school reconciliation;
   // directory projections and older callers may omit the school-mode flag.
   schoolReconciliation=!crossAgency && Boolean(schoolReconciliationIdentity(records));
@@ -86,20 +87,14 @@ export async function reviewClientChartIdentity(user, keepId, sourceIds, {school
       }
       throw fail(409, 'Verify the school charts’ legal names, initials and birth dates. An initials-only chart needs matching initials and birth date, or a shared school and a birth date verified on one chart.');
     }
-    if (records.some(row => String(row.status).toUpperCase() === 'ARCHIVED')) throw fail(409, 'Choose active charts to link across agencies.');
+    if (crossAgency && records.some(row => String(row.status).toUpperCase() === 'ARCHIVED')) throw fail(409, 'Choose active charts to link across agencies.');
     requireMatchingClientIdentities(records);
-  }
-  const [signed] = crossAgency ? [[]] : await clinicalPool.execute(`SELECT id FROM clinical_notes WHERE client_id IN (${sourceIds.map(()=>'?')}) AND provider_signed_at IS NOT NULL LIMIT 1`, sourceIds);
-  let claims=[];
-  if(!crossAgency){
-    try{[claims]=await clinicalPool.execute(`SELECT id FROM clinical_claims WHERE client_id IN (${sourceIds.map(()=>'?')}) LIMIT 1`,sourceIds);}
-    catch(error){if(error.code!=='ER_NO_SUCH_TABLE')throw error;}
   }
   const schoolIdentity=schoolReconciliation?schoolReconciliationIdentity(records):null;
   const evidence=schoolReconciliation?await schoolProtectedEvidence(pool,ids,{clinicalDb:clinicalPool}):null;
-  const preserveClinicalCharts = schoolReconciliation?schoolKeeperRequirement(evidence).blocked:(signed.length > 0 || claims.length > 0);
+  const preserveClinicalCharts = schoolReconciliation?schoolKeeperRequirement(evidence).blocked:false;
   const schoolLinkReviewToken=schoolReconciliation&&preserveClinicalCharts?createHash('sha256').update(JSON.stringify({ids,records,evidence})).digest('hex'):null;
-  if (crossAgency || preserveClinicalCharts) await identitySets(pool, records, allowed);
+  if (records.some(row=>row.identity_id)) await identitySets(pool, records, allowed);
   return { ids, records, allowed, crossAgency, preserveClinicalCharts, schoolReconciliation,schoolIdentity,schoolLinkReviewToken };
 }
 
@@ -139,6 +134,26 @@ export async function linkClientChartIdentity({ review, actorUserId,confirmSchoo
   } finally {
     db.release();
   }
+}
+
+// A same-agency merge retires source memberships and keeps any pre-existing
+// cross-agency identity on the surviving chart. Other agencies are not edited.
+export async function preserveMergedChartIdentity(db,{keepId,sourceIds,reviewedClientCharts,actorUserId}) {
+ const ids=[Number(keepId),...sourceIds.map(Number)];
+ const records=await loadReviewRecords(db,ids,true);
+ if(reviewedClientCharts && records.some(row=>String(row.identity_id || '')!==String(reviewedClientCharts.find(prior=>Number(prior.id)===Number(row.id))?.identity_id || '')))throw fail(409,'Chart links changed. Reopen the merge comparison.');
+ const groups=[...new Set(records.map(row=>row.identity_id).filter(Boolean))];
+ if(!groups.length)return;
+ const [members]=await db.execute(`SELECT client_id,identity_id FROM client_chart_identity_members WHERE identity_id IN (${groups.map(()=>'?')}) ORDER BY client_id FOR UPDATE`,groups);
+ if(groups.length>1 && members.some(row=>!ids.includes(Number(row.client_id))))throw fail(409,'These charts belong to different existing agency links. Review those links before merging.');
+ const keep=records.find(row=>Number(row.id)===Number(keepId));
+ const identity=keep.identity_id || groups[0];
+ if(!keep.identity_id){
+  await db.execute('INSERT INTO client_chart_identity_members(client_id,identity_id) VALUES (?,?)',[keepId,identity]);
+  await db.execute(`INSERT INTO client_status_history(client_id,changed_by_user_id,field_changed,from_value,to_value,note)
+   VALUES (?,?,'merge_retained_chart_identity',NULL,?,'Retained existing cross-agency chart link on the combined chart; other agencies unchanged')`,[keepId,actorUserId,identity]);
+ }
+ await db.execute(`DELETE FROM client_chart_identity_members WHERE client_id IN (${sourceIds.map(()=>'?')})`,sourceIds);
 }
 
 // Resolve identity only for chart rows already authorized by the caller.

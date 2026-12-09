@@ -9,7 +9,9 @@
         <button type="button" class="ih-close" @click="emit('close')">×</button>
       </header>
 
-      <p v-if="loading" class="ih-empty">Scanning…</p>
+      <ClientNameDuplicatesPanel v-if="clientDuplicateMode" :directory-agency="agencyId ? String(agencyId) : undefined"
+        @merged="emit('changed')" @open-client="emit('open-client', $event)" />
+      <p v-else-if="loading" class="ih-empty">Scanning…</p>
       <p v-else-if="error" class="ih-error">{{ error }}</p>
 
       <template v-else-if="mode === 'duplicates'">
@@ -157,13 +159,15 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import api from '../../services/api';
+import ClientNameDuplicatesPanel from './ClientNameDuplicatesPanel.vue';
 
 const props = defineProps({
   persona: { type: String, required: true },
   mode: { type: String, required: true },
   agencyId: { type: [String, Number], default: null }
 });
-const emit = defineEmits(['close', 'changed']);
+const emit = defineEmits(['close', 'changed', 'open-client']);
+const clientDuplicateMode = computed(() => props.persona === 'clients' && props.mode === 'duplicates');
 
 const loading = ref(false);
 const error = ref('');
@@ -184,6 +188,7 @@ const subtitle = computed(() => {
   if (props.mode === 'tests') {
     return 'Hogwarts, known demo names, test switcher, no-login demo accounts, and people already taken off disclosure. False positives are OK — uncheck Demo.';
   }
+  if (clientDuplicateMode.value) return 'Compare and merge duplicate charts within an agency, or link charts across agencies. Inactive charts are included.';
   return 'Possible duplicates with a match percent. Review the smart merge; newest filled values win unless you override.';
 });
 
@@ -220,6 +225,7 @@ function queryParams() {
 }
 
 async function load() {
+  if (clientDuplicateMode.value) return;
   loading.value = true;
   error.value = '';
   try {

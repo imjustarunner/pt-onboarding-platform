@@ -40,6 +40,25 @@ describe('looksLikeInitialsOnly', () => {
 });
 
 describe('groupClientsByFirstLastName', () => {
+  it('includes all three complete-name and middle-initial office variants in one reviewed candidate group', () => {
+    const rows = ['Alex Morgan Rivera', 'Rivera, Alex M.', 'Alex Morgan Rivera'].map((full_name, i) => ({
+      id: i + 1, agency_id: 2, client_type: 'clinical', full_name, date_of_birth: '2014-04-01', status: i === 2 ? 'ARCHIVED' : 'ACTIVE'
+    }));
+    const groups = groupClientsByFirstLastName(rows);
+    assert.equal(groups.length, 1);
+    assert.deepEqual(groups[0].members.map(row => row.id).sort(), [1, 2, 3]);
+    assert.doesNotThrow(() => requireMatchingClientIdentities(rows));
+  });
+
+  it('requires every pair to match so an initial cannot bridge two different full middle names', () => {
+    const rows = ['Alex M. Rivera', 'Alex Morgan Rivera', 'Alex Michael Rivera'].map((full_name, i) => ({
+      id: i + 1, full_name, date_of_birth: '2014-04-01'
+    }));
+    assert.throws(() => requireMatchingClientIdentities(rows), { status: 409 });
+    assert.throws(() => requireMatchingClientIdentities([rows[0], { ...rows[1], date_of_birth: '2014-04-02' }]), { status: 409 });
+    assert.throws(() => requireMatchingClientIdentities([rows[0], { ...rows[1], full_name: 'Alex Morgan Rivera Jr' }]), { status: 409 });
+    assert.throws(() => requireMatchingClientIdentities([rows[0], { ...rows[1], date_of_birth: null }]), { status: 409 });
+  });
   it('keeps distinct middle names and suffixes out of duplicate groups', () => {
     const names = ['DEMO QA Adult Exchange', 'DEMO QA Manual Exchange',
       'Cancel Day School Email QA', 'Cancel Day School Two Guardians QA',

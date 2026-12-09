@@ -1,3 +1,5 @@
+import {prepareSignedClientMerge,verifySignedClientMerge} from './clientSignedMergeRetention.service.js';
+import {preserveMergedChartIdentity} from './clientChartIdentity.service.js';
 import {createHash} from 'node:crypto';
 import { clinicalDraftHistoryEnabled } from './clinicalDraftHistory.service.js';
 import { beginClientMergeTransaction } from './clientMergeTransaction.service.js';
@@ -245,7 +247,7 @@ async function loadClientById(id, {schoolReconciliation=false}={}) {
   const sql=schoolReconciliation
     ? `SELECT c.*,org.organization_type,cs.status_key AS client_status_key,cs.label AS client_status_label,${schoolDuplicateChartColumns}
       FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id LEFT JOIN client_statuses cs ON cs.id=c.client_status_id WHERE c.id=? LIMIT 1`
-    : 'SELECT * FROM clients WHERE id = ? LIMIT 1';
+    : `SELECT c.*,(SELECT h.to_value FROM client_status_history h WHERE h.client_id=c.id AND h.field_changed='merged_into_client' ORDER BY h.id DESC LIMIT 1) AS merged_into_client_id FROM clients c WHERE c.id = ? LIMIT 1`;
   const [rows] = await pool.execute(sql, [id]);
   return rows?.[0] || null;
 }
@@ -275,6 +277,7 @@ export async function previewClientMerge({ keepId, sourceIds, fieldChoices = {},
     if (row) others.push(row);
   }
   if (!keep || !others.length) throw Object.assign(new Error('Keep and source records are required'), { status: 400 });
+  if ([keep,...others].some(row=>row.merged_into_client_id)) throw Object.assign(new Error('A selected chart has already been merged. Open the combined chart before reviewing another merge.'),{status:409});
   const schoolPlan=schoolReconciliation?buildSchoolReconciliation([keep,...others],keepId,{updateSourceId:schoolUpdateSourceId,fieldChoices}):null;
   if(!schoolPlan)requireMatchingClientIdentities([keep, ...others]);
   const [guardianRows]=await pool.execute(`SELECT g.client_id,g.guardian_user_id,g.access_enabled,g.permissions_json,g.relationship_type,u.first_name,u.last_name
@@ -298,6 +301,7 @@ export async function previewClientMerge({ keepId, sourceIds, fieldChoices = {},
   const publicRow = row => Object.fromEntries(['id', 'agency_id', ...CLIENT_MERGE_FIELDS.map(f => f.key)]
     .map(key => [key, row[key]]));
   const fields=buildMergePreview({ keep, others, fields: CLIENT_MERGE_FIELDS, fieldChoices });
+  if(!schoolPlan && !Object.hasOwn(fieldChoices,'status')){const lifecycle=fields.find(field=>field.key==='status');if(lifecycle){lifecycle.chosenValue=keep.status;lifecycle.chosenSourceId=keep.id;}}
   const identifier = fields.find(field => field.key === 'identifier_code');
   if (identifier) {
     const validCode = row => /^\d{6}$/.test(String(row.identifier_code || ''));
@@ -445,7 +449,7 @@ export async function mergeClients(args) {
       throw error;
     }
   }:execIgnore;
-  let clinicalConn = null,physicalClinicalConn=null,schoolResult=null,mergeTransaction=null;
+  let clinicalConn = null,physicalClinicalConn=null,schoolResult=null,mergeTransaction=null,signedRetention=null;
   try {
     try {
       const clinicalPool = (await import('../config/clinicalDatabase.js')).default;
@@ -467,8 +471,8 @@ export async function mergeClients(args) {
     const [locked] = await conn.execute(schoolReconciliation
       ? `SELECT c.*,org.organization_type,cs.status_key AS client_status_key,cs.label AS client_status_label,${schoolDuplicateChartColumns}
         FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id LEFT JOIN client_statuses cs ON cs.id=c.client_status_id WHERE c.id IN (${ids.map(()=>'?').join(',')}) ORDER BY c.id FOR UPDATE`
-      : `SELECT id,agency_id,status,full_name,date_of_birth FROM clients WHERE id IN (${ids.map(()=>'?').join(',')}) ORDER BY id FOR UPDATE`,ids);
-    if (locked.length !== ids.length || locked.some(row => Number(row.agency_id) !== Number(preview.keep.agency_id) || (schoolReconciliation ? row.merged_into_client_id : row.status === 'ARCHIVED'))) {
+      : `SELECT c.id,c.agency_id,c.status,c.full_name,c.date_of_birth,(SELECT h.to_value FROM client_status_history h WHERE h.client_id=c.id AND h.field_changed='merged_into_client' ORDER BY h.id DESC LIMIT 1) AS merged_into_client_id FROM clients c WHERE c.id IN (${ids.map(()=>'?').join(',')}) ORDER BY c.id FOR UPDATE`,ids);
+    if (locked.length !== ids.length || locked.some(row => Number(row.agency_id) !== Number(preview.keep.agency_id) || row.merged_into_client_id)) {
       throw Object.assign(new Error('Client records changed or belong to different agencies. Refresh the merge review.'), { status: 409 });
     }
     let schoolPlan=null,schoolSnapshot=null;
@@ -482,19 +486,15 @@ export async function mergeClients(args) {
       if(keeper.requiredKeepId && keeper.requiredKeepId!==Number(keepId))throw Object.assign(new Error(`Keep chart #${keeper.requiredKeepId} to preserve its appointment and clinical evidence. Refresh the comparison to select it; older school care and newer update work will still be retained.`),{status:409});
       if(!schoolPlan.identity.birthDate)throw Object.assign(new Error('Verify and save a birth date on one chart before merging this school pair.'),{status:409});
     }else requireMatchingClientIdentities(locked);
-    if (reviewedClientCharts) {
-      const sourceChartIds = ids.filter(id => id !== Number(keepId));
-      const [sourceLinks] = await conn.execute(`SELECT client_id FROM client_chart_identity_members
-        WHERE client_id IN (${sourceChartIds.map(() => '?').join(',')}) FOR UPDATE`, sourceChartIds);
-      if (sourceLinks.length || locked.some(row => Number(row.agency_id) !== Number(reviewedClientCharts.find(chart => Number(chart.id) === Number(row.id))?.agency_id))) {
-        throw Object.assign(new Error('Chart affiliations changed. Reopen the duplicate review.'), { status: 409 });
-      }
+    if (reviewedClientCharts && locked.some(row=>Number(row.agency_id)!==Number(reviewedClientCharts.find(chart=>Number(chart.id)===Number(row.id))?.agency_id)))throw Object.assign(new Error('Chart affiliations changed. Reopen the duplicate review.'),{status:409});
+    await preserveMergedChartIdentity(conn,{keepId,sourceIds:preview.others.map(row=>row.id),reviewedClientCharts,actorUserId});
+    if(schoolPlan){await assertClientMergePreservesSignedNotes(clinicalConn,preview.others.map(row=>row.id));await assertClientMergePreservesSignedNotes(conn,preview.others.map(row=>row.id));await assertSchoolMergeSourceCanMove(conn,preview.others.map(row=>row.id));}
+    else {
+      signedRetention=await prepareSignedClientMerge(clinicalConn,{keepId,agencyId:preview.keep.agency_id,sourceIds:preview.others.map(row=>row.id),mergeOperationId:mergeTransaction.id,actorUserId});
+      await pool.execute("UPDATE client_merge_operations SET manifest_json=JSON_SET(manifest_json,'$.signedRecordRetention',CAST(? AS JSON)) WHERE id=? AND state='preparing'",[JSON.stringify(signedRetention),mergeTransaction.id]);
     }
-    await assertClientMergePreservesSignedNotes(clinicalConn || conn, preview.others.map(row => row.id));
-    if(schoolPlan){await assertClientMergePreservesSignedNotes(conn,preview.others.map(row=>row.id));await assertSchoolMergeSourceCanMove(conn,preview.others.map(row=>row.id));}
     const clinicalInventory=await mergeClinicalInventory(clinicalConn,ids,{lock:true});
     const mainInventory=await mainMergeInventory(conn,ids,{lock:true});
-    await assertClientMergePreservesSignedNotes(clinicalConn,preview.others.map(row=>row.id));
     if(JSON.stringify(clinicalInventory.records)!==JSON.stringify(preview.retention.filter(row=>row.table && !mainInventory.some(main=>main.table===row.table))) || clinicalMergeFingerprint(clinicalInventory)!==preview.clinicalRetentionFingerprint)throw Object.assign(new Error('Clinical records changed. Reopen the merge review.'),{status:409});
     await preserveMergeProviders(conn,keepId,preview.others.map(row=>row.id),actorUserId);
     await moveClinicalMergeRecords(clinicalConn,keepId,preview.others.map(row=>row.id),clinicalInventory);
@@ -561,6 +561,7 @@ export async function mergeClients(args) {
         VALUES (?, ?, 'merged_into_client', ?, ?, 'Duplicate reviewed and merged; signed enrollment files and signer ownership retained')`,
       [other.id, actorUserId, String(other.id), String(keepId)]);
     }
+    if(signedRetention)await verifySignedClientMerge(clinicalConn,signedRetention);
     await mergeTransaction.commit();
   } catch (err) {
     if(mergeTransaction) await mergeTransaction.rollback();

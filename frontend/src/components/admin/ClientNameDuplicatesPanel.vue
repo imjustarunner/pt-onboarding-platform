@@ -4,7 +4,7 @@
       <div>
         <h2 class="cnd-title">{{ manualGroup ? 'Merge selected accounts' : 'Possible duplicates' }}</h2>
         <p class="cnd-sub">
-          {{ manualGroup ? 'Compare the two selected charts and choose which chart to keep.' : 'Compare charts flagged by name or by initials and birth date.' }}
+          {{ manualGroup ? 'Compare the selected charts and choose which chart to keep.' : 'Compare charts flagged by name or by initials and birth date.' }}
         </p>
       </div>
       <button v-if="manualGroup" type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="$emit('close')">Close</button>
@@ -15,7 +15,7 @@
             <option v-for="agency in agencies" :key="agency.id" :value="agency.id">{{ agency.name }}</option>
           </select>
         </label>
-        <label class="cnd-include"><input v-model="includeArchived" type="checkbox" :disabled="merging" /> Include archived non-school charts</label>
+        <label class="cnd-include"><input v-model="includeArchived" type="checkbox" :disabled="merging" /> Include inactive / archived clients</label>
         <DirectorySortControls v-model:field="groupSort" v-model:order="groupOrder" :fields="groupSortFields" label="Sort duplicate groups" />
       </div>
     </div>
@@ -135,7 +135,7 @@
             </div>
             <p v-else>Current school, office, and provider assignments stay with the record you keep. Prior program affiliations remain in its history. Uploaded enrollment documents and guardian links are retained.</p>
 
-            <p>All retained affiliations and provider assignments appear on the combined client record. Existing guardian accounts stay linked with their reviewed permissions. Clinical documents and enrollment files retain their original signatures.</p>
+            <p>All retained affiliations and provider assignments appear on the combined client record. Existing guardian accounts stay linked with their reviewed permissions. Signed clinical versions, signatures, submitted claim payloads, and enrollment files retain their original evidence. The reviewed merge consolidates their chart associations into the chart you keep.</p>
             <section v-if="mergePreview.retention?.length" aria-label="Records retained in merge">
               <h4>Records retained from each chart</h4>
               <table class="cnd-table"><thead><tr><th>Records</th><th v-for="chart in [mergePreview.keep,...mergePreview.others]" :key="chart.id">Chart #{{ chart.id }}</th></tr></thead>
@@ -184,8 +184,8 @@ const groups = ref([]);
 const linkedAgencyCharts = ref([]);
 const agencies = ref([]);
 const props = defineProps({ directoryAgency: String, selectedRecords: Array });
-const manualGroup = computed(() => props.selectedRecords?.length === 2
-  ? { key: 'selected-records', memberCount: 2, members: props.selectedRecords }
+const manualGroup = computed(() => props.selectedRecords?.length >= 2 && props.selectedRecords.length <= 20
+  ? { key: 'selected-records', memberCount: props.selectedRecords.length, members: props.selectedRecords }
   : null);
 const combinedChart = ref(null);
 const retainedSources=ref([]);
@@ -244,9 +244,8 @@ function comparisonSources(group) {
   });
 }
 const isSchoolReviewChart = row => row.client_type === 'school' || row.organization_type === 'school'
-  || row.has_school_assignment || row.inactiveMergeEligible;
-const canCompareChart = row => !row.merged_into_client_id
-  && (String(row.status).toUpperCase() !== 'ARCHIVED' || isSchoolReviewChart(row));
+  || row.has_school_assignment;
+const canCompareChart = row => !row.merged_into_client_id;
 function mostRecentChart(members) {
   const school=members.filter(row=>isSchoolReviewChart(row));
   if(school.length&&new Set(members.map(row=>Number(row.agency_id))).size===1){
@@ -254,7 +253,7 @@ function mostRecentChart(members) {
     return [...school].sort((a,b)=>stamp(a)-stamp(b)||Number(a.id)-Number(b.id))[0].id;
   }
   const timestamp = row => Date.parse(row.updated_at || row.created_at || '') || 0;
-  return [...members].sort((a, b) => timestamp(b) - timestamp(a) || Number(Boolean(b.provider_name)) - Number(Boolean(a.provider_name)) || Number(a.id) - Number(b.id))[0]?.id ?? null;
+  return [...members].sort((a, b) => Number(String(a.status).toUpperCase()==='ARCHIVED')-Number(String(b.status).toUpperCase()==='ARCHIVED') || timestamp(b) - timestamp(a) || Number(Boolean(b.provider_name)) - Number(Boolean(a.provider_name)) || Number(a.id) - Number(b.id))[0]?.id ?? null;
 }
 const checkedCharts = reactive({});
 const selectedCharts = group => group.members.filter(member => canCompareChart(member)
@@ -313,7 +312,7 @@ async function applyMerge(group) {
       : { keepId, sourceIds: mergePreview.value.others.map(row => row.id), fieldChoices: { ...fieldChoices }, completedOrganizationIds: completedOrganizationIds.value, ...(mergePreview.value.retentionReviewToken ? {retentionReviewToken:mergePreview.value.retentionReviewToken} : {}), guardianAccessResolution: keepCurrentGuardianAccess.value ? 'keep_current' : null,
         ...(mergePreview.value.schoolReconciliation?{schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:mergePreview.value.schoolReconciliation.previewToken,...(updateChoiceId.value?{schoolUpdateSourceId:Number(updateChoiceId.value)}:{})}:{}) };
     const { data } = await api.post('/clients/merge', payload, { skipGlobalLoading: true });
-    if(mergePreview.value.schoolReconciliation && (data?.ok!==true||Number(data.result?.keepId)!==keepId))throw Error('The combined chart could not be verified. Refresh the comparison before continuing.');
+    if(!crossAgency && (data?.ok!==true || data?.result?.linked===true || (data?.result?.keepId!=null && Number(data.result.keepId)!==keepId)))throw Error('The combined chart could not be verified. Refresh the comparison before continuing.');
     if (crossAgency) {
       if (data?.result?.linked !== true) throw Error('The agency chart link could not be confirmed.');
       linkedAgencyCharts.value = chartsToLink;
@@ -331,7 +330,7 @@ async function applyMerge(group) {
 }
 const loading = ref(false);
 const error = ref('');
-const includeArchived = ref(false);
+const includeArchived = ref(true);
 let scan = 0;
 
 function displayName(group) {
@@ -371,7 +370,7 @@ async function loadGroups() {
     groups.value = Array.isArray(res.data?.groups) ? res.data.groups : [];
     for (const group of groups.value) {
       const active = group.members.filter(canCompareChart);
-      checkedCharts[group.key] = active.length === 2 ? active.map(row => Number(row.id)) : [];
+      checkedCharts[group.key] = active.length >= 2 && active.length <= 20 ? active.map(row => Number(row.id)) : [];
       keepByGroup[group.key] = mostRecentChart(active);
     }
   } catch (e) {

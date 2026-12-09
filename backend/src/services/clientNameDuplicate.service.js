@@ -1,5 +1,5 @@
 import pool from '../config/database.js';
-import { flaggedClientIdsFromGroups, groupClientsByFirstLastName, isSchoolChart, schoolChartOrganizationIds } from '../utils/clientNameDuplicate.js';
+import { flaggedClientIdsFromGroups, groupClientsByFirstLastName, schoolChartOrganizationIds } from '../utils/clientNameDuplicate.js';
 
 // Shared projection for the directory, merge preview and transactional reread.
 export const schoolDuplicateChartColumns = `
@@ -14,7 +14,7 @@ export async function findNameDuplicateGroups({
   agencyIds = [],
   agencyId = null,
   organizationId = null,
-  includeArchived = false
+  includeArchived = true
 } = {}) {
   if (!agencyIds.length) {
     return { groups: [], groupCount: 0, clientCount: 0 };
@@ -70,13 +70,13 @@ export async function findNameDuplicateGroups({
     .filter(({ members }) => members.some(member =>
       (!agencyId || Number(member.agency_id) === agencyId)
       && (!organizationId || Number(member.organization_id) === organizationId || schoolChartOrganizationIds(member).includes(organizationId))))
-    .filter(({ members }) => !members[0].identity_id || members.some(member => member.identity_id !== members[0].identity_id))
+    .filter(({ members }) => new Set(members.map(row=>Number(row.agency_id))).size<members.length || !members[0].identity_id || members.some(member => member.identity_id !== members[0].identity_id))
     .map(group => ({
       ...group,
       members: group.members.map(({ identity_id, merged_into_client_id, school_organization_ids, ...member }) => ({
         ...member,
         has_school_assignment: Boolean(school_organization_ids),
-        inactiveMergeEligible: isSchoolChart({ ...member, school_organization_ids })
+        inactiveMergeEligible: true
       }))
     }));
   return {

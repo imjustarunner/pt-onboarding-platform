@@ -9,7 +9,7 @@
   </template>
   <Records v-else section="clients" :agency="agency" :slug="slug"/>
   <ClientQuickLook :client="quickViewClient" :pinned="quickViewPinned" :presentation="presentation" @enter="cancelQuickViewClose" @leave="scheduleQuickViewClose" @close="closeClientPanel" @open="openChart"><template #extra="{client}"><ClientCareSnapshot :client="client" :snapshot="care" :loading="careLoading" :error="careError" :time-zone="actor.timezone||'America/Denver'"/><div class="preview-agency"><OrganizationBadge :name="client.agency_name" :icon="client.agency_icon"/><div v-for="org in client.affiliations||[]" :key="org.id"><OrganizationBadge :name="org.name" :icon="org.icon_file_path"/></div></div></template></ClientQuickLook>
-  <IdentityReviewDrawer v-if="duplicatesOpen" persona="clients" mode="duplicates" :agency-id="agency.id" @close="duplicatesOpen=false" @changed="load" />
+  <IdentityReviewDrawer v-if="duplicatesOpen" persona="clients" mode="duplicates" :agency-id="agency.id" @close="duplicatesOpen=false" @changed="load" @open-client="duplicatesOpen=false; openChart($event)" />
  </section>
 </template>
 <script setup>

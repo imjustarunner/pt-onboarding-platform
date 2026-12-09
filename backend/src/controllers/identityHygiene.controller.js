@@ -41,7 +41,7 @@ export async function getPeopleDuplicates(req, res, next) {
     if (!canReview(req.user?.role)) return deny(res);
     const persona = defaultPersona(req, 'employees');
     const agencyId = req.query.agencyId || req.query.agency_id || null;
-    const includeArchived = String(req.query.includeArchived || '') === 'true';
+    const includeArchived = req.query.includeArchived == null ? persona === 'clients' : String(req.query.includeArchived) === 'true';
     if (persona === 'clients') {
       if (!Number(agencyId)) return res.status(400).json({ error: { message: 'Choose an agency to review duplicate clients.' } });
       await assertEnrollmentAgencyMembership(req.user, Number(agencyId));
@@ -85,9 +85,6 @@ export async function previewPeopleMerge(req, res, next) {
       schoolReconciliation=review.schoolReconciliation;
       if (review.crossAgency || review.preserveClinicalCharts) return res.json({ crossAgency: true, preserveClinicalCharts: review.preserveClinicalCharts,
         ...(review.schoolReconciliation?{schoolLink:{identity:review.schoolIdentity,previewToken:review.schoolLinkReviewToken}}:{}),records: review.records.map(({ id, agency_name }) => ({ id, agency_name })) });
-      if (review.records.some(row => Number(row.id) !== keepId && row.identity_id)) {
-        return res.status(409).json({ error: { message: 'Keep the chart that is already linked to another agency.' } });
-      }
       await authorizeClientMerge(req.user, keepId, sourceIds);
     }
     const preview = persona === 'clients'
@@ -118,8 +115,8 @@ export async function applyPeopleMerge(req, res, next) {
         if (req.body?.confirmIdentity !== true) return res.status(400).json({ error: { message: 'Confirm the charts belong to the same person.' } });
         return res.json({ ok: true, result: await linkClientChartIdentity({ review, actorUserId: req.user.id,confirmSchoolIdentity:req.body?.confirmSchoolIdentity===true,schoolLinkReviewToken:req.body?.schoolLinkReviewToken }) });
       }
-      if (req.body?.confirmIdentity === true || review.records.some(row => Number(row.id) !== keepId && row.identity_id)) {
-        return res.status(409).json({ error: { message: 'Chart affiliations changed or the source is already linked. Reopen the duplicate review.' } });
+      if (req.body?.confirmIdentity === true) {
+        return res.status(409).json({ error: { message: 'This comparison is now a same-agency merge. Reopen the review and confirm the records to retain before merging.' } });
       }
       await authorizeClientMerge(req.user, keepId, sourceIds);
       reviewedClientCharts = review.records;
