@@ -28,6 +28,7 @@ import Client from '../models/Client.model.js';
 import ClientStatusHistory from '../models/ClientStatusHistory.model.js';
 import { generateUniqueSixDigitClientCode } from '../utils/clientCode.js';
 import { resolvePaperworkStatusId, seedClientAffiliations, seedClientPaperworkItems } from '../utils/clientProvisioning.js';
+import { enrichPendingClientsWithPacketStatus } from './enrollmentPacketQueue.service.js';
 import { getClientStatusIdByKey } from '../utils/clientStatusCatalog.js';
 import { loadClientEnrollmentSubjects, normalizeEnrollmentSubject } from './clientExchangeEnrollmentSubject.service.js';
 
@@ -680,7 +681,53 @@ export async function listPendingOfficeClients({ agencyId, includeSchool = false
       console.warn('[clientExchange] Enrollment subjects unavailable', { agencyId: aid, code: error?.code || error?.status || 'unavailable' });
     }
   }
+  if (includeSchool && clients.length) {
+    try {
+      await enrichPendingClientsWithPacketStatus(clients, aid, pool);
+    } catch (error) {
+      console.warn('[clientExchange] Packet status enrichment unavailable', { agencyId: aid, code: error?.code || 'unavailable' });
+    }
+  }
   return clients;
+}
+
+/**
+ * Dedicated enrollment packet worklist view with counts and next-packet pointer.
+ * Keeps administratively processed packets out of the Ready to process queue.
+ */
+export async function listEnrollmentPacketQueue({ agencyId, statusFilter = 'ready_to_process' }) {
+  const all = await listPendingOfficeClients({ agencyId, includeSchool: true });
+  const packetClients = all.filter((c) => Boolean(c.paperPacket?.hasPacket));
+  const counts = {
+    ready_to_process: 0,
+    in_progress: 0,
+    needs_followup: 0,
+    awaiting_insurance: 0,
+    processed: 0,
+    all_packets: packetClients.length,
+    all_enrollments: all.length
+  };
+  for (const client of packetClients) {
+    const status = client.paperPacket?.queueStatus || 'ready_to_process';
+    if (Object.prototype.hasOwnProperty.call(counts, status)) counts[status] += 1;
+  }
+  const normalized = String(statusFilter || 'ready_to_process').toLowerCase();
+  const items = normalized === 'all_enrollments'
+    ? all
+    : normalized === 'all_packets'
+      ? packetClients
+      : normalized === 'unprocessed'
+        ? packetClients.filter((c) => ['ready_to_process', 'in_progress'].includes(c.paperPacket?.queueStatus))
+        : packetClients.filter((c) => c.paperPacket?.queueStatus === normalized);
+  const nextReady = packetClients.find((c) => c.paperPacket?.queueStatus === 'ready_to_process' && !c.paperPacket?.isLockedByOther)
+    || packetClients.find((c) => c.paperPacket?.queueStatus === 'in_progress' && !c.paperPacket?.isLockedByOther)
+    || null;
+  return {
+    counts,
+    statusFilter: normalized,
+    nextPacketClientId: nextReady?.id || null,
+    clients: items
+  };
 }
 
 async function resolveAgencyRow(agencySlugOrId) {

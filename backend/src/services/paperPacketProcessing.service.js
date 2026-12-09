@@ -22,6 +22,13 @@ import { readClientInsurance, finalizePaperInsurance } from './clientInsurance.s
 import { isPaperSelfPayType, paperInsuranceCompletionIssues } from '../../../frontend/src/navigation/paperInsuranceCompletion.js';
 import { preparedGuardianLink } from '../utils/guardianPortalLinkState.js';
 import {reactivateClientForActivity} from './clientReactivation.service.js';
+import { setClientLifecycleStatus, LIFECYCLE_STATUS_KEYS } from './clientLifecycleStatus.service.js';
+import {
+  EXCEPTION_CODES,
+  normalizeExceptionsList,
+  recordSessionProgress,
+  getProcessingHistory
+} from './enrollmentPacketQueue.service.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const object = value => { if (!value) return {}; if (typeof value === 'object') return value; try { return JSON.parse(value); } catch { return {}; } };
@@ -31,7 +38,11 @@ const dependencies = overrides => ({ contacts:ClientContactAffiliation, clients:
   reactivate:reactivateClientForActivity,versions:findSchoolPacketVersionByLabel,staff:ClientSchoolStaffRoiAccess,encryptDraft:encryptDemographicsPayload,decryptDraft:decryptDemographicsPayload,
   vision: getLatestPaperPacketVisionEval, send: sendHubPortalInvitation, markSignatures: markPaperPacketSignatureReceived,
   markDocuments: updateClientOnboardingDocs, acknowledgeRoi: acknowledgeRoiStaffOnboarding, insurance:readClientInsurance,
-  finalizeInsurance:finalizePaperInsurance,queueInsuranceFollowUp:async(...args)=>(await import('./insuranceVerificationTask.service.js')).queueInsuranceVerificationSafely(...args),database: pool, ...overrides });
+  finalizeInsurance:finalizePaperInsurance,
+  setLifecycleStatus: setClientLifecycleStatus,
+  queueInsuranceFollowUp:async(...args)=>(await import('./insuranceVerificationTask.service.js')).queueInsuranceVerificationSafely(...args),
+  recordSession: recordSessionProgress,
+  database: pool, ...overrides });
 
 async function inspectPaperInsurance(client, typeId, deps) {
   const [[type]] = await deps.database.execute('SELECT id,insurance_key,label FROM insurance_types WHERE id=? AND agency_id=? AND is_active=1', [Number(typeId)||0, client.agency_id]);
@@ -80,8 +91,11 @@ export async function paperProcessingContext(clientId, overrides = {}) {
   const [guardians, school, vision, documents] = await Promise.all([deps.guardians.listForClient(client.id), deps.agencies.findById(client.organization_id), deps.vision(client.id), deps.documents.findSchoolPaperPacketsForClient(client.id)]);
   const state = paperProcessingState(client);
   const contacts = (await Promise.all([state.guardian1ContactId,state.guardian2ContactId].filter(Boolean).map(id=>deps.contacts.findById(id)))).filter(contact=>contact && Number(contact.client_id)===Number(client.id) && Number(contact.agency_id)===Number(client.agency_id));
-  const fields = ['id','agency_id','organization_id','full_name','date_of_birth','gender','grade','address_street','address_apt','address_city','address_state','address_zip','preferred_language','primary_parent_language','insurance_type_id'];
+  const fields = ['id','agency_id','organization_id','full_name','date_of_birth','gender','grade','address_street','address_apt','address_city','address_state','address_zip','preferred_language','primary_parent_language','insurance_type_id','school_year','referral_date','submission_date','client_status_id','client_status_key'];
+  const history = await getProcessingHistory({ clientId: client.id, agencyId: client.agency_id }, deps.database).catch(() => ({ session: null, events: [] }));
   return { packetReading:paperReadingForStaff(client),client: Object.fromEntries(fields.map(key => [key, client[key] ?? null])), schoolName: school?.name || '',
+    session: history.session || null,
+    exceptionCodes: EXCEPTION_CODES,
     documents: (documents || []).filter(doc => (doc.referral_draft_id || doc.source_referral_draft_id) && !doc.removed_at
       && Number(doc.client_id) === Number(client.id) && Number(doc.agency_id) === Number(client.agency_id) && Number(doc.school_organization_id) === Number(client.organization_id))
       .map(doc => ({ id:doc.id, original_name:doc.original_name, mime_type:doc.mime_type, scan_status:doc.scan_status, submittedDate: sourceDate(doc) })),
@@ -133,13 +147,18 @@ async function saveStep({ clientId, actorId, step, data = {} }, overrides = {}) 
   if (step === 'demographics') {
     const doc = await sourceDocument(client, data.documentId, deps);
     const currentSource=Number(object(client.onboarding_docs_json).paperPacketSource?.documentId||0);if(currentSource&&currentSource!==Number(doc.id))throw fail('Select the current uploaded packet before saving these entries.',409);
-    const first = String(data.firstName || '').trim(), last = String(data.lastName || '').trim();
+    const first = String(data.firstName || '').trim(), middle = String(data.middleName || '').trim(), last = String(data.lastName || '').trim(), suffix = String(data.suffix || '').trim(), preferredName = String(data.preferredName || '').trim();
     const dob = String(data.dateOfBirth || '').trim();
     if (!first || !last || !/^\d{4}-\d{2}-\d{2}$/.test(dob) || !Number.isFinite(Date.parse(`${dob}T12:00:00Z`))
       || new Date(`${dob}T12:00:00Z`).toISOString().slice(0,10) !== dob) throw fail('Enter the client’s first name, last name and a valid date of birth.');
-    const patch = { full_name:`${first} ${last}`,date_of_birth:dob };
+    const patch = { full_name:[first, middle, last, suffix].filter(Boolean).join(' '),date_of_birth:dob };
     for (const key of ['gender','grade','address_street','address_apt','address_city','address_state','address_zip','preferred_language']) {
       if (data[key] != null) patch[key] = String(data[key]).trim().slice(0,255);
+    }
+    state.nameParts = { firstName: first, middleName: middle || null, lastName: last, suffix: suffix || null, preferredName: preferredName || null };
+    if (data.duplicateReviewed === true) state.duplicateReviewedAt = new Date().toISOString();
+    if (data.fieldProvenance && typeof data.fieldProvenance === 'object') {
+      state.fieldProvenance = { ...(state.fieldProvenance || {}), ...data.fieldProvenance };
     }
     const reviewedResponses=reviewedPaperReadingPatch(client,data.englishResponses,actorId,{encrypt:deps.encryptDraft,documentId:doc.id});
     if(reviewedResponses)patch.paper_packet_demo_candidate_enc=reviewedResponses;
@@ -172,6 +191,31 @@ async function saveStep({ clientId, actorId, step, data = {} }, overrides = {}) 
     if (data.schoolConfirmed !== true || !['yes','no','unsure'].includes(data.sharedCustody)) throw fail('Confirm the school and the custody/decision-making information on the paper packet.');
     if (data.sharedCustody === 'yes' && !state.guardian2Id && !state.guardian2ContactId && !state.guardian2ContactIds?.length) throw fail('Shared custody requires the other guardian’s contact. Complete the second-parent step.');
     state.sharedCustody = data.sharedCustody;
+    const referralPatch = {};
+    const schoolYear = String(data.schoolYear || '').trim().slice(0, 32);
+    const referralDate = calendar(data.referralDate);
+    if (data.referralDate && !referralDate) throw fail('Enter a valid referral date (YYYY-MM-DD).');
+    if (schoolYear) referralPatch.school_year = schoolYear;
+    if (referralDate) referralPatch.referral_date = referralDate;
+    if (Object.keys(referralPatch).length) {
+      await deps.clients.update(client.id, referralPatch, actorId);
+    }
+    state.referral = {
+      ...(state.referral || {}),
+      ...(schoolYear ? { schoolYear } : {}),
+      ...(referralDate ? { referralDate } : {}),
+      ...(data.referralSource !== undefined ? { referralSource: String(data.referralSource || '').trim().slice(0, 120) || null } : {}),
+      ...(data.packetReceiptDate !== undefined ? { packetReceiptDate: calendar(data.packetReceiptDate) || null } : {}),
+      ...(data.requestedServices !== undefined ? { requestedServices: Array.isArray(data.requestedServices) ? data.requestedServices.slice(0, 20) : [] } : {}),
+      ...(data.referralReasons !== undefined ? { referralReasons: String(data.referralReasons || '').trim().slice(0, 1000) || null } : {})
+    };
+    if (data.clinicalReviewRequired !== undefined) {
+      state.clinicalReviewRequired = Boolean(data.clinicalReviewRequired);
+    }
+    if (data.additionalResponsesReviewed === true) {
+      state.additionalResponsesReviewedAt = new Date().toISOString();
+      state.additionalResponsesReviewedByUserId = Number(actorId);
+    }
   } else if (step === 'insurance') {
     if (data.reviewed !== true) throw fail('Review and save the insurance or self-pay information before continuing.');
     const {type,missingFields,fingerprint} = await inspectPaperInsurance(client, data.insuranceTypeId, deps);
@@ -182,9 +226,74 @@ async function saveStep({ clientId, actorId, step, data = {} }, overrides = {}) 
   }
   state.completedSteps = [...new Set([...(state.completedSteps || []), step])];
   delete state.workingDraftEnc;
-  state.updatedAt = new Date().toISOString();
+  const nowIso = new Date().toISOString();
+  if (!state.startedAt) { state.startedAt = nowIso; state.startedByUserId = Number(actorId) || null; }
+  state.stepTimestamps = { ...(state.stepTimestamps || {}), [step]: { savedAt: nowIso, savedByUserId: Number(actorId) || null } };
+  state.updatedAt = nowIso;
+  if (state.followUpStatus === 'needs_followup' && data.clearFollowUp === true) {
+    state.followUpStatus = null;
+  }
   await writeState(client, state, actorId, deps,step==='consents'?state.consentReview?.roiExpiresAt:null);
+  if (state.documentId && typeof deps.recordSession === 'function') {
+    await deps.recordSession({
+      clientId: client.id,
+      agencyId: client.agency_id,
+      schoolOrganizationId: client.organization_id,
+      documentId: state.documentId,
+      actorUserId: actorId,
+      stepKey: step,
+      provenanceSummary: state.fieldProvenance || undefined,
+      clinicalReviewRequired: state.clinicalReviewRequired,
+      eventType: 'step_saved',
+      eventDetails: { step, completedSteps: state.completedSteps }
+    }, deps.database).catch(() => null);
+  }
   return publicState(state);
+}
+
+/**
+ * Move an incomplete packet to the follow-up queue with structured exceptions,
+ * preserving all verified steps so other packets are never blocked.
+ */
+export async function movePacketToFollowUp({ clientId, actorId, documentId = null, exceptions = [], note = '' }, overrides = {}) {
+  const deps = dependencies(overrides);
+  return withPacketLock(clientId, deps, async () => {
+    const client = await readClient(clientId, deps);
+    const state = { ...paperProcessingState(client) };
+    if (state.processedAt) throw fail('This packet has already been processed.', 409);
+    const normalized = normalizeExceptionsList(exceptions).map((item) => ({
+      ...item,
+      createdByUserId: item.createdByUserId || Number(actorId) || null
+    }));
+    if (!normalized.length) throw fail('Record at least one structured exception reason before moving this packet to follow-up.');
+    const docId = Number(documentId || state.documentId || object(client.onboarding_docs_json).paperPacketSource?.documentId || 0) || null;
+    if (docId) state.documentId = docId;
+    state.exceptions = normalized;
+    state.followUpStatus = 'needs_followup';
+    state.followUpNote = String(note || '').trim().slice(0, 1000) || null;
+    state.followUpUpdatedAt = new Date().toISOString();
+    state.followUpUpdatedByUserId = Number(actorId) || null;
+    state.updatedAt = state.followUpUpdatedAt;
+    if (normalized.some((e) => e.code === 'clinical_review_required')) {
+      state.clinicalReviewRequired = true;
+    }
+    await writeState(client, state, actorId, deps);
+    if (docId && typeof deps.recordSession === 'function') {
+      await deps.recordSession({
+        clientId: client.id,
+        agencyId: client.agency_id,
+        schoolOrganizationId: client.organization_id,
+        documentId: docId,
+        actorUserId: actorId,
+        queueStatus: 'needs_followup',
+        exceptions: normalized,
+        clinicalReviewRequired: state.clinicalReviewRequired,
+        eventType: 'moved_to_followup',
+        eventDetails: { exceptionCount: normalized.length, codes: normalized.map((e) => e.code) }
+      }, deps.database).catch(() => null);
+    }
+    return publicState(state);
+  });
 }
 
 async function withPacketLock(clientId,deps,action){return withPaperProcessingClientLock(clientId,action,deps.database);}
@@ -216,8 +325,27 @@ async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirm
       state.processedAt = new Date().toISOString(); state.processedByUserId = actorId;
       state.verifiedGuardianIds = [state.guardian1Id,state.guardian2Id].filter(Boolean).map(Number);
       state.signatureSourceDocumentId = Number(state.documentId); state.packetEvaluationId = Number(vision.id);delete state.workingDraftEnc;
-      await deps.clients.update(client.id, {guardian_portal_enabled:1}, actorId);
+      const verifiedDocSignedDate = calendar(state.consentReview?.disclosure?.signedDate) || calendar(state.consentReview?.roi?.signedDate) || null;
+      await deps.clients.update(
+        client.id,
+        {
+          guardian_portal_enabled: 1,
+          ...(verifiedDocSignedDate ? { submission_date: verifiedDocSignedDate } : {})
+        },
+        actorId
+      );
+      state.followUpStatus = null;
       await writeState(client, state, actorId, deps);
+      // Update enrollment status to In Process so insurance verification and provider assignment can proceed.
+      // Never approve insurance, assign a provider, or mark clinically enrolled here.
+      if (typeof deps.setLifecycleStatus === 'function' && (deps.clients === Client || overridesHasStatus(deps))) {
+        await deps.setLifecycleStatus({
+          clientId: client.id,
+          statusKey: LIFECYCLE_STATUS_KEYS.IN_PROCESS,
+          actorUserId: actorId,
+          note: 'Administrative paper packet processing completed; routed for insurance verification'
+        }).catch(() => null);
+      }
     }
     // Eligibility starts only after the completed packet is durably submitted.
     if(['inactive','terminated'].includes(String(client.client_status_key||'').toLowerCase())||client.status==='ARCHIVED'){
@@ -225,15 +353,57 @@ async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirm
     }
     // Coverage gaps and payer failures belong to billing, not the packet processor.
     if(!state.insuranceSubmission || state.insuranceSubmission.retryRequired) {
+      let insuranceType = null;
       try {
         const {type}=await inspectPaperInsurance(client,client.insurance_type_id,deps);
+        insuranceType = type;
         const result=isPaperSelfPayType(type)?{status:'not_required'}:await deps.finalizeInsurance({clientId:client.id,agencyId:client.agency_id,documentId:state.documentId,actorId},deps.database);
         state.insuranceSubmission={...result,submittedAt:new Date().toISOString()};
       } catch {
         state.insuranceSubmission={status:'billing_follow_up',retryRequired:true,submittedAt:new Date().toISOString()};
       }
-      if(state.insuranceSubmission.retryRequired)await deps.queueInsuranceFollowUp({agencyId:client.agency_id,clientId:client.id,reason:'eligibility_error'},deps.database).catch(()=>{});
+      // Always create or update the idempotent insurance verification work item for non-self-pay packets
+      // so Hannah / the agency's configured insurance verification team receives the handoff without duplicates.
+      const isSelfPay = insuranceType ? isPaperSelfPayType(insuranceType) : false;
+      if (isSelfPay) {
+        state.insuranceHandoff = { status: 'not_required', taskId: null, routedAt: new Date().toISOString() };
+      } else {
+        const reason = state.insuranceSubmission.retryRequired
+          ? 'eligibility_error'
+          : (state.insuranceReview?.followUpRequired ? 'missing_member_id' : 'verification_pending');
+        const taskId = await deps.queueInsuranceFollowUp({
+          agencyId: client.agency_id,
+          clientId: client.id,
+          actorUserId: actorId,
+          reason
+        }, deps.database).catch(() => null);
+        state.insuranceHandoff = {
+          status: taskId ? (state.insuranceHandoff?.taskId ? 'updated' : 'created') : (state.insuranceSubmission.retryRequired ? 'failed' : 'created'),
+          taskId: Number(taskId) || null,
+          reason,
+          routedAt: new Date().toISOString()
+        };
+      }
       await writeState(client,state,actorId,deps);
+    }
+    if (state.documentId && typeof deps.recordSession === 'function') {
+      await deps.recordSession({
+        clientId: client.id,
+        agencyId: client.agency_id,
+        schoolOrganizationId: client.organization_id,
+        documentId: state.documentId,
+        actorUserId: actorId,
+        completed: true,
+        insuranceTaskId: state.insuranceHandoff?.taskId ?? null,
+        insuranceHandoffStatus: state.insuranceHandoff?.status || 'not_required',
+        clinicalReviewRequired: state.clinicalReviewRequired,
+        provenanceSummary: state.fieldProvenance || undefined,
+        eventType: 'processing_completed',
+        eventDetails: {
+          insuranceHandoff: state.insuranceHandoff || null,
+          statusUpdatedTo: LIFECYCLE_STATUS_KEYS.IN_PROCESS
+        }
+      }, deps.database).catch(() => null);
     }
     // Activate prepared contacts only after the authoritative signed-paper review is saved.
     const activationBlocked=new Set();
@@ -289,9 +459,14 @@ async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirm
     return publicState(state);
 }
 
+function overridesHasStatus(deps) {
+  return typeof deps?.setLifecycleStatus === 'function' && deps.setLifecycleStatus !== setClientLifecycleStatus;
+}
+
 function assertPacketMatch(client, state, vision) {
   const review=state.consentReview;
-  if(review?.kind==='human_source_review' && Number(review.documentId)===Number(state.documentId) && Number(review.evaluationId)===Number(vision?.id) && Number(vision?.phi_document_id)===Number(state.documentId) && review.versionId && review.roi?.status==='present' && review.disclosure?.status==='present' && review.denyReviewed===true)return;
+  const reviewValidVersion = review?.versionId || (review?.legacyPreVersioned === true && review?.legacyAttestation === true);
+  if(review?.kind==='human_source_review' && Number(review.documentId)===Number(state.documentId) && Number(review.evaluationId)===Number(vision?.id) && Number(vision?.phi_document_id)===Number(state.documentId) && reviewValidVersion && review.roi?.status==='present' && review.disclosure?.status==='present' && review.denyReviewed===true)return;
   const reasons = vision?.review_reasons;
   const reviewedReplacement = Number(object(client.onboarding_docs_json).paperPacketSource?.documentId) === Number(state.documentId)
     && vision?.status === 'needs_review' && Array.isArray(reasons) && reasons.length === 1 && reasons[0] === 'replacement_packet_requires_review';
@@ -328,7 +503,8 @@ async function validateHumanEvidence(client,state,vision,evidence,deps,actorId){
  const versionLabel=String(evidence.versionLabel||'').trim(),locale=evidence.locale || defaults.locale;
  if (!['en','es'].includes(locale)) throw fail('Confirm the language printed on this packet.');
  const version=versionLabel?await deps.versions(client.organization_id,locale,versionLabel):null;
- if(!version?.id)throw fail('The printed packet version could not be matched for this school. Leave it pending and obtain the correct packet.');
+ const allowLegacyPreVersioned = evidence.legacyPreVersioned === true && evidence.legacyAttestation === true;
+ if(!version?.id && !allowLegacyPreVersioned)throw fail('The printed packet version could not be matched for this school. Leave it pending and obtain the correct packet.');
  const signatures={};for(const key of ['roi','disclosure']) {
    const signature=evidence[key]||{}, hint=defaults[key];
    const signerName=String(signature.signerName || defaults.signerName || '').trim().slice(0,255);
@@ -343,7 +519,19 @@ async function validateHumanEvidence(client,state,vision,evidence,deps,actorId){
  const expiresAt=paperPacketRoiExpiresAtYmd(signatures.roi.signedDate);
  const staff=await deps.staff.listSchoolStaffRosterForClient({clientId:client.id,schoolOrganizationId:client.organization_id,roiExpiresAt:expiresAt});
  if(!staff.length)throw fail('Review the school staff list before confirming the paper release.');
- return {kind:'human_source_review',roiExpiresAt:expiresAt,versionId:Number(version.id),versionLabel:version.version_label||versionLabel,locale,sourceViewed:true,denyReviewed:true,...signatures,staffSelections:staff.map(staffReviewSelection)};
+ return {
+   kind:'human_source_review',
+   roiExpiresAt:expiresAt,
+   versionId: version?.id ? Number(version.id) : null,
+   versionLabel: version?.version_label || versionLabel || 'legacy-pre-versioned',
+   legacyPreVersioned: !version?.id && allowLegacyPreVersioned,
+   legacyAttestation: !version?.id && allowLegacyPreVersioned ? true : false,
+   locale,
+   sourceViewed:true,
+   denyReviewed:true,
+   ...signatures,
+   staffSelections:staff.map(staffReviewSelection)
+ };
 }
 
 /** Consent review, paper-date expiry, and explicit staff edits commit as one source-bound operation. */

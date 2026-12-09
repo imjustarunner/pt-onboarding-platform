@@ -113,12 +113,14 @@ export async function applyPaperPacketDemographicsFromText({
   clientId,
   ocrText,
   insuranceText, demographicsText,
+  spatial = null,
+  pages = null,
   documentId = null,
   locale = 'auto',
   actorUserId = null
 } = {}) {
   const cid = Number(clientId || 0);
-  const extracted=extractPaperPacketDemographics(ocrText,{insuranceText,demographicsText,locale});
+  const extracted=extractPaperPacketDemographics(ocrText,{insuranceText,demographicsText,spatial,pages,locale});
   const parsed=await translatePaperResponses(extracted);
   if (!cid || !paperPacketDemographicsHaveContent(parsed)) {
     return { attempted: true, stored: false, filled: [] };

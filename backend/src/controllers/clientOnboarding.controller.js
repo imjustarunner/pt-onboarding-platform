@@ -13,7 +13,14 @@ import {
   isAssignedProvider
 } from '../services/clientOnboardingChecklist.service.js';
 import { logAuditEvent } from '../services/auditEvent.service.js';
-import { paperProcessingContext, paperProcessingSourceDocument, savePaperProcessingStep, completePaperProcessing } from '../services/paperPacketProcessing.service.js';
+import { paperProcessingContext, paperProcessingSourceDocument, savePaperProcessingStep, completePaperProcessing, movePacketToFollowUp } from '../services/paperPacketProcessing.service.js';
+import {
+  claimPacketForProcessing,
+  releasePacketClaim,
+  findPotentialDuplicateClients,
+  recordSupervisorOverride,
+  getProcessingHistory
+} from '../services/enrollmentPacketQueue.service.js';
 import { completePaperPacketTask, listPaperPacketTasks } from '../services/paperPacketTask.service.js';
 import { classifySchoolSupportingDocument } from '../services/schoolDocumentClassification.service.js';
 
@@ -69,8 +76,9 @@ const paperProcessingHandler = action => async (req, res, next) => {
       res.set('Cache-Control','private, no-store');res.set('X-Content-Type-Options','nosniff');res.set('Content-Type',mime);
       return res.send(buffer);
     }
+    const sendInvitations = req.body?.sendInvitations === undefined ? true : Boolean(req.body.sendInvitations);
     const state = action === 'complete'
-      ? await completePaperProcessing({clientId,actorId,signaturesConfirmed:req.body?.signaturesConfirmed,staffRoiConfirmed:req.body?.staffRoiConfirmed,sendInvitations:true})
+      ? await completePaperProcessing({clientId,actorId,signaturesConfirmed:req.body?.signaturesConfirmed,staffRoiConfirmed:req.body?.staffRoiConfirmed,sendInvitations})
       : await savePaperProcessingStep({clientId,actorId,step:req.body?.step,data:req.body?.data});
     if (action === 'complete') await completePaperPacketTask({ clientId, state });
     await logAuditEvent(req,{actionType:action==='complete'?'paper_packet_processed':'paper_packet_processing_step',agencyId:access.client.agency_id,
@@ -84,6 +92,132 @@ export const viewPaperProcessingDocument = paperProcessingHandler('view');
 export const checkPaperProcessingDocument = paperProcessingHandler('check');
 export const putPaperProcessing = paperProcessingHandler('save');
 export const postPaperProcessing = paperProcessingHandler('complete');
+
+const isSupervisorRole = (role) => ['super_admin', 'admin', 'supervisor'].includes(String(role || '').toLowerCase());
+
+export const claimPaperProcessing = async (req, res, next) => {
+  try {
+    if (!isBackoffice(req.user?.role)) return res.status(403).json({ error: { message: 'Backoffice access required' } });
+    const clientId = Number(req.params.id);
+    const access = await requireClientAccess(req, clientId);
+    if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
+    const docs = await ClientPhiDocument.findSchoolPaperPacketsForClient(clientId);
+    const activeDoc = docs.find((d) => !d.removed_at && Number(d.id) === Number(req.body?.documentId))
+      || docs.find((d) => !d.removed_at) || null;
+    if (!activeDoc) return res.status(404).json({ error: { message: 'No active paper packet found for this client.' } });
+    const result = await claimPacketForProcessing({
+      clientId,
+      agencyId: access.client.agency_id,
+      schoolOrganizationId: access.client.organization_id,
+      documentId: activeDoc.id,
+      actorUserId: Number(req.user.id),
+      actorRole: req.user?.role,
+      expectedRecordVersion: req.body?.expectedVersion != null ? Number(req.body.expectedVersion) : null,
+      forceTakeover: Boolean(req.body?.forceTakeover) && isSupervisorRole(req.user?.role)
+    });
+    await logAuditEvent(req, {
+      actionType: 'paper_packet_claimed',
+      agencyId: access.client.agency_id,
+      metadata: { clientId, documentId: activeDoc.id, forceTakeover: Boolean(req.body?.forceTakeover) }
+    });
+    return res.set('Cache-Control', 'no-store').json(result);
+  } catch (error) { next(error); }
+};
+
+export const releasePaperProcessing = async (req, res, next) => {
+  try {
+    if (!isBackoffice(req.user?.role)) return res.status(403).json({ error: { message: 'Backoffice access required' } });
+    const clientId = Number(req.params.id);
+    const access = await requireClientAccess(req, clientId);
+    if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
+    const session = await releasePacketClaim({
+      clientId,
+      agencyId: access.client.agency_id,
+      documentId: req.body?.documentId || null,
+      actorUserId: Number(req.user.id),
+      allowSupervisorRelease: isSupervisorRole(req.user?.role)
+    });
+    return res.set('Cache-Control', 'no-store').json({ ok: true, session });
+  } catch (error) { next(error); }
+};
+
+export const getPaperProcessingDuplicates = async (req, res, next) => {
+  try {
+    if (!isBackoffice(req.user?.role)) return res.status(403).json({ error: { message: 'Backoffice access required' } });
+    const clientId = Number(req.params.id);
+    const access = await requireClientAccess(req, clientId);
+    if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
+    const candidates = await findPotentialDuplicateClients({
+      agencyId: access.client.agency_id,
+      excludeClientId: clientId,
+      firstName: req.query.firstName || '',
+      lastName: req.query.lastName || '',
+      dateOfBirth: req.query.dateOfBirth || '',
+      schoolOrganizationId: access.client.organization_id || null
+    });
+    return res.set('Cache-Control', 'no-store').json({ candidates });
+  } catch (error) { next(error); }
+};
+
+export const postPaperProcessingFollowUp = async (req, res, next) => {
+  try {
+    if (!isBackoffice(req.user?.role)) return res.status(403).json({ error: { message: 'Backoffice access required' } });
+    const clientId = Number(req.params.id);
+    const access = await requireClientAccess(req, clientId);
+    if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
+    const state = await movePacketToFollowUp({
+      clientId,
+      actorId: Number(req.user.id),
+      documentId: req.body?.documentId || null,
+      exceptions: Array.isArray(req.body?.exceptions) ? req.body.exceptions : [],
+      note: req.body?.note || ''
+    });
+    await logAuditEvent(req, {
+      actionType: 'paper_packet_moved_to_followup',
+      agencyId: access.client.agency_id,
+      metadata: { clientId, documentId: state.documentId, exceptionCount: (state.exceptions || []).length }
+    });
+    return res.set('Cache-Control', 'no-store').json({ state });
+  } catch (error) { next(error); }
+};
+
+export const postPaperProcessingOverride = async (req, res, next) => {
+  try {
+    if (!isSupervisorRole(req.user?.role)) {
+      return res.status(403).json({ error: { message: 'Supervisor or administrator permission is required for overrides.' } });
+    }
+    const clientId = Number(req.params.id);
+    const access = await requireClientAccess(req, clientId);
+    if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
+    const result = await recordSupervisorOverride({
+      clientId,
+      agencyId: access.client.agency_id,
+      documentId: Number(req.body?.documentId || 0),
+      actorUserId: Number(req.user.id),
+      actorRole: req.user?.role,
+      overrideType: req.body?.overrideType,
+      reason: req.body?.reason,
+      details: req.body?.details || {}
+    });
+    await logAuditEvent(req, {
+      actionType: 'paper_packet_supervisor_override',
+      agencyId: access.client.agency_id,
+      metadata: { clientId, overrideType: result.override.overrideType, documentId: Number(req.body?.documentId || 0) }
+    });
+    return res.set('Cache-Control', 'no-store').json(result);
+  } catch (error) { next(error); }
+};
+
+export const getPaperProcessingHistory = async (req, res, next) => {
+  try {
+    if (!isBackoffice(req.user?.role)) return res.status(403).json({ error: { message: 'Backoffice access required' } });
+    const clientId = Number(req.params.id);
+    const access = await requireClientAccess(req, clientId);
+    if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
+    const history = await getProcessingHistory({ clientId, agencyId: access.client.agency_id });
+    return res.set('Cache-Control', 'no-store').json(history);
+  } catch (error) { next(error); }
+};
 
 async function requireClientAccess(req, clientId) {
   const client = await Client.findById(clientId, { includeSensitive: true });

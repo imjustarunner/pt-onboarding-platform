@@ -22,6 +22,15 @@
       <div v-else-if="error" class="error">{{ error }}</div>
       <div v-else class="canvas-layer">
         <canvas ref="canvasRef" class="pdf-canvas"></canvas>
+        <div
+          v-if="highlightBoxStyle"
+          class="pdf-highlight-box"
+          :style="highlightBoxStyle"
+          data-testid="pdf-highlight-region"
+          role="presentation"
+        >
+          <span v-if="highlightRegion?.label" class="pdf-highlight-label">{{ highlightRegion.label }}</span>
+        </div>
         <button
           v-for="marker in markers"
           :key="marker.id"
@@ -70,7 +79,8 @@ const props = defineProps({
   pdfUrl: { type: String, default: '' },
   pdfBytes: { type: Uint8Array, default: null },
   markers: { type: Array, default: () => [] },
-  activeMarkerId: { type: String, default: null }
+  activeMarkerId: { type: String, default: null },
+  highlightRegion: { type: Object, default: null }
 });
 
 const emit = defineEmits(['loaded', 'page-change', 'marker-click', 'preview-error']);
@@ -84,6 +94,7 @@ const currentPage = ref(1);
 const totalPages = ref(0);
 const scale = ref(1.0);
 const markerStyles = ref({});
+const highlightBoxStyle = ref(null);
 
 let pdfDoc = null;
 let loadingTask = null;
@@ -142,9 +153,15 @@ const renderPage = async (pageNum) => {
     await activeRender.promise;
     if (request !== renderGeneration) return false;
     updateMarkerStyles();
+    updateHighlightStyle();
     if (containerRef.value) {
-      containerRef.value.scrollTop = 0;
-      containerRef.value.scrollLeft = 0;
+      if (highlightBoxStyle.value && props.highlightRegion && Number(props.highlightRegion.page || 1) === currentPage.value) {
+        const topPx = parseFloat(highlightBoxStyle.value.top) || 0;
+        containerRef.value.scrollTop = Math.max(0, topPx - Math.round((containerRef.value.clientHeight || 400) * 0.3));
+      } else {
+        containerRef.value.scrollTop = 0;
+        containerRef.value.scrollLeft = 0;
+      }
     }
     if (!firstPageReported && pageNum === 1 && document === pdfDoc) {
       firstPageReported = true;
@@ -190,6 +207,26 @@ const updateMarkerStyles = () => {
     };
   });
   markerStyles.value = styles;
+};
+
+const updateHighlightStyle = () => {
+  const region = props.highlightRegion;
+  if (!region || !lastViewport || Number(region.page || 1) !== Number(currentPage.value)) {
+    highlightBoxStyle.value = null;
+    return;
+  }
+  const cw = lastViewport.width;
+  const ch = lastViewport.height;
+  const x = Math.max(0, Math.min(1, Number(region.x ?? 0)));
+  const y = Math.max(0, Math.min(1, Number(region.y ?? 0)));
+  const w = Math.max(0.03, Math.min(1 - x, Number(region.width ?? 0.25)));
+  const h = Math.max(0.02, Math.min(1 - y, Number(region.height ?? 0.04)));
+  highlightBoxStyle.value = {
+    left: `${Math.max(0, x * cw - 4)}px`,
+    top: `${Math.max(0, y * ch - 3)}px`,
+    width: `${Math.min(cw, w * cw + 8)}px`,
+    height: `${Math.min(ch, h * ch + 6)}px`
+  };
 };
 
 const loadPdf = async () => {
@@ -285,6 +322,28 @@ watch(
   () => [props.markers, currentPage.value, scale.value],
   () => {
     updateMarkerStyles();
+    updateHighlightStyle();
+  },
+  { deep: true }
+);
+
+watch(
+  () => props.highlightRegion,
+  async (region) => {
+    if (!region) {
+      highlightBoxStyle.value = null;
+      return;
+    }
+    const targetPage = Math.max(1, Number(region.page || 1));
+    if (pdfDoc && targetPage !== currentPage.value) {
+      await goToPage(targetPage);
+    } else {
+      updateHighlightStyle();
+      if (containerRef.value && highlightBoxStyle.value) {
+        const topPx = parseFloat(highlightBoxStyle.value.top) || 0;
+        containerRef.value.scrollTop = Math.max(0, topPx - Math.round((containerRef.value.clientHeight || 400) * 0.3));
+      }
+    }
   },
   { deep: true }
 );
@@ -429,6 +488,31 @@ onBeforeUnmount(() => {
   padding: 2px 4px;
   border-radius: 3px;
   pointer-events: none;
+  white-space: nowrap;
+}
+
+.pdf-highlight-box {
+  position: absolute;
+  pointer-events: none;
+  border: 2.5px solid #2563eb;
+  background: rgba(59, 130, 246, 0.16);
+  border-radius: 4px;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+  z-index: 6;
+  transition: left 120ms ease, top 120ms ease, width 120ms ease, height 120ms ease;
+}
+
+.pdf-highlight-label {
+  position: absolute;
+  top: -20px;
+  left: 0;
+  background: #1d4ed8;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 3px;
   white-space: nowrap;
 }
 

@@ -201,6 +201,7 @@ export async function evaluateAndApplyPaperPacketVision({
   let ocrText = '';
   let insuranceText = '', demographicsText = '';
   let ocrPages = [];
+  let ocrSpatial = null;
   try {
     // Prefer full-document Vision for signed packets (not handwritten-only filter).
     const pageCount = await ReferralOcrService.getPdfPageCount(buffer).catch(() => 0);
@@ -217,6 +218,7 @@ export async function evaluateAndApplyPaperPacketVision({
     ocrPages = typeof extracted === 'object' ? extracted.pages || [] : [];
     insuranceText=typeof extracted==='string'?'':extracted.insuranceText;
     demographicsText=typeof extracted==='string'?'':extracted.demographicsText;
+    ocrSpatial=typeof extracted==='object' ? extracted.spatial || null : null;
   } catch (e) {
     console.warn('[paperPacketVision] OCR failed');
     const reviewReasons = ['vision_ocr_failed'];
@@ -240,6 +242,8 @@ export async function evaluateAndApplyPaperPacketVision({
       clientId: cid,
       ocrText,
       insuranceText, demographicsText,
+      spatial: ocrSpatial,
+      pages: ocrPages,
       documentId: phiId,
       locale:packetLocale,
       actorUserId

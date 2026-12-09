@@ -495,6 +495,21 @@ export async function getAcceptanceMetrics(req, res, next) {
   }
 }
 
+/** GET /api/client-exchange/enrollment-packets/queue?agencyId=&status= */
+export async function listEnrollmentPacketQueue(req, res, next) {
+  try {
+    const agencyId = safeInt(req.query.agencyId);
+    if (!agencyId) return res.status(400).json({ error: { message: 'agencyId is required' } });
+    if (!(await assertAgencyAccess(req, agencyId))) return res.status(403).json({ error: { message: 'Forbidden' } });
+    if (!isBackoffice(req.user?.role)) return res.status(403).json({ error: { message: 'Backoffice access required' } });
+    const statusFilter = String(req.query.status || 'ready_to_process').trim();
+    const queue = await ClientExchange.listEnrollmentPacketQueue({ agencyId, statusFilter });
+    return res.set('Cache-Control', 'no-store').json(queue);
+  } catch (e) {
+    next(e);
+  }
+}
+
 // ─── Public digital intake ──────────────────────────────────────────────────
 
 /** GET /api/public/office-intake/:agencySlug */
