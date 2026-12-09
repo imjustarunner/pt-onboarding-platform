@@ -1,6 +1,6 @@
 <template>
   <div class="policy-fields">
-    <label>{{ tx('Coverage category') }}<select :value="modelValue.programType || ''" @change="update('programType',$event.target.value)"><option value="">{{ tx('Not classified') }}</option><option value="commercial">Commercial</option><option value="medicaid">Medicaid</option><option value="tricare">TRICARE</option><option value="medicare">Medicare</option></select></label>
+    <label v-if="!familyEntry">{{ tx('Coverage category') }}<select :value="modelValue.programType || ''" @change="update('programType',$event.target.value)"><option value="">{{ tx('Not classified') }}</option><option value="commercial">Commercial</option><option value="medicaid">Medicaid</option><option value="tricare">TRICARE</option><option value="medicare">Medicare</option></select></label>
     <label>{{ tx('Client’s relationship to subscriber') }}<select aria-label="Relationship to subscriber" :value="modelValue.relationshipToSubscriber || ''" :required="requireComplete" :disabled="medicaid" @change="update('relationshipToSubscriber', $event.target.value)"><option value="">{{ tx('Select') }}</option><option value="self">{{ tx('Self') }}</option><option value="child">{{ tx('Child') }}</option><option value="spouse">{{ tx('Spouse') }}</option><option value="other">{{ tx('Other') }}</option></select></label>
     <p v-if="medicaid" class="self-subscriber">{{ tx('Medicaid uses Self automatically for primary and secondary coverage.') }}</p>
     <p v-if="selfPatient" class="self-subscriber">{{ tx('Subscriber is the client. Name, birth date, sex and address use the client identity above; no duplicate entry is needed.') }}</p>
@@ -32,21 +32,22 @@ import { useIntakeStepTx } from '../../composables/useIntakeStepTx.js';
 import { clientSubscriber, insuranceSubscriberIssues, matchConfiguredPayer, withConfiguredPayer } from '../../navigation/paperInsuranceReview.js';
 import { medicaidMemberIdNeedsDiscovery } from '../../navigation/paperInsuranceReview.js';
 const { tx, intakeLocale } = useIntakeStepTx();
-const props = defineProps({ modelValue: { type:Object, default:()=>({}) }, patient:{type:Object,default:null}, payers:{type:Array,default:null}, requireComplete:{type:Boolean,default:true}, scopeKey:{type:[String,Number],default:''},paperEntry:Boolean,fieldSources:{type:Object,default:()=>({})},organized:Boolean });
+const props = defineProps({ modelValue: { type:Object, default:()=>({}) }, patient:{type:Object,default:null}, payers:{type:Array,default:null}, requireComplete:{type:Boolean,default:true}, scopeKey:{type:[String,Number],default:''},familyEntry:Boolean,paperEntry:Boolean,fieldSources:{type:Object,default:()=>({})},organized:Boolean });
 const medicaid = computed(() => policyIsMedicaid(props.modelValue));
 const selfPatient=computed(()=>props.patient && props.modelValue.relationshipToSubscriber==='self');
 const emit = defineEmits(['update:modelValue']);
 const fields = [{key:'insurerName',label:'Insurance carrier',required:true},{key:'payerId',label:'Electronic payer ID (if known)'},{key:'eligibilityPayerId',label:'Eligibility payer ID (if different)'},{key:'memberId',label:'Member ID',required:true},{key:'groupNumber',label:'Group number'},{key:'patientSuffix',label:'Patient/member suffix'},{key:'subscriberFirstName',label:'Subscriber legal first name',required:true},{key:'subscriberLastName',label:'Subscriber legal last name',required:true},{key:'subscriberDob',label:'Subscriber date of birth',type:'date'},{key:'subscriberAddressLine1',label:'Subscriber address'},{key:'subscriberAddressLine2',label:'Apartment / suite'},{key:'subscriberCity',label:'City'},{key:'subscriberState',label:'State'},{key:'subscriberPostalCode',label:'ZIP code'},{key:'planType',label:'Plan type'},{key:'effectiveDate',label:'Coverage effective date',type:'date'},{key:'terminationDate',label:'Coverage end date (if applicable)',type:'date'},{key:'claimsPhone',label:'Claims phone'}];
-const useCatalog=computed(()=>Array.isArray(props.payers));
+const useCatalog=computed(()=>!props.familyEntry && Array.isArray(props.payers));
 fields.push({key:'planName',label:'Plan name'},{key:'planNumber',label:'Plan number'},{key:'groupName',label:'Group name'},{key:'payerPhone',label:'Payer contact phone'},{key:'payerAddressLine1',label:'Payer contact address'},{key:'payerCity',label:'Payer city'},{key:'payerState',label:'Payer state'},{key:'payerPostalCode',label:'Payer ZIP'},{key:'reportedPolicyNumber',label:'Reported policy/reference number (confirm member ID separately)'});
-const fieldSource=key=>props.fieldSources?.[key]?.value===props.modelValue[key]?props.fieldSources[key]:null;
+const fieldSource=key=>!props.familyEntry && props.fieldSources?.[key]?.value===props.modelValue[key]?props.fieldSources[key]:null;
 const selectedPayerId=computed(()=>String(props.payers?.find(p=>String(p.id)===String(props.modelValue.payerCatalogId))?.id || matchConfiguredPayer(props.modelValue,props.payers || [])?.id || ''));
 const subscriberIssues=computed(()=>insuranceSubscriberIssues(props.modelValue,props.patient));
 const paperMedicaidMismatch=computed(()=>medicaidMemberIdNeedsDiscovery(props.modelValue,props.patient) && !!props.modelValue.paperSubscriberName);
-const visibleFields=computed(()=>fields.filter(f=>(!useCatalog.value || !['insurerName','payerId','eligibilityPayerId'].includes(f.key)) && (!selfPatient.value || !f.key.startsWith('subscriber'))));
+const familyFields=new Set(['insurerName','memberId','groupNumber','patientSuffix','subscriberFirstName','subscriberLastName','subscriberDob','planName','planType','groupName','effectiveDate','terminationDate']);
+const visibleFields=computed(()=>fields.filter(f=>(!props.familyEntry || familyFields.has(f.key)) && (!useCatalog.value || !['insurerName','payerId','eligibilityPayerId'].includes(f.key)) && (!selfPatient.value || !f.key.startsWith('subscriber'))));
 const essentials=new Set(['insurerName','payerId','eligibilityPayerId','memberId','groupNumber','patientSuffix','subscriberFirstName','subscriberLastName','subscriberDob']);
-const mainFields=computed(()=>props.paperEntry || props.organized?visibleFields.value.filter(field=>essentials.has(field.key) || props.organized && ['planName','effectiveDate','terminationDate'].includes(field.key)):visibleFields.value);
-const additionalFields=computed(()=>props.paperEntry || props.organized?visibleFields.value.filter(field=>!mainFields.value.includes(field)):[]);
+const mainFields=computed(()=>props.familyEntry || props.paperEntry || props.organized?visibleFields.value.filter(field=>essentials.has(field.key) || props.organized && ['planName','effectiveDate','terminationDate'].includes(field.key)):visibleFields.value);
+const additionalFields=computed(()=>props.familyEntry || props.paperEntry || props.organized?visibleFields.value.filter(field=>!mainFields.value.includes(field)):[]);
 function selectPayer(id) { const payer=props.payers?.find(p=>String(p.id)===id);if(payer)emit('update:modelValue',withSubscriber(withConfiguredPayer(props.modelValue,payer))); }
 function useClientIdentity() { emit('update:modelValue',{...props.modelValue,...clientSubscriber(props.patient)}); }
 function withSubscriber(policy) {

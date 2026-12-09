@@ -4,6 +4,7 @@ import Shortcuts from '../FamilyBillingShortcuts.vue';
 import Pending from '../FamilyPendingDocuments.vue';
 import Reader from '../../billing/InsuranceCardReader.vue';
 import Tab from '../GuardianPaymentInsuranceTab.vue';
+import PolicyFields from '../../billing/InsurancePolicyFields.vue';
 import Setup from '../../billing/SecureCardSetup.vue';
 import api from '../../../services/api';
 import {familyProfileHasRecordAccess} from '../../../utils/familyPortalContext';
@@ -80,6 +81,7 @@ it('requires review before saving OCR fields and reports when a selected card im
   await w.findAll('button').find(b=>b.text()==='Add insurance').trigger('click');
   const reader=w.getComponent({name:'InsuranceCardReader'});
   const fields=w.getComponent({name:'InsurancePolicyFields'});
+  expect(fields.props('familyEntry')).toBe(true);
   fields.vm.$emit('update:modelValue',{memberId:'MANUALLY-CHECKED'});
   reader.vm.$emit('fields',{memberId:'FROM-IMAGE',insurerName:'Fixture health'});
   reader.vm.$emit('files',{front:new File(['fixture'],'sample.png',{type:'image/png'})});
@@ -99,4 +101,31 @@ it('excludes a billing-only link from clinical preload for both permission forma
   for(const permissions_json of [{billingOnly:true},'{"billingOnly":true}','unreadable']) {
     expect(familyProfileHasRecordAccess({client_id:31,permissions_json})).toBe(false);
   }
+});
+
+it('saves a family policy using card details without any payer routing inputs', async () => {
+  const client = { clientId: 31, clientName: 'Synthetic Student', canManageInsurance: true, canSaveCard: false, responsiblePayers: [] };
+  api.get.mockResolvedValue({ data: { clients: [client], cards: [], profiles: [], stripe: { enabled: false } } });
+  api.post.mockResolvedValue({ data: { profileId: 3 } });
+  const w = mount(Tab, { props: { clientId: 31, agencyId: 2 }, global: {
+    directives: { 'address-autocomplete': {} }, stubs: { InsuranceCardReader: true, InsuranceCardTasks: true }
+  } });
+  await flushPromises();
+  await w.findAll('button').find(b => b.text() === 'Add insurance').trigger('click');
+  const fields = w.getComponent(PolicyFields);
+  expect(fields.props('familyEntry')).toBe(true);
+  for (const [label, value] of [['Insurance carrier', 'Synthetic Health'], ['Member ID', 'SYNTHETIC-MEMBER'],
+    ['Subscriber legal first name', 'Synthetic'], ['Subscriber legal last name', 'Parent']]) {
+    await fields.findAll('label').find(l => l.text().startsWith(label)).get('input').setValue(value);
+  }
+  await fields.get('select[aria-label="Relationship to subscriber"]').setValue('child');
+  expect(w.text()).not.toContain('Electronic payer ID'); expect(w.text()).not.toContain('Payer contact');
+  await w.get('input[required][type=checkbox]').setValue(true);
+  expect(w.get('form').element.checkValidity()).toBe(true);
+  expect(w.findAll('button').find(b => b.text() === 'Save coverage').element.disabled).toBe(false);
+  await w.get('form').trigger('submit'); await flushPromises();
+  expect(api.post).toHaveBeenCalledOnce();
+  expect(api.post.mock.calls[0]).toMatchObject(['/guardian-billing/insurance', { agencyId: 2, clientIds: [31], coverageConfirmed: true,
+    primary: { insurerName: 'Synthetic Health', memberId: 'SYNTHETIC-MEMBER', subscriberFirstName: 'Synthetic', subscriberLastName: 'Parent', relationshipToSubscriber: 'child' } }]);
+  w.unmount();
 });
