@@ -7,6 +7,7 @@ import {validateSmsRegistration} from '../utils/smsCompliancePolicy.js';
 import {latestIntakeCommunicationChoices} from './intakeCommunicationChoices.service.js';
 import {clientTextPrograms} from './clientTextConsent.service.js';
 import {verbalTextConfirmation} from '../utils/staffVerbalReminderConsent.js';
+import {hasActiveClientTextSubscription} from '../utils/clientTextSubscription.js';
 import {choiceAllows} from '../utils/familyNotificationChoices.js';
 
 const parse=value=>typeof value==='string'?JSON.parse(value):value||{};
@@ -120,11 +121,11 @@ export async function activateImportedGuardianNotifications(guardianUserId,overr
    if(await sms.isSmsSuppressed(sender,phone)){results.push({id:item.id,status:'suppressed'});continue;}
    const channels=parse(row.channels_json);
    if(channels.sms!==true&&!importedCampaignCareConsent(row)){await db.execute("UPDATE imported_guardian_notification_choices SET activation_status='superseded' WHERE id=? AND activation_status='pending_portal'",[row.id]);continue;}
-   const [permissions]=await db.execute("SELECT purpose,status,evidence_json FROM sms_recipient_permissions WHERE scope_key=? AND phone=? AND purpose IN ('reminders','care')",[sender.scope,phone]);
+   const [permissions]=await db.execute("SELECT purpose,status,evidence_json,expires_at FROM sms_recipient_permissions WHERE scope_key=? AND phone=? AND purpose IN ('reminders','care')",[sender.scope,phone]);
    const accepted=[];
    for(const purpose of [...(Number(row.sms_enabled)===1&&channels.sms===true?['reminders']:[]),...(importedCampaignCareConsent(row)&&programs.care&&parse(row.permissions_json).canMessage!==false?['care']:[])])if(permissions.find(p=>p.purpose===purpose)?.status!=='opted_out'&&!await purposeDeclined(row,purpose,db))accepted.push(purpose);
    if(!accepted.length){await db.execute("UPDATE imported_guardian_notification_choices SET activation_status='superseded' WHERE id=? AND activation_status='pending_portal'",[row.id]);continue;}
-   const missing = accepted.filter(purpose=>{const prior=permissions.find(p=>p.purpose===purpose),evidence=parse(prior?.evidence_json);return prior?.status!=='opted_in'||evidence.source===IMPORTED_GUARDIAN_CONSENT_SOURCE&&!evidence.grants?.some(g=>Number(g.importId)===Number(row.id));});
+   const missing = accepted.filter(purpose=>{const prior=permissions.find(p=>p.purpose===purpose),evidence=parse(prior?.evidence_json);return !hasActiveClientTextSubscription(prior)||evidence.source===IMPORTED_GUARDIAN_CONSENT_SOURCE&&!evidence.grants?.some(g=>Number(g.importId)===Number(row.id));});
    if(row.activation_status==='active'&&!missing.length)continue;
    const [[claimed]]=await db.execute("SELECT activation_status FROM imported_guardian_notification_choices WHERE id=?",[row.id]);if(!['pending_portal','active'].includes(claimed?.activation_status))continue;
    const previouslyActive=row.activation_status==='active';
@@ -133,16 +134,16 @@ export async function activateImportedGuardianNotifications(guardianUserId,overr
    try{
     for(const purpose of accepted){
      const prior=permissions.find(p=>p.purpose===purpose),previous=parse(prior?.evidence_json);
-     if(prior?.status==='opted_in'&&(previous.source!==IMPORTED_GUARDIAN_CONSENT_SOURCE||previous.grants?.some(g=>Number(g.importId)===Number(row.id))))continue;
+     if(hasActiveClientTextSubscription(prior)&&(previous.source!==IMPORTED_GUARDIAN_CONSENT_SOURCE||previous.grants?.some(g=>Number(g.importId)===Number(row.id))))continue;
      const grant={importId:Number(row.id),agencyId:Number(row.agency_id),clientId:Number(row.client_id),guardianUserId:Number(row.guardian_user_id)};
      const grants=[...(previous.grants||[]).filter(g=>Number(g.importId)!==grant.importId),grant];
      await sms.recordSmsPermission({scope:sender.scope,phone,purpose,status:'opted_in',evidence:{source:IMPORTED_GUARDIAN_CONSENT_SOURCE,reference:`imported_guardian_choice:${row.id}`,collectedAt:new Date(row.created_at).toISOString(),importedByUserId:row.recorded_by_user_id,actor:{kind:'automation',source:'imported_sms_campaign_activation'},sourceReminders:row.source_reminders,sourceProviderConsent:row.source_provider_consent||null,grants}});written.push({purpose,prior});
     }
-    const [previousConfirmations]=accepted.every(purpose=>permissions.find(p=>p.purpose===purpose)?.status==='opted_in')?await db.execute("SELECT confirmation_message_id FROM imported_guardian_notification_choices WHERE agency_id=? AND guardian_user_id=? AND phone_hash=? AND activation_status='active' AND confirmation_message_id IS NOT NULL ORDER BY id DESC LIMIT 1",[row.agency_id,row.guardian_user_id,row.phone_hash]):[[]];
+    const [previousConfirmations]=accepted.every(purpose=>hasActiveClientTextSubscription(permissions.find(p=>p.purpose===purpose)))?await db.execute("SELECT confirmation_message_id FROM imported_guardian_notification_choices WHERE agency_id=? AND guardian_user_id=? AND phone_hash=? AND activation_status='active' AND confirmation_message_id IS NOT NULL ORDER BY id DESC LIMIT 1",[row.agency_id,row.guardian_user_id,row.phone_hash]):[[]];
     const locale=overrides.locale?await overrides.locale(row):(await import('./familyPortalLocale.service.js').then(m=>m.familyEnrollmentContext(row.guardian_user_id,row.agency_id,db))).locale;
     const receipts=row.confirmation_message_id?[row.confirmation_message_id]:[];
     if(previousConfirmations[0]?.confirmation_message_id)receipts.push(previousConfirmations[0].confirmation_message_id);
-    else for(const purpose of written.filter(item=>item.prior?.status!=='opted_in').map(item=>item.purpose)){
+    else for(const purpose of written.filter(item=>!hasActiveClientTextSubscription(item.prior)).map(item=>item.purpose)){
      const line=programs[purpose];
      const sent=await send({to:phone,from:line.phone_number,agencyId:row.agency_id,clientId:row.client_id,recipientUserId:row.guardian_user_id,
        purpose,confirmationPurposes:[purpose],notificationCategory:'imported_opt_in_confirmation',body:verbalTextConfirmation(purpose,line.registration.brandName,locale)});
@@ -153,7 +154,7 @@ export async function activateImportedGuardianNotifications(guardianUserId,overr
     const sent={sid:[...new Set(receipts)].join(',').slice(0,255)};
     await db.execute("UPDATE imported_guardian_notification_choices SET activation_status='active',confirmation_message_id=?,confirmation_at=UTC_TIMESTAMP(),last_error_code=NULL WHERE id=? AND activation_status='confirming'",[sent.sid||sent.id,row.id]);results.push({id:row.id,status:'active'});
    }catch(error){
-    for(const{purpose,prior}of written)await sms.recordSmsPermission({scope:sender.scope,phone,purpose,status:prior?.status||'opted_out',evidence:prior?parse(prior.evidence_json):{source:'import_confirmation_failed',reference:`imported_guardian_choice:${row.id}`}});
+    for(const{purpose,prior}of written)await sms.recordSmsPermission({scope:sender.scope,phone,purpose,status:prior?.status||'opted_out',expiresAt:prior?.expires_at||null,evidence:prior?parse(prior.evidence_json):{source:'import_confirmation_failed',reference:`imported_guardian_choice:${row.id}`}});
     if(previouslyActive){await db.execute("UPDATE imported_guardian_notification_choices SET activation_status='active',last_error_code=? WHERE id=? AND activation_status='confirming'",[String(error.code||'confirmation_failed').slice(0,100),row.id]);results.push({id:row.id,status:'review'});}
     else {await db.execute("UPDATE imported_guardian_notification_choices SET activation_status='failed',last_error_code=? WHERE id=? AND activation_status='confirming'",[String(error.code||'confirmation_failed').slice(0,100),row.id]);results.push({id:row.id,status:'failed'});}
    }

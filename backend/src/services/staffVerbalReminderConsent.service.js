@@ -10,6 +10,7 @@ import { clientStartPurposes, clientSmsStartAllowed } from './clientSmsStartCons
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { contactReminderConsentLock, contactReminderPhoneHash } from '../utils/contactReminderConsent.js';
 import { VERBAL_CLIENT_TEXT_CONSENT_VERSION, VERBAL_TEXT_PROGRAMS, verbalClientTextDisclosure, staffVerbalProgramReadyForSender, verbalReminderDisclosure, verbalProviderDisclosure, verbalTextConfirmation } from '../utils/staffVerbalReminderConsent.js';
+import { hasActiveClientTextSubscription } from '../utils/clientTextSubscription.js';
 import { validateSmsRegistration } from '../utils/smsCompliancePolicy.js';
 import { smsTransport } from './notifyre.service.js';
 import { latestIntakeCommunicationChoices } from './intakeCommunicationChoices.service.js';
@@ -362,7 +363,7 @@ export async function recordStaffVerbalReminderConsent({ user, clientId, agencyI
   let evidence = resume ? null : attest(user, client, person, input, p);
   const db = await pool.getConnection();
   const lock = contactReminderConsentLock({ registration: { provider: 'notifyre' } }, person.phone);
-  let locked = false, eventId, activated = false, duplicate = false;
+  let locked = false, eventId, activated = false, duplicate = false, sendWelcome = false;
   try {
     const [[acquired]] = await db.execute('SELECT GET_LOCK(?,5) acquired', [lock]);
     if (!Number(acquired?.acquired)) throw fail('Consent is being updated. Please retry.', 409);
@@ -403,7 +404,7 @@ export async function recordStaffVerbalReminderConsent({ user, clientId, agencyI
     await assertNoLaterDecline(client, person, purpose, consentTime(evidence.collectedAt), db);
     let current = null;
     if (p.sender) {
-      [[current]] = await db.execute(`SELECT evidence_json,status FROM sms_recipient_permissions WHERE scope_key=? AND phone=? AND purpose='${purpose}' FOR UPDATE`, [p.sender.scope, person.phone]);
+      [[current]] = await db.execute(`SELECT evidence_json,status,expires_at FROM sms_recipient_permissions WHERE scope_key=? AND phone=? AND purpose='${purpose}' FOR UPDATE`, [p.sender.scope, person.phone]);
       if (current?.status === 'opted_out') {
         throw fail(`This recipient opted out of ${VERBAL_TEXT_PROGRAMS[purpose].label}. They must restart through the registered program.`, 409);
       }
@@ -414,6 +415,7 @@ export async function recordStaffVerbalReminderConsent({ user, clientId, agencyI
       eventId = saved.insertId;
     }
     if (!p.reason) activated = await activateConsent(db, { client, person, purpose, p, prior: current, eventId, evidence });
+    sendWelcome = activated && !hasActiveClientTextSubscription(current);
     await db.execute('INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)',
       ['staff_record_verbal_reminder_consent', user.id, client.agency_id, JSON.stringify({ clientId: Number(client.id), targetUserId: person.id || null,
         consentEventId: eventId, purpose, phoneLastFour: person.phone.slice(-4), activated, duplicate, pendingReason: p.reason })]);
@@ -428,12 +430,15 @@ export async function recordStaffVerbalReminderConsent({ user, clientId, agencyI
   let reminderSchedule = null;
   if (activated) {
     let receiptId = null;
-    try {
-      const result = await sendConfirmation({ to: person.phone, from: p.sender.phone_number, agencyId: client.agency_id,
-        clientId: Number(client.id), recipientUserId: person.id, purpose, body: verbalTextConfirmation(purpose, p.sender.registration.brandName) });
-      receiptId = result?.sid || result?.id || null;
-    } catch { /* Unknown delivery must not result in a duplicate welcome. */ }
-    confirmation = receiptId ? 'accepted' : 'review';
+    confirmation = 'not_repeated';
+    if (sendWelcome) {
+      try {
+        const result = await sendConfirmation({ to: person.phone, from: p.sender.phone_number, agencyId: client.agency_id,
+          clientId: Number(client.id), recipientUserId: person.id, purpose, body: verbalTextConfirmation(purpose, p.sender.registration.brandName) });
+        receiptId = result?.sid || result?.id || null;
+      } catch { /* Unknown delivery must not result in a duplicate welcome. */ }
+      confirmation = receiptId ? 'accepted' : 'review';
+    }
     try {
       await pool.execute('INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)',
         ['staff_verbal_reminder_confirmation', user.id, client.agency_id, JSON.stringify({ clientId: Number(client.id), consentEventId: eventId, purpose, confirmation, receiptId })]);

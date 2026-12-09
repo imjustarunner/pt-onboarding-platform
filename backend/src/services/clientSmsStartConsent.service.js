@@ -6,6 +6,7 @@ import { applyNotifyreAccountCommand, notifyrePhoneKey } from './notifyreRecipie
 import { resolveRelayFamily } from './providerSmsRelayIdentity.service.js';
 import { latestIntakeCommunicationChoices } from './intakeCommunicationChoices.service.js';
 import { CLIENT_START_CONSENT_VERSION, clientStartConsentNotice } from '../utils/clientSmsStartPolicy.js';
+import { hasActiveClientTextSubscription } from '../utils/clientTextSubscription.js';
 
 export { CLIENT_START_CONSENT_VERSION };
 const purposes = ['reminders', 'care'];
@@ -24,7 +25,7 @@ export function clientStartPurposes(sender) {
 // Only called with a dated, authenticated carrier webhook, inside the same
 // transaction as the account START. Unknown phones keep their grant here; no
 // client account, guardian relationship or human audit actor is invented.
-export async function recordClientSmsStart({ sender, phone, messageId, receivedAt }, db) {
+export async function recordClientSmsStart({ sender, phone, messageId, receivedAt, wasStopped = false, newlyEnabled }, db) {
   const enabled = clientStartPurposes(sender);
   const recipient = normalizeSmsPhone(phone);
   if (!enabled.length || !recipient || !messageId || !Number.isFinite(receivedAt)) {
@@ -57,7 +58,7 @@ export async function recordClientSmsStart({ sender, phone, messageId, receivedA
     if (!event.affectedRows) continue;
     changed = true;
     // A delayed webhook must not replace a later form or category decision.
-    const [[current]] = await db.execute(`SELECT evidence_json,updated_at FROM sms_recipient_permissions
+    const [[current]] = await db.execute(`SELECT evidence_json,updated_at,status,expires_at FROM sms_recipient_permissions
       WHERE scope_key=? AND phone=? AND purpose=? FOR UPDATE`, [scope, recipient, purpose]);
     const currentEvidence = parse(current?.evidence_json);
     if (current && currentEvidence?.source !== 'inbound_conversation'
@@ -65,6 +66,7 @@ export async function recordClientSmsStart({ sender, phone, messageId, receivedA
     await db.execute(`INSERT INTO sms_recipient_permissions (scope_key,phone,purpose,status,evidence_json,expires_at)
       VALUES (?,?,?,'opted_in',?,NULL) ON DUPLICATE KEY UPDATE status='opted_in',
       evidence_json=VALUES(evidence_json),expires_at=NULL,updated_at=CURRENT_TIMESTAMP`, [scope, recipient, purpose, details]);
+    if (purpose !== 'suppression' && (wasStopped || !hasActiveClientTextSubscription(current, receivedAt))) newlyEnabled?.add(purpose);
   }
   return changed;
 }

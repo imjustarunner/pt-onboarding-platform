@@ -60,6 +60,25 @@ it.each(['portal_preferences','email_confirmation','enrollment'])('records %s wi
 it('does not repeat confirmations or append consent events on the same request',async()=>{
   await record();await record();expect(send).toHaveBeenCalledTimes(2);expect(events).toHaveLength(2);
 });
+it('shares the welcome limit across enrollment, email confirmation and portal preferences for siblings', async () => {
+  clientSmsStartRecipients.mockResolvedValue([101, 102, 103].map(clientId => ({ clientId, guardianUserId: 55 })));
+  for (const [index, source] of ['enrollment', 'email_confirmation', 'portal_preferences'].entries()) {
+    const result = await recordAffirmativeClientTexts({ ...input, source, clientId: 101 + index, reference: `test-${source}` }, options());
+    const confirmation = index ? 'not_repeated' : 'accepted';
+    expect(result.outcomes).toMatchObject({ reminders: { confirmation }, care: { confirmation } });
+  }
+  expect(send.mock.calls.map(([message]) => message.from)).toEqual([programs.reminders.phone_number, programs.care.phone_number]);
+  expect(events).toHaveLength(6);
+  expect(permissions.get(`campaign:campaign:${phone}:care`).evidence_json.grants.map(grant => grant.clientId)).toEqual([101, 102, 103]);
+  expect(refresh).toHaveBeenCalledWith(2, 103, 55);
+});
+
+it('welcomes a newly subscribed category when the other category is already on', async () => {
+  await recordAffirmativeClientTexts({ ...input, purposes: ['reminders'] }, options());
+  const result = await recordAffirmativeClientTexts({ ...input, reference: 'both' }, options());
+  expect(result.outcomes).toMatchObject({ reminders: { confirmation: 'not_repeated' }, care: { confirmation: 'accepted' } });
+  expect(send.mock.calls.map(([message]) => message.from)).toEqual([programs.reminders.phone_number, programs.care.phone_number]);
+});
 it.each(['STOP','category','revoked','changed-phone','later-intake','later-preferences','missing-line'])('refuses activation with %s',async condition=>{
   if(condition==='STOP')isSmsSuppressed.mockResolvedValue(true);
   if(condition==='category')permissions.set(`campaign:campaign:${phone}:care`,{status:'opted_out'});
@@ -126,6 +145,18 @@ it('activates both categories only from a signed combined enrollment, and retain
   events=[];permissions.clear();send.mockClear();latestIntakeCommunicationChoices.mockResolvedValue(cp);
   await activateEnrollmentClientTexts({agencyId:2,clientIds:[101],recipientUserId:55,submissionId:90},options());expect(send).toHaveBeenCalledOnce();expect(send.mock.calls[0][0].purpose).toBe('reminders');
 });
+it('sends two welcomes for one signed household enrollment with three linked children', async () => {
+  const clientIds = [101, 102, 103];
+  clientSmsStartRecipients.mockResolvedValue(clientIds.map(clientId => ({ clientId, guardianUserId: 55 })));
+  latestIntakeCommunicationChoices.mockResolvedValue({ signatureAccepted: true, signerName: 'Synthetic signer',
+    signedAt: input.collectedAt, disclosureHash: 'test-hash', smsPreference: 'scheduling_only',
+    providerTextingOptIn: 'yes', recipientPhone: phone, submissionId: 90, combinedTextVersion: '2026-12-01.1',
+    disclosure: 'Signed combined texting disclosure', termsUrl: 'https://example.test/terms', privacyUrl: 'https://example.test/privacy' });
+  const results = await activateEnrollmentClientTexts({ agencyId: 2, clientIds, recipientUserId: 55, submissionId: 90 }, options());
+  expect(results.map(result => result.activated)).toEqual([true, true, true]);
+  expect(events).toHaveLength(6);
+  expect(send.mock.calls.map(([message]) => message.from)).toEqual([programs.reminders.phone_number, programs.care.phone_number]);
+});
 it('does not turn an unsigned, mismatched or declined enrollment into consent',async()=>{
   for(const cp of [{signatureAccepted:false},{signatureAccepted:true,submissionId:89},{signatureAccepted:true,smsPreference:'no',providerTextingOptIn:'no'}]) {
     latestIntakeCommunicationChoices.mockResolvedValue(cp);
@@ -176,7 +207,7 @@ it.each(['reminders', 'care'])('fits both welcome texts into two standard SMS pa
 });
 it('sends START confirmations through each configured number with ordinary consent checks',async()=>{
   await record();send.mockClear();
-  await confirmClientStartPrograms({sender:programs.reminders,phone,messageId:'carrier-event'},send,{db,loadPrograms:async()=>programs});
+  await confirmClientStartPrograms({sender:programs.reminders,phone,messageId:'carrier-event',newlyEnabled:new Set(['reminders','care'])},send,{db,loadPrograms:async()=>programs});
   expect(send.mock.calls.map(([s])=>s.purpose)).toEqual(['reminders','care']);
   expect(send.mock.calls.every(([s])=>!s.complianceReply)).toBe(true);
   clientSmsStartRecipients.mockResolvedValue([]);send.mockClear();await confirmClientStartPrograms({sender:programs.reminders,phone,messageId:'other'},send,{db,loadPrograms:async()=>programs});expect(send).not.toHaveBeenCalled();

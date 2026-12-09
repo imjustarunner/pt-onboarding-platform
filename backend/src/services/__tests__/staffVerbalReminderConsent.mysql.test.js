@@ -252,6 +252,23 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     expect(audit).toHaveLength(2);
     expect(audit.every(row => row.user_id === null && row.metadata.actor.kind === 'automation')).toBe(true);
   });
+  it('sends one welcome per line when different consent paths activate three siblings concurrently', async () => {
+    await runtime.db.query(`INSERT INTO clients(id,agency_id,full_name,date_of_birth,status,client_type)
+      VALUES (102,2,'Synthetic sibling one','2015-01-01','ACTIVE','school'),
+             (103,2,'Synthetic sibling two','2016-01-01','ACTIVE','school');
+      INSERT INTO client_guardians VALUES (102,55,1,'guardian'),(103,55,1,'guardian');`);
+    const results = await Promise.all(['enrollment', 'portal_preferences', 'email_confirmation'].map((source, index) =>
+      recordAffirmativeClientTexts({ ...affirmative(), source, clientId: 101 + index }, affirmativeOptions())));
+    expect(results.every(result => result.activated)).toBe(true);
+    expect(results.map(result => result.outcomes.reminders.confirmation).sort()).toEqual(['accepted', 'not_repeated', 'not_repeated']);
+    expect(results.map(result => result.outcomes.care.confirmation).sort()).toEqual(['accepted', 'not_repeated', 'not_repeated']);
+    expect(send.mock.calls.map(([message]) => message.from).sort()).toEqual(['+13035550101', '+13035550102']);
+    const [permissions] = await runtime.db.query('SELECT evidence_json FROM sms_recipient_permissions');
+    expect(permissions).toHaveLength(2);
+    for (const permission of permissions) {
+      expect(permission.evidence_json.grants.map(grant => grant.clientId).sort()).toEqual([101, 102, 103]);
+    }
+  });
   it('rolls back the combined affirmative grant when one category remains opted out', async () => {
     await runtime.db.execute("INSERT INTO sms_recipient_permissions(scope_key,phone,purpose,status,evidence_json) VALUES(?,?,'care','opted_out',?)", [runtime.senders.care.scope, phone, JSON.stringify({ source: 'inbound_noprovider' })]);
     await expect(recordAffirmativeClientTexts(affirmative(), affirmativeOptions())).rejects.toThrow('category is stopped');
