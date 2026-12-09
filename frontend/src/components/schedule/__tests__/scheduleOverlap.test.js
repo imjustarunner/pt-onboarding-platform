@@ -191,7 +191,7 @@ it('lets the pointer cross into the side preview and dismisses after leaving', a
   vi.advanceTimersByTime(200);await nextTick();
   expect(wrapper.find('.cell-expanded-list').exists()).toBe(true);
   await owner.trigger('mouseleave');
-  vi.advanceTimersByTime(159);await nextTick();
+  vi.advanceTimersByTime(599);await nextTick();
   expect(wrapper.find('.cell-expanded-list').exists()).toBe(true);
   vi.advanceTimersByTime(1);await nextTick();
   expect(wrapper.find('.cell-expanded-list').exists()).toBe(false);
@@ -271,4 +271,44 @@ it('opens the move dialog when the target local time happens to equal the origin
   await nextTick();
   expect(s.appointmentMoveDraft.newStartAt).toBe('2026-10-13T11:00:00');
   expect(s.showAppointmentMoveModal).toBe(true);
+});
+
+it('preserves the exact start, height and lane of a highlighted one-minute overlap',async()=>{
+  m.summary.scheduleEvents=[{...event(1,'13:00','13:53'),appointmentId:51},{...event(2,'13:52','14:52'),appointmentId:52}];
+  const s=await mount({}, {focusedDay:'Tuesday'});
+  s.scheduleSideBySide=true;
+  await nextTick();
+  const cards=s.cellBlocks('Tuesday',13,0).filter(b=>b.kind==='sevt');
+  expect(cards).toHaveLength(2);
+  const block=cards.find(b=>Number(b.appointmentId)===52);
+  expect(block.scheduleOverlap).toBe(true);
+  expect(parseFloat(s.cellBlockStyle(cards.find(b=>Number(b.appointmentId)===51)).top)).toBe(0);
+  const style=s.cellBlockStyle(block);
+  expect(parseFloat(style.top)).toBeCloseTo(86.67);
+  expect(style.height).toContain('100%');
+  expect(style.left).toContain('50%');
+  expect(style.outline).toContain('solid');
+});
+
+it('keeps a clicked chooser open across other rows until the user makes a selection or dismisses it',async()=>{
+  await mount({}, {focusedDay:'Tuesday'});
+  const cell=wrapper.get('.sched-cell[data-day="Tuesday"][data-hour="11"]');
+  await cell.get('.cell-multi-pick-badge').trigger('click');
+  await cell.get('.cell-blocks').trigger('mouseleave');
+  await hoverCell(wrapper.get('.sched-cell[data-day="Tuesday"][data-hour="16"] .cell-blocks'));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(wrapper.findAll('.cell-expanded-item')).toHaveLength(2);
+  await cell.get('.cell-blocks').trigger('keydown',{key:'Escape'});
+  expect(wrapper.find('.cell-expanded-list').exists()).toBe(false);
+});
+
+it('anchors a magnified chooser using the displayed item edge',async()=>{
+ const s=await mount({}, {focusedDay:'Tuesday'});
+ const cell=wrapper.get('.sched-cell[data-day="Tuesday"][data-hour="11"]');
+ const owner=cell.get('.cell-blocks');
+ Object.defineProperty(owner.element,'currentCSSZoom',{value:1.5});
+ vi.spyOn(cell.element,'getBoundingClientRect').mockReturnValue({left:108,right:308,top:75,bottom:165});
+ await hoverCell(owner,{clientY:110});
+ expect(parseFloat(s.calendarStackPosition.left)*1.5).toBeCloseTo(308);
+ expect(parseFloat(s.calendarStackPosition.top)*1.5).toBeCloseTo(Math.min(110,window.innerHeight - 660 - 12));
 });
