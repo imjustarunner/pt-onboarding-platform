@@ -4,6 +4,7 @@ import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { contactReminderConsentLock, contactReminderPhoneHash } from '../utils/contactReminderConsent.js';
 import { validateSmsRegistration } from '../utils/smsCompliancePolicy.js';
 import { verbalClientTextDisclosure, verbalTextConfirmation } from '../utils/staffVerbalReminderConsent.js';
+import { hasActiveClientTextSubscription } from '../utils/clientTextSubscription.js';
 import { getSharedCareNumber, configuredReminderNumberId } from './sharedCareNumber.service.js';
 import { latestIntakeCommunicationChoices } from './intakeCommunicationChoices.service.js';
 import { clientSmsStartRecipients } from './clientSmsStartConsent.service.js';
@@ -112,7 +113,7 @@ export async function recordAffirmativeClientTexts(input, {
     for (const purpose of purposes) {
       const sender = programs[purpose];
       if (await sms.isSmsSuppressed(sender, phone)) throw fail('Texts are stopped. Send START from this phone through the registered program first.');
-      const [[prior]] = await connection.execute(`SELECT status,evidence_json,updated_at FROM sms_recipient_permissions
+      const [[prior]] = await connection.execute(`SELECT status,evidence_json,updated_at,expires_at FROM sms_recipient_permissions
         WHERE scope_key=? AND phone=? AND purpose=? FOR UPDATE`, [sender.scope, phone, purpose]);
       if (prior?.status === 'opted_out' && !(input.restoreCategories === true && ['portal_preferences','email_confirmation','enrollment'].includes(input.source)
           && Number.isFinite(time(parse(prior.evidence_json).collectedAt || prior.updated_at))
@@ -151,14 +152,15 @@ export async function recordAffirmativeClientTexts(input, {
         VALUES (?,?,?,'opted_in',?) ON DUPLICATE KEY UPDATE status='opted_in',evidence_json=VALUES(evidence_json),expires_at=NULL,updated_at=CURRENT_TIMESTAMP`, [sender.scope, phone, purpose, JSON.stringify(permission)]);
       await connection.execute(`INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES ('client_text_consent',NULL,?,?)`,
         [input.agencyId, JSON.stringify({ actor: { kind: 'automation', source: input.source }, clientId: input.clientId, recipientUserId: context.recipientUserId, consentEventId: event.insertId, purpose, phoneLastFour: phone.slice(-4) })]);
-      outcomes[purpose] = { activated: true, consentEventId: event.insertId, confirmation: 'pending' };
+      outcomes[purpose] = { activated: true, consentEventId: event.insertId,
+        confirmation: hasActiveClientTextSubscription(prior) ? 'not_repeated' : 'pending' };
     }
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }
   finally { try { if (locked) await connection.execute('SELECT RELEASE_LOCK(?)', [lock]); } finally { connection.release(); } }
   const sendConfirmation = send || (options => import('./vonage.service.js').then(({ default: transport }) => transport.sendSms(options)));
   for (const [purpose, outcome] of Object.entries(outcomes)) {
-    if (outcome.duplicate) continue;
+    if (outcome.confirmation !== 'pending') continue;
     let receipt = null;
     try {
       const result = await sendConfirmation({ to: phone, from: programs[purpose].phone_number, agencyId: input.agencyId, clientId: input.clientId,
@@ -304,10 +306,11 @@ export function clientCampaignConfirmation(purpose, programs, entryPurpose = 're
 
 // The carrier owns its START acknowledgement. The app explains the purpose of
 // each configured line for recipients whose phone grant is currently usable.
-export async function confirmClientStartPrograms({ sender, phone, messageId }, send, { db = pool, loadPrograms = clientTextPrograms } = {}) {
+export async function confirmClientStartPrograms({ sender, phone, messageId, newlyEnabled }, send, { db = pool, loadPrograms = clientTextPrograms } = {}) {
   const { clientSmsStartAllowed } = await import('./clientSmsStartConsent.service.js');
   const recipients = await clientSmsStartRecipients({ agencyId: sender.agency_id, phone }, db);
-  if (!recipients.length) return;
+  if (!recipients.length) return false;
+  if (!newlyEnabled.size) return true;
   const programs = await loadPrograms(sender.agency_id);
   const eligible = {};
   for (const [purpose, line] of Object.entries(programs)) {
@@ -322,7 +325,8 @@ export async function confirmClientStartPrograms({ sender, phone, messageId }, s
     }
   }
   const entryPurpose = Object.keys(eligible).find(purpose => Number(programs[purpose].id) === Number(sender.id));
-  const ordered = Object.keys(eligible).sort((a, b) => Number(b === entryPurpose) - Number(a === entryPurpose));
+  const ordered = Object.keys(eligible).filter(purpose => newlyEnabled.has(purpose))
+    .sort((a, b) => Number(b === entryPurpose) - Number(a === entryPurpose));
   for (const purpose of ordered) {
     const line = programs[purpose], recipient = eligible[purpose];
     const key = createHash('sha256').update(`${messageId}:${line.id}:${purpose}`).digest('hex');
@@ -342,6 +346,7 @@ export async function confirmClientStartPrograms({ sender, phone, messageId }, s
         [sender.agency_id, JSON.stringify({ actor: { kind: 'automation', source: 'verified_carrier_start' }, messageId, purpose, numberId: line.id, receipt, confirmation: receipt ? 'accepted' : 'review' })]);
     } catch { console.warn('[SMS] START confirmation receipt needs review'); }
   }
+  return true;
 }
 
 // The campaign confirmation also requests appointment texts. Preserve existing

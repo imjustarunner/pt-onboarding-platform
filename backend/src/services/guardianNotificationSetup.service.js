@@ -93,21 +93,15 @@ export async function beginGuardianSmsConsent({ userId, clientId, agencyId: sele
     const overrides = options(context);
     return Object.keys(overrides).length ? recordAffirmativeClientTexts(evidence(context),overrides) : recordAffirmativeClientTexts(evidence(context));
   }
-  // One agency agreement covers the displayed, individually authorized profiles.
-  // Its purpose-specific confirmations contain no client details and are sent once.
-  const receipts = new Map(), clients = [];
-  const send = options => {
-    const key = `${options.from}:${options.purpose}`;
-    if (!receipts.has(key)) receipts.set(key, import('./vonage.service.js').then(({ default: transport }) => transport.sendSms(options)));
-    return receipts.get(key);
-  };
+  // The consent transaction limits welcomes across profiles and entry points.
+  const clients = [];
   for (const c of contexts) {
-    try { clients.push({ clientId: c.clientId, ...await recordAffirmativeClientTexts(evidence(c), { ...options(c),send }) }); }
+    try { clients.push({ clientId: c.clientId, ...await recordAffirmativeClientTexts(evidence(c), options(c)) }); }
     catch (error) { clients.push({ clientId: c.clientId, activated: false, error: error.status === 409 ? error.message : 'This profile’s text consent needs review.' }); }
   }
   const outcomes = {};
   for (const client of clients) for (const [purpose, result] of Object.entries(client.outcomes || {})) {
-    if (outcomes[purpose]?.confirmation !== 'review') outcomes[purpose] = result;
+    if (!outcomes[purpose] || (outcomes[purpose].confirmation !== 'review' && result.confirmation !== 'not_repeated')) outcomes[purpose] = result;
   }
   return { activated: clients.every(c => c.activated), clients, outcomes };
 }

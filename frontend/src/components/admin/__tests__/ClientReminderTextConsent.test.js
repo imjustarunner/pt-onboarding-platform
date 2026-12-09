@@ -28,6 +28,15 @@ it('activates eligible signed intake consent from the selected recipient without
   expect(wrapper.text()).toContain('Confirmation accepted for sending');
   wrapper.unmount();
 });
+it('shows a successful consent update for a phone that was already subscribed', async () => {
+  api.post.mockResolvedValue({ data: { activated: true, confirmation: 'not_repeated' } });
+  const wrapper = await selected();
+  for (const control of wrapper.findAll('input[type="checkbox"]')) await control.setValue(true);
+  await wrapper.get('form').trigger('submit');
+  await flushPromises();
+  expect(wrapper.get('.notice').text()).toContain('Texting was already on for this phone.');
+  wrapper.unmount();
+});
 it('uses only the profile guardian’s account and switches when the profile changes',async()=>{
  const w=mount(Component,{props:{clientId:101,recipientId:55}});
  await flushPromises();

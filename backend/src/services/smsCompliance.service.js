@@ -419,8 +419,9 @@ export async function processSmsKeyword({ from, to, body, messageId, receivedAt 
     await consentDb.beginTransaction();
     let changed;
     let relayRestored = false;
+    const newlyEnabled = new Set();
     try {
-      changed = await recordClientSmsStart({ sender, phone, messageId, receivedAt }, consentDb);
+      changed = await recordClientSmsStart({ sender, phone, messageId, receivedAt, wasStopped, newlyEnabled }, consentDb);
       if (changed) {
         const { activateQuickFamilyTexts } = await import('./familyQuickTextEnrollment.service.js');
         await activateQuickFamilyTexts({ sender, phone, messageId, receivedAt }, consentDb);
@@ -428,17 +429,20 @@ export async function processSmsKeyword({ from, to, body, messageId, receivedAt 
       if (changed && !wasStopped) relayRestored = await restartProviderRelay({ sender, phone, evidence }, consentDb);
       await consentDb.commit();
     } catch (error) { await consentDb.rollback(); throw error; }
+    let linkedRecipient = false;
+    if (changed && (newlyEnabled.size || registration.keywordOwner === 'application' || relayRestored)) {
+      const { confirmClientStartPrograms } = await import('./clientTextConsent.service.js');
+      linkedRecipient = await confirmClientStartPrograms({ sender, phone, messageId, newlyEnabled }, sendReply);
+    }
     const { applyContactReminderSmsKeyword } = await import('./contactReminderSmsConsent.service.js');
     if (!await notifyrePurposeOptedOut(sender.scope, phone, 'reminders')) await applyContactReminderSmsKeyword({ sender, phone, keyword, messageId });
     // Also reconcile on receipt retries after a scheduling failure. This never
     // replays sent/attempted reminders and never edits another recipient's rows.
     await refreshClientSmsStartReminders({ sender, phone });
     if (!changed) return true;
-    const { confirmClientStartPrograms } = await import('./clientTextConsent.service.js');
-    await confirmClientStartPrograms({ sender, phone, messageId }, sendReply);
-    // Keep the registered carrier as the sole START response owner. A separate
-    // forwarding-category confirmation retains its existing app-owned behavior.
-    if (registration.keywordOwner !== 'application' && !relayRestored) return true;
+    // The two client lines already have their own confirmations. Keep the
+    // generic START reply for unlinked phones on application-managed campaigns.
+    if (linkedRecipient || (registration.keywordOwner !== 'application' && !relayRestored)) return true;
     const labels = clientStartPurposes(sender).map(p => p === 'reminders' ? 'appointment reminders' : 'provider texts').join(' and ');
     const body = relayRestored ? categoryRestartMessage(brand, ['client_forwarding'])
       : `${brand}: START is saved for ${labels} for this program. Texts begin when you are a current client or guardian. Later enrollment or notification choices take precedence. Message frequency varies. Message and data rates may apply. Reply NOREMIND to stop reminders, NOPROVIDER to stop provider texts, STOP to stop all texts, or HELP for help.`;

@@ -63,7 +63,7 @@ beforeEach(()=>{
     ...permission?[{scope_key:sender.scope,purpose:'reminders',status:permissionStatus.reminders||'opted_in',evidence_json:permission}]:[],
     ...carePermission?[{scope_key:providerSender.scope,purpose:'care',status:permissionStatus.care||'opted_in',evidence_json:carePermission}]:[]
   ]];
-  if(sql.includes('SELECT evidence_json,status FROM sms_recipient_permissions')){
+  if(sql.includes('SELECT evidence_json,status,expires_at FROM sms_recipient_permissions')){
     const purpose=sqlPurpose(sql), existing=purpose==='care'?carePermission:permission;
     return [existing?[{evidence_json:existing,status:permissionStatus[purpose]||'opted_in'}]:[]];
   }
@@ -240,4 +240,21 @@ it('activates one current combined verbal agreement on both configured lines wit
  expect(result.outcomes).toMatchObject({reminders:{activated:true},care:{activated:true}});
  expect(sends.mock.calls.map(([s])=>[s.from,s.purpose])).toEqual([[sender.phone_number,'reminders'],[providerSender.phone_number,'care']]);
  await recordStaffCombinedTextConsent({user,clientId:101,input:combined,sendConfirmation:sends});expect(sends).toHaveBeenCalledTimes(2);
+});
+
+it('saves verbal consent for three siblings with just one welcome from each number', async () => {
+  useProviderLine();
+  requireClientAccountSupport.mockImplementation(async (_user, clientId) => ({ ...client, id: Number(clientId) }));
+  const combined = { ...input, version: VERBAL_CLIENT_TEXT_CONSENT_VERSION,
+    disclosure: verbalClientTextDisclosure(agency, registration) };
+  for (const clientId of [101, 102, 103]) {
+    const result = await recordStaffCombinedTextConsent({ user, clientId, sendConfirmation: sends,
+      input: { ...combined, requestKey: `9c80eaa0-9019-4882-8a76-0e5561640${clientId}` } });
+    const confirmation = clientId === 101 ? 'accepted' : 'not_repeated';
+    expect(result.outcomes.reminders).toMatchObject({ activated: true, confirmation });
+    expect(result.outcomes.care).toMatchObject({ activated: true, confirmation });
+  }
+  expect(permission.grants.map(grant => grant.clientId)).toEqual([101, 102, 103]);
+  expect(carePermission.grants.map(grant => grant.clientId)).toEqual([101, 102, 103]);
+  expect(sends.mock.calls.map(([message]) => message.from)).toEqual([sender.phone_number, providerSender.phone_number]);
 });

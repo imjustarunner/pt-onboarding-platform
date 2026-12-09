@@ -3,11 +3,9 @@ vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(), getCon
 vi.mock('../../models/ClientGuardian.model.js', () => ({ default: { listForClient: vi.fn() } }));
 vi.mock('../guardianAppointments.service.js', () => ({ guardianReminderPreferences: vi.fn() }));
 vi.mock('../smsCompliance.service.js', () => ({ getSmsSender: vi.fn(), isSmsSuppressed: vi.fn(), recordedReminderConsent: vi.fn(), recordedProviderTextConsent: vi.fn(), resolveRegisteredSmsSender: vi.fn() }));
-vi.mock('../vonage.service.js',()=>({default:{sendSms:vi.fn(async()=>({sid:'synthetic-shared-confirmation'}))}}));
 vi.mock('../clientTextConsent.service.js', () => ({ CLIENT_TEXT_CONSENT_VERSION:'test-version', clientTextPrograms:vi.fn(),clientTextDisclosure:vi.fn(()=> 'Both services disclosure'),recordAffirmativeClientTexts:vi.fn(),enableCampaignReminderPreferences:vi.fn() }));
 vi.mock('../notifyreRecipientState.service.js',()=>({declineNotifyrePurpose:vi.fn(async()=>true)}));
 import {declineNotifyrePurpose} from '../notifyreRecipientState.service.js';
-import transport from '../vonage.service.js';
 import pool from '../../config/database.js';
 import ClientGuardian from '../../models/ClientGuardian.model.js';
 import { guardianReminderPreferences } from '../guardianAppointments.service.js';
@@ -75,13 +73,11 @@ it('keeps setup incomplete when reminders are active but provider texting is not
  expect(await guardianNotificationSetup(args)).toMatchObject({complete:false,smsStatus:'needs_consent'});
 });
 
-it('authorizes every displayed profile and shares one confirmation per configured number',async()=>{
- recordAffirmativeClientTexts.mockImplementation(async(evidence,{send})=>{
-  for(const [purpose,from] of [['reminders','+13035550100'],['care','+13035550102']])await send({purpose,from,to:evidence.phone,clientId:evidence.clientId});
-  return {activated:true,outcomes:{reminders:{confirmation:'accepted'},care:{confirmation:'accepted'}}};
- });
+it('records an agreement for each authorized profile through the common consent service',async()=>{
+ recordAffirmativeClientTexts.mockResolvedValue({activated:true});
  expect(await beginGuardianSmsConsent({...args,input:{...args.input,clientIds:[1,2]}})).toMatchObject({activated:true,clients:[{clientId:1,activated:true},{clientId:2,activated:true}]});
- expect(guardianReminderPreferences.mock.calls.map(([a])=>a.clientId)).toEqual([1,2]);expect(recordAffirmativeClientTexts).toHaveBeenCalledTimes(2);expect(transport.sendSms).toHaveBeenCalledTimes(2);
+ expect(guardianReminderPreferences.mock.calls.map(([a])=>a.clientId)).toEqual([1,2]);
+ expect(recordAffirmativeClientTexts.mock.calls.map(([evidence])=>[evidence.clientId,evidence.recipientUserId,evidence.phone])).toEqual([[1,10,args.input.phone],[2,10,args.input.phone]]);
 });
 it('does not activate any profile if a displayed profile fails authorization during preflight',async()=>{
  guardianReminderPreferences.mockResolvedValueOnce({agencyId:2,channels:{sms:true}}).mockRejectedValueOnce(Object.assign(new Error('Denied'),{status:403}));
@@ -92,6 +88,12 @@ it('does not activate any profile if a displayed profile fails authorization dur
 it('retains a confirmation review result when another profile completes successfully',async()=>{
  recordAffirmativeClientTexts.mockResolvedValueOnce({activated:true,outcomes:{care:{confirmation:'review'}}}).mockResolvedValueOnce({activated:true,outcomes:{care:{confirmation:'accepted'}}});
  expect(await beginGuardianSmsConsent({...args,input:{...args.input,clientIds:[1,2]}})).toMatchObject({outcomes:{care:{confirmation:'review'}}});
+});
+it('retains the original welcome receipt when later profiles reuse the subscription', async () => {
+  recordAffirmativeClientTexts.mockResolvedValueOnce({ activated: true, outcomes: { care: { confirmation: 'accepted' } } })
+    .mockResolvedValueOnce({ activated: true, outcomes: { care: { confirmation: 'not_repeated' } } });
+  expect(await beginGuardianSmsConsent({ ...args, input: { ...args.input, clientIds: [1, 2] } }))
+    .toMatchObject({ outcomes: { care: { confirmation: 'accepted' } } });
 });
 
 it('lets the contact-card agreement request the campaign in one click while updating reminders inside the consent transaction',async()=>{

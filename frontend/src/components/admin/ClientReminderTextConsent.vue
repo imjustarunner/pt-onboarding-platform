@@ -293,7 +293,11 @@ function outcome(program, data) {
   if (!data.activated) return data.duplicate
     ? `${program.label}: this consent was already processed.`
     : `${program.label}: the agreement was recorded. Check the recipient’s current status above.`;
-  const confirmation = data.confirmation === 'accepted' ? 'Confirmation accepted for sending.' : 'The welcome text needs delivery review.';
+  const confirmation = {
+    accepted: 'Confirmation accepted for sending.',
+    not_repeated: 'Texting was already on for this phone.',
+    review: 'The welcome text needs delivery review.'
+  }[data.confirmation] || '';
   const schedule = data.reminderSchedule === 'review' ? ' Future reminders could not be refreshed. Save notification preferences to retry.' : '';
   return `${program.label} enabled. ${confirmation}${schedule}`;
 }

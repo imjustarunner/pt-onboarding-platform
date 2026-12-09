@@ -3,6 +3,9 @@ vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(), getCon
 vi.mock('../../models/ClientGuardian.model.js', () => ({ default: { listForClient: vi.fn() } }));
 vi.mock('../intakeCommunicationChoices.service.js', () => ({ latestIntakeCommunicationChoices: vi.fn(), INTAKE_COMMUNICATION_VERSION: 'intake-v1' }));
 vi.mock('../sessionPreferenceSchedule.service.js', () => ({ refreshClientSessionNotifications: vi.fn() }));
+vi.mock('../sharedCareNumber.service.js', () => ({
+  configuredReminderNumberId: async () => 4, getSharedCareNumber: async () => careSender
+}));
 import pool from '../../config/database.js';
 import ClientGuardian from '../../models/ClientGuardian.model.js';
 import { latestIntakeCommunicationChoices } from '../intakeCommunicationChoices.service.js';
@@ -19,13 +22,16 @@ const registration = { provider: 'notifyre', allowRestart: true, approved: true,
   termsUrl: 'https://example.test/terms', evidenceUrl: 'https://example.test/proof', purposes: ['care', 'reminders'] };
 const sender = { id: 4, agency_id: 377, phone_number: from, is_active: 1, status: 'active',
   campaign_id: 'tisi', registration_json: registration };
+const careSender = { ...sender, id: 5, phone_number: '+17195550102' };
 let state, permissions, events, active, preference, connection, failPurpose, familyChoices;
 const key = (...values) => JSON.stringify(values);
-const command = (body, receivedAt = at, messageId = `${body}-${receivedAt}`) => processSmsKeyword({ from: phone, to: from, body, messageId, receivedAt, sendReply: vi.fn() });
+const command = (body, receivedAt = at, messageId = `${body}-${receivedAt}`, sendReply = vi.fn(), to = from) =>
+  processSmsKeyword({ from: phone, to, body, messageId, receivedAt, sendReply });
 const delivery = (purpose = 'care') => prepareSmsDelivery({ to: phone, from, purpose, body: 'Synthetic message', clientId: 42 });
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv('NOTIFYRE_CLIENT_CAMPAIGNS_JSON', JSON.stringify({ 377: { brandId: 'brand', campaignId: 'tisi' } }));
+  for (const key of ['NOTIFYRE_ENABLED', 'NOTIFYRE_API_TOKEN', 'NOTIFYRE_WEBHOOK_SECRET', 'NOTIFYRE_BAA_REFERENCE']) vi.stubEnv(key, 'true');
   state = { blocked: false, command_at: 0 }; permissions = new Map(); events = new Set();
   active = true; preference = null; failPurpose = null; familyChoices = [];
   latestIntakeCommunicationChoices.mockResolvedValue(null);
@@ -39,7 +45,7 @@ beforeEach(() => {
   pool.getConnection.mockResolvedValue(connection);
   pool.execute.mockImplementation(async (sql, args = []) => {
     if (sql.includes('GET_LOCK')) return [[{ acquired: 1 }]];
-    if (sql.includes('FROM twilio_numbers')) return [[sender]];
+    if (sql.includes('FROM twilio_numbers')) return [[args[0] === careSender.phone_number || args[1] === 'care' ? careSender : sender]];
     if (sql.includes('SELECT blocked')) return [[state]];
     if (sql.startsWith('UPDATE auricwell_sms_phone_state')) { state = { blocked: args[0], command_at: args[1] }; return [{ affectedRows: 1 }]; }
     if (sql.includes('INSERT IGNORE INTO sms_permission_events')) {
@@ -84,6 +90,32 @@ it('enrolls an existing guardian in both categories and exposes the reminder opt
   expect(await recordedReminderConsent(377, phone, { clientId: 42, recipientUserId: 1449 })).toMatchObject({ source: 'inbound_start' });
   expect((await getClientPreferences(377, 42, 1449)).channels.sms).toBe(true);
   expect(refreshClientSessionNotifications).toHaveBeenCalledWith(377, 42, 1449);
+});
+it('sends at most one welcome per line across START retries, either number, and previously saved consent', async () => {
+  const reply = vi.fn(async () => ({ sid: 'test-only' }));
+  await command('START', at, 'first-start', reply);
+  await command('START', at, 'first-start', reply);
+  await command('START', at + 1000, 'other-number', reply, careSender.phone_number);
+  expect(reply.mock.calls.map(([message]) => [message.from, message.purpose])).toEqual([
+    [from, 'reminders'], [careSender.phone_number, 'care']
+  ]);
+  for (const purpose of ['reminders', 'care']) {
+    permissions.set(key('campaign:tisi', phone, purpose), {
+      status: 'opted_in', evidence_json: { source: 'staff_verbal', collectedAt: new Date(at + 1500).toISOString() }
+    });
+  }
+  await command('START', at + 2000, 'after-verbal-consent', reply);
+  expect(reply).toHaveBeenCalledTimes(2);
+});
+it('welcomes only the restored category after a category opt-out and both after STOP', async () => {
+  await command('START');
+  await command('NOPROVIDER', at + 1000);
+  const reply = vi.fn(async () => ({ sid: 'test-only' }));
+  await command('START', at + 2000, 'provider-back-on', reply);
+  expect(reply.mock.calls.map(([message]) => message.purpose)).toEqual(['care']);
+  await command('STOP', at + 3000);
+  await command('START', at + 4000, 'full-restart', reply);
+  expect(reply.mock.calls.map(([message]) => message.purpose)).toEqual(['care', 'reminders', 'care']);
 });
 it('retains consent before enrollment and applies it once the relationship exists without another START', async () => {
   active = false; await command('START');
