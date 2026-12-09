@@ -235,7 +235,8 @@ api.interceptors.request.use(
         || url.includes('/dependent-portal/')
         || url.includes('/learning-progress/')
         || url.includes('/learning-recommendations/')
-        || url.includes('/hiring/')
+        // Hiring reads are deliberately NOT listed here: unrelated NLU hiring pages must keep the
+        // global loading state (api.nluPrehireLoading.test.js "does not suppress unrelated NLU page loading").
         || url.includes('/document-templates')
         || url.includes('/on-demand-training/')
         || url.includes('/onboarding-packages')
