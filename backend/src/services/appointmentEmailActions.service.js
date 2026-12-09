@@ -187,8 +187,8 @@ export async function buildAppointmentEmail({appointment,clientId,to,guardianUse
   if (requireJoinLink) {
     const join = await appointmentJoinEmail({ appointment, clientId, to, context, recipientUserId: guardianUserId, includeDialIn: false });
     if (!join) throw Object.assign(new Error('The recipient no longer has access to this virtual room.'), {status:409});
-    return { context, subject: `${context.tenant.name}: Join your session`, text: `Join your session: ${join.url}`,
-      html: `<p><a href="${e(join.url)}">Join your session</a></p>` };
+    return { context, subject: `${context.tenant.name}: Join your session`, text: join.text || `${join.label || 'Join your session'}: ${join.url}`,
+      html: join.html || `<p><a href="${e(join.url)}">${e(join.label || 'Join your session')}</a></p>` };
   }
   const setting=await resolveAppointmentServiceSetting(appointment);
   if(setting.isSchool && schoolOptOut===undefined) schoolOptOut=await createSchoolSessionEmailOptOutLink({agencyId:appointment.agencyId,clientId,to});

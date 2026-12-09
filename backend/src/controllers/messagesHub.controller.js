@@ -285,6 +285,28 @@ export const searchMessagesHubPeople = async (req, res, next) => {
 /**
  * GET /api/messages/hub/people/:personKey
  */
+async function resolveAppointmentText({ user, agencyId, personKey, appointmentId, selection = null }) {
+  const key = parsePersonKey(personKey);
+  if (key?.type !== 'client' || key.agencyId !== Number(agencyId)) {
+    throw Object.assign(new Error('Choose a client on this appointment in its own agency.'), { status: 403 });
+  }
+  const { appointmentConversaText } = await import('../services/appointmentConversaSms.service.js');
+  return appointmentConversaText({ user, agencyId, appointmentId, clientId: key.id, selection });
+}
+
+async function prepareAppointmentText({ user, agencyId, personKey, appointmentId, selection }) {
+  if (!selection || !Number.isSafeInteger(selection.recipientId) || selection.recipientId < 0) {
+    throw Object.assign(new Error('Review the appointment texting recipient before sending.'), { status: 409 });
+  }
+  const target = await resolveAppointmentText({ user, agencyId, personKey, appointmentId, selection });
+  return {
+    person: { agencyId, clientId: parsePersonKey(personKey).id, displayName: target.name, phone: target.phone },
+    numberId: target.numberId,
+    guardianUserId: target.id || null,
+    appointmentText: { agencyId, destination: { from: target.from, to: target.phone, recipientId: target.id } }
+  };
+}
+
 export const getMessagesHubPerson = async (req, res, next) => {
   try {
     const agencyId = parseAgencyId(req);
@@ -294,8 +316,12 @@ export const getMessagesHubPerson = async (req, res, next) => {
       userId: req.user.id,
       personKey
     });
-    if (!person) return res.status(404).json({ error: { message: 'Person not found' } });
-    res.json({ person });
+    const text = req.query?.appointmentId != null
+      ? await resolveAppointmentText({ user: req.user, agencyId, personKey, appointmentId: req.query.appointmentId })
+      : null;
+    if (!person && !text?.method.available) return res.status(404).json({ error: { message: text?.method.reason || 'Person not found' } });
+    const base = person || { clientId: parsePersonKey(personKey).id, agencyId, displayName: text.displayName };
+    res.json({ person: text ? { ...base, appointmentText: text, methods: [...(base.methods || []).filter(method => method.id !== 'sms'), text.method] } : base });
   } catch (e) {
     next(e);
   }
@@ -603,7 +629,11 @@ export const postMessagesHubSend = async (req, res, next) => {
       return res.status(400).json({ error: { message: 'body is required' } });
     }
 
-    let person = await prepareHubSend({
+    const appointmentSms = method === 'sms' && req.body?.appointmentId != null
+      ? await prepareAppointmentText({ user: req.user, agencyId, personKey,
+        appointmentId: req.body.appointmentId, selection: req.body.appointmentTextRecipient })
+      : null;
+    let person = appointmentSms?.person || await prepareHubSend({
       agencyId,
       userId: req.user.id,
       personKey,
@@ -817,6 +847,7 @@ export const postMessagesHubSend = async (req, res, next) => {
             ...(method === 'secure' && person.userId ? { recipientPersonKey: `user:${Number(person.userId)}@${Number(agencyId)}` } : {}),
             expectedRecipientUserIds:req.body?.expectedRecipientUserIds || null,
             numberId: req.body?.numberId || null,
+            ...(appointmentSms ? { appointmentId: req.body.appointmentId, appointmentTextRecipient: req.body.appointmentTextRecipient } : {}),
             startNewConversation: method === 'sms' && !req.body?.smsThreadKey,
             attachments: attachments.length ? attachments : null,
             ...(intentContext ? { conversaSubmissionIntentId: intentContext.intentId } : {}),
@@ -861,6 +892,11 @@ export const postMessagesHubSend = async (req, res, next) => {
         contactId: person.contactId || undefined,
         body
       };
+      if (appointmentSms) {
+        req.appointmentText = appointmentSms.appointmentText;
+        Object.assign(req.body, { numberId: appointmentSms.numberId, guardianUserId: appointmentSms.guardianUserId,
+          smsThreadKey: null, startNewConversation: true });
+      }
       req.conversaSendIntent = submissionIntent;
       const originalJson = res.json.bind(res);
       res.json = (payload) => {
@@ -1356,25 +1392,31 @@ export async function processHubMessageQueue({ limit = 40 } = {}) {
         row.payload_json && typeof row.payload_json === 'string'
           ? JSON.parse(row.payload_json)
           : row.payload_json || {};
-      let person = await prepareHubSend({
+      const user = await User.findById(row.user_id);
+      if (!user) throw new Error('Sender user not found');
+      const appointmentSms = row.channel === 'sms' && payload.appointmentId != null
+        ? await prepareAppointmentText({ user, agencyId: row.agency_id, personKey: row.person_key,
+          appointmentId: payload.appointmentId, selection: payload.appointmentTextRecipient })
+        : null;
+      let person = appointmentSms?.person || await prepareHubSend({
         agencyId: row.agency_id,
         userId: row.user_id,
         personKey: row.channel === 'secure' ? payload.recipientPersonKey || row.person_key : row.person_key,
         method: row.channel
       });
-      const user = await User.findById(row.user_id);
-      if (!user) throw new Error('Sender user not found');
-
       if (row.channel === 'sms') {
         await runWithMockRes(sendSmsMessage, {
           user,
           conversaQueueDispatchId: row.id,
           conversaQueueDispatchAgencyId: row.agency_id,
+          appointmentText: appointmentSms?.appointmentText,
           body: {
             clientId: person.clientId || undefined,
             contactId: person.contactId || undefined,
-            body: row.body, smsThreadKey: payload.smsThreadKey || null, numberId: payload.numberId || null,
-            startNewConversation: payload.startNewConversation === true
+            body: row.body, smsThreadKey: appointmentSms ? null : payload.smsThreadKey || null,
+            numberId: appointmentSms?.numberId || payload.numberId || null,
+            guardianUserId: appointmentSms?.guardianUserId ?? null,
+            startNewConversation: Boolean(appointmentSms) || payload.startNewConversation === true
           }
         });
       } else if (row.channel === 'secure' || row.channel === 'internal') {

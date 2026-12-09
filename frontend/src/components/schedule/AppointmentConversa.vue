@@ -17,6 +17,7 @@ import EmailDeliveryChoice from '../messages/EmailDeliveryChoice.vue';
 const props = defineProps({ appointmentId: Number, agencyId: { type: Number, required: true }, clientId: { type: Number, required: true }, clientName: { type: String, default: '' } });
 const emit = defineEmits(['close']);
 const basePerson = ref(null); const recipient = ref(null); const recipientKey = ref('');
+const textRecipientId = ref(null);
 const method = ref('secure'); const body = ref(''); const subject = ref(''); const error = ref(''); const status = ref('');
 const emailReceipt = ref(null);
 const busy = ref(false); const loading = ref(false); const deliveryChoice = ref(null); let request = 0;
@@ -25,10 +26,12 @@ const recipients = computed(() => [...new Map([
   ...(basePerson.value ? [{ personKey: clientKey.value, displayName: basePerson.value.displayName, email: basePerson.value.email }] : []),
   ...(basePerson.value?.clientMessaging?.guardians || [])
 ].filter(p => p.personKey).map(p => [p.personKey, p])).values()]);
-const target = computed(() => method.value === 'sms' ? basePerson.value : recipient.value);
+const textRecipients = computed(() => basePerson.value?.appointmentText?.recipients || []);
+const textRecipient = computed(() => textRecipients.value.find(person => person.id === textRecipientId.value));
+const target = computed(() => method.value === 'sms' ? textRecipient.value : recipient.value);
 const availableMethods = computed(() => ['secure', 'email', 'sms'].map(id => ({ id, label: { secure: 'Secure message', email: 'Email', sms: 'Text' }[id], ...(id === 'sms' ? basePerson.value : recipient.value)?.methods?.find(m => m.id === id) })));
 const activeMethod = computed(() => availableMethods.value.find(m => m.id === method.value));
-const address = computed(() => method.value === 'sms' ? basePerson.value?.phone : recipient.value?.email);
+const address = computed(() => method.value === 'sms' ? textRecipient.value?.phone : recipient.value?.email);
 async function loadRecipient(key) {
   const current = ++request; loading.value = true; error.value = ''; recipient.value = null;
   try {
@@ -42,13 +45,16 @@ async function loadRecipient(key) {
 async function load() {
   const current = ++request; loading.value = true; basePerson.value = null; recipient.value = null; error.value = ''; status.value = ''; body.value = ''; subject.value = ''; deliveryChoice.value = null; method.value = 'secure';
   try {
-    const { data } = await api.get(`/messages/hub/people/${encodeURIComponent(clientKey.value)}`, { params: { agencyId: props.agencyId }, skipGlobalLoading: true });
+    const { data } = await api.get(`/messages/hub/people/${encodeURIComponent(clientKey.value)}`,
+      { params: { agencyId: props.agencyId, ...(props.appointmentId ? { appointmentId: props.appointmentId } : {}) }, skipGlobalLoading: true });
     if (current !== request) return;
     basePerson.value = data.person;
+    textRecipientId.value = textRecipients.value[0]?.id ?? null;
     const preferred = data.person?.clientMessaging?.defaultTalkingToPersonKey;
     const key = recipients.value.some(p => p.personKey === preferred) ? preferred : clientKey.value;
     recipientKey.value = key;
-    await loadRecipient(key);
+    if (key !== clientKey.value) await loadRecipient(key);
+    else recipient.value = data.person;
   } catch (e) { if (current === request) error.value = e.response?.data?.error?.message || 'Could not load client communications.'; }
   finally { if (current === request) loading.value = false; }
 }
@@ -59,7 +65,8 @@ async function checkEmailStatus(receipt) {
 }
 function selectMethod(id) { if (busy.value) return; method.value = id; body.value = ''; subject.value = ''; error.value = ''; status.value = ''; deliveryChoice.value = null; }
 async function send(choice = null) {
-  if (busy.value || loading.value || !body.value.trim() || !activeMethod.value?.available) return;
+  if (busy.value || loading.value || !body.value.trim() || !activeMethod.value?.available
+      || (method.value === 'sms' && !textRecipient.value)) return;
   const current=request;
   if(method.value==='secure'&&(!await sharedAudience.value?.prepareSend()||current!==request))return;
   busy.value = true; error.value = ''; status.value = ''; emailReceipt.value = null;
@@ -67,6 +74,10 @@ async function send(choice = null) {
     const { data } = await api.post('/messages/hub/send', {
       agencyId: props.agencyId, personKey: method.value === 'sms' ? clientKey.value : recipientKey.value,
       clientId: props.clientId, ...(props.appointmentId ? { appointmentId: props.appointmentId } : {}), method: method.value, body: body.value.trim(), subject: subject.value.trim(),
+      ...(method.value === 'sms' ? { appointmentTextRecipient: {
+        recipientId: textRecipient.value.id, phone: textRecipient.value.phone,
+        numberId: textRecipient.value.numberId, from: textRecipient.value.from
+      } } : {}),
       mode: 'new', newTopic: true, deliveryChoice: choice, ...(method.value==='secure'?{expectedRecipientUserIds:[...(sharedAudience.value?.recipientUserIds||[])],serviceId:sharedAudience.value?.serviceId||undefined}:{})
     }, { skipGlobalLoading: true });
     if (data?.error) throw new Error(data.error.message || 'Message was not sent.');
@@ -82,7 +93,7 @@ async function send(choice = null) {
     else error.value = e.response?.data?.error?.message || e.message || 'Message could not be sent.';
   } finally { busy.value = false; }
 }
-watch(() => [props.clientId, props.agencyId], () => { emailReceipt.value = null; void load(); }, { immediate: true });
+watch(() => [props.clientId, props.agencyId, props.appointmentId], () => { emailReceipt.value = null; void load(); }, { immediate: true });
 </script>
 <template>
   <section class="appointment-conversa conversa-surface" aria-label="Message client from appointment">
@@ -95,7 +106,11 @@ watch(() => [props.clientId, props.agencyId], () => { emailReceipt.value = null;
     <div class="channels" role="group" aria-label="Communication channel"><button v-for="channel in availableMethods" :key="channel.id" type="button" :aria-pressed="method === channel.id" :disabled="busy || loading" @click="selectMethod(channel.id)">{{ channel.label }}</button></div>
     <SecureMessageBanner v-if="method === 'secure'" shared />
     <SecureFamilyAudience v-if="method==='secure' && recipientKey" ref="sharedAudience" required :agency-id="agencyId" :client-id="clientId" :person-key="recipientKey" :me-id="auth.user?.id" :scope-key="`${clientId}:${recipientKey}`" />
-    <p v-if="target">{{ method === 'secure' ? 'Shared care conversation' : `To: ${target.displayName || clientName}${address ? ` · ${address}` : ''}` }}</p>
+    <label v-if="method === 'sms' && textRecipients.length > 1">Text recipient
+      <select v-model="textRecipientId" :disabled="busy || loading"><option v-for="person in textRecipients" :key="person.id" :value="person.id">{{ person.name }} · {{ person.phone }}</option></select>
+    </label>
+    <p v-if="target">{{ method === 'secure' ? 'Shared care conversation' : `To: ${target.displayName || target.name || clientName}${address ? ` · ${address}` : ''}` }}</p>
+    <p v-if="method === 'sms' && textRecipient">From {{ textRecipient.from }}</p>
     <p v-if="!loading && !activeMethod?.available" role="status">{{ activeMethod?.reason || 'This channel is not available for this recipient.' }}</p>
     <label v-if="method !== 'sms'">Subject<input v-model="subject" :disabled="busy" maxlength="200" /></label>
     <label>Message<textarea ref="messageInput" v-model="body" :disabled="busy || loading || !activeMethod?.available" rows="5" maxlength="10000" :placeholder="method === 'secure' ? 'Write to all listed eligible recipients…' : 'Write to the selected contact…'" /></label>

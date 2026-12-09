@@ -326,6 +326,16 @@ class Client {
     const values = [];
     const useOrgAssignments = !!organization_id;
     const directoryAssignments = options.directoryAssignments === true || !!options.directoryPage;
+    const providerScopes = agency_id ? [agency_id] : options.providerAgencyIds || [];
+    const primaryProvider = `(c.provider_id = ? ${agency_id ? 'AND c.agency_id=?' : providerScopes.length
+      ? `AND c.agency_id IN (${providerScopes.map(() => '?').join(',')})` : ''})`;
+    const counseling = provider_id ? clientServiceAssignmentSql({
+      providerId: provider_id, agencyId: agency_id, agencyIds: options.providerAgencyIds, serviceKind: 'counseling'
+    }) : null;
+    const clinicalRosterSql = counseling ? `${primaryProvider} OR ${counseling.sql}` : '';
+    const clinicalRosterParams = counseling ? [provider_id, ...providerScopes, ...counseling.params] : [];
+    const includeLearning = Boolean(counseling && options.includeLearningAssignments);
+    if (includeLearning) values.push(...clinicalRosterParams);
 
     // Best-effort: if per-client checklist exists, include a needed-count for UI summary.
     let hasChecklist = false;
@@ -343,6 +353,7 @@ class Client {
     let query = `
       SELECT 
         c.*,
+        ${includeLearning ? `(${clinicalRosterSql}) AS roster_clinical_assignment,` : ''}
         ${useOrgAssignments ? 'COALESCE(orgf.name, org.name) as organization_name,' : 'org.name as organization_name,'}
         ${useOrgAssignments ? 'COALESCE(orgf.slug, org.slug) as organization_slug,' : 'org.slug as organization_slug,'}
         ${useOrgAssignments ? 'COALESCE(orgf.organization_type, org.organization_type) as organization_type,' : 'org.organization_type as organization_type,'}
@@ -399,10 +410,11 @@ class Client {
     }
 
     if (provider_id) {
-      const scopes = agency_id ? [agency_id] : options.providerAgencyIds || [];
-      const assignment = clientServiceAssignmentSql({ providerId: provider_id, agencyId: agency_id, agencyIds: options.providerAgencyIds, serviceKind: 'counseling' });
-      query += ` AND ((c.provider_id = ? ${agency_id ? 'AND c.agency_id=?' : scopes.length ? `AND c.agency_id IN (${scopes.map(() => '?').join(',')})` : ''}) OR ${assignment.sql})`;
-      values.push(provider_id, ...scopes, ...assignment.params);
+      const tutoring = includeLearning
+        ? clientServiceAssignmentSql({ providerId: provider_id, agencyId: agency_id, agencyIds: options.providerAgencyIds, serviceKind: 'tutoring' })
+        : null;
+      query += ` AND (${clinicalRosterSql}${tutoring ? ` OR ${tutoring.sql}` : ''})`;
+      values.push(...clinicalRosterParams, ...(tutoring?.params || []));
     }
 
     if (status) {

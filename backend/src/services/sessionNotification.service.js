@@ -897,6 +897,7 @@ const isJoinOnlyNotice = row => ['virtual_link', 'virtual_join_5m'].includes(row
 async function includeReminderJoinLink(appointment, row, settings, preferences) {
   if (!isVirtualSession(appointment) || !['email', 'sms'].includes(row.channel)) return false;
   if(isJoinOnlyNotice(row))return true;
+  if (row.channel === 'email' && appointment.videoRoomMode === 'google_meet') return true;
   const [source, ruleId] = String(row.rule_key || '').split(':');
   const rules = source === 'appointment_custom'
     ? await readAppointmentNotificationRules(appointment.id, appointment.agencyId)

@@ -599,6 +599,7 @@ export const getClients = async (req, res, next) => {
       hideInactive,
       previousProviderId:req.clientDirectoryMode==='inactive'?Number(req.query.previous_provider_id)||null:null,
       directoryAssignments: !ownCaseload,
+      includeLearningAssignments: Boolean(provider_id) && req.query.learningRoster === '1' && req.query.includeServiceContext === '1',
       directoryProviderAgencyId: agencyIds.length === 1 ? agencyIds[0] : null,
       status,
       organization_id: organization_id ? parseInt(organization_id) : undefined,
@@ -907,6 +908,12 @@ export const getClients = async (req, res, next) => {
     if (String(req.query.includeServiceContext || '') === '1') {
       out = await attachRosterServiceContexts(out, { agencyIds, providerId: options.provider_id || null });
       if (options.provider_id) out = await attachCaseloadIdentities(out);
+      if (options.includeLearningAssignments) out = out.map(client => {
+        if (client.roster_clinical_assignment === undefined || Number(client.roster_clinical_assignment) === 1) return client;
+        const { id, initials, full_name, identifier_code, agency_id, agency_name, caseload_identity, status, service_contexts } = client;
+        return { id, initials, full_name, identifier_code, agency_id, agency_name, caseload_identity, status,
+          service_contexts: service_contexts.filter(service => service.service_kind === 'tutoring'), learning_roster_only: true };
+      });
     }
 
     const summaryTone = String(req.query.summary_tone || '');

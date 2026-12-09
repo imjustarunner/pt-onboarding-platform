@@ -64,10 +64,13 @@ ALTER TABLE users ADD phone_number TEXT;
 ALTER TABLE users ADD personal_phone TEXT;
 ALTER TABLE users ADD work_phone TEXT;
 ALTER TABLE clients ADD default_service_location_id INTEGER;
+ALTER TABLE clients ADD default_place_of_service TEXT;
+CREATE TABLE agency_service_locations(id INTEGER, agency_id INTEGER, place_of_service TEXT);
 ALTER TABLE clients ADD is_demo INTEGER DEFAULT 0;
 ALTER TABLE clients ADD created_via_dev_fill INTEGER DEFAULT 0;
 ALTER TABLE clients ADD termination_reason TEXT;
 ALTER TABLE client_agency_assignments ADD default_service_location_id INTEGER;
+ALTER TABLE client_agency_assignments ADD default_place_of_service TEXT;
 ''')
 for i in range(1,10):db.execute("INSERT INTO clients(id,agency_id,provider_id,organization_id,initials,status,client_type) VALUES(?,?,?,?,?,'ACTIVE','clinical')",(i,3 if i in (5,6) else 2,8 if i==1 else None,30,'F'+str(i)))
 db.executescript(request.get('seed',''))
@@ -194,4 +197,24 @@ it('includes only real inactive charts in the paginated directory and keeps them
  expect(included.summary).toMatchObject({total:4,completed:3,attention:0,pending:0});
  const excluded=await Client.findAll({...scope,hideInactive:true});
  expect(ids(excluded.items)).toEqual([1,8,9]);
+});
+
+
+it('adds the assigned tutoring roster without exposing clinical fields and retains clients assigned to both services', async () => {
+  extraSeed = `INSERT INTO client_service_enrollments VALUES(31,2,2,8,'tutoring',1,'active',30,'Tutoring');
+    INSERT INTO agency_service_locations VALUES(40,2,'10');
+    UPDATE clients SET default_service_location_id=40,email='private@example.test' WHERE id=3;`;
+  const req = { query: { agency_id: '2', provider_id: '8', includeServiceContext: '1', learningRoster: '1' }, user: { id: 8, role: 'provider' } };
+  const res = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+  const next = vi.fn();
+  await getClients(req, res, next);
+  expect(next).not.toHaveBeenCalled();
+  const rows = res.json.mock.calls[0][0];
+  expect(ids(rows)).toEqual([1, 2, 3, 6]);
+  expect(rows.find(row => row.id === 2).service_contexts.map(service => service.service_kind)).toEqual(expect.arrayContaining(['counseling', 'tutoring']));
+  const tutoringOnly = rows.find(row => row.id === 3);
+  expect(tutoringOnly).toMatchObject({ learning_roster_only: true, service_contexts: [
+    expect.objectContaining({ agency_id: 2, service_kind: 'tutoring', default_place_of_service: '10' })
+  ] });
+  expect(tutoringOnly).not.toHaveProperty('email');
 });

@@ -6422,6 +6422,7 @@ const props = defineProps({
   userId: { type: Number, required: true },
   agencyId: { type: [Number, String], default: null },
   bookingClientId:{type:Number,default:0},
+  bookingService:{type:String,default:''},
   // Optional: multi-agency mode (admin viewing a user's schedule across multiple agencies).
   // When provided (non-empty), the grid loads and merges schedule summaries for each agency.
   agencyIds: { type: Array, default: null },
@@ -9916,12 +9917,14 @@ const bookingAccessReason = ref('');
 const checkingBookingAccess = ref(false);
 const clientSessionCategories = ref(null);
 const clientBookingIssue = ref('');
+const targetedTutoringBooking = computed(() => props.bookingService === 'tutoring' && !isAppointmentEditMode.value && !isScheduleEventEditMode.value);
 const editorBookServiceChoices = computed(() => {
   const categories = new Set(editorTenantServices.value.map(service =>
     practiceCategoryForBusinessType(service.businessType || service.business_type)
   ).filter(Boolean));
   return [...categories]
-    .filter(category => !clientSessionCategories.value || clientSessionCategories.value.includes(category))
+    .filter(category => (!clientSessionCategories.value || clientSessionCategories.value.includes(category))
+      && (!targetedTutoringBooking.value || category === 'tutoring'))
     .map(category => ({ value: category, label: practiceCategoryLabel(category) }));
 });
 const mixedSessionServices = computed(() => editorBookServiceChoices.value.length > 1);
@@ -15454,7 +15457,9 @@ const editorIsClinical = computed(() => (
   || (isScheduleEventEditMode.value && isClientSessionScheduleEvent(editingScheduleStackItem.value))
 ));
 const editorIsLearning = computed(() => editorIsClinical.value && (
-  tutoringWorkspaceOnly.value || ['tutoring','learning'].includes(String(editorPracticeCategory.value||editingScheduleStackItem.value?.businessType||'').toLowerCase())
+  tutoringWorkspaceOnly.value
+  || targetedTutoringBooking.value
+  || ['tutoring','learning'].includes(String(editorPracticeCategory.value||editingScheduleStackItem.value?.businessType||'').toLowerCase())
 ));
 const editorIsMeeting = computed(() => (
   ['agency_meeting', 'huddle'].includes(String(requestType.value || ''))
@@ -17599,6 +17604,7 @@ async function loadEditorPracticeCategories() {
       else if (allowed.length === 1) codes = [String(allowed[0])];
     }
     editorPracticeCategories.value = codes;
+    if (targetedTutoringBooking.value && codes.includes('tutoring')) editorPracticeCategory.value = 'tutoring';
     if (!editorPracticeCategory.value || !editorPracticeCategories.value.includes(editorPracticeCategory.value)) {
       editorPracticeCategory.value = editorPracticeCategories.value[0] || '';
     }
@@ -17614,7 +17620,7 @@ watch(editorBookServiceChoices, (choices) => {
   if (!showRequestModal.value || !editorIsClinical.value || isAppointmentEditMode.value || isScheduleEventEditMode.value) return;
   if (!choices.some(choice => choice.value === editorPracticeCategory.value)) {
     if (choices.length) editorPracticeCategory.value = choices[0].value;
-    else if (editorPracticeCategory.value === 'tutoring' && !tutoringWorkspaceOnly.value) editorPracticeCategory.value = '';
+    else if (editorPracticeCategory.value === 'tutoring' && !tutoringWorkspaceOnly.value && !targetedTutoringBooking.value) editorPracticeCategory.value = '';
   }
 });
 let editorServicesRequest=0;
@@ -17661,7 +17667,9 @@ async function loadEditorTenantServices() {
     editorTutoringSubjects.value=r.data?.tutoringSubjects||[];
     if(!isAppointmentEditMode.value&&!isScheduleEventEditMode.value&&editorTutoringSubject.value!=='general'&&!editorTutoringSubjects.value.some(s=>s.key===editorTutoringSubject.value))editorTutoringSubject.value=editorTutoringSubjects.value[0]?.key||'general';
     editorCanSetTutoringPrice.value = r.data?.canSetTutoringSessionPrice === true;
-    if (tutoringWorkspaceOnly.value) services=services.filter(service=>['tutoring','learning'].includes(String(service.businessType||service.business_type)));
+    if (tutoringWorkspaceOnly.value || targetedTutoringBooking.value) {
+      services = services.filter(service => practiceCategoryForBusinessType(service.businessType || service.business_type) === 'tutoring');
+    }
     editorTenantServices.value = services;
     if(tutoringWorkspaceOnly.value && services.length===1)editorTenantServiceId.value=Number(services[0].id);
     if(!isAppointmentEditMode.value&&!isScheduleEventEditMode.value){
@@ -21508,6 +21516,7 @@ const openSlotActionModal = async ({
   );
   const normalizedInitialRequestType = String(props.bookingClientId ? 'individual_session' : initialRequestType || '').trim();
   requestType.value = normalizedInitialRequestType || '';
+  if (props.bookingService) editorPracticeCategory.value = props.bookingService;
   requestTypeChosenByUser.value = Boolean(normalizedInitialRequestType);
   requestNotes.value = '';
   bookingSubmitAttempted.value = false;
@@ -28437,7 +28446,7 @@ const scheduleEventEditClientOptions = computed(() => {
 // A saved appointment, an explicit choice, or an office-reservation entry point
 // already supplies its own setting. Apply chart defaults on new client bookings.
 watch([virtualSessionSelectedClientIds, virtualSessionClients, bookingServiceCode, bookingMetadataLoading, bookingLocationsLoading], () => {
-  if (!showRequestModal.value || !isSessionBookingRequestType.value || !editorIsClinical.value || editorIsLearning.value
+  if (!showRequestModal.value || !isSessionBookingRequestType.value || !editorIsClinical.value
     || editorSettingChosen.value || isAppointmentEditMode.value || isScheduleEventEditMode.value || sessionReservationContext.value) return;
   const ids = virtualSessionSelectedClientIds.value.map(Number);
   if (ids.length !== 1) return;
@@ -28454,8 +28463,9 @@ watch([virtualSessionSelectedClientIds, virtualSessionClients, bookingServiceCod
   const school = !saved && client.clientType === 'school'
     && (!allowedPosForSelectedServiceCode.value || allowedPosForSelectedServiceCode.value.has('03'))
     ? eligibleSchools[0] : null;
-  if (!school && !saved) return;
-  const modality = !school && ['02', '10'].includes(saved?.placeOfService) ? 'TELEHEALTH' : 'IN_PERSON';
+  const tutoringPos = editorIsLearning.value ? String(client.defaultPlaceOfService || '') : '';
+  if (!school && !saved && !['02', '10', '11'].includes(tutoringPos)) return;
+  const modality = !school && ['02', '10'].includes(saved?.placeOfService || tutoringPos) ? 'TELEHEALTH' : 'IN_PERSON';
   if (editorModality.value !== modality) editorModality.value = modality;
   void nextTick(() => {
     if (editorSettingChosen.value || Number(primarySessionClientId.value) !== ids[0]) return;

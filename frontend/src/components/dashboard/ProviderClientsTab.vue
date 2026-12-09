@@ -29,7 +29,7 @@
 
     <ClientExchangePanel v-else-if="!profileEmbed && activeSection === 'exchange'" @counts="acceptExchangeCounts" />
 
-    <template v-else-if="activeSection!=='waitlist' && (!profileEmbed || activeSection === 'all' || activeSection === 'school' || activeSection === 'office' || activeSection === 'new')">
+    <template v-else-if="activeSection!=='waitlist' && (!profileEmbed || ['all','school','office','virtual','new'].includes(activeSection))">
       <header class="pct-page-header">
         <div class="pct-page-header__text">
           <h2 class="pct-page-title">{{ sectionTitle }}</h2>
@@ -134,13 +134,18 @@
       <label v-if="rosterAgencies.length>1" class="pct-field pct-agency-filter"><span class="pct-field__label">Agency</span>
         <select class="pct-control" v-model="rosterAgencyId"><option value="all">All agencies</option><option v-for="agency in rosterAgencies" :key="agency.id" :value="String(agency.id)">{{ agency.name }}</option></select>
       </label>
+      <label v-if="['all','office','virtual'].includes(activeSection)" class="pct-field pct-agency-filter"><span class="pct-field__label">Service</span>
+        <select v-model="rosterServiceFilter" class="pct-control">
+          <option value="all">All services</option><option value="counseling">Clinical</option><option value="tutoring">Learning</option>
+        </select>
+      </label>
       <p v-if="!loading && schoolOverview.some(row=>row.count===null) && activeSection!=='office'" role="alert">School rosters could not load completely. Refresh to retry.</p>
       <p v-if="sessionDatesError" role="alert">{{ sessionDatesError }}</p>
       <p v-if="feedbackError && activeSection!=='school'" role="alert">{{ feedbackError }}</p>
       <CaseloadFeedbackSummary v-if="activeSection!=='school'" :by-client="feedbackByClient" />
 
       <!-- All Clients -->
-      <template v-if="activeSection === 'all'">
+      <template v-if="activeSection === 'all' || activeSection === 'virtual'">
         <div v-if="error" class="error">{{ error }}</div>
         <div v-if="officeError" class="error">{{ officeError }}</div>
         <div v-if="!loading && !officeLoading && sortedCombinedClientsList.length === 0 && !officeError" class="muted empty-state">
@@ -264,7 +269,8 @@
                 <td v-if="allColumnPrefs.since">{{ formatSinceDate(c.submission_date) }}</td>
                 <td v-for="column in appointmentColumns" :key="column.key">{{ appointmentLabel(c,column.key) }}</td>
                 <td><button type="button" class="pct-link-btn" @click="openQuickView(c,sortedCombinedClientsList)">{{ unreadLabel(c) }}</button></td><td class="pct-feedback-cell"><ClientFeedbackSummary v-if="hasOfficeRosterContext(c)" :summaries="feedbackByClient[c.id]" :loading="feedbackLoading" :unavailable="!!feedbackError" /></td>
-                <td><button type="button" class="pct-link-btn" @click="openClientProfile(c, sortedCombinedClientsList)">Open chart</button></td>
+                <td><button v-if="!c.learning_roster_only" type="button" class="pct-link-btn" @click="openClientProfile(c, sortedCombinedClientsList)">Open chart</button>
+                  <button v-if="tutoringAssignment(c)" type="button" class="pct-link-btn" @click="bookTutoring(c)">Schedule tutoring</button></td>
                 <td v-if="canEhrPatientImport && sortedCombinedClientsList.some(requiresClientRecordImport)">
                   <button
                     v-if="requiresClientRecordImport(c)"
@@ -411,7 +417,8 @@
                 <td v-if="rosterAgencies.length>1">{{ rosterAgencyLabel(c) }}</td>
                 <td>{{ officeStatusLabel(c) }}</td>
                 <td><button type="button" class="pct-link-btn" @click="openQuickView(c,sortedCombinedClientsList)">{{ officeSessionTotal(c) }}</button></td>
-                <td v-for="column in appointmentColumns" :key="column.key">{{ appointmentLabel(c,column.key) }}</td><td>{{ formatSinceDate(c.submission_date) }}</td><td><button type="button" class="pct-link-btn" @click="openQuickView(c,visibleOfficeClients)">{{ unreadLabel(c) }}</button></td><td class="pct-feedback-cell"><ClientFeedbackSummary :summaries="feedbackByClient[c.id]" :loading="feedbackLoading" :unavailable="!!feedbackError" /></td><td><button type="button" class="pct-link-btn" @click="openClientProfile(c,visibleOfficeClients)">Open chart</button></td>
+                <td v-for="column in appointmentColumns" :key="column.key">{{ appointmentLabel(c,column.key) }}</td><td>{{ formatSinceDate(c.submission_date) }}</td><td><button type="button" class="pct-link-btn" @click="openQuickView(c,visibleOfficeClients)">{{ unreadLabel(c) }}</button></td><td class="pct-feedback-cell"><ClientFeedbackSummary :summaries="feedbackByClient[c.id]" :loading="feedbackLoading" :unavailable="!!feedbackError" /></td><td><button v-if="!c.learning_roster_only" type="button" class="pct-link-btn" @click="openClientProfile(c,visibleOfficeClients)">Open chart</button>
+                  <button v-if="tutoringAssignment(c)" type="button" class="pct-link-btn" @click="bookTutoring(c)">Schedule tutoring</button></td>
               </tr>
             </tbody>
           </table>
@@ -497,6 +504,12 @@
     </template>
 
     <ClientFollowUpTask ref="followUpTask" :agency-id="followUpAgencyId" />
+    <section v-if="tutoringBooking" ref="tutoringPanel" class="pct-tutoring-panel" aria-label="Schedule tutoring">
+      <button type="button" class="pct-btn pct-btn--ghost" @click="tutoringBooking = null">Close scheduling</button>
+      <TutoringBookingCalendar :key="`${tutoringBooking.agency_id}:${tutoringBooking.id}`" :user-id="currentUserId"
+        :agency-id="tutoringBooking.agency_id" :booking-client-id="tutoringBooking.id" booking-service="tutoring"
+        :mode="currentUserId===Number(authStore.user?.id)?'self':'admin'" compact-page-chrome :show-company-events-calendar-button="false" />
+    </section>
     <ClientQuickView v-if="quickClient" :key="`quick-${quickClient.agency_id}-${quickClient.id}`" :client="quickClient"
       :label="formatOfficeClientLabel(quickClient)" :label-mode="clientLabelMode" :status="officeStatusLabel(quickClient)" :school="isSchoolSettingClient(quickClient)"
       :snapshot="sessionSnapshots[sessionSnapshotKey(quickClient)]" @close="closeQuickView"
@@ -548,7 +561,7 @@ import ProviderEnrollmentWaitlist from '../provider/ProviderEnrollmentWaitlist.v
 import { isSchoolCareBridgeOnly } from '../../utils/schoolCareBridgeTenant.js';
 import ClientCheckinSubmissions from '../kiosk/ClientCheckinSubmissions.vue';
 import PostClientToExchangeButton from '../clientExchange/PostClientToExchangeButton.vue';
-import { nextTick, computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { nextTick, computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { openEmailComposer } from '../../utils/emailComposerWindow';
 import { useRoute, useRouter } from 'vue-router';
 import { useAgencyStore } from '../../store/agency';
@@ -571,7 +584,8 @@ import NewReferralModal from '../clientExchange/NewReferralModal.vue';
 import ClientEhrBringUpToDatePanel from '../admin/clientChart/ClientEhrBringUpToDatePanel.vue';
 import ClientAgencyLogo from '../clients/ClientAgencyLogo.vue';
 import { resolveMembershipLogoUrl } from '../../utils/peerTenantBrand';
-import { hasOfficeService, hasSchoolRosterContext, rosterOrganizationLabel, rosterStatusLabel } from '../../utils/clientRosterContext.js';
+import { hasOfficeService, hasSchoolRosterContext, rosterOrganizationLabel, rosterStatusLabel, rosterClientServices, serviceRosterSetting } from '../../utils/clientRosterContext.js';
+const TutoringBookingCalendar = defineAsyncComponent(() => import('../schedule/ScheduleAvailabilityGrid.vue'));
 
 const props = defineProps({
   /** school | office | new | exchange | referrals */
@@ -600,6 +614,7 @@ function normalizeSection(raw) {
   if (s === 'caseload' || s === 'all-clients' || s === 'all clients') return 'all';
   if (s === 'in-school' || s === 'school-clients') return 'school';
   if (s === 'in-office' || s === 'office-clients') return 'office';
+  if (s === 'virtual') return 'virtual';
   if (s === 'new-clients' || s === 'pending') return 'new';
   if (s === 'client-exchange') return 'exchange';
   if (VALID_SECTIONS.has(s)) return s;
@@ -890,6 +905,8 @@ const isSchoolSettingClient = (c) =>
 
 const isPosOfficeClient = (c) => {
   const flags = clientPosFlags(c?.id);
+  const settings = rosterClientServices(c).map(serviceRosterSetting);
+  if (settings.length && settings.every(setting => setting === 'Virtual')) return false;
   if (flags.seenAtOffice || hasOfficeService(c)) return true;
   if (flags.seenAtSchool) return false;
   // Do not default school-affiliated clients to office when my-roster is empty/out of sync.
@@ -966,7 +983,14 @@ const combinedClientsList = computed(() => {
     });
   }
 
-  return collapseLinkedCaseloadRows([...byId.values()]);
+  // Include assignments whose default is virtual and has no office billing history.
+  for (const c of filterActiveAssignedClients(mergedAssignedClients.value)) {
+    if (!byId.has(Number(c.id)) && rosterClientServices(c).some(service => serviceRosterSetting(service) === 'Virtual')) byId.set(Number(c.id), { ...c, setting: 'Virtual', schoolName: '—' });
+  }
+  return collapseLinkedCaseloadRows([...byId.values()]).map(client => {
+    const settings = [...new Set(rosterClientServices(client).map(serviceRosterSetting))];
+    return settings.includes('Virtual') ? { ...client, setting: settings.join(' & ') } : client;
+  });
 });
 
 const hasProgramColumn = computed(() => combinedClientsList.value.some(client => rosterOrganizationLabel(client) !== '—'));
@@ -1064,18 +1088,33 @@ async function openFollowUp(client){followUpAgencyId.value=Number(client.agency_
 const fiscalSnapshots=ref({});
 function onFiscalSessions({clientId,agencyId,totals}){fiscalSnapshots.value={...fiscalSnapshots.value,[`${agencyId}:${clientId}`]:totals};}
 const rosterAgencyId=ref('all'),profileInitialTab=ref(''),schoolGrid=ref(null);
+const rosterServiceFilter = ref('all'), tutoringPanel = ref(null), tutoringBooking = ref(null);
+const scopedServices = client => rosterClientServices(client, rosterAgencyId.value === 'all' ? null : rosterAgencyId.value);
+const matchesService = client => rosterServiceFilter.value === 'all'
+  || scopedServices(client).some(service => service.service_kind === rosterServiceFilter.value);
+const matchesServiceSetting = (client, setting) => scopedServices(client).some(service =>
+  serviceRosterSetting(service) === setting && (rosterServiceFilter.value === 'all' || service.service_kind === rosterServiceFilter.value));
+const tutoringAssignment = client => scopedServices(client).find(service => service.service_kind === 'tutoring');
+async function bookTutoring(client) {
+  const service = tutoringAssignment(client);
+  if (!service) return;
+  tutoringBooking.value = { ...client, id: Number(service.clientId), agency_id: Number(service.agency_id) };
+  await nextTick();
+  tutoringPanel.value?.scrollIntoView?.({ block: 'start' });
+}
 const {selectedUser:quickClient,scheduleOpen:scheduleQuickView,keepOpen:keepQuickView,scheduleClose:closeQuickViewLater,close:closeQuickView}=useDirectoryQuickView({outsideSelector:'.client-quick-view,.pct-client-cell,.school-client-preview',key:c=>`${c.agency_id}:${c.id}`});
 function hoverQuickView(client,navList){if(Array.isArray(navList))profileNavClients.value=navList;scheduleQuickView(scopedRosterClient(client));}
 const rosterAgencies=computed(()=>{
   const agencies=new Map();
   for(const client of combinedClientsList.value.flatMap(c=>[c,...(c.linkedCaseloadCharts||[])])){
     if(client.agency_id) agencies.set(Number(client.agency_id),{id:Number(client.agency_id),name:client.agency_name || client.agencyName || `Agency #${client.agency_id}`});
+    for (const service of rosterClientServices(client)) if (service.agency_name) agencies.set(Number(service.agency_id), { id: Number(service.agency_id), name: service.agency_name });
   }
   return [...agencies.values()].sort((a,b)=>a.name.localeCompare(b.name));
 });
 const rosterAgencyLabel=c=>[...new Set([c,...(c.linkedCaseloadCharts||[])].map(row=>row.agency_name||row.agencyName).filter(Boolean))].join(' · ') || '—';
 const scopedRosterClient=c=>rosterAgencyId.value==='all'?c:([c,...(c.linkedCaseloadCharts||[])].find(row=>Number(row.agency_id)===Number(rosterAgencyId.value)) || c);
-const agencyMatches=c=>rosterAgencyId.value==='all' || [c,...(c.linkedCaseloadCharts||[])].some(row=>Number(row.agency_id)===Number(rosterAgencyId.value));
+const agencyMatches=c=>rosterAgencyId.value==='all' || [c,...(c.linkedCaseloadCharts||[])].some(row=>Number(row.agency_id)===Number(rosterAgencyId.value)) || scopedServices(c).length > 0;
 const hasOfficeRosterContext=c=>officeChartRows.value.some(row=>Number(row.id)===Number(c.id) || (c.linkedCaseloadCharts||[]).some(chart=>Number(chart.id)===Number(row.id)));
 const feedbackClients=computed(()=>combinedClientsList.value.filter(hasOfficeRosterContext));
 const {snapshots:sessionSnapshots,error:sessionDatesError,refresh:refreshSessionSnapshots}=useClientSessionSnapshots(combinedClientsList);
@@ -1087,7 +1126,7 @@ const appointmentLabel=(client,key)=>{
 };
 const visibleOfficeClients=computed(()=>{
   const field=allSortBy.value,dir=allSortDir.value==='desc'?-1:1;
-  return currentOfficeClients.value.filter(agencyMatches).map(scopedRosterClient).sort((a,b)=>{
+  return currentOfficeClients.value.filter(agencyMatches).filter(client => rosterServiceFilter.value === 'all' || matchesServiceSetting(client, 'In Office')).map(scopedRosterClient).sort((a,b)=>{
     const av=allClientSortValue(a,field),bv=allClientSortValue(b,field);
     const cmp=typeof av==='number' && typeof bv==='number' ? av-bv : String(av).localeCompare(String(bv),undefined,{sensitivity:'base'});
     return cmp*dir || formatOfficeClientLabel(a).localeCompare(formatOfficeClientLabel(b));
@@ -1102,7 +1141,9 @@ const { byClient: feedbackByClient, loading: feedbackLoading, error: feedbackErr
 const sortedCombinedClientsList = computed(() => {
   const field = allSortBy.value;
   const dir = allSortDir.value === 'desc' ? -1 : 1;
-  const rows = (combinedClientsList.value || []).filter(agencyMatches).map(scopedRosterClient);
+  const rows = (combinedClientsList.value || []).filter(agencyMatches).filter(matchesService)
+    .filter(client => activeSection.value !== 'virtual' || matchesServiceSetting(client, 'Virtual'))
+    .map(scopedRosterClient);
   rows.sort((a, b) => {
     const av = allClientSortValue(a, field);
     const bv = allClientSortValue(b, field);
@@ -1176,9 +1217,10 @@ const primarySections = computed(() => {
     ...(filterActiveAssignedClients(allClients.value) || []).map((c) => Number(c?.id)).filter(Boolean)
   ]).size;
   return [
-    { id: 'all', label: 'All Clients', iconKey: 'all', badge: sortedCombinedClientsList.value.length || 0 },
+    { id: 'all', label: 'All Clients', iconKey: 'all', badge: combinedClientsList.value.length },
     { id: 'school', label: 'School Clients', iconKey: 'school', badge: schoolCount },
     { id: 'office', label: 'Office Clients', iconKey: 'office', badge: currentOfficeClients.value.length || 0 },
+    { id: 'virtual', label: 'Virtual Clients', iconKey: 'office', badge: combinedClientsList.value.filter(c => rosterClientServices(c).some(s => serviceRosterSetting(s) === 'Virtual')).length },
     { id: 'new', label: 'New Clients', iconKey: 'new', badge: newClientsCount.value || 0 },
     { id: 'exchange', label: 'Client Exchange', iconKey: 'exchange', leftBadge:exchangeCounts.value.matches,leftBadgeTitle:'Matched to you',badge:exchangeCounts.value.requestable,badgeTitle:'You can request' }
   ];
@@ -1187,14 +1229,15 @@ const primarySections = computed(() => {
 const allSections = computed(() => {
   if (props.profileEmbed) {
     return [
-      { id: 'all', label: 'All Clients', iconKey: 'all', badge: sortedCombinedClientsList.value.length || 0 },
+      { id: 'all', label: 'All Clients', iconKey: 'all', badge: combinedClientsList.value.length },
       {
         id: 'school',
         label: 'By School',
         iconKey: 'school',
         badge: primarySections.value.find(section => section.id === 'school').badge
       },
-      { id: 'office', label: 'In Office', iconKey: 'office', badge: currentOfficeClients.value.length || 0 }
+      { id: 'office', label: 'In Office', iconKey: 'office', badge: currentOfficeClients.value.length || 0 },
+      primarySections.value.find(section => section.id === 'virtual')
     ].filter(section => section.id !== 'school' || loading.value || error.value || schools.value.length || section.badge > 0);
   }
   return [
@@ -1209,6 +1252,7 @@ const sectionTitle = computed(() => {
   if (activeSection.value === 'all') return 'All Clients';
   if (activeSection.value === 'school') return props.profileEmbed ? 'Schools & clients' : 'School Clients';
   if (activeSection.value === 'office') return props.profileEmbed ? 'In Office Clients' : 'Office Clients';
+  if (activeSection.value === 'virtual') return 'Virtual Clients';
   if (activeSection.value === 'new') return 'New Clients';
   return 'Clients';
 });
@@ -1321,6 +1365,7 @@ function onSchoolRosterEditClient(payload) {
 }
 
 async function openClientProfile(client, navList = null, initialTab='') {
+  if (client?.learning_roster_only) return bookTutoring(client);
   closeQuickView();
   profileInitialTab.value=initialTab;
   const id = Number(client?.id || client?.client_id || 0);
@@ -1491,7 +1536,7 @@ const loadOfficeClients = async () => {
   try {
     if (useOwnCaseload.value) {
       const { data } = await api.get('/clients', {
-        params: { caseload: 'mine', includeServiceContext: 1 },
+        params: { caseload: 'mine', includeServiceContext: 1, learningRoster: 1 },
         skipGlobalLoading: true
       });
       if (version !== rosterLoadVersion || providerId !== currentUserId.value) return;
@@ -1512,7 +1557,7 @@ const loadOfficeClients = async () => {
     const responses = await Promise.all(idsToFetch.map(async aid => {
       try {
         const { data } = await api.get('/clients', {
-          params: { agency_id: aid, provider_id: providerId, includeServiceContext: 1 },
+          params: { agency_id: aid, provider_id: providerId, includeServiceContext: 1, learningRoster: 1 },
           headers: { 'X-Agency-Id': String(aid) },
           skipGlobalLoading: true
         });
@@ -1819,6 +1864,7 @@ watch(skillBuildersOnlyFilter, async () => {
 </script>
 
 <style scoped>
+.pct-tutoring-panel { margin-block: 1rem; padding: 1rem; border: 1px solid var(--border, #dbe4ef); border-radius: 12px; }
 .pct-school-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
 .pct-school-card { display: grid; gap: 8px; padding: 16px; text-align: left; border: 1px solid var(--pct-border); border-radius: 12px; background: var(--bg-card, white); color: inherit; cursor: pointer; }
 .pct-school-card[aria-pressed="true"] { border-color: var(--pct-green); background: var(--bg-secondary, #f0fdf4); }

@@ -49,7 +49,8 @@ export async function sendClinicalSms({
   body,
   numberId = null,
   mediaUrls = null,
-  guardianUserId = null, auditUserId = null, threadKey = null, relayRecipient = null, preview = false, startsParentContactConversation = false, supportInbox = false, conversaIntentId = null, submissionIntent = null, queueDispatchId = null, queueDispatchAgencyId = null, intentContext = null
+  guardianUserId = null, auditUserId = null, threadKey = null, relayRecipient = null, preview = false, startsParentContactConversation = false, supportInbox = false, conversaIntentId = null, submissionIntent = null, queueDispatchId = null, queueDispatchAgencyId = null, intentContext = null,
+  appointmentAgencyId = null, expectedTextDestination = null
 } = {}) {
   const uid = parseIntOrNull(userId);
   const cid = parseIntOrNull(clientId);
@@ -78,6 +79,13 @@ export async function sendClinicalSms({
   if (cid) {
     client = await Client.findById(cid, { includeSensitive: true });
     if (!client) throw Object.assign(new Error('Client not found'), { status: 404 });
+    if (appointmentAgencyId != null) {
+      const { clientAgencyMembership } = await import('./clientServiceEnrollment.service.js');
+      if (!await clientAgencyMembership(cid, appointmentAgencyId)) {
+        throw Object.assign(new Error('Client no longer belongs to the appointment agency.'), { status: 403 });
+      }
+      client = { ...client, agency_id: Number(appointmentAgencyId) };
+    }
     await assertClientAgencyAccess(uid, client);
     if (guardianUserId != null) recipient = await resolveGuardianTextRecipient(client, guardianUserId);
     else if (phoneThread) {
@@ -108,7 +116,7 @@ export async function sendClinicalSms({
     recipient = family;
   }
 
-  await assertClinicalSmsRecipient({ user, client, contact });
+  await assertClinicalSmsRecipient({ user, client, contact, appointmentScoped: appointmentAgencyId != null });
   const authored = staffSmsIdentity(user, body);
 
   if (!targetPhone) {
@@ -177,6 +185,11 @@ export async function sendClinicalSms({
   }
 
   const fromNumber = resolved.number.phone_number;
+  if (expectedTextDestination && (normalizeSmsPhone(targetPhone) !== expectedTextDestination.to
+      || Number(recipient?.guardianUserId || 0) !== Number(expectedTextDestination.recipientId)
+      || (expectedTextDestination.from && normalizeSmsPhone(fromNumber) !== expectedTextDestination.from))) {
+    throw Object.assign(new Error('The texting number changed. Reload the appointment and review the recipient.'), { status: 409 });
+  }
   const { resolveRegisteredSmsSender } = await import('./smsCompliance.service.js');
   const reminder = await resolveRegisteredSmsSender({ agencyId: targetAgencyId, purpose: 'reminders' });
   if (!reminder || (reminder === fromNumber && !supportInbox)) {
@@ -192,6 +205,10 @@ export async function sendClinicalSms({
     const { prepareSmsDelivery } = await import('./smsCompliance.service.js');
     const prepared = await prepareSmsDelivery({ purpose: 'care', requireConfirmedCare, agencyId: targetAgencyId, clientId: cid, recipientUserId: recipient?.guardianUserId ?? null,
       to: targetPhone, from: fromNumber, body: authored.body, senderFirstName: authored.senderFirstName });
+    if (appointmentAgencyId != null) {
+      const { smsTransport } = await import('./notifyre.service.js');
+      smsTransport(prepared);
+    }
     return { eligible: true, from: prepared.from, to: prepared.to, numberId: resolvedNumberId };
   }
 
