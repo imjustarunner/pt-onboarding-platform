@@ -57,7 +57,7 @@
         <div class="applied-sig-check">✓ {{ tr('Signature saved', 'Firma guardada') }}</div>
         <img :src="signatureData" alt="Saved signature" class="applied-sig-img" />
         <div class="saved-sig-actions">
-          <button type="button" class="btn btn-secondary btn-sm" @click="resign">
+          <button type="button" class="btn btn-secondary btn-sm" :disabled="saving" @click="resign">
             {{ tr('Sign again', 'Firmar de nuevo') }}
           </button>
         </div>
@@ -91,16 +91,17 @@
       </template>
 
       <div class="actions">
-        <button type="button" class="btn btn-secondary" @click="stage = 'review'">
+        <button type="button" class="btn btn-secondary" :disabled="saving" @click="stage = 'review'">
           {{ tr('Back', 'Atrás') }}
         </button>
         <button
           type="button"
           class="btn btn-primary"
-          :disabled="!signatureData || !acknowledged"
+          :disabled="saving || !signatureData || !acknowledged"
+          :aria-busy="saving"
           @click="complete"
         >
-          {{ tr('Continue', 'Continuar') }}
+          {{ saving ? tr('Saving agreement…', 'Guardando el acuerdo…') : tr('Continue', 'Continuar') }}
         </button>
       </div>
     </div>
@@ -115,6 +116,7 @@ const props = defineProps({
   sectionContext: { type: Object, default: null },
   savedCapture: { type: Object, default: null },
   sessionSavedSignature: { type: String, default: '' },
+  saving: { type: Boolean, default: false },
   locale: { type: String, default: 'en' }
 });
 
@@ -203,6 +205,7 @@ const onSigned = (data) => {
 };
 
 const complete = () => {
+  if (props.saving) return;
   error.value = '';
   if (!acknowledged.value || !signatureData.value) {
     error.value = tr('Please acknowledge and sign before continuing.', 'Reconozca y firme antes de continuar.');
@@ -226,6 +229,7 @@ const complete = () => {
 };
 
 const goNext = () => {
+  if (props.saving) return;
   error.value = '';
   if (stage.value === 'review') {
     if (!acknowledged.value || !sectionReady.value) {

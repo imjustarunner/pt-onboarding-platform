@@ -1583,6 +1583,7 @@
         >
           <PacketSectionConsentFlow
             ref="packetSectionFlowRef"
+            :saving="flowAdvancePending"
             :section-context="packetSectionContextForStep(currentFlowStep)"
             :saved-capture="currentPacketSavedCapture"
             :session-saved-signature="lastSignatureData"
@@ -3243,6 +3244,7 @@ import { useEnrollmentTermination } from '../composables/useEnrollmentTerminatio
 import { withSchoolEnrollmentReview, pscReviewStatus } from '../navigation/intake/schoolEnrollmentReview.js';
 import { asqFieldCopy } from '../navigation/intake/asqRespondentCopy.js';
 import { createIntakeProgressWriter } from '../utils/intakeProgressWriter.js';
+import { isEnrollmentConfirmationPending } from '../utils/enrollmentConfirmationStatus.js';
 import TutoringEnrollmentNextSteps from '../components/public-intake/TutoringEnrollmentNextSteps.vue';
 import EnrollmentPortalAccess from '../components/public-intake/EnrollmentPortalAccess.vue';
 import { i18n, setPublicLocale } from '../i18n.js';
@@ -8754,12 +8756,13 @@ const saveServerProgress = async ({ required = false } = {}) => {
     return;
   }
   if (serverProgressTimer) { clearTimeout(serverProgressTimer); serverProgressTimer = null; }
-  const payload = { sessionToken: token, step: step.value, intakeData: JSON.parse(JSON.stringify(buildServerProgressIntakeData())) };
-  const revision = draftRevision;
-  // Keep writes in order so an earlier background save cannot replace a later Continue.
-  const pending = writeProgress(payload);
-  progressSaveQueue = pending;
   try {
+    const payload = { sessionToken: token, step: step.value, intakeData: JSON.parse(JSON.stringify(buildServerProgressIntakeData())) };
+    const revision = draftRevision;
+    // Preparation can fail before a request exists. Show those failures through
+    // the same retry path as transport errors, retaining the signed answers.
+    const pending = writeProgress(payload);
+    progressSaveQueue = pending;
     await pending;
     savedDraftRevision = revision;
     if (progressSaveQueue === pending) progressSaveError.value = '';
@@ -12852,6 +12855,10 @@ const finalizePacket = async () => {
     step.value = 3;
     clearPersistedDraft();
     void maybeCreateOfficeCoGuardianInvite(resp.data);
+    if (!jobApplicationSubmitted.value && (downloadUrl.value || readyDownloads >= expectedKids)
+      && isEnrollmentConfirmationPending(emailDeliveryStatus.value)) {
+      void pollForDownloadUrl(9);
+    }
     if (!resp.data?.documentFreeSubmission && !downloadUrl.value && !jobApplicationSubmitted.value && readyDownloads < expectedKids) {
       if (!isOfficeInDepthIntake.value) {
         pollForDownloadUrl();
@@ -12879,6 +12886,16 @@ const finalizePacket = async () => {
 };
 
 let downloadPollRunning = false;
+let downloadPollCancelled = false;
+let downloadPollDelay = null;
+onBeforeUnmount(() => {
+  downloadPollCancelled = true;
+  if (downloadPollDelay) {
+    clearTimeout(downloadPollDelay.timer);
+    downloadPollDelay.resolve();
+    downloadPollDelay = null;
+  }
+});
 const completedPacketsReady = () => !!downloadUrl.value
   || (clientBundleLinks.value || []).filter((bundle) => bundle?.downloadUrl).length >= expectedChildCount.value;
 
@@ -12897,7 +12914,7 @@ function hydrateCompletedSubmission(intakeData) {
 }
 
 const pollForDownloadUrl = async (attemptLimit) => {
-  if (jobApplicationSubmitted.value || (downloadUrl.value && emailDeliveryStatus.value?.attempted)) return;
+  if (jobApplicationSubmitted.value || (completedPacketsReady() && !isEnrollmentConfirmationPending(emailDeliveryStatus.value))) return;
   if (downloadPollRunning) return;
   downloadPollRunning = true;
   try {
@@ -12909,7 +12926,8 @@ const pollForDownloadUrl = async (attemptLimit) => {
 
 function resumeDownloadPollWhenVisible() {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-  if (step.value !== 3 || !submissionId.value || packetNeedsReview.value || completedPacketsReady()) return;
+  if (step.value !== 3 || !submissionId.value || packetNeedsReview.value
+    || (completedPacketsReady() && !isEnrollmentConfirmationPending(emailDeliveryStatus.value))) return;
   void pollForDownloadUrl(30);
 }
 onMounted(() => document.addEventListener('visibilitychange', resumeDownloadPollWhenVisible));
@@ -12924,9 +12942,11 @@ const runDownloadPoll = async (attemptLimit) => {
     : 60 + (expectedChildCount.value > 1 ? 40 * expectedChildCount.value : 0);
   for (let i = 0; i < maxAttempts; i++) {
     const wait = delays[Math.min(i, delays.length - 1)];
-    await new Promise((r) => setTimeout(r, wait));
+    await new Promise(resolve => {
+      downloadPollDelay = { resolve, timer: setTimeout(() => { downloadPollDelay = null; resolve(); }, wait) };
+    });
     if (i >= 6) pdfWaitTimedOut.value = true;
-    if (step.value !== 3) break;
+    if (downloadPollCancelled || step.value !== 3) break;
     try {
       const resp = await api.get(`/public-intake/${publicKey}/status/${submissionId.value}`, {
         // Suppress the global "Loading…" overlay during packet polling —
@@ -12936,6 +12956,7 @@ const runDownloadPoll = async (attemptLimit) => {
         // background bundle build.
         skipGlobalLoading: true
       });
+      if (downloadPollCancelled) break;
       // Refresh per-child packets every poll so multi-child families see
       // each child's link appear the moment that child's bundle finishes
       // building, instead of waiting for ALL children to be ready.
@@ -12960,7 +12981,7 @@ const runDownloadPoll = async (attemptLimit) => {
         break;
       }
       if (resp.data?.downloadUrl) downloadUrl.value = resp.data.downloadUrl;
-      if (completedPacketsReady() && (emailDeliveryStatus.value?.attempted || i >= 8)) {
+      if (completedPacketsReady() && (!isEnrollmentConfirmationPending(emailDeliveryStatus.value) || i >= 8)) {
         break;
       }
     } catch {
