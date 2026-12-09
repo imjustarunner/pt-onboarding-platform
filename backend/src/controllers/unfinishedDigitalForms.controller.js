@@ -104,7 +104,9 @@ export const acceptSavedEnrollment = async (req, res, next) => {
     if (req.body?.reviewed !== true || req.body?.revision !== loaded.review.revision) return res.status(409).json({ error: { message: 'The saved enrollment changed. Refresh and review it again before accepting.' }, review: loaded.review });
     const context = { submissionId, linkId: loaded.link.id, staffUserId: Number(req.user.id), agencyId, schoolOrganizationId: Number(loaded.link.organization_id),
       revision: loaded.review.revision, acceptedAt: new Date().toISOString(),
-      originalConsentGivenAt: loaded.submission.consent_given_at || null, originalLastSavedAt: loaded.review.lastSavedAt || null };
+      originalConsentGivenAt: loaded.submission.consent_given_at || null, originalLastSavedAt: loaded.review.lastSavedAt || null,
+      insuranceDeferred: loaded.review.insuranceFollowUp === true, communicationsDeferred: loaded.review.communicationsFollowUp === true,
+      automaticEmailAllowed: loaded.review.automaticEmailAllowed !== false };
     // Record the real signed-in staff member; this endpoint is a human review
     // workflow, not an agent impersonating the parent or an administrator.
     await UserActivityLog.logActivity({ actionType: 'intake_approval', userId: req.user.id, agencyId,

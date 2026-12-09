@@ -19,11 +19,17 @@ export function staffAcceptanceMetadata(context) {
   return { staffUserId: context.staffUserId, acceptedAt: context.acceptedAt, source: 'saved_family_draft',
     reviewedRevision: context.revision, originalConsentGivenAt: context.originalConsentGivenAt || null,
     originalLastSavedAt: context.originalLastSavedAt || null,
+    ...(context.insuranceDeferred ? { insuranceDeferred: true } : {}),
+    ...(context.communicationsDeferred ? { communicationsDeferred: true } : {}),
+    ...(context.automaticEmailAllowed === false ? { automaticEmailAllowed: false } : {}),
     signatureTimeNote: 'Family signatures were retained from the saved draft. Staff acceptance is not a new family signing event.' };
 }
 export function preserveStaffAcceptance(previous, incoming, authorizedContext = null) {
   const next = { ...(incoming || {}) };
   delete next.staffAcceptance;
+  delete next.deferredEnrollmentAnswers;
+  const deferred = authorizedContexts.has(authorizedContext) ? incoming?.deferredEnrollmentAnswers : previous?.deferredEnrollmentAnswers;
+  if (deferred) next.deferredEnrollmentAnswers = deferred;
   const metadata = staffAcceptanceMetadata(authorizedContext) || previous?.staffAcceptance;
   if (metadata) next.staffAcceptance = { ...metadata };
   return next;

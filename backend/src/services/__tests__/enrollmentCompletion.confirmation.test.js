@@ -129,3 +129,18 @@ it('uses a minimal completion receipt for a staff-recovered saved choice', async
   expect(send.mock.calls[0][0]).toMatchObject({ templateType: 'enrollment_submission_confirmation', attachments: null });
   expect(cp.signedAt).toBeUndefined();
 });
+
+it('sends a minimal portal insurance follow-up with no optional contact choices or attachment', async () => {
+  submission.intake_data = { staffAcceptance: { source: 'saved_family_draft', insuranceDeferred: true, communicationsDeferred: true } };
+  expect(await deliver()).toMatchObject({ sent: true });
+  expect(send.mock.calls[0][0]).toMatchObject({ templateType: 'enrollment_submission_confirmation', attachments: null });
+  expect(send.mock.calls[0][0].text).toContain('Insurance & payment methods');
+  expect(send.mock.calls[0][0].text).not.toContain('Child details');
+});
+it('respects a saved no-automatic-email choice even when insurance and unsigned contact choices were deferred', async () => {
+  submission.intake_data = { staffAcceptance: { source: 'saved_family_draft', insuranceDeferred: true,
+    communicationsDeferred: true, automaticEmailAllowed: false } };
+  expect(await deliver()).toMatchObject({ skipped: true, reason: 'enrollment_automatic_email_off' });
+  expect(send).not.toHaveBeenCalled();
+  expect(deps.portalAction).not.toHaveBeenCalled();
+});

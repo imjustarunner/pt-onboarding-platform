@@ -43,8 +43,12 @@ export async function sendEnrollmentReceiptOnce(message, send, deps = {}) {
   const reviewedSavedChoice = storedData?.staffAcceptance?.source === 'saved_family_draft' && !!cp?.processedAt;
   const modern = cp?.emailNoticeVersion === ENROLLMENT_EMAIL_NOTICE_VERSION && cp.signatureAccepted === true && (!!cp.signedAt || reviewedSavedChoice)
     && Number(cp.agencyId) === Number(message.agencyId);
+  const staffFollowUp = storedData?.staffAcceptance?.source === 'saved_family_draft' ? storedData.staffAcceptance : null;
+  const insuranceFollowUp = staffFollowUp?.insuranceDeferred === true;
+  const useEssentialReceipt = modern || insuranceFollowUp;
+  const automaticEmailOff = (useEssentialReceipt && cp?.noAutomaticEmail === true) || staffFollowUp?.automaticEmailAllowed === false;
   let content = { templateType: message.templateType, subject: message.subject, text: message.text, html: message.html, attachments: message.attachments };
-  if (modern) content = enrollmentConfirmationContent();
+  if (useEssentialReceipt) content = enrollmentConfirmationContent();
   const lock = `enrollment-receipt:${createHash('sha256').update(`${message.agencyId}:${submission.id}:${address(message.to)}`).digest('hex').slice(0,40)}`;
   const connection = await db.getConnection();
   let locked = false, receipt = null, delivered = null;
@@ -59,31 +63,33 @@ export async function sendEnrollmentReceiptOnce(message, send, deps = {}) {
     [message.agencyId, message.to, String(submission.id)]);
     if (prior) return priorOutcome(prior, content);
     let intakeLink = null;
-    if (modern) {
+    if (useEssentialReceipt) {
       const agency = await agencies.findById(message.agencyId);
       intakeLink = await (deps.links || IntakeLink).findById(submission.intake_link_id);
-      const action = cp.noAutomaticEmail ? {} : await (deps.portalAction || enrollmentReceiptPortalAction)({
+      const action = automaticEmailOff ? {} : await (deps.portalAction || enrollmentReceiptPortalAction)({
         submission, agency, to: message.to, enrollmentChannel: message.enrollmentChannel, schoolOrganizationId: message.schoolOrganizationId
       }, { db: connection });
       content = enrollmentConfirmationContent({ ...action, agencyName: agency?.name,
-        locale: resolveIntakeFormLocale(intakeLink, submission.intake_data), school: !!message.schoolOrganizationId });
+        locale: resolveIntakeFormLocale(intakeLink, submission.intake_data), school: !!message.schoolOrganizationId, insuranceFollowUp });
     }
     receipt = await communications.create({ agencyId: message.agencyId, clientId: message.clientId || submission.client_id,
       userId: submission.guardian_user_id || null, templateType: content.templateType, channel: 'email',
       subject: content.subject, body: content.html || content.text || '', recipientAddress: message.to,
       metadata: { intakeSubmissionId: submission.id, intakeLinkId: message.intakeLinkId || submission.intake_link_id, source: 'auto' } });
-    if (modern && (cp.noAutomaticEmail || cp.alternativeContactInstructions || (cp.noRoutineCalls && cp.emailPreference === 'no' && cp.smsPreference === 'no' && cp.providerTextingOptIn !== 'yes'))) {
+    const contactReviewNeeded = modern && (cp.alternativeContactInstructions
+      || (cp.noRoutineCalls && cp.emailPreference === 'no' && cp.smsPreference === 'no' && cp.providerTextingOptIn !== 'yes'));
+    if (automaticEmailOff || contactReviewNeeded) {
       const [[existingTask]] = await connection.execute("SELECT id FROM tasks WHERE assigned_to_agency_id=? AND source_ref_type='enrollment_contact_preferences' AND source_ref_id=? LIMIT 1", [message.agencyId, String(submission.id)]);
-      const taskActorUserId = message.generatedByUserId || submission.guardian_user_id || intakeLink?.created_by_user_id || null;
+      const taskActorUserId = message.generatedByUserId || staffFollowUp?.staffUserId || submission.guardian_user_id || intakeLink?.created_by_user_id || null;
       if (!existingTask && !taskActorUserId) throw new Error('An enrollment contact-review task requires a guardian or initiating staff member.');
       if (!existingTask) await tasks.create({ taskType: 'custom', title: 'Review enrollment contact preferences',
-        description: `Enrollment #${submission.id}; client #${message.clientId || submission.client_id || 'unlinked'}.\nAutomatic email: ${cp.noAutomaticEmail ? 'declined' : 'per preferences'}.\nRoutine calls: ${cp.noRoutineCalls ? 'declined' : 'not declined'}.\nReview the signed communication choices and agree on a safe contact method.\n${cp.alternativeContactInstructions || 'No alternate instructions provided.'}`,
+        description: `Enrollment #${submission.id}; client #${message.clientId || submission.client_id || 'unlinked'}.\nAutomatic email: ${automaticEmailOff ? 'declined' : 'per preferences'}.\nRoutine calls: ${cp?.noRoutineCalls ? 'declined' : 'not declined'}.\n${staffFollowUp?.communicationsDeferred ? "Confirm the family's contact preferences and agree on a safe contact method." : "Review the signed communication choices and agree on a safe contact method."}\n${cp?.alternativeContactInstructions || 'No alternate instructions provided.'}`,
         encryptDescription: true, assignedByUserId: taskActorUserId, assignedToAgencyId: message.agencyId, assignedToRole: 'support', urgency: 'high',
         sourceRefType: 'enrollment_contact_preferences', sourceRefId: String(submission.id),
         metadata: { clientId: message.clientId || submission.client_id, submissionId: submission.id }, categories: ['client'] });
     }
     let result;
-    if (modern && cp.noAutomaticEmail) result = { sent: false, skipped: true, reason: 'enrollment_automatic_email_off' };
+    if (automaticEmailOff) result = { sent: false, skipped: true, reason: 'enrollment_automatic_email_off' };
     else result = await send({ ...message, ...content, existingCommunicationId: receipt.id, preloggedReceipt: true });
     delivered = result;
     const status = result.sent ? 'sent' : result.queued || result.pendingApproval ? 'pending' : result.skipped ? 'skipped' : 'failed';

@@ -1,7 +1,7 @@
 import { escapePortalHtml as e, portalMessageHtml } from './portalEmailBranding.service.js';
 
 /** A receipt contains no answers, child identities, or signed attachments. */
-export function enrollmentConfirmationContent({ portalLoginUrl = null, needsPasswordSetup = false, locale = 'en', agencyName = '', school = false } = {}) {
+export function enrollmentConfirmationContent({ portalLoginUrl = null, needsPasswordSetup = false, locale = 'en', agencyName = '', school = false, insuranceFollowUp = false } = {}) {
   const es = String(locale).toLowerCase().startsWith('es');
   const c = es ? {
     subject: 'Inscripción recibida', heading: 'Gracias por dar este paso con nosotros.',
@@ -25,6 +25,11 @@ export function enrollmentConfirmationContent({ portalLoginUrl = null, needsPass
     thanks: 'We’re here to help,', signature: school ? 'Schools Team' : agencyName ? `Your ${agencyName} care team` : 'Your care team'
   };
   const next = [c.review, school ? c.school : c.booking];
+  if (insuranceFollowUp) {
+    next.push(es
+      ? 'Puede agregar o actualizar su seguro en la sección Seguro y métodos de pago de su portal familiar.'
+      : 'You can add or update your insurance in Insurance & payment methods in your family portal.');
+  }
   const portal = portalLoginUrl ? [c.portal, c.setup, `${c.action}: ${portalLoginUrl}`] : [];
   return {
     templateType: 'enrollment_submission_confirmation', subject: c.subject, locale: es ? 'es' : 'en', attachments: null,

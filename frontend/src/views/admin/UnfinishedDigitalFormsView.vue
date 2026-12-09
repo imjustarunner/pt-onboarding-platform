@@ -1,8 +1,9 @@
 <template>
-  <div class="udf-page">
+  <div class="udf-page school-intake-workspace" :class="{ 'scb-intake-workspace': scope !== 'office' }">
+    <SchoolCareBridgeBrand v-if="scope !== 'office'" class="intake-wordmark" compact />
     <header class="page-header">
       <div>
-        <router-link class="back-link" :to="backTo">{{ backLabel }}</router-link>
+        <router-link class="back-link intake-link" :to="backTo">{{ backLabel }}</router-link>
         <h1>Unfinished Digital Forms</h1>
         <p class="subtitle">
           Saved school and office enrollments that have not been submitted, including stopped and expired forms.
@@ -10,7 +11,7 @@
         </p>
         <p class="subtitle">
           Paper packet uploads appear in Submitted Documents → Unsubmitted Packets.
-          <router-link v-if="canReviewPackets" :to="paperPacketsTo">Open paper packet uploads</router-link>
+          <router-link v-if="canReviewPackets" class="intake-link" :to="paperPacketsTo">Open paper packet uploads</router-link>
           <span v-else>Ask an agency administrator to check that queue.</span>
         </p>
       </div>
@@ -32,10 +33,10 @@
           <option value="">All schools</option>
           <option v-for="s in schools" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
         </select>
-        <button type="button" class="btn btn-secondary" :disabled="loading" @click="reload">
+        <button type="button" class="intake-button" :disabled="loading" @click="reload">
           {{ loading ? 'Refreshing…' : 'Refresh' }}
         </button>
-        <button type="button" class="btn btn-secondary" :disabled="!rows.length" @click="exportCsv">
+        <button type="button" class="intake-button" :disabled="!rows.length" @click="exportCsv">
           Export CSV
         </button>
       </div>
@@ -81,11 +82,11 @@
       </button>
     </nav>
 
-    <section v-if="canAccept" class="acceptance-toolbar" aria-label="Saved enrollment acceptance">
-      <button type="button" class="btn btn-secondary" :disabled="checkingReadiness || loading || !rows.length" @click="checkReadiness">
+    <section v-if="canAccept" class="acceptance-toolbar intake-panel" aria-label="Saved enrollment acceptance">
+      <button type="button" class="intake-button intake-button--primary" :disabled="checkingReadiness || loading || !schoolRows.length" @click="checkReadiness">
         {{ checkingReadiness ? `Checking saved forms… ${readinessChecked}/${schoolRows.length}` : 'Check submission readiness' }}
       </button>
-      <label>Submission readiness
+      <label class="readiness-filter">Submission readiness
         <select v-model="readinessFilter" class="toolbar-select">
           <option value="all">All saved forms</option>
           <option value="ready">Ready to accept</option>
@@ -93,7 +94,7 @@
           <option value="submitted">Already submitted</option>
         </select>
       </label>
-      <p class="meta">Check saved school forms, then open a ready enrollment to review and accept it. Missing signatures require family action.</p>
+      <p class="meta">Check saved school forms to see which enrollments you can finalize. Families can add missing insurance in their portal.</p>
       <p v-if="readinessError" role="alert" class="error-banner">{{ readinessError }}</p>
     </section>
     <div class="table-wrap">
@@ -175,12 +176,13 @@
       @click.self="selected = null"
     >
       <aside class="drawer" role="dialog" aria-label="Form details">
+        <SchoolCareBridgeBrand v-if="selected.scope === 'school'" class="intake-wordmark" compact />
         <div class="drawer-header">
           <div>
             <h2>{{ selected.displayName || 'Unfinished form' }}</h2>
             <p class="drawer-sub">{{ selected.email || 'No email on file' }}</p>
           </div>
-          <button type="button" class="btn btn-secondary" @click="selected = null">Close</button>
+          <button type="button" class="intake-button" @click="selected = null">Close</button>
         </div>
         <dl class="drawer-meta">
           <div>
@@ -210,19 +212,20 @@
         </dl>
         <p class="follow-up">{{ followUp(selected) }}</p>
         <p class="meta">Resume link: {{ selected.resumeAvailable ? 'Available' : 'Unavailable — support review needed' }}. Saved answers are retained.</p>
-        <section v-if="canAccept && selected.scope === 'school'" class="acceptance-review" aria-label="Submission review">
+        <section v-if="canAccept && selected.scope === 'school'" class="acceptance-review intake-panel" aria-label="Submission review">
           <h3>Submission review · Reference {{ selected.id }}</h3>
-          <p v-if="detailLoading">Checking saved answers and agreements…</p>
+          <p v-if="detailLoading" role="status">Checking saved answers and agreements…</p>
           <p v-if="acceptanceError" role="alert" class="error-banner">{{ acceptanceError }}</p>
           <template v-if="selectedReview">
             <p><strong>{{ readinessLabel(selectedReview) }}</strong></p>
-            <p>Parent: {{ selectedReview.parentName }} · Confirmation address: {{ selectedReview.email || 'Missing' }}</p>
+            <p>Parent: {{ selectedReview.parentName || 'Missing' }} · Confirmation address: {{ selectedReview.email || 'Missing' }}</p>
             <p>Children: {{ selectedReview.childNames.join(', ') || 'Missing' }}</p>
             <p>Last saved page: {{ selectedReview.lastSavedStepLabel || 'Not recorded' }}</p>
-            <ul v-if="selectedReview.status !== 'submitted' && selectedReview.problems.length">
+            <ul class="review-problems" v-if="selectedReview.status !== 'submitted' && selectedReview.problems.length">
               <li v-for="problem in selectedReview.problems" :key="problem">{{ problem }}</li>
             </ul>
-            <p v-if="selectedReview.insuranceFollowUp" class="meta">Insurance member details still need follow-up. Accepting enrollment does not mark insurance verified or authorize a charge.</p>
+            <p v-if="selectedReview.insuranceFollowUp" class="meta">The family can add or update coverage under Insurance &amp; payment methods in their portal.</p>
+            <p v-if="selectedReview.communicationsFollowUp" class="meta">The family can set optional contact preferences in the portal.</p>
             <p v-if="!selectedReview.automaticEmailAllowed" class="meta">The family disabled automatic email. Acceptance will respect that choice and will not send a confirmation email.</p>
             <template v-if="selectedReview.status === 'submitted'">
               <p role="status">Enrollment submitted. {{ packetStatusLabel(selectedReview.packetStatus) }}</p>
@@ -231,12 +234,12 @@
             <template v-else-if="selectedReview.ready">
               <p>{{ selectedReview.explanation }}</p>
               <label class="review-check"><input v-model="reviewedForAcceptance" type="checkbox" :disabled="accepting" /> I reviewed the parent, children and confirmation address for this enrollment.</label>
-              <button type="button" class="btn btn-primary" :disabled="accepting || acceptanceUncertain || !reviewedForAcceptance" :aria-busy="accepting" @click="acceptEnrollment">
-                {{ accepting ? 'Submitting enrollment…' : selectedReview.automaticEmailAllowed ? 'Accept enrollment & send confirmation' : 'Accept enrollment' }}
+              <button type="button" class="intake-button intake-button--primary" :disabled="accepting || acceptanceUncertain || !reviewedForAcceptance" :aria-busy="accepting" @click="acceptEnrollment">
+                {{ acceptanceButtonLabel }}
               </button>
             </template>
           </template>
-          <button type="button" class="btn btn-secondary" :disabled="detailLoading || accepting" @click="refreshSelectedReview">Refresh submission status</button>
+          <button type="button" class="intake-button" :disabled="detailLoading || accepting" @click="refreshSelectedReview">Refresh submission status</button>
         </section>
         <h3 class="timeline-title">Enrollment and notification history</h3>
         <ol class="timeline">
@@ -260,6 +263,9 @@
 </template>
 
 <script setup>
+import SchoolCareBridgeBrand from '../../components/schoolcarebridge/SchoolCareBridgeBrand.vue';
+import '../../styles/schoolIntakeWorkspace.css';
+import { useSchoolCareBridgeBranding } from '../../composables/useSchoolCareBridgeBranding';
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../../store/auth';
@@ -283,6 +289,7 @@ const paperPacketsTo = computed(() => ({
   query: agencyId.value ? { agencyId: String(agencyId.value) } : {}
 }));
 const scope = ref(normalizeScope(route.query.scope));
+useSchoolCareBridgeBranding('Unfinished Digital Forms', () => scope.value !== 'office');
 const schoolOrganizationId = ref(
   route.query.schoolOrganizationId || route.query.schoolId
     ? String(route.query.schoolOrganizationId || route.query.schoolId)
@@ -308,6 +315,12 @@ const accepting = ref(false);
 const acceptanceUncertain = ref(false);
 const reviewedForAcceptance = ref(false);
 const selectedReview = computed(() => selected.value ? reviews.value[selected.value.id] || null : null);
+const acceptanceButtonLabel = computed(() => {
+  if (accepting.value) return 'Submitting enrollment…';
+  if (selectedReview.value?.insuranceFollowUp) return 'Finalize enrollment · insurance in portal';
+  return selectedReview.value?.automaticEmailAllowed ? 'Accept enrollment & send confirmation' : 'Accept enrollment';
+});
+
 let reviewGeneration = 0;
 let detailGeneration = 0;
 let receiptTimer;
@@ -661,15 +674,19 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.acceptance-toolbar, .acceptance-review { padding: 16px; margin: 12px 0; border: 1px solid #cbd5e1; border-radius: 8px; }
+.acceptance-toolbar, .acceptance-review { padding: 16px; margin: 12px 0; }
+.acceptance-toolbar, .readiness-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.acceptance-toolbar > p { flex-basis: 100%; margin: 0; }
+.review-problems { padding-inline-start: 1.25rem; margin-block: 10px; }
+.review-problems li + li { margin-top: 4px; }
 .review-check { display: block; margin: 16px 0; }
-.acceptance-review .btn { margin: 8px 8px 0 0; }
+.acceptance-review .intake-button { margin: 8px 8px 0 0; }
 
 .udf-page {
   padding: 24px 24px 48px;
   max-width: 1400px;
   margin: 0 auto;
-  color: #0f172a;
+  color: var(--intake-ink);
 }
 .page-header {
   display: flex;
@@ -683,14 +700,13 @@ h1 {
   font-size: 1.6rem;
 }
 .subtitle, .meta {
-  color: #64748b;
+  color: var(--intake-muted);
   margin: 0;
   max-width: 720px;
   line-height: 1.45;
 }
 .meta { margin: 8px 0 16px; font-size: 0.9rem; }
 .back-link {
-  color: #0f766e;
   text-decoration: none;
   font-size: 0.9rem;
 }
@@ -700,15 +716,14 @@ h1 {
   align-items: flex-start;
   flex-wrap: wrap;
 }
-.toolbar-select, .search, .btn {
-  border: 1px solid #cbd5e1;
+.toolbar-select, .search {
+  border: 1px solid var(--intake-border);
   border-radius: 8px;
   padding: 8px 10px;
-  background: #fff;
+  background: var(--intake-surface);
+  color: var(--intake-ink);
   font: inherit;
 }
-.btn { cursor: pointer; }
-.btn:disabled { opacity: 0.6; cursor: default; }
 .error-banner {
   background: #fef2f2;
   color: #991b1b;
@@ -724,8 +739,8 @@ h1 {
   margin-bottom: 18px;
 }
 .metric {
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: var(--intake-surface);
+  border: 1px solid var(--intake-border);
   border-radius: 12px;
   padding: 12px 14px;
 }
@@ -734,21 +749,22 @@ h1 {
 .value { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
 .tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
 .tab {
-  border: 1px solid #cbd5e1;
-  background: #fff;
+  border: 1px solid var(--intake-border);
+  background: var(--intake-surface);
   border-radius: 999px;
   padding: 6px 12px;
   cursor: pointer;
+  color: var(--intake-ink);
   font: inherit;
 }
 .tab.active {
-  background: #0f766e;
-  border-color: #0f766e;
+  background: var(--intake-accent);
+  border-color: var(--intake-accent);
   color: #fff;
 }
 .table-wrap {
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: var(--intake-surface);
+  border: 1px solid var(--intake-border);
   border-radius: 12px;
   padding: 12px;
   overflow-x: auto;
@@ -758,9 +774,9 @@ table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
 th { cursor: pointer; color: #475569; font-weight: 600; white-space: nowrap; }
 .child-names { display: block; color: #64748b; margin-top: 4px; }
-.follow-up { background: #f0fdfa; padding: 12px; border-radius: 8px; line-height: 1.5; }
+.follow-up { background: var(--intake-soft); padding: 12px; border-radius: 8px; line-height: 1.5; }
 .row-click { cursor: pointer; }
-.row-click:hover { background: #f8fafc; }
+.row-click:hover { background: var(--intake-soft); }
 .empty { text-align: center; color: #64748b; }
 .pill {
   display: inline-block;
@@ -788,9 +804,12 @@ th { cursor: pointer; color: #475569; font-weight: 600; white-space: nowrap; }
   justify-content: flex-end;
 }
 .drawer {
-  width: min(420px, 100%);
+  width: min(480px, 100%);
+  min-width: 0;
+  box-sizing: border-box;
   height: 100%;
-  background: #fff;
+  overflow-wrap: anywhere;
+  background: var(--intake-surface);
   box-shadow: -8px 0 24px rgba(15, 23, 42, 0.12);
   padding: 20px;
   overflow-y: auto;
@@ -815,7 +834,7 @@ th { cursor: pointer; color: #475569; font-weight: 600; white-space: nowrap; }
 }
 .drawer-meta dt {
   font-size: 0.75rem;
-  color: #64748b;
+  color: var(--intake-muted);
   margin-bottom: 2px;
 }
 .drawer-meta dd { margin: 0; font-weight: 600; }
@@ -845,7 +864,7 @@ th { cursor: pointer; color: #475569; font-weight: 600; white-space: nowrap; }
 .dot-ok, .dot-sent { background: #10b981; }
 .dot-warn, .dot-skipped { background: #f59e0b; }
 .dot-failed, .dot-bad { background: #ef4444; }
-.dot-info { background: #0f766e; }
+.dot-info { background: var(--intake-accent); }
 .timeline-label { font-weight: 600; }
 .timeline-at, .timeline-status { color: #64748b; font-size: 0.85rem; }
 .timeline-empty { color: #64748b; padding-left: 16px; }

@@ -1,8 +1,9 @@
 <template>
-  <div class="school-reports-page">
+  <div class="school-reports-page school-intake-workspace scb-intake-workspace">
+    <SchoolCareBridgeBrand class="intake-wordmark" compact />
     <header class="page-header">
       <div>
-        <router-link class="back-link" :to="hubTo">← School Operations</router-link>
+        <router-link class="back-link intake-link" :to="hubTo">← School Operations</router-link>
         <h1>School Reports</h1>
         <p class="subtitle">
           Year-scoped caseload, coverage, and session counts across affiliated schools.
@@ -11,10 +12,10 @@
         </p>
       </div>
       <div class="header-actions">
-        <router-link class="btn btn-secondary link-btn" :to="unfinishedFormsTo">
+        <router-link class="intake-button intake-button--primary" :to="unfinishedFormsTo">
           Unfinished Digital Forms
         </router-link>
-        <router-link v-if="canReviewPackets" class="btn btn-secondary link-btn" :to="paperPacketsTo">
+        <router-link v-if="canReviewPackets" class="intake-button" :to="paperPacketsTo">
           Unsubmitted Paper Packets
         </router-link>
         <select
@@ -28,10 +29,10 @@
         <select v-model="schoolYear" class="toolbar-select" @change="reload">
           <option v-for="y in yearOptions" :key="y" :value="y">{{ y }}</option>
         </select>
-        <button type="button" class="btn btn-secondary" :disabled="loading" @click="reload">
+        <button type="button" class="intake-button" :disabled="loading" @click="reload">
           {{ loading ? 'Refreshing…' : 'Refresh' }}
         </button>
-        <button type="button" class="btn btn-secondary" :disabled="!snapshot" @click="exportCsv">
+        <button type="button" class="intake-button" :disabled="!snapshot" @click="exportCsv">
           Export CSV
         </button>
       </div>
@@ -199,12 +200,18 @@
 </template>
 
 <script setup>
+import SchoolCareBridgeBrand from '../../components/schoolcarebridge/SchoolCareBridgeBrand.vue';
+import '../../styles/schoolIntakeWorkspace.css';
+import { useSchoolCareBridgeBranding } from '../../composables/useSchoolCareBridgeBranding';
+
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from '../../store/auth';
 import { useAgencyStore } from '../../store/agency';
 import { fetchSchoolReportsSnapshot } from '../../services/schoolReportsApi.js';
 import { buildSchoolYearPickerOptions, computeCurrentSchoolYearLabel } from '../../utils/schoolYear.js';
+
+useSchoolCareBridgeBranding('School Reports');
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -415,7 +422,6 @@ h1 {
 }
 .meta { margin: 8px 0 16px; font-size: 0.9rem; }
 .back-link {
-  color: #0f766e;
   text-decoration: none;
   font-size: 0.9rem;
 }
@@ -425,20 +431,12 @@ h1 {
   align-items: flex-start;
   flex-wrap: wrap;
 }
-.toolbar-select, .search, .btn {
+.toolbar-select, .search {
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   padding: 8px 10px;
   background: #fff;
   font: inherit;
-}
-.btn { cursor: pointer; }
-.btn:disabled { opacity: 0.6; cursor: default; }
-.link-btn {
-  text-decoration: none;
-  color: inherit;
-  display: inline-flex;
-  align-items: center;
 }
 .error-banner {
   background: #fef2f2;
@@ -473,8 +471,8 @@ h1 {
   font: inherit;
 }
 .tab.active {
-  background: #0f766e;
-  border-color: #0f766e;
+  background: var(--intake-accent);
+  border-color: var(--intake-accent);
   color: #fff;
 }
 .table-wrap { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; }

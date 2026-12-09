@@ -21,6 +21,7 @@ function submission() {
       progressSnapshot: { currentFlowStepId: 'school_enrollment_review', sessionToken: 'PRIVATE-FAMILY-SESSION', savedAt: '2026-12-01T17:00:00Z', embeddedPacketSections: { informed_group_consent: signed() } } } };
 }
 beforeEach(() => {
+  vi.clearAllMocks();
   m.execute.mockResolvedValue([[{ id: 42, intake_link_id: 4 }]]); m.agencies.mockResolvedValue([{ id: 2, is_active: 1 }]);
   m.submission.mockResolvedValue(submission()); m.link.mockResolvedValue(link()); m.master.mockResolvedValue({ id: 1, version: 3, intake_steps: link().intake_steps }); m.documents.mockResolvedValue([]);
 });
@@ -39,7 +40,6 @@ describe('saved enrollment evidence', () => {
     ['ended session', sub => { sub.session_token = null; }, /ended this session/],
     ['changed recipient', sub => { sub.intake_data.guardian.email = 'other@example.test'; }, /parent email differs/],
     ['missing signature', sub => { sub.intake_data.progressSnapshot.embeddedPacketSections = {}; }, /review and sign/],
-    ['unchecked coverage', sub => { sub.intake_data.responses.submission.insuranceInfo.clientCoverages = []; }, /not confirmed insurance/],
     ['bound portal', sub => { sub.intake_data.portalEnrollment = { userId: 4 }; }, /original family workflow/],
     ['partial existing client', sub => { sub.client_id = 22; }, /original family workflow/],
     ['incomplete child', sub => { sub.intake_data.clients[0].dateOfBirth = ''; }, /Every child/],
@@ -52,8 +52,6 @@ describe('saved enrollment evidence', () => {
   it('checks each sibling rather than treating the first child as the whole enrollment', () => {
     const sub = submission(); sub.intake_data.clients.push({ firstName: 'Sibling', lastName: 'Child', dateOfBirth: '2017-01-01' });
     sub.intake_data.progressSnapshot.multiClientPlan = { consentAccepted: true, consentAcceptedAt: '2026-12-01T17:00:00Z' };
-    expect(savedEnrollmentProblems(sub, link(), savedEnrollmentPayload(sub)).join(' ')).toMatch(/every listed child/);
-    sub.intake_data.responses.submission.insuranceInfo.clientCoverages.push({ clientIndex: 1, confirmed: true });
     expect(savedEnrollmentProblems(sub, link(), savedEnrollmentPayload(sub))).toEqual([]);
     sub.intake_data.progressSnapshot.multiClientPlan.consentAccepted = false;
     expect(savedEnrollmentProblems(sub, link(), savedEnrollmentPayload(sub)).join(' ')).toMatch(/every child/);
@@ -65,9 +63,17 @@ describe('saved enrollment evidence', () => {
     sub.intake_data.responses.clients[0].ready = false;
     expect(savedEnrollmentProblems(sub, form, savedEnrollmentPayload(sub))).toEqual([]);
   });
-  it('keeps incomplete insurance for follow-up when coverage and authorization are already saved', () => {
-    const sub = submission(); delete sub.intake_data.responses.submission.insuranceInfo.primary.memberId;
-    expect(savedEnrollmentProblems(sub, link(), savedEnrollmentPayload(sub))).toEqual([]);
+  it('shows insurance follow-up without holding an otherwise complete enrollment', async () => {
+    const sub = submission();
+    delete sub.intake_data.responses.submission.insuranceInfo;
+    m.submission.mockResolvedValue(sub);
+    const validate = vi.fn().mockResolvedValue({ insuranceDeferred: true, communicationsDeferred: true });
+    const { review } = await loadSavedSchoolEnrollmentReview({ agencyId: 2, submissionId: sub.id, validate });
+    expect(review).toMatchObject({ ready: true, insuranceFollowUp: true, communicationsFollowUp: true });
+  });
+  it('recognizes a school enrollment with a legacy create_guardian flag', () => {
+    const sub = submission();
+    expect(savedEnrollmentProblems(sub, { ...link(), create_guardian: 0 }, savedEnrollmentPayload(sub))).toEqual([]);
   });
   it('binds review revisions to recipient and answers even if an old row hash was not updated', () => {
     const sub = submission(), revision = savedEnrollmentRevision(sub);

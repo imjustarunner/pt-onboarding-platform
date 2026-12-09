@@ -17,6 +17,7 @@ beforeEach(() => {
 it('shows packets even when there are no submitted public-form documents and opens the selected draft', async () => {
   const w = mount(View); await flushPromises();
   expect(w.text()).toContain('Unsubmitted Packets (1)'); expect(w.text()).toContain('Synthetic Uploader');
+  expect(w.get('.packet-drafts .scb-brand img').attributes('alt')).toBe('SchoolCareBridge');
   expect(api.get).toHaveBeenCalledWith('/unassigned-documents/packet-drafts', { params: { agencyId: '2', limit: 50, offset: 0 } });
   await w.findAll('button').find(b => b.text() === 'Review / Resume').trigger('click');
   expect(w.get('[data-testid="review"]').text()).toContain('11'); w.unmount();
@@ -40,7 +41,7 @@ it('shows a partial submission as a review of its existing client without offeri
   const w = mount(View, { global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } });
   await flushPromises();
   expect(w.text()).toContain('Client created — submission needs review');
-  expect(w.get('a').attributes('href')).toBe('/admin/clients/900');
+  expect(w.get('a[href="/admin/clients/900"]').attributes('href')).toBe('/admin/clients/900');
   expect(w.text()).not.toContain('Review / Resume');
   expect(w.find('[data-testid="review"]').exists()).toBe(false);
   w.unmount();

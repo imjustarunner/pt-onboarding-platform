@@ -54,6 +54,7 @@ export function savedEnrollmentPayload(submission) {
   // evidence remains in the existing encrypted draft until finalization.
   if (intakeData.progressSnapshot) delete intakeData.progressSnapshot.sessionToken;
   delete intakeData.staffAcceptance;
+  delete intakeData.deferredEnrollmentAnswers;
   return { submissionId: submission.id, organizationId: submission.school_organization_id,
     clients, guardian, intakeForSelf: data.intakeForSelf === true, intakeData };
 }
@@ -115,7 +116,7 @@ function waiverProblems(link, data, childCount) {
 export function savedEnrollmentProblems(submission, link, payload, now = Date.now()) {
   const issues = [];
   const { intakeData: data, guardian, clients } = payload;
-  if (link.scope_type !== 'school' || (link.form_type || 'intake') !== 'intake' || !Number(link.create_client) || !Number(link.create_guardian)) {
+  if (link.scope_type !== 'school' || (link.form_type || 'intake') !== 'intake' || !Number(link.create_client)) {
     issues.push('Staff acceptance supports school enrollment packets. This form needs its normal completion workflow.');
   }
   if (link.master_channel && !['counseling', 'clinical', 'mental_health'].includes(link.master_channel)) issues.push('This school packet needs its program-specific completion workflow.');
@@ -155,11 +156,6 @@ export function savedEnrollmentProblems(submission, link, payload, now = Date.no
     || validateMultiChildSigning({ intakeData: data, clients }) || validateSharedSigningCaptures(data);
   if (signatureError) issues.push(signatureError);
   issues.push(...requiredQuestionProblems(link, data), ...waiverProblems(link, data, roster.length));
-  const insurance = data.responses?.submission?.insuranceInfo;
-  if ((link.intake_steps || []).some(s => s.type === 'insurance_info') && !insurance?.isSelfPay && !insurance?.useInsuranceOnFile) {
-    const confirmations = insurance?.clientCoverages || [];
-    if (roster.some((_, index) => !confirmations.some(c => Number(c.clientIndex) === index && c.confirmed === true))) issues.push('The parent has not confirmed insurance coverage for every listed child.');
-  }
   return [...new Set(issues)];
 }
 
@@ -193,15 +189,17 @@ export async function loadSavedSchoolEnrollmentReview({ agencyId, submissionId, 
       master_form_version: master.version, master_form_id: master.id, language_code: locale };
   }
   const problems = savedEnrollmentProblems(submission, link, payload);
+  let followUp = {};
   if (!problems.length) {
-    try { await validate({ link, submission, intakeData: structuredClone(payload.intakeData), agencyId,
-      documents: await IntakeSubmissionDocument.listBySubmissionId(submission.id) }); }
+    try { followUp = await validate({ link, submission, intakeData: structuredClone(payload.intakeData), agencyId,
+      documents: await IntakeSubmissionDocument.listBySubmissionId(submission.id) }) || {}; }
     catch (error) {
       if (![400, 409, 410, 422].includes(Number(error.status || error.statusCode))) throw error;
       problems.push(error.message);
     }
   }
   const completed = String(submission.status).toLowerCase() === 'submitted' || !!submission.submitted_at;
+  if (completed) followUp = json(submission.intake_data).staffAcceptance || {};
   const review = { submissionId: submission.id, ready: !problems.length, status: completed ? 'submitted' : problems.length ? 'needs_family_action' : 'ready',
     revision: savedEnrollmentRevision(submission), problems,
     parentName: [payload.guardian.firstName, payload.guardian.lastName].filter(Boolean).join(' '),
@@ -209,9 +207,31 @@ export async function loadSavedSchoolEnrollmentReview({ agencyId, submissionId, 
     lastSavedStep: payload.intakeData.progressSnapshot?.currentFlowStepId || null,
     lastSavedStepLabel: savedPageLabel(link, payload.intakeData.progressSnapshot?.currentFlowStepId),
     lastSavedAt: payload.intakeData.progressSnapshot?.savedAt || null,
-    automaticEmailAllowed: payload.intakeData.responses?.submission?.communicationPreferences?.noAutomaticEmail !== true,
-    insuranceFollowUp: payload.intakeData.responses?.submission?.insuranceInfo?.isSelfPay !== true
-      && !(payload.intakeData.responses?.submission?.insuranceInfo?.primary?.memberId),
+    automaticEmailAllowed: followUp.automaticEmailAllowed !== false
+      && payload.intakeData.responses?.submission?.communicationPreferences?.noAutomaticEmail !== true,
+    insuranceFollowUp: followUp.insuranceDeferred === true,
+    communicationsFollowUp: followUp.communicationsDeferred === true,
     explanation: 'Staff acceptance processes the existing family signatures. It does not sign for the parent or approve clinical services.' };
   return { submission, link, payload, review };
+}
+
+// Retain the draft answers inside the encrypted submission. Only active
+// answers can create billing profiles or communication preferences.
+export function deferSavedEnrollmentAnswers(data, { insuranceDeferred, communicationsDeferred }) {
+  const keys = [
+    ...(insuranceDeferred ? ['insuranceInfo', 'paymentInfo'] : []),
+    ...(communicationsDeferred ? ['communicationPreferences'] : [])
+  ];
+  if (!keys.length) return;
+  const saved = {};
+  for (const [source, bag] of [['topLevel', data], ['legacy', data.submission], ['responses', data.responses?.submission],
+    ['snapshot', data.progressSnapshot?.intakeResponses?.submission]]) {
+    if (!bag || typeof bag !== 'object') continue;
+    for (const key of keys) {
+      if (!Object.hasOwn(bag, key)) continue;
+      (saved[source] ||= {})[key] = bag[key];
+      delete bag[key];
+    }
+  }
+  if (Object.keys(saved).length) data.deferredEnrollmentAnswers = saved;
 }

@@ -12,6 +12,7 @@ export default {
     'src/services/__tests__/guardianAccess.packetCompletion.test.js',
     'src/controllers/__tests__/publicIntakeConsentSession.test.js',
     'src/controllers/__tests__/enrollmentCompletion.coGuardianRetry.test.js',
+    'src/controllers/__tests__/enrollmentCompletion.coGuardianIntegrity.test.js',
     'src/controllers/__tests__/coachingInquiryFinalize.test.js',
     'src/controllers/__tests__/publicIntakeProgress.test.js',
     'src/controllers/__tests__/publicIntakeInsuranceReceipt.test.js',

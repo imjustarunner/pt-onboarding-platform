@@ -70,3 +70,16 @@ it('does not show staff acceptance controls to a report-only role', async () => 
   expect(wrapper.find('[aria-label="Saved enrollment acceptance"]').exists()).toBe(false);
   expect(wrapper.find('[aria-label="Submission review"]').exists()).toBe(false); expect(m.check).not.toHaveBeenCalled();
 });
+
+it('lets staff finalize with insurance pending and points the family to the portal', async () => {
+  ready.insuranceFollowUp = true;
+  ready.communicationsFollowUp = true;
+  await render(); await open();
+  expect(wrapper.get('.scb-brand img').attributes('alt')).toBe('SchoolCareBridge');
+  expect(wrapper.text()).toContain('Insurance & payment methods');
+  const finalize = button('Finalize enrollment · insurance in portal');
+  expect(finalize.attributes('disabled')).toBeDefined();
+  await wrapper.get('.review-check input').setValue(true);
+  await finalize.trigger('click'); await flushPromises();
+  expect(m.accept).toHaveBeenCalledExactlyOnceWith(2, 42, 'reviewed-revision');
+});

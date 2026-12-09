@@ -1,4 +1,4 @@
-import { savedEnrollmentRevision, savedEnrollmentProblems } from '../services/savedSchoolEnrollmentReview.service.js';
+import { savedEnrollmentRevision, savedEnrollmentProblems, deferSavedEnrollmentAnswers } from '../services/savedSchoolEnrollmentReview.service.js';
 import { staffEnrollmentAcceptance, staffAcceptanceMetadata } from '../services/staffEnrollmentAcceptanceContext.js';
 import { enrollmentClinicalSource } from '../utils/enrollmentClinicalSource.js';
 import { projectClientPscFields } from '../utils/clinicalPscProjection.js';
@@ -74,7 +74,7 @@ import {
 import { fetchRegistrationCatalogItems } from '../services/registrationCatalog.service.js';
 import { enrollClientsInCompanyEvent } from '../services/skillBuildersIntakeEnrollment.service.js';
 import applyClientRoiCompletion from '../services/clientRoiCompletion.service.js';
-import applyClientIntakeCompletion from '../services/clientIntakeCompletion.service.js';
+import applyClientIntakeCompletion, { getDefaultIntakeFulfilledKeys } from '../services/clientIntakeCompletion.service.js';
 import { maybeCreateSchoolIntakeReviewTask } from '../services/schoolIntakeReviewTask.service.js';
 import { generateIntakeSummaryPdf } from '../services/intakeSummaryPdf.service.js';
 import { brandedIntakeSummarySpec, resolvePacketBrandChrome } from '../services/packetBrandChrome.service.js';
@@ -2064,6 +2064,8 @@ export const persistChildIntakeData = async ({
 
   let insuranceCardsMissing = [];
   let insuranceDetailsNeedFollowUp = false;
+  let existingInsuranceOnFile = false;
+  const insuranceDeferred = intakeData?.staffAcceptance?.insuranceDeferred === true;
   // 3) Primary insurer + charge fields from the insurance step.
   try {
     const normalizedForInsurance = normalizeIntakeDataShape(intakeData);
@@ -2077,10 +2079,14 @@ export const persistChildIntakeData = async ({
     const sourceSubmission = submissionId ? await IntakeSubmission.findById(submissionId) : null;
     const guardianUserId = Number(sourceSubmission?.guardian_user_id || 0);
     const clientCount = Math.max(1, normalizedForInsurance?.responses?.clients?.length || normalizedForInsurance?.clients?.length || 1);
-    const coverage = insuranceForIntakeClient(insuranceInfo, clientIndex, clientCount);
+    const coverage = insuranceDeferred ? null : insuranceForIntakeClient(insuranceInfo, clientIndex, clientCount);
     insuranceCardsMissing = missingInsuranceCards(coverage);
     insuranceDetailsNeedFollowUp = !!intakeData?.staffAcceptance && insuranceInfo?.isSelfPay !== true
       && (!coverage?.primary?.insurerName || !coverage?.primary?.memberId);
+    if (insuranceDeferred && agencyId) {
+      const onFile = await readClientInsurance(cid, agencyId);
+      existingInsuranceOnFile = !!(onFile?.primary?.insurerName && onFile.primary.memberId);
+    }
     if (coverage && agencyId) {
       let profileId = null;
       if (guardianUserId) {
@@ -2203,7 +2209,11 @@ export const persistChildIntakeData = async ({
       clientId: cid,
       completedAt: completedAt || new Date(),
       note: intakeCompletionNote,
-      neededKeys: insuranceCardsMissing.length || insuranceDetailsNeedFollowUp ? ['new_insurance'] : [],
+      neededKeys: insuranceDeferred && !existingInsuranceOnFile ? ['new_insurance', 'insurance_payment_auth']
+        : !insuranceDeferred && (insuranceCardsMissing.length || insuranceDetailsNeedFollowUp) ? ['new_insurance'] : [],
+      ...(insuranceDeferred && existingInsuranceOnFile ? {
+        statusKeys: getDefaultIntakeFulfilledKeys().filter(key => !['new_insurance', 'insurance_payment_auth'].includes(key))
+      } : {}),
       actorUserId: intakeData?.staffAcceptance?.staffUserId || null
     });
     result.checklistMarked = true;
@@ -7931,12 +7941,44 @@ export const signPublicIntakeDocument = async (req, res, next) => {
   }
 };
 
+async function savedSchoolEnrollmentFollowUp({ link, submission, intakeData, agencyId }) {
+  const steps = link.intake_steps || [];
+  const canDeferInsurance = link.scope_type === 'school'
+    && steps.some(step => step.type === 'insurance_info')
+    && !steps.some(step => step.type === 'payment_collection' || step.paymentOnly);
+  const bag = intakeData.responses?.submission || intakeData.submission || intakeData;
+  const insurance = bag.insuranceInfo;
+  let insuranceDeferred = false;
+  try {
+    await validateIntakeBilling({ link, submission, intakeData, agencyId });
+    if (canDeferInsurance && (insurance?.isSelfPay !== true || hasMedicaidCoverage(insurance))) {
+      const roster = intakeChildRoster(intakeData);
+      insuranceDeferred = roster.some((_, index) => {
+        const coverage = insuranceForIntakeClient(insurance, index, roster.length);
+        const confirmed = insurance?.clientCoverages?.some(row => Number(row.clientIndex) === index && row.confirmed === true);
+        return !confirmed || !coverage?.primary?.insurerName || !coverage.primary.memberId
+          || !!coverage.secondary && (!coverage.secondary.insurerName || !coverage.secondary.memberId);
+      });
+    }
+  } catch (error) {
+    if (!canDeferInsurance || Number(error.status || error.statusCode) !== 400) throw error;
+    insuranceDeferred = true;
+  }
+  const preferences = bag.communicationPreferences;
+  // The communication page follows insurance on school enrollments. An
+  // unsigned draft does not opt the family into any optional contact.
+  const communicationsDeferred = insuranceDeferred && preferences?.signatureAccepted !== true;
+  if (!communicationsDeferred) {
+    await validateAndStampIntakeCommunications({ link, agencyId, intakeData, submittedAt: new Date(), preserveSignatureEvidence: true });
+  }
+  return { insuranceDeferred, communicationsDeferred, automaticEmailAllowed: preferences?.noAutomaticEmail !== true };
+}
+
 export async function validateSavedSchoolEnrollment({ link, submission, intakeData, agencyId, documents }) {
   const signatureError = validateRequiredSharedSignatures(link.intake_steps || [], intakeData)
     || validateMultiChildSigning({ intakeData, clients: intakeData.clients }) || validateSharedSigningCaptures(intakeData);
   if (signatureError) throw Object.assign(new Error(signatureError), { status: 400 });
-  await validateIntakeBilling({ link, submission, intakeData, agencyId });
-  await validateAndStampIntakeCommunications({ link, agencyId, intakeData, submittedAt: new Date(), preserveSignatureEvidence: true });
+  const followUp = await savedSchoolEnrollmentFollowUp({ link, submission, intakeData, agencyId });
   await validatePacketEditionsBeforeSubmission({ link, intakeData });
   validateIntakeMatchingPreferences(intakeData);
   await validateSubmittedProviderPreferences(link, intakeData);
@@ -7959,6 +8001,7 @@ export async function validateSavedSchoolEnrollment({ link, submission, intakeDa
   const missing = filterPacketDocumentTemplates(link, templates, intakeData).find(template => template.document_action_type === 'signature'
     && !signedPacketTemplate(template, templates, signed, link.document_translation_map || {}));
   if (missing) throw Object.assign(new Error(`The family must sign ${missing.name || 'the required document'}.`), { status: 400 });
+  return followUp;
 }
 
 export const finalizePublicIntake = async (req, res, next) => {
@@ -8040,8 +8083,13 @@ export const finalizePublicIntake = async (req, res, next) => {
       if (savedEnrollmentRevision(submission) !== staffAcceptance.revision) return res.status(409).json({ error: { message: 'The saved enrollment changed. Refresh and review it again before accepting.' } });
       const problems = savedEnrollmentProblems(submission, link, req.body);
       if (problems.length) return res.status(409).json({ error: { message: problems.join(' ') } });
-      await validateSavedSchoolEnrollment({ link, submission, intakeData: structuredClone(req.body.intakeData), agencyId: staffAcceptance.agencyId,
+      const followUp = await validateSavedSchoolEnrollment({ link, submission, intakeData: structuredClone(req.body.intakeData), agencyId: staffAcceptance.agencyId,
         documents: await IntakeSubmissionDocument.listBySubmissionId(submissionId) });
+      if (['insuranceDeferred', 'communicationsDeferred'].some(key => !!followUp?.[key] !== !!staffAcceptance[key])
+        || (followUp?.automaticEmailAllowed === false) !== (staffAcceptance.automaticEmailAllowed === false)) {
+        return res.status(409).json({ error: { message: 'The enrollment follow-up needs changed. Refresh and review before finalizing.' } });
+      }
+      deferSavedEnrollmentAnswers(req.body.intakeData, staffAcceptance);
     }
     const coGuardianToken = String(req.body?.coGuardianToken || '').trim();
     const issuedGuardianId = issuedRoiLink?.id
@@ -8075,7 +8123,7 @@ export const finalizePublicIntake = async (req, res, next) => {
     const billingSteps = (Array.isArray(link.intake_steps) ? link.intake_steps : []).some(step => ['insurance_info','payment_collection'].includes(step.type));
     if (billingSteps) {
       if (!staffAcceptance && !matchesIntakeSession(String(req.body?.sessionToken || req.headers['x-intake-session'] || ''), submission.session_token)) return res.status(403).json({ error: { message: 'A valid intake session is required' } });
-      if (String(submission.status) !== 'submitted') await validateIntakeBilling({ link, submission, intakeData: req.body?.intakeData || submission.intake_data, agencyId: await resolveAgencyIdForLink(link), insuranceOnFileApproved: !!coGuardianBinding?.clients?.length && coGuardianBinding.clients.every(c => c.insurance_on_file) });
+      if (!staffAcceptance && String(submission.status) !== 'submitted') await validateIntakeBilling({ link, submission, intakeData: req.body?.intakeData || submission.intake_data, agencyId: await resolveAgencyIdForLink(link), insuranceOnFileApproved: !!coGuardianBinding?.clients?.length && coGuardianBinding.clients.every(c => c.insurance_on_file) });
     }
 
     const allAllowedTemplates = await loadAllowedTemplates(link);
@@ -8191,6 +8239,10 @@ export const finalizePublicIntake = async (req, res, next) => {
       }
     }
 
+    if (String(submission.status).toLowerCase() === 'submitted' && parseSubmissionIntakeData(submission)?.staffAcceptance) {
+      return res.json({ success: true, status: 'processing', submissionId });
+    }
+
     if (link.create_client && !isEmbeddedSmartRoiFinalize && !isStandaloneSmartDisclosure) {
       const rawClients = Array.isArray(req.body?.clients) && req.body.clients.length
         ? req.body.clients
@@ -8263,7 +8315,7 @@ export const finalizePublicIntake = async (req, res, next) => {
     const hiringChoiceInput = intakeData?.applicantProfile?.hiringNotifications || intakeData?.responses?.submission?.applicantProfile?.hiringNotifications || intakeData?.submission?.applicantProfile?.hiringNotifications || {channel:'email'};
     if(isJobApplication)validateHiringChoice(hiringChoiceInput,await hiringCommunicationContext(await resolveAgencyIdForLink(link)));
     validateIntakeMatchingPreferences(intakeData);
-    await validateAndStampIntakeCommunications({ link, agencyId: await resolveAgencyIdForLink(link), intakeData, submittedAt: now, preserveSignatureEvidence: !!staffAcceptance });
+    if (!staffAcceptance?.communicationsDeferred) await validateAndStampIntakeCommunications({ link, agencyId: await resolveAgencyIdForLink(link), intakeData, submittedAt: now, preserveSignatureEvidence: !!staffAcceptance });
     const sharedSigningError = validateMultiChildSigning({ intakeData: intakeData || {}, clients: req.body?.clients })
       || validateSharedSigningCaptures(intakeData || {});
     if (sharedSigningError) return res.status(400).json({ error: { message: sharedSigningError } });
@@ -10938,6 +10990,10 @@ export const submitPublicIntake = async (req, res, next) => {
     const signatureData = String(req.body.signatureData || '').trim();
     if (!signatureData) {
       return res.status(400).json({ error: { message: 'signatureData is required' } });
+    }
+
+    if (String(submission.status).toLowerCase() === 'submitted' && parseSubmissionIntakeData(submission)?.staffAcceptance) {
+      return res.json({ success: true, status: 'processing', submissionId });
     }
 
     const now = new Date();

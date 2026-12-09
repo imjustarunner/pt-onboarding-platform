@@ -1,8 +1,11 @@
 <template>
-  <div class="modal-overlay" @click.self="requestClose">
+  <div class="modal-overlay" :class="{ 'school-intake-workspace scb-intake-workspace': schoolCareBridgeReview }" @click.self="requestClose">
     <div class="modal-content" data-tour="school-upload-packet-panel">
       <div class="modal-header">
-        <h2>Upload Referral Packet</h2>
+        <div>
+          <SchoolCareBridgeBrand v-if="schoolCareBridgeReview" compact />
+          <h2>{{ schoolCareBridgeReview ? 'Review Referral Packet' : 'Upload Referral Packet' }}</h2>
+        </div>
         <button type="button" @click="requestClose" class="btn-close" aria-label="Close">×</button>
       </div>
       
@@ -310,8 +313,10 @@ import { PDFDocument } from 'pdf-lib';
 import api from '../../services/api';
 import { useAuthStore } from '../../store/auth';
 import PDFPreview from '../documents/PDFPreview.vue';
+import SchoolCareBridgeBrand from '../schoolcarebridge/SchoolCareBridgeBrand.vue';
 
 const props = defineProps({
+  schoolCareBridgeReview: Boolean,
   initialDraftId: { type: Number, default: null },
   initialDraft: { type: Object, default: null },
   existingClientId: { type: Number, default: null },
@@ -1630,4 +1635,9 @@ const handleSubmitClient = async () => {
 .btn-secondary:hover {
   background: var(--border);
 }
+.scb-intake-workspace .modal-header h2 { color: var(--intake-heading); }
+.scb-intake-workspace .btn-primary { background: var(--intake-accent); }
+.scb-intake-workspace .btn-primary:hover:not(:disabled) { background: var(--intake-accent-hover); }
+.scb-intake-workspace .btn-secondary { background: var(--intake-button-bg); color: var(--intake-ink); }
+.scb-intake-workspace .btn-secondary:hover:not(:disabled) { background: var(--intake-button-hover); }
 </style>

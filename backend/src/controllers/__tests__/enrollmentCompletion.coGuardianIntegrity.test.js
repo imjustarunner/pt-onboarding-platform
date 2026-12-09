@@ -2,12 +2,14 @@ import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() }, onTableWrite: vi.fn() }));
 vi.mock('../../models/IntakeSubmission.model.js', () => ({ default: { findById: vi.fn() } }));
 vi.mock('../../models/GuardianInsuranceProfile.model.js', () => ({ default: { upsert: vi.fn() } }));
-vi.mock('../../services/clientInsurance.service.js', async importOriginal => ({ ...await importOriginal(), applySubmittedClientInsurance: vi.fn() }));
+vi.mock('../../services/clientInsurance.service.js', async importOriginal => ({ ...await importOriginal(), applySubmittedClientInsurance: vi.fn(), readClientInsurance: vi.fn() }));
 vi.mock('../../services/guardianDemographics.service.js', async importOriginal => ({ ...await importOriginal(), guardianDemographics: { enqueueFromEnrollment: vi.fn() } }));
 import pool from '../../config/database.js';
 import IntakeSubmission from '../../models/IntakeSubmission.model.js';
 import GuardianInsuranceProfile from '../../models/GuardianInsuranceProfile.model.js';
-import { applySubmittedClientInsurance } from '../../services/clientInsurance.service.js';
+import { applySubmittedClientInsurance, readClientInsurance } from '../../services/clientInsurance.service.js';
+vi.mock('../../services/clientIntakeCompletion.service.js', async importOriginal => ({ ...await importOriginal(), default: vi.fn() }));
+import applyClientIntakeCompletion from '../../services/clientIntakeCompletion.service.js';
 import { guardianDemographics } from '../../services/guardianDemographics.service.js';
 import { persistChildIntakeData, buildClinicalSummaryText, repairSmartSchoolRoiClientDateOfBirthFromSubmission } from '../publicIntake.controller.js';
 const chart = { agency_id: 2, full_name: 'Existing Child', date_of_birth: '2015-01-01', address_street: 'Original address' };
@@ -80,4 +82,24 @@ it('does not fill an empty chart DOB from an additional guardian’s completed s
   })
  }});
  expect(pool.execute).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('keeps deferred insurance off the chart and preserves existing coverage (%s)', async (hasPolicy) => {
+  readClientInsurance.mockResolvedValue(hasPolicy ? { primary: { insurerName: 'Existing carrier', memberId: 'EXISTING' } } : null);
+  const result = await persistChildIntakeData({ clientId: 4, submissionId: 9, clientIndex: 0,
+    intakeData: { staffAcceptance: { insuranceDeferred: true, staffUserId: 7 },
+      responses: { submission: { insuranceInfo: { primary: { insurerName: 'Incomplete draft' } } } } }
+  });
+  expect(result.checklistMarked).toBe(true);
+  expect(GuardianInsuranceProfile.upsert).not.toHaveBeenCalled();
+  expect(applySubmittedClientInsurance).not.toHaveBeenCalled();
+  const checklist = vi.mocked(applyClientIntakeCompletion).mock.calls[0][0];
+  expect(checklist.actorUserId).toBe(7);
+  if (hasPolicy) {
+    expect(checklist.neededKeys).toEqual([]);
+    expect(checklist.statusKeys).not.toContain('new_insurance');
+    expect(checklist.statusKeys).not.toContain('insurance_payment_auth');
+  } else {
+    expect(checklist.neededKeys).toEqual(['new_insurance','insurance_payment_auth']);
+  }
 });

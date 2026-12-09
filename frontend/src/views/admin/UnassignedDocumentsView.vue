@@ -1,5 +1,5 @@
 <template>
-  <div class="container">
+  <div class="container school-intake-workspace">
     <div class="page-header">
       <div>
         <h1>Submitted Documents</h1>
@@ -7,23 +7,28 @@
           Documents from public digital forms (e.g. additional driver, consent, medical records). Assignable documents can be moved to a client; view-only documents (e.g. medical records requests) stay here for reference.
         </p>
       </div>
-      <button class="btn btn-secondary" type="button" @click="fetch" :disabled="loading">
+      <button class="intake-button" type="button" @click="fetch" :disabled="loading">
         {{ loading ? 'Loading…' : 'Refresh' }}
       </button>
     </div>
 
-    <section class="packet-drafts" aria-labelledby="packet-drafts-title">
-      <h2 id="packet-drafts-title">Unsubmitted Packets ({{ packetTotal }})</h2>
-      <p>Paper packet uploads that have not finished submission appear here. Some already have a client record and need staff review. Review each packet before submitting; older drafts may duplicate an existing client.</p>
+    <section class="packet-drafts scb-intake-workspace intake-panel" aria-labelledby="packet-drafts-title">
+      <header class="packet-drafts-header">
+        <SchoolCareBridgeBrand compact />
+        <div>
+          <h2 id="packet-drafts-title">Unsubmitted Packets ({{ packetTotal }})</h2>
+          <p>Review saved school packet uploads before submitting. If a client record already exists, review that record first.</p>
+        </div>
+      </header>
       <div v-if="packetLoading" role="status">Loading unfinished packets…</div>
       <div v-else-if="packetError" class="error" role="alert">
         {{ packetError }}
-        <button class="btn btn-secondary" type="button" @click="fetchPacketDrafts">Retry</button>
+        <button class="intake-button" type="button" @click="fetchPacketDrafts">Retry</button>
       </div>
       <p v-else-if="!packetDrafts.length">No unfinished packet uploads for the selected agencies.</p>
       <div v-else class="table-wrap">
         <table class="table">
-          <thead><tr><th>Packet</th><th>School / Program</th><th>Uploaded by</th><th>Uploaded</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Packet</th><th>School / Program</th><th>Uploaded by</th><th>Uploaded</th><th>Status</th><th>Action</th></tr></thead>
           <tbody>
             <tr v-for="draft in packetDrafts" :key="draft.id">
               <td>#{{ draft.id }} · {{ draft.initials || 'Initials not set' }}</td>
@@ -32,16 +37,16 @@
               <td>{{ formatDate(draft.created_at) }}</td>
               <td>{{ draft.status === 'submitting' ? 'Submission in progress' : draft.created_client_id ? 'Client created — submission needs review' : draft.status === 'failed' ? 'Needs retry' : 'Unsubmitted draft' }}<span v-if="!draft.file_available"> · File unavailable</span></td>
               <td>
-                <router-link v-if="draft.created_client_id" class="btn btn-secondary btn-sm" :to="clientReviewTo(draft.created_client_id)">Review client #{{ draft.created_client_id }}</router-link>
-                <button v-else class="btn btn-primary btn-sm" type="button" :disabled="!draft.file_available" @click="reviewPacket = draft">Review / Resume</button>
+                <router-link v-if="draft.created_client_id" class="intake-button intake-button--small" :to="clientReviewTo(draft.created_client_id)">Review client #{{ draft.created_client_id }}</router-link>
+                <button v-else class="intake-button intake-button--primary intake-button--small" type="button" :disabled="!draft.file_available" @click="reviewPacket = draft">Review / Resume</button>
               </td>
             </tr>
           </tbody>
         </table>
         <div class="actions" v-if="packetTotal > packetLimit">
-          <button class="btn btn-secondary" type="button" :disabled="packetOffset === 0" @click="changePacketPage(-1)">Previous</button>
+          <button class="intake-button" type="button" :disabled="packetOffset === 0" @click="changePacketPage(-1)">Previous</button>
           <span>{{ packetOffset + 1 }}–{{ packetOffset + packetDrafts.length }} of {{ packetTotal }}</span>
-          <button class="btn btn-secondary" type="button" :disabled="packetOffset + packetLimit >= packetTotal" @click="changePacketPage(1)">Next</button>
+          <button class="intake-button" type="button" :disabled="packetOffset + packetLimit >= packetTotal" @click="changePacketPage(1)">Next</button>
         </div>
       </div>
     </section>
@@ -51,6 +56,7 @@
       :key="reviewPacket.id"
       :organization-slug="reviewPacket.organization_slug"
       :initial-draft-id="Number(reviewPacket.id)"
+      school-care-bridge-review
       @close="reviewPacket = null"
       @uploaded="packetSubmitted"
     />
@@ -100,8 +106,8 @@
             </td>
             <td>{{ formatDate(doc.signed_at) }}</td>
             <td class="actions">
-              <button class="btn btn-secondary btn-sm" type="button" @click="downloadDoc(doc)">Download</button>
-              <button v-if="isAssignable(doc)" class="btn btn-primary btn-sm" type="button" @click="openAssign(doc)">Assign to Client</button>
+              <button class="intake-button intake-button--small" type="button" @click="downloadDoc(doc)">Download</button>
+              <button v-if="isAssignable(doc)" class="intake-button intake-button--primary intake-button--small" type="button" @click="openAssign(doc)">Assign to Client</button>
             </td>
           </tr>
         </tbody>
@@ -112,7 +118,7 @@
       <div class="modal" @click.stop>
         <div class="modal-header">
           <strong>Assign to Client</strong>
-          <button class="btn btn-secondary btn-sm" type="button" @click="closeAssignModal">Close</button>
+          <button class="intake-button intake-button--small" type="button" @click="closeAssignModal">Close</button>
         </div>
         <div class="modal-body">
           <div v-if="assigning" class="loading">Assigning…</div>
@@ -124,7 +130,7 @@
                   v-for="c in guardianClients"
                   :key="c.client_id"
                   type="button"
-                  class="btn btn-secondary btn-sm"
+                  class="intake-button intake-button--small"
                   @click="assignToClientId(c.client_id)"
                 >
                   {{ c.initials || c.client_id }} — {{ c.organization_name || '' }}
@@ -150,7 +156,7 @@
             </div>
             <div class="actions">
               <button
-                class="btn btn-primary"
+                class="intake-button intake-button--primary"
                 type="button"
                 :disabled="!selectedClientId || assigning"
                 @click="assignToClientId(parseInt(selectedClientId, 10))"
@@ -166,6 +172,8 @@
 </template>
 
 <script setup>
+import SchoolCareBridgeBrand from '../../components/schoolcarebridge/SchoolCareBridgeBrand.vue';
+import '../../styles/schoolIntakeWorkspace.css';
 import { ref, computed, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../../services/api';
@@ -358,7 +366,16 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.packet-drafts { margin: 24px 0; padding: 20px; border: 1px solid var(--border-color, #ccc); border-radius: 8px; }
+.packet-drafts { margin: 24px 0; padding: 20px; }
+.packet-drafts-header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 16px; }
+.packet-drafts-header h2 { margin: 0 0 4px; }
+.packet-drafts-header p { margin: 0; color: var(--intake-muted); }
+.packet-drafts .table-wrap { overflow-x: auto; }
+.packet-drafts table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.packet-drafts th, .packet-drafts td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--intake-border); }
+.packet-drafts th { background: var(--intake-soft); color: var(--intake-heading); }
+.packet-drafts td:last-child { white-space: nowrap; }
+.packet-drafts .actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 .guardian-clients {
   display: flex;
   flex-wrap: wrap;
