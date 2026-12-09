@@ -327,7 +327,9 @@ async function syncCompensationClaimsUnlocked({
         [eid]
       );
       hasSegments = !!(segRows && segRows.length);
-      if (hasSegments) {
+      // A targeted payroll review consumes the selected person's recorded rollup.
+      // Rebuilding every attendee here would also write unrelated attendance history.
+      if (hasSegments && !onlyTrainingUserId) {
         const { rebuildAttendanceRollupsFromSegments } = await import('./meetingAttendanceSegments.service.js');
         await rebuildAttendanceRollupsFromSegments(eid, { syncClaims: false });
       }
