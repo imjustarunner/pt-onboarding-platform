@@ -1,6 +1,8 @@
 import net from 'node:net';
 import path from 'node:path';
 
+export const SCAN_IDLE_TIMEOUT_MS = 120000;
+
 /** PHI never leaves this host for scanning. Unavailable/incomplete scans stay pending. */
 export async function scanSessionMaterial(buffer, { socketPath = process.env.CLAMAV_SOCKET_PATH, connect = net.createConnection } = {}) {
   if (!socketPath || !path.isAbsolute(socketPath)) return { status: 'pending', reason: 'Private local malware scanning is not configured.' };
@@ -9,7 +11,8 @@ export async function scanSessionMaterial(buffer, { socketPath = process.env.CLA
     let response = '';
     const socket = connect({ path: socketPath });
     const finish = result => { if (settled) return; settled = true; socket.destroy(); resolve(result); };
-    socket.setTimeout(15000, () => finish({ status: 'pending', reason: 'Private local malware scan timed out.' }));
+    // Idle timeout: a 25 MB upload plus a single-threaded clamd scan can exceed 15s of silence.
+    socket.setTimeout(SCAN_IDLE_TIMEOUT_MS, () => finish({ status: 'pending', reason: 'Private local malware scan timed out.' }));
     socket.on('error', () => finish({ status: 'pending', reason: 'Private local malware scanning is unavailable.' }));
     socket.on('connect', () => {
       socket.write('zINSTREAM\0');
