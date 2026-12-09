@@ -1,5 +1,17 @@
 <template>
   <div class="oiq-root auricwell-client-workspace">
+    <!-- Inline Consolidated Paper Packet Processor Workspace (no second window!) -->
+    <EnrollmentPacketWorkspace
+      v-if="activePacketClientId"
+      :client-id="activePacketClientId"
+      :next-packet-client-id="nextReadyPacketClientId"
+      @close="closePacketWorkspace"
+      @completed="onPacketCompleted"
+      @moved-followup="onPacketFollowUp"
+      @open-next="openNextPacket"
+    />
+
+    <template v-else>
     <!-- Header -->
     <div class="oiq-header">
       <div class="oiq-header-copy">
@@ -9,6 +21,15 @@
         </p>
       </div>
       <div class="oiq-header-actions">
+        <button
+          v-if="nextReadyPacketClientId"
+          type="button"
+          class="oiq-btn oiq-btn--primary"
+          data-testid="open-next-packet-btn"
+          @click="openPacketWorkspace(nextReadyPacketClientId)"
+        >
+          Open Next Packet ({{ packetCounts.ready_to_process + packetCounts.in_progress }})
+        </button>
         <ClientDisplayModeToggle />
         <button v-if="canReconcileStatuses" class="oiq-btn oiq-btn--ghost" type="button" :disabled="loading || reconciling" @click="reconcileStatuses">
           {{ reconciling ? 'Updating statuses…' : 'Update statuses from current records' }}
@@ -65,6 +86,24 @@
           <a :href="clientProfilePath(c)" class="oiq-referred-open" target="_blank" rel="noopener">Open ↗</a>
         </div>
       </div>
+    </div>
+
+    <!-- Packet Processing Queue Tabs -->
+    <div v-if="packetCounts.all_packets > 0" class="oiq-packet-tabs" role="tablist" aria-label="Paper packet worklist filters">
+      <button
+        v-for="tab in PACKET_TABS"
+        :key="tab.key"
+        type="button"
+        role="tab"
+        class="oiq-packet-tab"
+        :class="{ 'oiq-packet-tab--active': packetQueueTab === tab.key }"
+        :aria-selected="packetQueueTab === tab.key"
+        :data-testid="`packet-tab-${tab.key}`"
+        @click="packetQueueTab = tab.key"
+      >
+        <span>{{ tab.label }}</span>
+        <span class="oiq-packet-tab-count">{{ tab.count() }}</span>
+      </button>
     </div>
 
     <!-- Search + sort toolbar -->
@@ -155,6 +194,34 @@
                 </div>
                 <div class="oiq-card-row-details">
                   <span
+                    v-if="c.paperPacket?.hasPacket"
+                    class="oiq-pill"
+                    :class="packetStatusPillClass(c.paperPacket.queueStatus)"
+                  >
+                    {{ packetStatusLabel(c.paperPacket.queueStatus) }}
+                  </span>
+                  <span
+                    v-if="c.paperPacket?.exceptionCount"
+                    class="oiq-pill oiq-pill--clinical-hold"
+                  >
+                    {{ c.paperPacket.exceptionCount }} exception{{ c.paperPacket.exceptionCount === 1 ? '' : 's' }}
+                  </span>
+                  <span
+                    v-if="c.paperPacket?.lockedByUserId"
+                    class="oiq-detail-chip"
+                  >
+                    In use by {{ c.paperPacket.lockedByName || `Staff #${c.paperPacket.lockedByUserId}` }}
+                  </span>
+                  <button
+                    v-if="c.paperPacket?.hasPacket && c.paperPacket.queueStatus !== 'processed'"
+                    type="button"
+                    class="oiq-inline-packet-btn"
+                    :data-testid="`process-packet-btn-${c.id}`"
+                    @click.stop="openPacketWorkspace(c.id)"
+                  >
+                    {{ c.paperPacket.queueStatus === 'in_progress' ? 'Resume Processing' : 'Process Packet' }}
+                  </button>
+                  <span
                     v-if="c.intakePreferences?.presentingConcern || c.adaptiveMeta?.concerns?.length"
                     class="oiq-detail-chip"
                   >
@@ -201,7 +268,15 @@
             </div>
           </div>
           <div class="oiq-detail-header-actions">
-
+            <button
+              v-if="selected.paperPacket?.hasPacket"
+              type="button"
+              class="oiq-btn oiq-btn--primary"
+              data-testid="detail-process-packet-btn"
+              @click="openPacketWorkspace(selected.id)"
+            >
+              {{ selected.paperPacket.queueStatus === 'in_progress' ? 'Resume Packet' : 'Process Packet' }}
+            </button>
             <a
               :href="clientProfilePath(selected)"
               class="oiq-open-client"
@@ -416,6 +491,7 @@
       
     </div>
     <ClientTerminationDialog v-if="terminationClient" :key="terminationClient.id" :client-id="terminationClient.id" :client-name="getClientLabel(terminationClient)" :agency-id="terminationClient.agencyId || singleAgencyId || undefined" @close="terminationClient = null" @saved="onClientTerminated" />
+    </template>
   </div>
 </template>
 
@@ -440,6 +516,7 @@ import api from '../../services/api';
 import QuickPostClientToExchange from '../clientExchange/QuickPostClientToExchange.vue';
 import ClientDisplayModeToggle from './ClientDisplayModeToggle.vue';
 import ClientTerminationDialog from './ClientTerminationDialog.vue';
+import EnrollmentPacketWorkspace from '../clients/EnrollmentPacketWorkspace.vue';
 import { reportCalendarDate } from '../../utils/reportDateTime.js';
 import { exchangeScheduleLines, scheduleFromIntake } from '../../utils/clientExchangeSchedule.js';
 
@@ -501,6 +578,8 @@ function sortEnrollments(rows) {
   return sortDirectoryRows(rows, sortFields[sortField.value].value, sortOrder.value);
 }
 const filterType = ref('');
+const packetQueueTab = ref('all_enrollments');
+const activePacketClientId = ref(null);
 const sourceFilter = ref(''), organizationFilter = ref(''), settingFilter = ref('');
 const standaloneDemo = ref('exclude');
 const demoFilter = computed({
@@ -658,8 +737,96 @@ function matchesSearch(c) {
   });
 }
 
+const packetCounts = computed(() => {
+  const counts = {
+    ready_to_process: 0,
+    in_progress: 0,
+    needs_followup: 0,
+    awaiting_insurance: 0,
+    processed: 0,
+    all_packets: 0,
+    all_enrollments: clients.value.length
+  };
+  for (const c of clients.value) {
+    if (!c.paperPacket?.hasPacket) continue;
+    counts.all_packets += 1;
+    const status = c.paperPacket.queueStatus || 'ready_to_process';
+    if (Object.prototype.hasOwnProperty.call(counts, status)) counts[status] += 1;
+  }
+  return counts;
+});
+
+const PACKET_TABS = [
+  { key: 'ready_to_process', label: 'Ready to process', count: () => packetCounts.value.ready_to_process },
+  { key: 'in_progress', label: 'In progress', count: () => packetCounts.value.in_progress },
+  { key: 'needs_followup', label: 'Needs follow-up', count: () => packetCounts.value.needs_followup },
+  { key: 'awaiting_insurance', label: 'Awaiting insurance', count: () => packetCounts.value.awaiting_insurance },
+  { key: 'processed', label: 'Processed', count: () => packetCounts.value.processed },
+  { key: 'all_enrollments', label: 'All enrollments', count: () => packetCounts.value.all_enrollments }
+];
+
+const nextReadyPacketClientId = computed(() => {
+  const currentId = Number(activePacketClientId.value || 0);
+  const candidates = clients.value.filter(
+    (c) => c.paperPacket?.hasPacket
+      && ['ready_to_process', 'in_progress'].includes(c.paperPacket.queueStatus)
+      && Number(c.id) !== currentId
+      && (!c.paperPacket.lockedByUserId || Number(c.paperPacket.lockedByUserId) === Number(authStore.user?.id))
+  );
+  const readyFirst = candidates.find((c) => c.paperPacket.queueStatus === 'ready_to_process') || candidates[0];
+  return readyFirst ? Number(readyFirst.id) : null;
+});
+
+function packetStatusLabel(status) {
+  const map = {
+    ready_to_process: 'Ready to process',
+    in_progress: 'In progress',
+    needs_followup: 'Needs follow-up',
+    awaiting_insurance: 'Awaiting insurance',
+    processed: 'Processed'
+  };
+  return map[status] || 'Paper packet';
+}
+
+function packetStatusPillClass(status) {
+  if (status === 'ready_to_process') return 'oiq-pill--packet-ready';
+  if (status === 'in_progress') return 'oiq-pill--packet-progress';
+  if (status === 'needs_followup') return 'oiq-pill--clinical-hold';
+  if (status === 'awaiting_insurance') return 'oiq-pill--packet-insurance';
+  return 'oiq-pill--type';
+}
+
+function openPacketWorkspace(clientId) {
+  activePacketClientId.value = Number(clientId);
+}
+
+async function closePacketWorkspace() {
+  activePacketClientId.value = null;
+  await loadAll();
+}
+
+async function onPacketCompleted({ clientId, nextPacketClientId }) {
+  successMessage.value = 'Paper packet processed, client moved to In Process, and insurance verification queued.';
+  await loadAll();
+  if (!nextPacketClientId) {
+    activePacketClientId.value = null;
+  }
+}
+
+async function onPacketFollowUp() {
+  successMessage.value = 'Packet moved to Follow-up with structured exceptions preserved.';
+  await loadAll();
+}
+
+function openNextPacket(nextId) {
+  activePacketClientId.value = nextId ? Number(nextId) : null;
+}
+
 const filtered = computed(() => {
   let list = filterEnrollments(clients.value, enrollmentFilters.value);
+  if (packetQueueTab.value !== 'all_enrollments' && packetCounts.value.all_packets > 0) {
+    list = list.filter((c) => c.paperPacket?.hasPacket && c.paperPacket.queueStatus === packetQueueTab.value);
+  }
   if (filterType.value) list = list.filter((c) => c.clientType === filterType.value);
   if (searchTokens.value.length) list = list.filter(matchesSearch);
   return sortEnrollments(list);
@@ -1490,4 +1657,14 @@ a.oiq-detail-value {
 }
 
 .oiq-root{max-width:none;width:100%;padding:12px}.oiq-title{margin:4px 0}.oiq-enrollment-filters{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:8px 0 12px}.oiq-enrollment-filters label{display:grid;gap:4px;font-size:12px;color:#53657e}.oiq-enrollment-filters select{padding:7px 9px;background:white;border:1px solid #c7d4e5;border-radius:7px;color:#17345c}.oiq-enrollment-filters>span{font-size:12px;color:#60718a;padding:8px 0}.oiq-card{padding:10px 12px}.oiq-stats-row{gap:8px}.oiq-stat-card{padding:10px 12px}.oiq-referred-section{margin:10px 0}
+.oiq-packet-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;padding:6px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px}
+.oiq-packet-tab{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:7px;border:1px solid transparent;background:transparent;color:#334155;font-size:12.5px;font-weight:600;cursor:pointer}
+.oiq-packet-tab--active{background:#ffffff;border-color:#2563eb;color:#1d4ed8;box-shadow:0 1px 2px rgba(15,23,42,0.06)}
+.oiq-packet-tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;padding:1px 6px;border-radius:999px;background:#e2e8f0;color:#334155;font-size:11px;font-weight:700}
+.oiq-packet-tab--active .oiq-packet-tab-count{background:#dbeafe;color:#1e40af}
+.oiq-pill--packet-ready{background:#dbeafe;color:#1e40af}
+.oiq-pill--packet-progress{background:#fef3c7;color:#92400e}
+.oiq-pill--packet-insurance{background:#e0e7ff;color:#3730a3}
+.oiq-inline-packet-btn{border:1px solid #2563eb;background:#eff6ff;color:#1d4ed8;border-radius:6px;padding:2px 8px;font-size:11.5px;font-weight:700;cursor:pointer}
+.oiq-inline-packet-btn:hover{background:#dbeafe}
 </style>

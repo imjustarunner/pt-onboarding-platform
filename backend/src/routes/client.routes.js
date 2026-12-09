@@ -28,7 +28,15 @@ import { getClientCareBillingSummary, getClientCareInsuranceLabels, getClientCov
 import { previewClientPaymentFollowup, requestClientPaymentFollowup } from '../controllers/clientPaymentFollowup.controller.js';
 import { getClientAccountSupport, getClientOperationalStatus } from '../controllers/clientAccountSupport.controller.js';
 import {caseloadSessionDates,clientQuickViewTasks} from '../controllers/clientQuickView.controller.js';
-import { postSchoolDocumentClassification } from '../controllers/clientOnboarding.controller.js';
+import {
+  postSchoolDocumentClassification,
+  claimPaperProcessing,
+  releasePaperProcessing,
+  getPaperProcessingDuplicates,
+  postPaperProcessingFollowUp,
+  postPaperProcessingOverride,
+  getPaperProcessingHistory
+} from '../controllers/clientOnboarding.controller.js';
 import {clientCareOverview,clientOverviewEssentials,saveClientFiscalBaseline,clientChartAppointments,clientChecklistEvidence,waiveClientAttendanceStrike} from '../controllers/clientCareOverview.controller.js';
 import {requireClinicalChart} from '../middleware/medicalBilling.middleware.js';
 import { excludeSupportClinicalContent } from '../middleware/supportContentAccess.middleware.js';
@@ -432,6 +440,12 @@ router.post('/:id/paper-packet-processing/documents/:docId/check', checkPaperPro
 router.post('/:id/paper-packet-processing/documents/:docId/classification', postSchoolDocumentClassification);
 router.put('/:id/paper-packet-processing', putPaperProcessing);
 router.post('/:id/paper-packet-processing/complete', postPaperProcessing);
+router.post('/:id/paper-packet-processing/claim', claimPaperProcessing);
+router.post('/:id/paper-packet-processing/release', releasePaperProcessing);
+router.get('/:id/paper-packet-processing/duplicates', getPaperProcessingDuplicates);
+router.post('/:id/paper-packet-processing/followup', postPaperProcessingFollowUp);
+router.post('/:id/paper-packet-processing/override', postPaperProcessingOverride);
+router.get('/:id/paper-packet-processing/history', getPaperProcessingHistory);
 router.post('/:id/onboarding/waive-new-packet', postWaiveNewPacketFlag);
 router.post('/:id/onboarding/acknowledge-roi-staff', postAcknowledgeRoiStaff);
 router.put('/:id/onboarding/roi-expiration', putOnboardingRoiExpiration);

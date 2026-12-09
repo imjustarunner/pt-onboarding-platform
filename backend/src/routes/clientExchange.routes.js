@@ -31,6 +31,7 @@ router.post('/requests/:id/deny', ctrl.denyRequest);
 router.post('/requests/:id/withdraw', ctrl.withdrawMyRequest);
 
 router.get('/pending-office-clients', ctrl.listPendingOfficeClients);
+router.get('/enrollment-packets/queue', ctrl.listEnrollmentPacketQueue);
 router.get('/recently-referred', ctrl.listRecentlyReferredClients);
 router.post('/reconcile-enrollment-statuses', ctrl.reconcileEnrollmentStatuses);
 router.get('/acceptance-metrics', ctrl.getAcceptanceMetrics);

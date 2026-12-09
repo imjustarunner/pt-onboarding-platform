@@ -1,5 +1,6 @@
 import { renderDocumentPages } from './chartDocumentOcr.service.js';
 import { paperDemographicsTableText } from '../utils/paperDemographicsTable.js';
+import { extractSpatialPacketFields } from '../utils/paperPacketSpatialExtractor.js';
 import { ImageAnnotatorClient } from '@google-cloud/vision';
 import dommatrixPkg from 'dommatrix';
 import StorageService from './storage.service.js';
@@ -238,6 +239,7 @@ class ReferralOcrService {
       files = listed || [];
       const chunks = [];
       const allResponses = [];
+      const pageAnnotations = [];
       let insuranceText='', demographicsText='';
       for (const file of files) {
         if (expectedPageCount && !file.name.endsWith('.json')) continue;
@@ -248,7 +250,11 @@ class ReferralOcrService {
           if (expectedPageCount) { allResponses.push(...responses); continue; }
           responses.forEach((r) => {
             const txt = r?.fullTextAnnotation?.text || r?.textAnnotations?.[0]?.description || '';
-            if (txt) chunks.push({ text: txt, page: Number(r?.context?.pageNumber) || chunks.length + 1 });
+            const pageNum = Number(r?.context?.pageNumber) || chunks.length + 1;
+            if (txt) chunks.push({ text: txt, page: pageNum });
+            if ((includePaperDemographics || includePaperInsurance) && r?.fullTextAnnotation) {
+              pageAnnotations.push({ page: pageNum, fullTextAnnotation: r.fullTextAnnotation });
+            }
             if(includePaperInsurance && !insuranceText)insuranceText=paperInsuranceTableText(r?.fullTextAnnotation);
             if(includePaperDemographics && !demographicsText)demographicsText=paperDemographicsTableText(r?.fullTextAnnotation);
           });
@@ -259,8 +265,21 @@ class ReferralOcrService {
       }
       if (expectedPageCount) return renderDocumentPages(allResponses, expectedPageCount);
       chunks.sort((a,b)=>a.page-b.page);
+      pageAnnotations.sort((a,b)=>a.page-b.page);
+      const spatial = (includePaperDemographics || includePaperInsurance) && pageAnnotations.length
+        ? extractSpatialPacketFields(pageAnnotations)
+        : null;
+      if (spatial?.demographicsText && !demographicsText) demographicsText = spatial.demographicsText;
+      if (spatial?.insuranceText && !insuranceText) insuranceText = spatial.insuranceText;
       const text=chunks.map(item=>item.text).join('\n').trim();
-      return includePageText||includePaperInsurance||includePaperDemographics?{text,...(includePaperDemographics?{demographicsText}:{}),...(includePageText?{pages:chunks}:{}),...(includePaperInsurance?{insuranceText}:{})}:text;
+      return includePageText||includePaperInsurance||includePaperDemographics
+        ? {
+            text,
+            ...(includePaperDemographics ? { demographicsText, spatial } : {}),
+            ...(includePageText ? { pages: chunks } : {}),
+            ...(includePaperInsurance ? { insuranceText } : {})
+          }
+        : text;
     } catch (error) {
       console.error('Vision PDF OCR failed.', {
         code: Number.isInteger(error?.code) ? error.code : 'vision_ocr_failed'
