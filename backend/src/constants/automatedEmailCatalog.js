@@ -92,6 +92,7 @@ export const PREFERRED_IDENTITY_KEYS_BY_TEMPLATE_TYPE = {
   contact_reminder_assigned: ['notifications'],
   meeting_join_reminder: ['notifications', 'support', 'technology'],
   meeting_invited: ['notifications', 'support'],
+  training_host_waiting: ['notifications'],
   meeting_summary_ready: ['notifications', 'support'],
   meeting_cancelled: ['notifications', 'support'],
   supervision_missed: ['notifications', 'support'],

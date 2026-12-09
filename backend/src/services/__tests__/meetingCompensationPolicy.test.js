@@ -152,3 +152,16 @@ it('waits for the host to finalize in-person staff time even if a platform atten
  const pending={...event,kind:'HUDDLE',meeting_subtype:'cpa',meeting_completed_at:null,platform_video_link:0,meeting_settings_json:{modality:'IN_PERSON'}};
  expect(await syncCompensationClaimsForEvent({event:pending})).toMatchObject({skipped:true,error:'in_person_time_confirmation_required'});expect(m.create).not.toHaveBeenCalled();
 });
+
+it('submits only the selected previously optional walk-in using the recorded minutes under the all-attendee policy',async()=>{
+  m.attendees.mockResolvedValue([]);
+  m.rollups.mockResolvedValue([{user_id:22,total_seconds:1830},{user_id:23,total_seconds:600}]);
+  m.execute.mockImplementation(async sql=>sql.includes('SELECT role')?[[{role:'provider',credential:'LPC'}]]:[[]]);
+  const row={...event,meeting_subtype:'training',meeting_settings_json:{trainingPayPolicy:'all_attendees'}};
+  await syncCompensationClaimsForEvent({event:row,onlyTrainingUserId:22,actorUserId:1});
+  expect(m.create).toHaveBeenCalledTimes(1);
+  expect(m.create).toHaveBeenCalledWith(expect.objectContaining({userId:22,submittedByUserId:1,payload:expect.objectContaining({totalMinutes:30.5})}));
+  m.create.mockClear();
+  await syncCompensationClaimsForEvent({event:{...row,meeting_settings_json:{trainingPayPolicy:'unpaid'}}});
+  expect(m.create).not.toHaveBeenCalled();
+});

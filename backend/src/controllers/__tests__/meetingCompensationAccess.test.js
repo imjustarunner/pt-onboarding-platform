@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const m = vi.hoisted(() => ({ execute: vi.fn(), event: vi.fn(), member: vi.fn(), attendance: vi.fn(), summary: vi.fn(), save: vi.fn(), claim: vi.fn(), participants: vi.fn() }));
+const m = vi.hoisted(() => ({ execute: vi.fn(), event: vi.fn(), member: vi.fn(), attendance: vi.fn(), summary: vi.fn(), save: vi.fn(), claim: vi.fn(), participants: vi.fn(), sync:vi.fn() }));
 vi.mock('../../config/database.js', () => ({ default: { execute: m.execute }, onTableWrite: vi.fn() }));
 vi.mock('../../models/ProviderScheduleEvent.model.js', () => ({ default: { findById: m.event } }));
 vi.mock('../../models/User.model.js', () => ({ default: { getAgencies: async () => [{ id: 2 }] } }));
@@ -9,7 +9,8 @@ vi.mock('../../services/meetingAttendanceSegments.service.js', () => ({ isAttend
 vi.mock('../../services/meetingClaimRate.service.js', () => ({ canManageMeetingCompensation: user => ['admin', 'super_admin', 'superadmin'].includes(user?.role), meetingClaimCompensation: m.summary, saveMeetingClaimRate: m.save, meetingClaimHourlyRate: vi.fn(), getMeetingClaimRateOverride: async () => null, MEETING_RATE_TYPES: {} }));
 vi.mock('../interviewHub.controller.js', () => ({ buildInterviewEndedGuestPayload: vi.fn() }));
 vi.mock('../../services/meetingParticipants.service.js', () => ({ meetingParticipantRows: m.participants }));
-import { getTeamMeetingTimeClaims, patchTeamMeetingClaimRate, getMeetingParticipantPreferences } from '../teamMeetings.controller.js';
+vi.mock('../../services/meetingCompensationClaims.service.js',async original=>({...await original(),syncCompensationClaimsForEvent:m.sync}));
+import { putMeetingParticipantPreferences, getTeamMeetingTimeClaims, patchTeamMeetingClaimRate, getMeetingParticipantPreferences } from '../teamMeetings.controller.js';
 import { getTimeClaimMeetingAttendance } from '../payroll.controller.js';
 const event = { id: 339, agency_id: 2, provider_id: 501, kind: 'TEAM_MEETING', meeting_subtype: 'admin' };
 const claim = { id: 611, agency_id: 2, user_id: 465, status: 'submitted', claim_type: 'meeting_training', payload: { source: 'meeting_compensation_auto', scheduleEventId: 339, totalMinutes: 30, serviceCode: 'MEETING' } };
@@ -91,4 +92,22 @@ it('uses the Supervisor meeting category before an attendance claim exists', asy
   const res=response(), next=vi.fn(); await getTeamMeetingTimeClaims(req('admin'),res,next);
   expect(next).not.toHaveBeenCalled();
   expect(res.json.mock.calls[0][0].rows.find(row=>row.userId===465).serviceCode).toBe('Supervisor meeting');
+});
+
+it('submits recorded training pay for only the reclassified attendee, and retries without changing their roster',async()=>{
+  m.event.mockResolvedValue({...event,meeting_subtype:'training',meeting_completed_at:'2026-09-01'});
+  m.participants.mockResolvedValue([{id:465,trainingSeconds:1830,trainingWalkIn:true}]);
+  m.sync.mockResolvedValue({results:[{userId:465,created:true}]});
+  const input=req('admin');input.params.userId='465';input.body={isRequired:true,isCohost:false};
+  const res=response();const next=vi.fn();
+  await putMeetingParticipantPreferences(input,res,next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json).toHaveBeenCalledWith({ok:true,trainingClaim:'submitted'});
+  expect(m.execute.mock.calls.some(([sql])=>sql.includes('INSERT INTO meeting_participant_preferences'))).toBe(true);
+  expect(m.sync).toHaveBeenCalledWith({eventId:339,actorUserId:501,onlyTrainingUserId:465,allowScheduledFallback:false});
+  m.execute.mockClear();
+  m.sync.mockResolvedValue({results:[{userId:465,skipped:true,error:'existing_approved_claim'}]});
+  await putMeetingParticipantPreferences({...input,body:{recheckTrainingPay:true}},res,next);
+  expect(m.execute.mock.calls.some(([sql])=>sql.includes('INSERT INTO meeting_participant_preferences'))).toBe(false);
+  expect(res.json).toHaveBeenLastCalledWith({ok:true,trainingClaim:'existing_approved_claim'});
 });

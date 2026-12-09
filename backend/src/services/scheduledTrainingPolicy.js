@@ -1,3 +1,4 @@
+import { parseMeetingSettings } from './meetingSettingsPolicy.js';
 import { isStudentIntern } from '../utils/studentIntern.js';
 import { isBachelorsCredentialText } from '../utils/credentialNormalization.js';
 export const TRAINING_SCHEDULER_ROLES = new Set(['admin', 'super_admin', 'superadmin', 'clinical_practice_assistant', 'provider_plus']);
@@ -6,8 +7,21 @@ export const isScheduledTraining = event => event?.kind === 'TEAM_MEETING' && ev
 export function trainingRequirement(user) {
   return isStudentIntern(user) || isBachelorsCredentialText(user?.credential) ? 'mandatory' : 'optional';
 }
-export function trainingAttendancePolicy(user, required) {
-  if (!required) return { credit: 'attendance', payable: false };
+export function validateTrainingPayPolicy(value) {
+  if (!['mandatory_only','all_attendees','unpaid'].includes(value)) {
+    throw Object.assign(new Error('Choose who receives training pay.'), {status:400});
+  }
+  return value;
+}
+export function trainingPayPolicy(event) {
+  return parseMeetingSettings(event?.meeting_settings_json)?.trainingPayPolicy || 'mandatory_only';
+}
+export function trainingPayIncludes(policy, required) {
+  return policy === 'all_attendees' || (policy === 'mandatory_only' && required);
+}
+export function trainingAttendancePolicy(user, required, policy = 'mandatory_only') {
+  if (required && isStudentIntern(user)) return { credit: 'indirect', payable: false };
+  if (!trainingPayIncludes(policy, required)) return { credit: 'attendance', payable: false };
   return isStudentIntern(user) ? { credit: 'indirect', payable: false } : { credit: 'support_activity', payable: true };
 }
 export function validateTrainingInput(input) {

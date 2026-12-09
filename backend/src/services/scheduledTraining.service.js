@@ -2,9 +2,9 @@ import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 import { generateJoinToken } from '../utils/joinToken.js';
-import { canJoinAgencyTrainingWithoutRsvp, canJoinTeamMeeting, hasActiveMeetingMembership } from './meetingJoinPolicy.service.js';
-import { defaultMeetingSettings, meetingRsvpEnabled, normalizeMeetingSettings } from './meetingSettingsPolicy.js';
-import { canScheduleTraining, isScheduledTraining, trainingRequirement, validateTrainingInput } from './scheduledTrainingPolicy.js';
+import { canJoinOpenAgencyTraining, canJoinTeamMeeting, hasActiveMeetingMembership } from './meetingJoinPolicy.service.js';
+import { defaultMeetingSettings, normalizeMeetingSettings } from './meetingSettingsPolicy.js';
+import { canScheduleTraining, isScheduledTraining, trainingRequirement, validateTrainingInput, validateTrainingPayPolicy } from './scheduledTrainingPolicy.js';
 import { maybeEncryptNotePayload } from './clinicalNoteCrypto.service.js';
 import { validateTrainingCompensationOverrides } from './scheduledTrainingCompensation.service.js';
 
@@ -43,8 +43,8 @@ export async function trainingAccess(eventId, actor, { edit = false, visible = f
   const organizer = activeMember && canScheduleTraining(actor) && Number(event.created_by_user_id) === Number(actor.id);
   const canManageSchedule = activeMember && canScheduleTraining(actor) && (organizer || proctor);
   const visibleStaff = !['client','client_guardian','guardian','parent','family_member','school_staff','school_support','school_admin','school','kiosk','prehire','candidate'].includes(String(actor.role || '').toLowerCase());
-  const openAttendance = !proctor && !event.actor_invited && !meetingRsvpEnabled(event) && !!event.agency_visible
-    && await canJoinAgencyTrainingWithoutRsvp(event,actor.id);
+  const openAttendance = !proctor && !event.actor_invited && !!event.agency_visible
+    && await canJoinOpenAgencyTraining(event,actor.id);
   if (edit ? !proctor : !proctor && !event.actor_invited && !openAttendance && !(visible && (organizer || (event.agency_visible && visibleStaff)))) throw trainingError(403, edit ? 'Only the proctor or coproctors may change this training.' : 'You are not invited to this training.');
   return { event, proctor, openAttendance, canManageSchedule };
 }
@@ -78,6 +78,7 @@ export async function createScheduledTraining(input, actor) {
   const settings = normalizeMeetingSettings(input.meetingSettings, defaultMeetingSettings('training'));
   if (input.trainingRsvpLeadMinutes !== undefined && ![0,30].includes(input.trainingRsvpLeadMinutes)) throw trainingError(400,'Choose a supported RSVP cutoff.');
   if (input.autoCancelEmptyTraining !== undefined && typeof input.autoCancelEmptyTraining !== 'boolean') throw trainingError(400,'Choose whether to cancel empty sessions.');
+  settings.trainingPayPolicy = validateTrainingPayPolicy(input.trainingPayPolicy === undefined ? 'mandatory_only' : input.trainingPayPolicy);
   settings.trainingRsvpLeadMinutes = input.trainingRsvpLeadMinutes ?? 30;
   settings.autoCancelEmptyTraining = input.autoCancelEmptyTraining === true;
   if (settings.autoCancelEmptyTraining && (!settings.rsvpEnabled || settings.trainingRsvpLeadMinutes !== 30)) throw trainingError(400,'Automatic cancellation requires RSVP with a 30-minute cutoff.');

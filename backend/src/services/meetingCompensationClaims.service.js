@@ -1,4 +1,5 @@
 import { staffMeetingNeedsFinalization } from './staffMeetingPolicy.js';
+import { trainingPayIncludes, trainingPayPolicy } from './scheduledTrainingPolicy.js';
 import { recordTrainingAttendance } from './scheduledTrainingAttendance.service.js';
 import { trainingCompensationOverrides } from './scheduledTrainingCompensation.service.js';
 import { isStudentIntern, loadMeetingPayIdentity } from './internMeetingPolicy.service.js';
@@ -288,6 +289,7 @@ async function syncCompensationClaimsUnlocked({
   eventId = null,
   event = null,
   actorUserId = null,
+  onlyTrainingUserId = null,
   allowScheduledFallback = true
 } = {}) {
   try {
@@ -336,7 +338,7 @@ async function syncCompensationClaimsUnlocked({
     const trainingOverrides = training ? await trainingCompensationOverrides(row) : new Map();
     let trainingPreferences = [];
     if (training) {
-      await recordTrainingAttendance(row, attendanceRows);
+      await recordTrainingAttendance(row, onlyTrainingUserId ? attendanceRows.filter(person=>Number(person.user_id)===onlyTrainingUserId) : attendanceRows);
       [trainingPreferences] = await pool.execute('SELECT user_id,is_required FROM meeting_participant_preferences WHERE event_id=?',[eid]);
     }
     const minutesByUser = new Map();
@@ -378,7 +380,12 @@ async function syncCompensationClaimsUnlocked({
     const meetingSubtype = normalizeMeetingSubtype(row.meeting_subtype ?? row.meetingSubtype);
     const results = [];
     for (const uid of participantIds) {
-      if (training && !trainingPreferences.some(p=>Number(p.user_id)===uid && Number(p.is_required)===1)) { results.push({userId:uid,ok:true,skipped:true,error:'optional_training'}); continue; }
+      if (training && onlyTrainingUserId && uid !== onlyTrainingUserId) continue;
+      const required = training && trainingPreferences.some(p=>Number(p.user_id)===uid && Number(p.is_required)===1);
+      if (training && !trainingPayIncludes(trainingPayPolicy(row), required)) {
+        results.push({userId:uid,ok:true,skipped:true,error:trainingPayPolicy(row)==='unpaid' ? 'unpaid_training' : 'optional_training'});
+        continue;
+      }
       const manualPerson = manualAttendees.find(p=>Number(p.user_id)===uid);
       if (manualPerson && manualPerson.claim_policy !== 'submit') {
         results.push({userId:uid,ok:true,skipped:true,error:`manual_${manualPerson.claim_policy}`}); continue;

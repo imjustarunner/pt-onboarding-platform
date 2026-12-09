@@ -30,7 +30,7 @@ import { canAccessHiringInterview } from '../services/hiringInterviewAccess.serv
  */
 
 import pool from '../config/database.js';
-import { isScheduledTraining } from '../services/scheduledTrainingPolicy.js';
+import { canScheduleTraining, isScheduledTraining } from '../services/scheduledTrainingPolicy.js';
 import { activeTrainingStaff, trainingAccess } from '../services/scheduledTraining.service.js';
 import { mapMeetingAgendaItem } from '../models/MeetingAgendaItem.model.js';
 import { meetingEndPermission } from '../services/meetingEndPermission.service.js';
@@ -991,6 +991,12 @@ export const postTeamMeetingJoinPresence = async (req, res, next) => {
 
     // Only accrue attendance once they're in the main room (not waiting).
     const opened = admitted ? await openParticipantAttendance(row, guestJoin ? null : actorUserId, identity) : null;
+    if (isScheduledTraining(row) && !guestJoin && Number(row.provider_id)!==actorUserId) {
+      try {
+        const { notifyWaitingTrainingHost } = await import('../services/scheduledTrainingHostWaiting.service.js');
+        await notifyWaitingTrainingHost(row,actorUserId);
+      } catch(error) { console.warn('[training] host waiting notice needs review',row.id,error.code || 'notice_failed'); }
+    }
     res.json({ ok: true, attendance: opened || null, admitted: !!admitted,
       ...(guestJoin ? {canEndForEveryone:false} : await meetingEndPermission('team-meeting',row.id,actorUserId)) });
   } catch (e) {
@@ -2622,8 +2628,9 @@ export const getMeetingParticipantPreferences = async (req,res,next) => {
     const role=String(req.user.role||'').toLowerCase();
     const admin=['admin','super_admin','superadmin'].includes(role);
     const { meetingParticipantRows }=await import('../services/meetingParticipants.service.js');
-    const canEdit = Number(event.provider_id)===Number(req.user.id) || admin;
-    const people=await meetingParticipantRows(event,{includeCompensation:admin, ...(canEdit && isAgencyOpenTeamMeeting(event) ? {includeOpenResponses:true} : {})});
+    const trainingOrganizer = isScheduledTraining(event) && Number(event.created_by_user_id)===Number(req.user.id) && canScheduleTraining(req.user);
+    const canEdit = Number(event.provider_id)===Number(req.user.id) || admin || trainingOrganizer;
+    const people=await meetingParticipantRows(event,{includeCompensation:admin, ...(canEdit && event.meeting_subtype==='training' ? {includeTrainingAttendance:true} : {}), ...(canEdit && isAgencyOpenTeamMeeting(event) ? {includeOpenResponses:true} : {})});
     const canSeeDeclined=canViewDeclinedMeetingParticipants(event,req.user,people);
     res.json({rsvpEnabled:meetingRsvpEnabled(event),participants:visibleMeetingRsvpParticipants(people,canSeeDeclined,req.user.id),viewerId:Number(req.user.id),canSeeDeclined,canEdit});
   }catch(error){next(error);}
@@ -2644,14 +2651,32 @@ export const putMeetingParticipantPreferences = async (req,res,next) => {
     const event=await ProviderScheduleEvent.findById(Number(req.params.eventId));
     if(!event || !await canAccessTeamMeeting(req,event))return res.status(403).json({error:{message:'Access denied'}});
     const admin=['admin','super_admin','superadmin'].includes(String(req.user.role||'').toLowerCase());
-    if(Number(event.provider_id)!==Number(req.user.id)&&!admin)return res.status(403).json({error:{message:'Only the scheduler or an administrator may change participants.'}});
+    const trainingOrganizer = isScheduledTraining(event) && Number(event.created_by_user_id)===Number(req.user.id) && canScheduleTraining(req.user);
+    if(Number(event.provider_id)!==Number(req.user.id)&&!admin&&!trainingOrganizer)return res.status(403).json({error:{message:'Only the scheduler or an administrator may change participants.'}});
     const { meetingParticipantRows }=await import('../services/meetingParticipants.service.js');
-    const participants=await meetingParticipantRows(event);const person=participants.find(p=>Number(p.id)===Number(req.params.userId));
+    const participants=await meetingParticipantRows(event,event.meeting_subtype==='training' ? {includeTrainingAttendance:true} : {});const person=participants.find(p=>Number(p.id)===Number(req.params.userId));
     if(!person)return res.status(404).json({error:{message:'Participant not found'}});
-    if(typeof req.body.isRequired!=='boolean'||typeof req.body.isCohost!=='boolean')return res.status(400).json({error:{message:'Required and cohost must be true or false.'}});
-    const [candidate]=await pool.execute('SELECT 1 FROM hiring_interviews WHERE provider_schedule_event_id=? AND candidate_user_id=?',[event.id,person.id]);
-    if(candidate.length&&req.body.isCohost)return res.status(400).json({error:{message:'An interview candidate cannot be a cohost.'}});
-    await pool.execute(`INSERT INTO meeting_participant_preferences (event_id,user_id,is_required,is_cohost) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE is_required=VALUES(is_required),is_cohost=VALUES(is_cohost)`,[event.id,person.id,Number(req.body.isRequired),Number(req.body.isCohost)]);
+    const training = isScheduledTraining(event);
+    const recheckOnly = req.body.recheckTrainingPay === true;
+    if (recheckOnly && (!training || !(Number(person.trainingSeconds)>0))) {
+      return res.status(409).json({error:{message:'Recorded training attendance is required to recheck pay.'}});
+    }
+    if (!recheckOnly) {
+      if(typeof req.body.isRequired!=='boolean'||typeof req.body.isCohost!=='boolean')return res.status(400).json({error:{message:'Required and cohost must be true or false.'}});
+      if (person.trainingWalkIn && req.body.isCohost) return res.status(400).json({error:{message:'Invite this participant before assigning co-host access.'}});
+      const [candidate]=await pool.execute('SELECT 1 FROM hiring_interviews WHERE provider_schedule_event_id=? AND candidate_user_id=?',[event.id,person.id]);
+      if(candidate.length&&req.body.isCohost)return res.status(400).json({error:{message:'An interview candidate cannot be a cohost.'}});
+      await pool.execute(`INSERT INTO meeting_participant_preferences (event_id,user_id,is_required,is_cohost) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE is_required=VALUES(is_required),is_cohost=VALUES(is_cohost)`,[event.id,person.id,Number(req.body.isRequired),Number(req.body.isCohost)]);
+    }
+    if (training && (recheckOnly || req.body.isRequired) && Number(person.trainingSeconds)>0) {
+      const { syncCompensationClaimsForEvent } = await import('../services/meetingCompensationClaims.service.js');
+      const sync = await syncCompensationClaimsForEvent({eventId:event.id,actorUserId:req.user.id,onlyTrainingUserId:Number(person.id),allowScheduledFallback:false});
+      const result = sync.results?.find(item=>Number(item.userId)===Number(person.id));
+      const known = /^(existing_(approved|paid|deferred|needs_changes|rejected|withdrawn)_claim|sync_in_progress|unpaid_training|optional_training|intern_unpaid_indirect|no_minutes|cancelled|manual_covered)$/;
+      const reason = result?.error || sync.error;
+      const status = result?.created || result?.updated ? 'submitted' : known.test(reason) ? reason : 'payroll_review_needed';
+      return res.json({ok:true,trainingClaim:status});
+    }
     res.json({ok:true});
   }catch(error){next(error);}
 };
