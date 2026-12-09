@@ -388,7 +388,7 @@ describe('Messages hub thread interactions', () => {
     await nextTick();state.composeSubject='New QA subject';state.composeBody='Synthetic test content';
     await flushPromises();state.newSecureReviewed=true;
     state.secureFamilyAudience={canSend:true,prepareSend:vi.fn(async()=>true),payload:()=>({})};
-    api.post.mockResolvedValue({data:{threadRef:{threadId:379},chat:{id:239,created_at:'2026-11-15T06:00:00Z'}}});
+    api.post.mockResolvedValue({data:{ok:true,threadRef:{threadId:379},chat:{id:239,created_at:'2026-11-15T06:00:00Z'}}});
     api.get.mockImplementation(async path=>({data:path.endsWith('/timeline')?{items:[{id:'chat-239',channel:'secure',bodyPreview:'Synthetic test content',createdAt:'2026-11-15T06:00:00Z',meta:{messageId:239,threadId:379,legacyRootMessageId:239,subject:'New QA subject'}}]}:{}}));
     await state.send();await flushPromises();
     expect(state.sendError).toBe('');

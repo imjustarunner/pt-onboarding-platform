@@ -28,8 +28,8 @@ beforeEach(() => {
   setActivePinia(createPinia()); localStorage.clear(); sessionStorage.clear(); vi.clearAllMocks();
   mocks.user = { id: 7, role: 'super_admin' };mocks.agency=null;
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-12T21:00:00Z'));
-  mocks.get.mockImplementation(async url => ({ data:
-    url.includes('/booking-access') ? { enabled: true } :
+  mocks.get.mockImplementation(async (url, opts) => ({ data:
+    url.includes('/booking-access') ? { enabled: true, serviceOfferings: opts?.params?.businessType === 'tutoring' ? ['tutoring'] : ['counseling', 'tutoring'] } :
     url.includes('/booking-locations') ? { serviceLocations } :
     url.includes('/booking-metadata') ? { meetingPolicy:{providerId:7,usesGoogleSso:false,externalLinksAllowed:true}, serviceLocations, serviceCodes: [{ code: '90837', label: 'Psychotherapy', allowedPlaceOfService: ['11', '12', '02', '10'] }] } :
     url === '/offices' ? [{ id: 8, name: 'Main office', agencyIds: [2, 377] }] :
