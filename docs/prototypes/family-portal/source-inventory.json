@@ -1,0 +1,466 @@
+{
+  "examinedRevision": "dc5112cb9fba43cf61fd92a2e29573cdff2e27b5",
+  "portalComponents": [
+    "frontend/src/components/guardian/AssignedOutcomeAssessment.vue",
+    "frontend/src/components/guardian/AuricWellPortalGuide.vue",
+    "frontend/src/components/guardian/ClientAccessChoices.vue",
+    "frontend/src/components/guardian/ClientSupportAccounts.vue",
+    "frontend/src/components/guardian/ClientUpdateChecklist.vue",
+    "frontend/src/components/guardian/DependentPortalInvitation.vue",
+    "frontend/src/components/guardian/EndedServicePortal.vue",
+    "frontend/src/components/guardian/FamilyAccountSettings.vue",
+    "frontend/src/components/guardian/FamilyAgencyContacts.vue",
+    "frontend/src/components/guardian/FamilyContactReferrals.vue",
+    "frontend/src/components/guardian/FamilyDashboard.vue",
+    "frontend/src/components/guardian/FamilyNotificationChoices.vue",
+    "frontend/src/components/guardian/FamilyPayments.vue",
+    "frontend/src/components/guardian/FamilyPendingDocuments.vue",
+    "frontend/src/components/guardian/GuardianAppointmentResponsePrompt.vue",
+    "frontend/src/components/guardian/GuardianAppointmentsPanel.vue",
+    "frontend/src/components/guardian/GuardianBillingTab.vue",
+    "frontend/src/components/guardian/GuardianCancellationDialog.vue",
+    "frontend/src/components/guardian/GuardianCareAccess.vue",
+    "frontend/src/components/guardian/GuardianClientDetails.vue",
+    "frontend/src/components/guardian/GuardianClinicalBooking.vue",
+    "frontend/src/components/guardian/GuardianContactCard.vue",
+    "frontend/src/components/guardian/GuardianContactSharing.vue",
+    "frontend/src/components/guardian/GuardianDependentsTab.vue",
+    "frontend/src/components/guardian/GuardianEnrollmentStart.vue",
+    "frontend/src/components/guardian/GuardianGoalHistory.vue",
+    "frontend/src/components/guardian/GuardianIntakeDocuments.vue",
+    "frontend/src/components/guardian/GuardianInvitations.vue",
+    "frontend/src/components/guardian/GuardianLearningInvitations.vue",
+    "frontend/src/components/guardian/GuardianMessagesPanel.vue",
+    "frontend/src/components/guardian/GuardianPaymentInsuranceTab.vue",
+    "frontend/src/components/guardian/GuardianPaymentPreference.vue",
+    "frontend/src/components/guardian/GuardianPendingEnrollment.vue",
+    "frontend/src/components/guardian/GuardianPlanProgressPanel.vue",
+    "frontend/src/components/guardian/GuardianProgressRecords.vue",
+    "frontend/src/components/guardian/GuardianRecordsPanel.vue",
+    "frontend/src/components/guardian/GuardianReminderSchedule.vue",
+    "frontend/src/components/guardian/GuardianSchoolCareBridge.vue",
+    "frontend/src/components/guardian/GuardianSchoolReleaseForm.vue",
+    "frontend/src/components/guardian/GuardianSchoolReleaseNotice.vue",
+    "frontend/src/components/guardian/GuardianSecureConversations.vue",
+    "frontend/src/components/guardian/GuardianServiceExitFeedback.vue",
+    "frontend/src/components/guardian/GuardianSessionBookingDrawer.vue",
+    "frontend/src/components/guardian/GuardianSharedFiles.vue",
+    "frontend/src/components/guardian/GuardianSmsFailureEmailPreference.vue",
+    "frontend/src/components/guardian/GuardianTutoringDashboard.vue",
+    "frontend/src/components/guardian/PastProvidersPanel.vue",
+    "frontend/src/components/guardian/PortalMessageAlert.vue",
+    "frontend/src/components/guardian/PortalMigrationChecklist.vue",
+    "frontend/src/components/guardian/ReenrollmentPackages.vue",
+    "frontend/src/components/guardian/ServiceReturnRequest.vue",
+    "frontend/src/components/guardian/TutorOfficeStatus.vue",
+    "frontend/src/components/portal/FamilyPortalHome.vue",
+    "frontend/src/components/portal/FamilyPortalShell.vue",
+    "frontend/src/components/portal/PortalContextPicker.vue",
+    "frontend/src/components/portal/PortalIcon.vue",
+    "frontend/src/components/portal/PortalNotificationSetup.vue",
+    "frontend/src/components/portal/PortalPaymentTasks.vue",
+    "frontend/src/views/guardian/DependentPortalView.vue",
+    "frontend/src/views/guardian/GuardianPortalView.vue",
+    "frontend/src/views/guardian/GuardianSkillBuildersEventView.vue",
+    "frontend/src/views/guardian/GuardianWaiversView.vue",
+    "frontend/src/views/guardian/waivers/GwvFieldsAllergies.vue",
+    "frontend/src/views/guardian/waivers/GwvFieldsEmergency.vue",
+    "frontend/src/views/guardian/waivers/GwvFieldsEsign.vue",
+    "frontend/src/views/guardian/waivers/GwvFieldsMeals.vue",
+    "frontend/src/views/guardian/waivers/GwvFieldsPickup.vue",
+    "frontend/src/views/guardian/waivers/GwvFieldsWalkHome.vue"
+  ],
+  "panelKeys": [
+    "account",
+    "appointments",
+    "assistance",
+    "billing",
+    "checkins",
+    "child",
+    "contact",
+    "documents",
+    "enroll",
+    "evaluations",
+    "family",
+    "family_billing",
+    "family_messages",
+    "help",
+    "history",
+    "messages",
+    "notification_history",
+    "notifications",
+    "onboarding",
+    "overview",
+    "past_providers",
+    "payment_methods",
+    "plan",
+    "records",
+    "registrations",
+    "schoolcarebridge",
+    "signout",
+    "tutoring",
+    "updates"
+  ],
+  "routeInventory": {
+    "guardianPortal": [
+      "GET /clients/:clientId/reenrollment",
+      "GET /clients/:clientId/past-providers",
+      "GET /clients/:clientId/services/:serviceId/return-request",
+      "POST /clients/:clientId/services/:serviceId/return-request",
+      "GET /clients/:clientId/service-access",
+      "GET /clients/:clientId/session-history",
+      "GET /clients/:clientId/session-history/download",
+      "POST /activity",
+      "GET /account",
+      "GET /enrollments/options",
+      "POST /enrollments",
+      "PUT /account",
+      "GET /clients/:clientId/session-booking",
+      "GET /clients/:clientId/session-booking/slots",
+      "POST /clients/:clientId/session-booking",
+      "GET /clients/:clientId/enrollment-copies/:submissionId/download",
+      "GET /clients/:clientId/appointments",
+      "GET /clients/:clientId/appointments/today-responses",
+      "POST /clients/:clientId/appointments/:appointmentId/confirm",
+      "GET /clients/:clientId/reminder-preferences",
+      "PUT /clients/:clientId/reminder-preferences",
+      "POST /clients/:clientId/appointments/:appointmentId/requests",
+      "POST /clients/:clientId/appointments/:appointmentId/cancel-preview",
+      "POST /clients/:clientId/appointments/:appointmentId/cancel",
+      "GET /clients/:clientId/cancellations/:operationId",
+      "GET /clients/:clientId/cancellations/:operationId/feedback",
+      "POST /clients/:clientId/cancellations/:operationId/feedback",
+      "POST /clients/:clientId/appointments/:appointmentId/replacement-offer",
+      "GET /clients/:clientId/notification-history",
+      "GET /clients/:clientId/notification-setup",
+      "POST /clients/:clientId/notification-setup/sms-consent",
+      "POST /clients/:clientId/notification-setup/sms-category",
+      "PUT /clients/:clientId/notification-setup/sms-failure-email",
+      "GET /clients",
+      "GET /clients/:clientId/guardian-invitations",
+      "POST /clients/:clientId/guardian-invitations",
+      "GET /clients/:clientId/contact-sharing",
+      "PUT /clients/:clientId/contact-sharing",
+      "GET /clients/:clientId/shared-files",
+      "GET /clients/:clientId/shared-files/:shareId",
+      "GET /clients/:clientId/checkins",
+      "GET /clients/:clientId/details",
+      "GET /clients/:clientId/care-access",
+      "POST /clients/:clientId/details",
+      "GET /message-alerts",
+      "POST /message-alerts/ack",
+      "GET /messages",
+      "POST /messages/open",
+      "GET /emails",
+      "GET /emails/:conversationId",
+      "POST /emails/:conversationId",
+      "GET /messages/:threadId",
+      "GET /messages/:threadId/locate/:messageId",
+      "POST /messages/:threadId",
+      "GET /sms-audit",
+      "GET /support-tickets",
+      "POST /support-tickets",
+      "POST /technology-help",
+      "GET /support-tickets/:ticketId",
+      "POST /support-tickets/:ticketId/messages",
+      "GET /pending-enrollments",
+      "POST /enrollment-drafts/:submissionId/open",
+      "POST /pending-enrollments/:inviteId/open",
+      "GET /family-documents",
+      "GET /clients/:clientId/school-release",
+      "GET /clients/:clientId/intake-documents",
+      "GET /clients/:clientId/intake-documents/:documentId/download-url",
+      "GET /invitations",
+      "POST /invitations/:inviteId/resend",
+      "GET /overview",
+      "GET /help-context",
+      "GET /skill-builders/events",
+      "GET /skill-builders/events/:eventId/detail",
+      "GET /skill-builders/events/:eventId/sessions/:sessionId/curriculum",
+      "GET /skill-builders/events/:eventId/program-documents",
+      "GET /skill-builders/events/:eventId/program-documents/:documentId/file",
+      "GET /skill-builders/events/:eventId/program-documents/:documentId/response",
+      "PUT /skill-builders/events/:eventId/program-documents/:documentId/response",
+      "GET /skill-builders/events/:eventId/program-documents/:documentId/download",
+      "GET /skill-builders/events/:eventId/class-presentation",
+      "GET /skill-builders/events/:eventId/posts",
+      "GET /skill-builders/events/:eventId/chat-thread",
+      "GET /dependents",
+      "GET /dependents/:clientId/plan-progress",
+      "POST /dependents/:clientId/plan-progress/ratings",
+      "POST /dependents/:clientId/plan-progress/acknowledgments/:linkId",
+      "GET /clients/:clientId/program-participation",
+      "GET /registration/catalog",
+      "POST /registration/company-events/:eventId/enroll",
+      "POST /registration/learning-classes/:classId/enroll",
+      "GET /company-events",
+      "GET /company-events/:eventId/detail",
+      "GET /waivers/clients/:clientId",
+      "POST /waivers/clients/:clientId/sections/:sectionKey",
+      "PUT /waivers/clients/:clientId/sections/:sectionKey",
+      "POST /waivers/clients/:clientId/sections/:sectionKey/revoke",
+      "GET /clients/:clientId/contacts",
+      "POST /clients/:clientId/contacts",
+      "PATCH /clients/:clientId/contacts/:affiliationId",
+      "DELETE /clients/:clientId/contacts/:affiliationId",
+      "POST /clients/:clientId/contacts/:affiliationId/sms-invitation",
+      "POST /clients/:clientId/contacts/:affiliationId/guardian-invitation"
+    ],
+    "guardianBilling": [
+      "POST /insurance/read-card",
+      "GET /overview",
+      "POST /clients/:clientId/responsibility",
+      "POST /clients/:clientId/payment-method",
+      "DELETE /clients/:clientId/recurring",
+      "POST /insurance",
+      "POST /card-setup",
+      "POST /card-setup/complete",
+      "GET /payment-cards",
+      "DELETE /payment-cards/:cardId",
+      "GET /insurance",
+      "GET /dependents-summary"
+    ]
+  },
+  "directComponentRequests": {
+    "frontend/src/components/guardian/AuricWellPortalGuide.vue": [
+      "POST /guardian-portal/technology-help"
+    ],
+    "frontend/src/components/guardian/ClientAccessChoices.vue": [
+      "GET /dependent-portal/independence",
+      "POST /dependent-portal/independence/request",
+      "PUT /dependent-portal/independence/assistance"
+    ],
+    "frontend/src/components/guardian/ClientSupportAccounts.vue": [
+      "GET /client-support/${a.clientId}",
+      "GET /client-support/accounts",
+      "GET /family-billing/receipts",
+      "GET /family-billing/receipts/${r.paymentId}.pdf",
+      "POST /client-support/${a.clientId}/requests"
+    ],
+    "frontend/src/components/guardian/ClientUpdateChecklist.vue": [
+      "GET /client-updates/clients/${props.clientId}",
+      "POST /client-updates/clients/${props.clientId}/items/${item.id}/confirm"
+    ],
+    "frontend/src/components/guardian/DependentPortalInvitation.vue": [
+      "GET /dependent-portal/manage/${props.clientId}",
+      "POST /dependent-portal/manage/${props.clientId}/${action}"
+    ],
+    "frontend/src/components/guardian/EndedServicePortal.vue": [
+      "GET /guardian-portal/clients/${clientId}/session-history/download",
+      "GET /guardian-portal/clients/${props.clientId}/session-history",
+      "POST /guardian-portal/support-tickets"
+    ],
+    "frontend/src/components/guardian/FamilyAccountSettings.vue": [
+      "GET /guardian-portal/account",
+      "PUT /guardian-portal/account"
+    ],
+    "frontend/src/components/guardian/FamilyContactReferrals.vue": [
+      "GET /contact-referrals/mine",
+      "POST /contact-referrals/mine/${item.id}/decision"
+    ],
+    "frontend/src/components/guardian/FamilyDashboard.vue": [
+      "GET /family-billing/balances",
+      "GET /guardian-portal/clients/${p.client_id}/appointments",
+      "GET /guardian-portal/messages"
+    ],
+    "frontend/src/components/guardian/FamilyNotificationChoices.vue": [
+      "GET /guardian-portal/clients/${t.clientId}/notification-setup",
+      "GET /portal-migration/clients/${t.clientId}/notification-choices",
+      "POST /guardian-portal/clients/${entry.clientId}/notification-setup/sms-consent",
+      "PUT /portal-migration/clients/${entry.clientId}/notification-choices"
+    ],
+    "frontend/src/components/guardian/FamilyPendingDocuments.vue": [
+      "GET /guardian-portal/family-documents"
+    ],
+    "frontend/src/components/guardian/GuardianAppointmentResponsePrompt.vue": [
+      "GET /guardian-portal/clients/${target.clientId}/appointments/today-responses",
+      "POST /guardian-portal/clients/${row.clientId}/appointments/${row.id}/confirm"
+    ],
+    "frontend/src/components/guardian/GuardianAppointmentsPanel.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/appointments",
+      "GET /guardian-portal/clients/${props.clientId}/reminder-preferences",
+      "POST /guardian-portal/clients/${props.clientId}/appointments/${a.id}/replacement-offer",
+      "POST /guardian-portal/clients/${props.clientId}/appointments/${appointment.id}/confirm",
+      "PUT /guardian-portal/clients/${props.clientId}/reminder-preferences"
+    ],
+    "frontend/src/components/guardian/GuardianBillingTab.vue": [
+      "GET /guardian-billing/overview",
+      "GET /learning-billing/clients/${props.clientId}/${path}",
+      "GET /learning-billing/clients/${props.clientId}/ledger",
+      "POST /learning-billing/payments/intent",
+      "POST /learning-billing/subscriptions/${subscription.id}/status"
+    ],
+    "frontend/src/components/guardian/GuardianCancellationDialog.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/cancellations/${cancellation.value.id}"
+    ],
+    "frontend/src/components/guardian/GuardianCareAccess.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/care-access"
+    ],
+    "frontend/src/components/guardian/GuardianClientDetails.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/details",
+      "POST /guardian-portal/clients/${id}/details"
+    ],
+    "frontend/src/components/guardian/GuardianClinicalBooking.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/session-booking",
+      "GET /guardian-portal/clients/${props.clientId}/session-booking/slots",
+      "POST /guardian-portal/clients/${props.clientId}/session-booking"
+    ],
+    "frontend/src/components/guardian/GuardianContactCard.vue": [
+      "GET /guardian-portal/clients/${id}/notification-setup",
+      "GET /guardian-portal/help-context"
+    ],
+    "frontend/src/components/guardian/GuardianContactSharing.vue": [
+      "GET /guardian-portal/clients/${clientId}/contact-sharing",
+      "PUT /guardian-portal/clients/${clientId}/contact-sharing"
+    ],
+    "frontend/src/components/guardian/GuardianDependentsTab.vue": [
+      "GET /guardian-billing/dependents-summary"
+    ],
+    "frontend/src/components/guardian/GuardianEnrollmentStart.vue": [
+      "GET /guardian-portal/enrollments/options",
+      "POST /guardian-portal/enrollments"
+    ],
+    "frontend/src/components/guardian/GuardianIntakeDocuments.vue": [
+      "GET /guardian-portal/clients/${id}/intake-documents",
+      "GET /guardian-portal/clients/${props.clientId}/enrollment-copies/${document.submissionId}/download",
+      "GET /guardian-portal/clients/${props.clientId}/intake-documents/${document.id}/download-url"
+    ],
+    "frontend/src/components/guardian/GuardianInvitations.vue": [
+      "GET /guardian-portal/invitations",
+      "POST /guardian-portal/invitations/${invite.id}/resend"
+    ],
+    "frontend/src/components/guardian/GuardianMessagesPanel.vue": [
+      "GET /guardian-portal/messages",
+      "GET /guardian-portal/support-tickets",
+      "GET /guardian-portal/support-tickets/${t.id}",
+      "POST /guardian-portal/support-tickets",
+      "POST /guardian-portal/support-tickets/${ticket.id}/messages"
+    ],
+    "frontend/src/components/guardian/GuardianPaymentInsuranceTab.vue": [
+      "DELETE /guardian-billing/clients/${client.clientId}/recurring",
+      "DELETE /guardian-billing/payment-cards/${id}",
+      "GET /family-billing/insurance-cards",
+      "GET /guardian-billing/overview",
+      "POST /family-billing/insurance-cards/${result.profileId}/upload",
+      "POST /guardian-billing/clients/${a.client.clientId}/${a.purpose === 'recurring' ? 'payment-method' : 'responsibility'}",
+      "POST /guardian-billing/clients/${client.clientId}/payment-method",
+      "POST /guardian-billing/insurance"
+    ],
+    "frontend/src/components/guardian/GuardianPaymentPreference.vue": [
+      "GET /family-billing/payment-preference",
+      "PUT /family-billing/payment-preference"
+    ],
+    "frontend/src/components/guardian/GuardianPendingEnrollment.vue": [
+      "GET /guardian-portal/pending-enrollments",
+      "POST /guardian-portal/${draft ? 'enrollment-drafts' : 'pending-enrollments'}/${invite.id}/open"
+    ],
+    "frontend/src/components/guardian/GuardianPlanProgressPanel.vue": [
+      "GET /guardian-portal/dependents/${clientId}/plan-progress",
+      "POST /guardian-portal/dependents/${clientId}/plan-progress/acknowledgments/${ack.id}",
+      "POST /guardian-portal/dependents/${clientId}/plan-progress/ratings"
+    ],
+    "frontend/src/components/guardian/GuardianProgressRecords.vue": [
+      "GET /tutoring-learning-os/clients/${props.clientId}/guardian-dashboard",
+      "POST /assessment-deliverables/${d.id}/export"
+    ],
+    "frontend/src/components/guardian/GuardianSchoolCareBridge.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/intake-documents/${school.value.roi.document_id}/download-url"
+    ],
+    "frontend/src/components/guardian/GuardianSchoolReleaseForm.vue": [
+      "GET /guardian-portal/clients/${clientId}/school-release",
+      "GET /public-intake/${encodeURIComponent(data.publicKey)}",
+      "POST /public-intake/${encodeURIComponent(data.publicKey)}/session"
+    ],
+    "frontend/src/components/guardian/GuardianSchoolReleaseNotice.vue": [
+      "GET /guardian-portal/clients/${person.clientId}/school-release"
+    ],
+    "frontend/src/components/guardian/GuardianSecureConversations.vue": [
+      "GET /guardian-portal/clients/${thread.client_id}/care-access",
+      "GET /guardian-portal/messages/${requestedThread}",
+      "GET /guardian-portal/messages/${requestedThread}/locate/${requestedMessage}",
+      "GET /guardian-portal/messages/${thread.thread_id}",
+      "GET /guardian-portal/messages/${tid}",
+      "GET /guardian-portal/messages/${topic.thread.thread_id}",
+      "POST /chat/threads/${thread.thread_id}/read-messages",
+      "POST /guardian-portal/messages/${thread.thread_id}",
+      "POST /guardian-portal/messages/open"
+    ],
+    "frontend/src/components/guardian/GuardianSessionBookingDrawer.vue": [
+      "GET /public/agency-services/${encodeURIComponent(props.agencySlug)}/providers/${props.providerId}/slots?weekOf=${weekOf}",
+      "POST /public/agency-services/${encodeURIComponent(props.agencySlug)}/requests"
+    ],
+    "frontend/src/components/guardian/GuardianSharedFiles.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/shared-files",
+      "GET /guardian-portal/clients/${props.clientId}/shared-files/${f.id}"
+    ],
+    "frontend/src/components/guardian/GuardianSmsFailureEmailPreference.vue": [
+      "PUT /guardian-portal/clients/${clientId}/notification-setup/sms-failure-email"
+    ],
+    "frontend/src/components/guardian/PastProvidersPanel.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/past-providers"
+    ],
+    "frontend/src/components/guardian/PortalMessageAlert.vue": [
+      "GET /guardian-portal/message-alerts",
+      "POST /guardian-portal/message-alerts/ack"
+    ],
+    "frontend/src/components/guardian/PortalMigrationChecklist.vue": [
+      "GET /portal-migration/clients/${props.clientId}",
+      "POST /portal-migration/clients/${props.clientId}/demo-step",
+      "POST /portal-migration/clients/${props.clientId}/information"
+    ],
+    "frontend/src/components/guardian/ReenrollmentPackages.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/reenrollment"
+    ],
+    "frontend/src/components/portal/FamilyPortalHome.vue": [
+      "GET /family-billing/tasks"
+    ],
+    "frontend/src/components/portal/PortalNotificationSetup.vue": [
+      "GET /guardian-portal/clients/${props.clientId}/notification-setup",
+      "POST /guardian-portal/clients/${clientId}/notification-setup/sms-consent",
+      "PUT /guardian-portal/clients/${clientId}/reminder-preferences"
+    ],
+    "frontend/src/components/portal/PortalPaymentTasks.vue": [
+      "GET /family-billing/tasks"
+    ],
+    "frontend/src/views/guardian/DependentPortalView.vue": [
+      "GET /dependent-portal/appointments",
+      "GET /dependent-portal/conversation/history",
+      "GET /dependent-portal/documents",
+      "GET /dependent-portal/documents/${file.id}",
+      "GET /dependent-portal/me",
+      "GET /dependent-portal/messages/${id}",
+      "GET /dependent-portal/plan",
+      "POST /dependent-portal/conversation",
+      "POST /dependent-portal/messages/${id}"
+    ],
+    "frontend/src/views/guardian/GuardianPortalView.vue": [
+      "GET /dependent-portal/status",
+      "GET /family-billing/clinical-access",
+      "GET /guardian-portal/company-events",
+      "GET /guardian-portal/overview",
+      "GET /guardian-portal/registration/catalog",
+      "GET /guardian-portal/skill-builders/events",
+      "GET /learning-class-sessions/classes/${classId}/join-resolve",
+      "GET /learning-progress/students/${clientId}/domains",
+      "GET /learning-progress/students/${clientId}/goals",
+      "GET /learning-progress/students/${clientId}/tutoring-sessions",
+      "GET /learning-progress/students/${clientId}/tutoring-sessions?upcoming=1",
+      "GET /learning-recommendations/students/${clientId}",
+      "POST /guardian-portal/activity",
+      "POST /guardian-portal/registration/company-events/${target.id}/enroll",
+      "POST /guardian-portal/registration/learning-classes/${target.id}/enroll"
+    ],
+    "frontend/src/views/guardian/GuardianSkillBuildersEventView.vue": [
+      "GET /chat/threads/${chatThreadId.value}/messages",
+      "GET /chat/threads/${tid}/messages",
+      "GET /guardian-portal/skill-builders/events/${eventId.value}/chat-thread",
+      "GET /guardian-portal/skill-builders/events/${eventId.value}/posts",
+      "POST /chat/threads/${tid}/messages"
+    ],
+    "frontend/src/views/guardian/GuardianWaiversView.vue": [
+      "GET /guardian-portal/clients",
+      "GET /guardian-portal/waivers/clients/${cid}",
+      "POST /guardian-portal/waivers/clients/${cid}/sections/${key}/revoke"
+    ]
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "engine": "Playwright WebKit 26.0",
+  "device": "iPhone 13 emulation and desktop WebKit",
+  "passed": 18,
+  "cases": [
+    "iPhone Home shows both child names, the next visit and a direct card action",
+    "Mobile bottom navigation stays visible on scroll with four touch targets",
+    "Payment method saves to selected organization without a charge or automatic authorization",
+    "Financial responsibility and capped automatic charges require separate affirmative decisions",
+    "Child switch and service picker scope visits to the correct provider and organization",
+    "Messages and sample replies stay in their own child and service thread",
+    "Document review updates only the matching child and Home task",
+    "Contacts and communication preferences are reachable away from Home and scoped by organization",
+    "Billing-only sibling appears on Home and cannot open clinical data",
+    "Restricted sibling can see shared paperwork without visits or billing",
+    "Billing-only account has no clinical summaries or conversation content",
+    "Coverage restriction leaves insurance visible and suppresses card and payer actions",
+    "Removed relationship disappears from every destination and child selector",
+    "Loading is local, shell remains usable, and a delayed section resolves",
+    "Empty, failed, retry and locked states have distinct content",
+    "Desktop has a navigation rail, mobile has bottom tabs, neither layout overflows",
+    "Standalone HTML opens offline from disk",
+    "No external requests or JavaScript page errors"
+  ],
+  "profiles": [
+    {
+      "latencyMs": 150,
+      "downloadKbps": 1600,
+      "standaloneHomeReadyMs": 494
+    },
+    {
+      "latencyMs": 300,
+      "downloadKbps": 400,
+      "standaloneHomeReadyMs": 1228
+    }
+  ],
+  "scope": "Synthetic, offline design prototype. Paced HTML delivery over loopback. No clinical, processor, carrier, or production session."
+}
