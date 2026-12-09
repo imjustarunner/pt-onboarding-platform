@@ -25,7 +25,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useOrganizationStore } from '../store/organization';
 import { useAgencyStore } from '../store/agency';
@@ -44,11 +44,11 @@ import {
   resolveNestedOrgNavigation,
   resolveOrganizationTypeForSlug
 } from '../utils/organizationTypes.js';
-import DashboardView from './DashboardView.vue';
-import SchoolPortalView from './school/SchoolPortalView.vue';
-import ProgramPortalView from './program/ProgramPortalView.vue';
-import LifeCoachPractitionerDashboardView from './practitioner/LifeCoachPractitionerDashboardView.vue';
-import ConsultantPractitionerDashboardView from './practitioner/ConsultantPractitionerDashboardView.vue';
+const DashboardView = defineAsyncComponent(() => import('./DashboardView.vue'));
+const SchoolPortalView = defineAsyncComponent(() => import('./school/SchoolPortalView.vue'));
+const ProgramPortalView = defineAsyncComponent(() => import('./program/ProgramPortalView.vue'));
+const LifeCoachPractitionerDashboardView = defineAsyncComponent(() => import('./practitioner/LifeCoachPractitionerDashboardView.vue'));
+const ConsultantPractitionerDashboardView = defineAsyncComponent(() => import('./practitioner/ConsultantPractitionerDashboardView.vue'));
 import { enterSchoolPortalShell, leaveSchoolPortalShell } from '../utils/schoolPortalShell.js';
 
 const route = useRoute();

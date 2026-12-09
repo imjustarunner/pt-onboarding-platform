@@ -1811,9 +1811,11 @@ const openSkillsUnassigned = (school) => {
   router.push(`${path}?sp=skills&skillsUnassigned=1`);
 };
 
+let schoolOverviewBooted = false;
 watch(
   () => selectedAgencyId.value,
-  async () => {
+  async (next, prev) => {
+    if (!schoolOverviewBooted || String(next) === String(prev)) return;
     await Promise.all([fetchOverview(), fetchBulkAnnouncements(), fetchSchoolEventsOverview()]);
   }
 );
@@ -1829,9 +1831,12 @@ watch(
 );
 
 onMounted(async () => {
-  await agencyStore.fetchUserAgencies();
+  if (!Array.isArray(agencyStore.userAgencies) || agencyStore.userAgencies.length === 0) {
+    await agencyStore.fetchUserAgencies();
+  }
   await fetchAgenciesForPicker();
   selectedAgencyId.value = resolveDefaultAgencyId();
+  schoolOverviewBooted = true;
   // Year update / onboarding are separate views toggled by toolbar buttons (or query flags).
   // School overview / portals remain the default landing content.
   showYearUpdatePanel.value = String(route.query?.yearUpdate || '') === '1';

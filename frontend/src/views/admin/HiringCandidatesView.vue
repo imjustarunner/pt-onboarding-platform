@@ -2346,7 +2346,9 @@ const reactionCounts = (reactions) => {
   return [...m.entries()].map(([emoji, c]) => ({ emoji, c }));
 };
 
+let bootHydrating = true;
 watch(effectiveAgencyId, async (next) => {
+  if (bootHydrating) return;
   allCandidates.value=[]; hubInterviews.value=[]; dashboardStats.value={stageCounts:{},totalApplicants:0};
   selectedId.value=null; detail.value=null; candidatePhotoUrl.value=''; resumes.value=[]; resumeSummary.value=null; tasks.value=[]; jobDescriptions.value=[];
   showCreate.value=false;
@@ -2374,12 +2376,14 @@ const onOpenHiringJobsModal = async () => {
 
 onMounted(async () => {
   window.addEventListener('pt:session-resumed', refresh);
-  // Ensure we have agency lists for the selector.
+  // Ensure we have agency lists for the selector without redundant fetches when already populated.
   try {
     const role = String(authStore.user?.role || '').toLowerCase();
     if (role === 'super_admin') {
-      await agencyStore.fetchAgencies();
-    } else {
+      if (!Array.isArray(agencyStore.agencies) || agencyStore.agencies.length === 0) {
+        await agencyStore.fetchAgencies();
+      }
+    } else if (!Array.isArray(agencyStore.userAgencies) || agencyStore.userAgencies.length === 0) {
       await agencyStore.fetchUserAgencies();
     }
   } catch {
@@ -2442,8 +2446,8 @@ onMounted(async () => {
   if (route.query?.q) {
     q.value = String(route.query.q);
   }
-  await loadJobDescriptions();
-  await refresh();
+  bootHydrating = false;
+  await Promise.all([loadJobDescriptions(), refresh()]);
 
   const deepCandidateId = route.query?.candidateId ? parseInt(String(route.query.candidateId), 10) : null;
   if (deepCandidateId && Number.isFinite(deepCandidateId)) {

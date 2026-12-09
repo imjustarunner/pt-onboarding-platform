@@ -2569,7 +2569,6 @@
 <script setup>
 import { transferSchoolAgencySession } from '../../services/schoolAgencyWorkspace';
 
-import SchoolOnboardingActivity from '../../components/school/SchoolOnboardingActivity.vue';
 import NavSearchBar from '../../components/NavSearchBar.vue';
 import { isSchoolScheduleClientLocked } from '../../utils/schoolStaffRoiLabels.js';
 import PortalIcon from '../../components/portal/PortalIcon.vue';
@@ -2577,7 +2576,7 @@ import SchoolCareBridgeBrand from '../../components/schoolcarebridge/SchoolCareB
 import {useSchoolCareBridgeBranding} from '../../composables/useSchoolCareBridgeBranding';
 import '../../styles/schoolCareBridgeWorkspaceBrand.css';
 import { CONVERSA_ICON_URL } from '../../constants/conversa';
-import { computed, onMounted, onUnmounted, provide, reactive, ref, watch, nextTick } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, reactive, ref, watch, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   formatViewerEventWhen as formatSchoolEventWhenUtil,
@@ -2596,48 +2595,52 @@ import { useOrganizationStore } from '../../store/organization';
 import { useBrandingStore } from '../../store/branding';
 import { useAgencyStore } from '../../store/agency';
 import { useTutorialStore } from '../../store/tutorial';
-import ClientListGrid from '../../components/school/ClientListGrid.vue';
 import {
   computeCurrentSchoolYearLabel,
   priorSchoolYearsFromAvailable
 } from '../../utils/schoolYear.js';
-import SchoolHelpDeskModal from '../../components/school/SchoolHelpDeskModal.vue';
 import DistrictScheduleLinkButton from '../../components/school/DistrictScheduleLinkButton.vue';
-import PostSchoolEventModal from '../../components/school/PostSchoolEventModal.vue';
-import SchoolPortalCalendarPanel from '../../components/school/SchoolPortalCalendarPanel.vue';
-import SchoolEventStaffingPanel from '../../components/caseload-hub/SchoolEventStaffingPanel.vue';
 import AnnouncementMarquee from '../../components/common/AnnouncementMarquee.vue';
-import SchoolEventPromptModal from '../../components/school/SchoolEventPromptModal.vue';
-import SchoolPortalTutorial from '../../components/school/SchoolPortalTutorial.vue';
-import ReviewPromptModal from '../../components/school/ReviewPromptModal.vue';
-import ClientTicketThreadModal from '../../components/school/ClientTicketThreadModal.vue';
-import ReferralUpload from '../../components/school/ReferralUpload.vue';
 import SchoolDayBar from '../../components/school/redesign/SchoolDayBar.vue';
-import DayPanel from '../../components/school/redesign/DayPanel.vue';
 import DaysProviderCapacityStrip from '../../components/school/redesign/DaysProviderCapacityStrip.vue';
-import ClientModal from '../../components/school/redesign/ClientModal.vue';
-import SkillsGroupsPanel from '../../components/school/redesign/SkillsGroupsPanel.vue';
-import ProvidersDirectoryPanel from '../../components/school/redesign/ProvidersDirectoryPanel.vue';
-import ProviderSchoolProfile from '../../components/school/redesign/ProviderSchoolProfile.vue';
-import SchoolStaffPanel from '../../components/school/redesign/SchoolStaffPanel.vue';
-import SchoolPortalSettingsPanel from '../../components/school/redesign/SchoolPortalSettingsPanel.vue';
-import SchoolPortalMessagesPanel from '../../components/school/redesign/SchoolPortalMessagesPanel.vue';
-import PublicDocumentsPanel from '../../components/school/redesign/PublicDocumentsPanel.vue';
-import SchoolMyDocumentsPanel from '../../components/school/redesign/SchoolMyDocumentsPanel.vue';
-import SchoolNotificationsPanel from '../../components/school/redesign/SchoolNotificationsPanel.vue';
 import { openSchoolPacketNotification } from '../../utils/schoolPacketNotification.js';
-import FaqPanel from '../../components/school/redesign/FaqPanel.vue';
-import ClientDetailPanel from '../../components/admin/ClientDetailPanel.vue';
-import OrganizationSettingsModal from '../../components/school/OrganizationSettingsModal.vue';
-import QuickChecklistModal from '../../components/school/QuickChecklistModal.vue';
-import SurveyPromptCard from '../../components/dashboard/SurveyPromptCard.vue';
-import SchoolMarketingSplash from '../../components/marketing/SchoolMarketingSplash.vue';
 import PlatformPreviewBanner from '../../components/admin/PlatformPreviewBanner.vue';
-import SchoolReinitDashboard from '../../components/school/reinit/SchoolReinitDashboard.vue';
 import { useSchoolPortalRedesignStore } from '../../store/schoolPortalRedesign';
 import { useAuthStore } from '../../store/auth';
-import TestAccountSwitcher from '../../components/TestAccountSwitcher.vue';
 import api from '../../services/api';
+
+// Lazy-load secondary School Portal panels and modals so School Home avoids downloading
+// heavy admin/schedule/client-chart/dashboard modules (>3.5 MB) until actually opened.
+const SchoolOnboardingActivity = defineAsyncComponent(() => import('../../components/school/SchoolOnboardingActivity.vue'));
+const ClientListGrid = defineAsyncComponent(() => import('../../components/school/ClientListGrid.vue'));
+const SchoolHelpDeskModal = defineAsyncComponent(() => import('../../components/school/SchoolHelpDeskModal.vue'));
+const PostSchoolEventModal = defineAsyncComponent(() => import('../../components/school/PostSchoolEventModal.vue'));
+const SchoolPortalCalendarPanel = defineAsyncComponent(() => import('../../components/school/SchoolPortalCalendarPanel.vue'));
+const SchoolEventStaffingPanel = defineAsyncComponent(() => import('../../components/caseload-hub/SchoolEventStaffingPanel.vue'));
+const SchoolEventPromptModal = defineAsyncComponent(() => import('../../components/school/SchoolEventPromptModal.vue'));
+const SchoolPortalTutorial = defineAsyncComponent(() => import('../../components/school/SchoolPortalTutorial.vue'));
+const ReviewPromptModal = defineAsyncComponent(() => import('../../components/school/ReviewPromptModal.vue'));
+const ClientTicketThreadModal = defineAsyncComponent(() => import('../../components/school/ClientTicketThreadModal.vue'));
+const ReferralUpload = defineAsyncComponent(() => import('../../components/school/ReferralUpload.vue'));
+const DayPanel = defineAsyncComponent(() => import('../../components/school/redesign/DayPanel.vue'));
+const ClientModal = defineAsyncComponent(() => import('../../components/school/redesign/ClientModal.vue'));
+const SkillsGroupsPanel = defineAsyncComponent(() => import('../../components/school/redesign/SkillsGroupsPanel.vue'));
+const ProvidersDirectoryPanel = defineAsyncComponent(() => import('../../components/school/redesign/ProvidersDirectoryPanel.vue'));
+const ProviderSchoolProfile = defineAsyncComponent(() => import('../../components/school/redesign/ProviderSchoolProfile.vue'));
+const SchoolStaffPanel = defineAsyncComponent(() => import('../../components/school/redesign/SchoolStaffPanel.vue'));
+const SchoolPortalSettingsPanel = defineAsyncComponent(() => import('../../components/school/redesign/SchoolPortalSettingsPanel.vue'));
+const SchoolPortalMessagesPanel = defineAsyncComponent(() => import('../../components/school/redesign/SchoolPortalMessagesPanel.vue'));
+const PublicDocumentsPanel = defineAsyncComponent(() => import('../../components/school/redesign/PublicDocumentsPanel.vue'));
+const SchoolMyDocumentsPanel = defineAsyncComponent(() => import('../../components/school/redesign/SchoolMyDocumentsPanel.vue'));
+const SchoolNotificationsPanel = defineAsyncComponent(() => import('../../components/school/redesign/SchoolNotificationsPanel.vue'));
+const FaqPanel = defineAsyncComponent(() => import('../../components/school/redesign/FaqPanel.vue'));
+const ClientDetailPanel = defineAsyncComponent(() => import('../../components/admin/ClientDetailPanel.vue'));
+const OrganizationSettingsModal = defineAsyncComponent(() => import('../../components/school/OrganizationSettingsModal.vue'));
+const QuickChecklistModal = defineAsyncComponent(() => import('../../components/school/QuickChecklistModal.vue'));
+const SurveyPromptCard = defineAsyncComponent(() => import('../../components/dashboard/SurveyPromptCard.vue'));
+const SchoolMarketingSplash = defineAsyncComponent(() => import('../../components/marketing/SchoolMarketingSplash.vue'));
+const SchoolReinitDashboard = defineAsyncComponent(() => import('../../components/school/reinit/SchoolReinitDashboard.vue'));
+const TestAccountSwitcher = defineAsyncComponent(() => import('../../components/TestAccountSwitcher.vue'));
 import { messageFromBlobError } from '../../utils/apiBlobError';
 import { buildPublicSchoolPrintablePacketUrl } from '../../utils/publicSchoolPrintablePacketUrl';
 import { buildSchoolEnrollmentUrl } from '../../utils/publicIntakeUrl';
@@ -4946,12 +4949,10 @@ const deferSchoolPortalSecondaryLoads = () => {
     if (!isPublicDemo.value) {
       tasks.push(applySchoolEventDeepLink());
     }
-    // Providers list is only needed for days/providers/messages — defer on home.
+    // Providers list is only needed for days/providers/messages — do not fetch on home.
     const needsProvidersNow = ['days', 'providers', 'messages'].includes(portalMode.value);
     if (needsProvidersNow) {
       tasks.push(store.fetchEligibleProviders());
-    } else {
-      void store.fetchEligibleProviders().catch(() => {});
     }
     await Promise.allSettled(tasks);
     if (!isPublicDemo.value && !showPostSchoolEvent.value) maybeShowSchoolEventPrompt();
@@ -4967,12 +4968,17 @@ const deferSchoolPortalSecondaryLoads = () => {
   }
 };
 
-const bootstrapSchoolPortal = async () => {
-  if (!organizationId.value) return;
+let bootstrappedSchoolId = null;
+let bootstrapInFlightSchoolId = null;
+const bootstrapSchoolPortal = async ({ force = false } = {}) => {
+  const sid = Number(organizationId.value || 0);
+  if (!sid) return;
+  if (!force && (bootstrapInFlightSchoolId === sid || bootstrappedSchoolId === sid)) return;
+  bootstrapInFlightSchoolId = sid;
   portalBootstrapLoading.value = true;
   try {
     store.reset();
-    store.setSchoolId(organizationId.value);
+    store.setSchoolId(sid);
     if (requestedPortalMode.value) {
       await applyRequestedPortalMode(requestedPortalMode.value);
     } else if (isSchoolStaff.value) {
@@ -4984,12 +4990,14 @@ const bootstrapSchoolPortal = async () => {
       store.fetchPortalStats(),
       loadBannerAnnouncements()
     ]);
+    bootstrappedSchoolId = sid;
     deferSchoolPortalSecondaryLoads();
     if (portalMode.value === 'days' && store.selectedWeekday) {
       await loadForDay(store.selectedWeekday);
     }
     await openClientFromQuery();
   } finally {
+    if (bootstrapInFlightSchoolId === sid) bootstrapInFlightSchoolId = null;
     portalBootstrapLoading.value = false;
   }
 };
@@ -5009,7 +5017,7 @@ const checkReviewPrompt = async () => {
   const uid = authStore.user?.id;
   if (!uid) return;
   try {
-    const pref = (await api.get(`/users/${uid}/preferences`)).data || {};
+    const pref = (await api.get(`/users/${uid}/preferences`, { skipGlobalLoading: true })).data || {};
     userReviewPromptState.value = pref.review_prompt_state || null;
     const state = typeof pref.review_prompt_state === 'object' ? pref.review_prompt_state : null;
     const byAgency = state?.byAgency || {};

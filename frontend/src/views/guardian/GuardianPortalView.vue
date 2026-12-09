@@ -629,12 +629,11 @@ import GuardianSchoolReleaseForm from '../../components/guardian/GuardianSchoolR
 import GuardianSchoolReleaseNotice from '../../components/guardian/GuardianSchoolReleaseNotice.vue';
 import { isClinicalClient } from '../../utils/clinicalWorkspace';
 import ClinicalWorkspaceFrame from '../../components/clinicalWorkspace/ClinicalWorkspaceFrame.vue';
-import { computed, onMounted, ref, watch, nextTick } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch, nextTick } from 'vue';
 import FamilyPortalShell from '../../components/portal/FamilyPortalShell.vue';
 import ServiceUseNotice from '../../components/legal/ServiceUseNotice.vue';
 import PortalContextPicker from '../../components/portal/PortalContextPicker.vue';
 import FamilyPortalHome from '../../components/portal/FamilyPortalHome.vue';
-import FamilyAccountSettings from '../../components/guardian/FamilyAccountSettings.vue';
 import {createPortalCareApi} from '../../composables/usePortalCareApi';
 import { useBrandingStore } from '../../store/branding';
 const brandingStore = useBrandingStore();
@@ -642,49 +641,52 @@ import { useAuthStore } from '../../store/auth';
 import { useAgencyStore } from '../../store/agency';
 import { useGuardianStore } from '../../store/guardian';
 import { useRoute, useRouter } from 'vue-router';
-import ProgramParticipation from '../../components/ProgramParticipation.vue';
 import api from '../../services/api';
 import { buildPublicIntakeUrl } from '../../utils/publicIntakeUrl';
-import DocumentsTab from '../../components/dashboard/DocumentsTab.vue';
 import GuardianIntakeDocuments from '../../components/guardian/GuardianIntakeDocuments.vue';
 import GuardianPendingEnrollment from '../../components/guardian/GuardianPendingEnrollment.vue';
-import FamilyPendingDocuments from '../../components/guardian/FamilyPendingDocuments.vue';
-import GuardianClientDetails from '../../components/guardian/GuardianClientDetails.vue';
 import GuardianLearningInvitations from '../../components/guardian/GuardianLearningInvitations.vue';
-import GuardianCareAccess from '../../components/guardian/GuardianCareAccess.vue';
 import GuardianAppointmentResponsePrompt from '../../components/guardian/GuardianAppointmentResponsePrompt.vue';
-import GuardianAppointmentsPanel from '../../components/guardian/GuardianAppointmentsPanel.vue';
 import GuardianProgramSelector from '../../components/GuardianProgramSelector.vue';
 import PlatformPreviewBanner from '../../components/admin/PlatformPreviewBanner.vue';
-import ClinicalDisclosurePanel from '../../components/billing/ClinicalDisclosurePanel.vue';
-import GuardianBillingNeeds from '../../components/billing/GuardianBillingNeeds.vue';
-import FamilyLedgerPanel from '../../components/billing/FamilyLedgerPanel.vue';
 import { tenantLegalProfiles } from '../../content/tenantLegalProfiles.js';
-import FamilyNotificationChoices from '../../components/guardian/FamilyNotificationChoices.vue';
 import PortalMigrationChecklist from '../../components/guardian/PortalMigrationChecklist.vue';
 import PortalPaymentTasks from '../../components/portal/PortalPaymentTasks.vue';
-import ClientUpdateChecklist from '../../components/guardian/ClientUpdateChecklist.vue';
-import AuricWellPortalGuide from '../../components/guardian/AuricWellPortalGuide.vue';
-import FamilyCostEstimates from '../../components/billing/FamilyCostEstimates.vue';
-import HistoricalBillingRequest from '../../components/billing/HistoricalBillingRequest.vue';
-import ClientSupportAccounts from '../../components/guardian/ClientSupportAccounts.vue';
 import GuardianRecordsPanel from '../../components/guardian/GuardianRecordsPanel.vue';
 import GuardianBillingTab from '../../components/guardian/GuardianBillingTab.vue';
 import GuardianInvitations from '../../components/guardian/GuardianInvitations.vue';
 import GuardianPaymentInsuranceTab from '../../components/guardian/GuardianPaymentInsuranceTab.vue';
 import ClientChartSwitcher from '../../components/clients/ClientChartSwitcher.vue';
-import GuardianDependentsTab from '../../components/guardian/GuardianDependentsTab.vue';
-import GuardianPlanProgressPanel from '../../components/guardian/GuardianPlanProgressPanel.vue';
-import GuardianSkillBuildersEventView from './GuardianSkillBuildersEventView.vue';
-import GuardianClinicalBooking from '../../components/guardian/GuardianClinicalBooking.vue';
-import ClientNotificationHistory from '../../components/conversa/ClientNotificationHistory.vue';
-import SecureSessionCommentHistory from '../../components/session-comments/SecureSessionCommentHistory.vue';
+import FamilyLedgerPanel from '../../components/billing/FamilyLedgerPanel.vue';
 import PortalMessageAlert from '../../components/guardian/PortalMessageAlert.vue';
 import GuardianMessagesPanel from '../../components/guardian/GuardianMessagesPanel.vue';
 import GuardianTutoringDashboard from '../../components/guardian/GuardianTutoringDashboard.vue';
 import {normalizeTenantBrandKey} from '../../utils/tenantBrandAssets';
-import ClientAffiliatedContactsPanel from '../../components/client/ClientAffiliatedContactsPanel.vue';
 import { fetchGuardianLearningFeed } from '../../services/tutoringLearningOs';
+
+// Lazy-load heavy secondary guardian portal panels so mobile cold entry stays fast.
+const FamilyAccountSettings = defineAsyncComponent(() => import('../../components/guardian/FamilyAccountSettings.vue'));
+const ProgramParticipation = defineAsyncComponent(() => import('../../components/ProgramParticipation.vue'));
+const DocumentsTab = defineAsyncComponent(() => import('../../components/dashboard/DocumentsTab.vue'));
+const FamilyPendingDocuments = defineAsyncComponent(() => import('../../components/guardian/FamilyPendingDocuments.vue'));
+const GuardianClientDetails = defineAsyncComponent(() => import('../../components/guardian/GuardianClientDetails.vue'));
+const GuardianCareAccess = defineAsyncComponent(() => import('../../components/guardian/GuardianCareAccess.vue'));
+const GuardianAppointmentsPanel = defineAsyncComponent(() => import('../../components/guardian/GuardianAppointmentsPanel.vue'));
+const ClinicalDisclosurePanel = defineAsyncComponent(() => import('../../components/billing/ClinicalDisclosurePanel.vue'));
+const GuardianBillingNeeds = defineAsyncComponent(() => import('../../components/billing/GuardianBillingNeeds.vue'));
+const FamilyNotificationChoices = defineAsyncComponent(() => import('../../components/guardian/FamilyNotificationChoices.vue'));
+const ClientUpdateChecklist = defineAsyncComponent(() => import('../../components/guardian/ClientUpdateChecklist.vue'));
+const AuricWellPortalGuide = defineAsyncComponent(() => import('../../components/guardian/AuricWellPortalGuide.vue'));
+const FamilyCostEstimates = defineAsyncComponent(() => import('../../components/billing/FamilyCostEstimates.vue'));
+const HistoricalBillingRequest = defineAsyncComponent(() => import('../../components/billing/HistoricalBillingRequest.vue'));
+const ClientSupportAccounts = defineAsyncComponent(() => import('../../components/guardian/ClientSupportAccounts.vue'));
+const GuardianDependentsTab = defineAsyncComponent(() => import('../../components/guardian/GuardianDependentsTab.vue'));
+const GuardianPlanProgressPanel = defineAsyncComponent(() => import('../../components/guardian/GuardianPlanProgressPanel.vue'));
+const GuardianSkillBuildersEventView = defineAsyncComponent(() => import('./GuardianSkillBuildersEventView.vue'));
+const GuardianClinicalBooking = defineAsyncComponent(() => import('../../components/guardian/GuardianClinicalBooking.vue'));
+const ClientNotificationHistory = defineAsyncComponent(() => import('../../components/conversa/ClientNotificationHistory.vue'));
+const SecureSessionCommentHistory = defineAsyncComponent(() => import('../../components/session-comments/SecureSessionCommentHistory.vue'));
+const ClientAffiliatedContactsPanel = defineAsyncComponent(() => import('../../components/client/ClientAffiliatedContactsPanel.vue'));
 
 const authStore = useAuthStore();
 const agencyStore = useAgencyStore();
@@ -1133,11 +1135,24 @@ function navigatePortal(key) {
 }
 watch(()=>[route.query.panel,route.query.clientId,route.query.serviceId],([panel,clientId,serviceId])=>{if(panel==='family_messages'&&(clientId||serviceId)){const query={...route.query};delete query.clientId;delete query.serviceId;void router.replace({query});}},{immediate:true});
 watch(() => route.query.panel, key => { if ((!limitedServicePortal.value||LIMITED_SERVICE_PANELS.includes(key))&&(['onboarding','updates','family','help','overview'].includes(key) || portalNavigation.value.some(item => item.key === key))) { activePanel.value=key; } });
-watch(() => [currentAgencyId.value,selectedChildId.value,isSuperadminPreview.value], async () => {
-  const request=++portalGrantRequest;portalGrants.value=[];
-  if(!currentAgencyId.value||isSuperadminPreview.value)return;
-  try {const {data}=await api.get('/family-billing/clinical-access',{params:{agencyId:currentAgencyId.value}});if(request===portalGrantRequest)portalGrants.value=data.grants||[];}catch{/* Clinical panels stay hidden until access is confirmed. */}
-},{immediate:true});
+let lastGrantsAgencyId = null;
+watch(() => [currentAgencyId.value, isSuperadminPreview.value], async ([aid, preview]) => {
+  if (!aid || preview) {
+    lastGrantsAgencyId = null;
+    portalGrants.value = [];
+    return;
+  }
+  if (lastGrantsAgencyId === Number(aid) && portalGrants.value.length > 0) return;
+  const request = ++portalGrantRequest;
+  portalGrants.value = [];
+  try {
+    const { data } = await api.get('/family-billing/clinical-access', { params: { agencyId: aid }, skipGlobalLoading: true });
+    if (request === portalGrantRequest) {
+      lastGrantsAgencyId = Number(aid);
+      portalGrants.value = data.grants || [];
+    }
+  } catch { /* Clinical panels stay hidden until access is confirmed. */ }
+}, { immediate: true });
 
 const registrationPayerChoiceNeeded = computed(() => {
   const t = registrationEnrollTarget.value;
@@ -1625,14 +1640,27 @@ const submitRegistrationEnroll = async () => {
   }
 };
 
-const fetchOverview = async () => {
+let lastEventsAgencyId = null;
+let lastRegCatalogAgencyId = null;
+
+const fetchOverview = async ({ useLoginHandoff = false } = {}) => {
   try {
     loading.value = true;
     error.value = '';
-    const resp = await api.get('/guardian-portal/overview', {
-      params: previewParams.value
-    });
-    overview.value = resp.data || { children: [], programs: [] };
+    let data = null;
+    if (useLoginHandoff && !isSuperadminPreview.value && typeof guardianStore.consumeLoginOverview === 'function') {
+      let sid = null;
+      try { sid = localStorage.getItem('sessionId'); } catch { /* ignore */ }
+      data = guardianStore.consumeLoginOverview(authStore.user?.id, sid);
+    }
+    if (!data) {
+      const resp = await api.get('/guardian-portal/overview', {
+        params: previewParams.value,
+        skipGlobalLoading: true
+      });
+      data = resp.data;
+    }
+    overview.value = data || { children: [], programs: [] };
     await initProgramContext();
     const requestedChild = Number(route.query.clientId);
     if (children.value.some(child => Number(child.client_id) === requestedChild)) selectedChildId.value = requestedChild;
@@ -1641,7 +1669,20 @@ const fetchOverview = async () => {
     if (!currentChildStillExists) {
       selectedChildId.value = firstChildId;
     }
-    if(!limitedServicePortal.value){await fetchSkillBuilderEvents();await fetchRegistrationCatalog();}
+    // Unblock primary family dashboard render immediately; load secondary program events non-blocking
+    // and defer the registration catalog until the Registrations panel is opened.
+    loading.value = false;
+    if (!limitedServicePortal.value) {
+      const aid = Number(portalAgency.value?.id || 0) || null;
+      if (aid !== lastEventsAgencyId) {
+        lastEventsAgencyId = aid;
+        void fetchSkillBuilderEvents();
+      }
+      if (activePanel.value === 'registrations' && aid !== lastRegCatalogAgencyId) {
+        lastRegCatalogAgencyId = aid;
+        void fetchRegistrationCatalog();
+      }
+    }
   } catch (err) {
     error.value = err.response?.data?.error?.message || 'Failed to load guardian dashboard';
     overview.value = { children: [], programs: [] };
@@ -1653,16 +1694,37 @@ const fetchOverview = async () => {
 const serviceEnded=async result=>{await router.replace({query:{...route.query,clientId:selectedChildId.value,panel:'overview',serviceExit:result.id}});await fetchOverview();};
 
 const refreshAll = async () => {
+  lastEventsAgencyId = null;
+  lastRegCatalogAgencyId = null;
   await fetchOverview();
   if(!limitedServicePortal.value)await fetchGenEvents();
 };
 
 watch(
   () => portalAgency.value?.id,
-  () => {
-    if(!limitedServicePortal.value){fetchSkillBuilderEvents();fetchRegistrationCatalog();}
+  (aid) => {
+    if (limitedServicePortal.value || loading.value) return;
+    const nextAid = Number(aid || 0) || null;
+    if (nextAid && nextAid !== lastEventsAgencyId) {
+      lastEventsAgencyId = nextAid;
+      void fetchSkillBuilderEvents();
+    }
+    if (activePanel.value === 'registrations' && nextAid && nextAid !== lastRegCatalogAgencyId) {
+      lastRegCatalogAgencyId = nextAid;
+      void fetchRegistrationCatalog();
+    }
   }
 );
+
+watch(activePanel, (panel) => {
+  if (panel === 'registrations' && !limitedServicePortal.value) {
+    const aid = Number(portalAgency.value?.id || 0) || null;
+    if (aid !== lastRegCatalogAgencyId) {
+      lastRegCatalogAgencyId = aid;
+      void fetchRegistrationCatalog();
+    }
+  }
+});
 
 const openChild = (c) => {
   selectedChildId.value = Number(c?.client_id) || null;
@@ -1965,17 +2027,33 @@ const formatNoteTime = (dt) => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
 
-watch([selectedChildId, selectedChildRecordAccess,currentAgencyId,selectedServiceId], ([id]) => {
-  intakeSignedDocs.value=[];guardianDailyNotes.value=[];
-  void loadIntakeSignedDocumentsForChild();
-  void loadSelectedChildLearningProgress();
-  if (id) {
-    guardianNoteDate.value = new Date().toISOString().slice(0, 10);
-    loadGuardianDailyNotes();
-  } else {
-    guardianDailyNotes.value = [];
-  }
-}, { immediate: true });
+let lastIntakeDocsKey = '';
+watch(
+  [selectedChildId, selectedChildRecordAccess, currentAgencyId, selectedServiceId, clinicalGuardianContext, standardsLearningVisible],
+  ([id, hasAccess, aid, sid, isClinical, isLearning]) => {
+    const nextIntakeKey = `${id || ''}:${aid || ''}:${sid || ''}:${hasAccess ? 1 : 0}`;
+    if (!id || !hasAccess) {
+      intakeSignedDocs.value = [];
+      lastIntakeDocsKey = '';
+    } else if (nextIntakeKey !== lastIntakeDocsKey) {
+      lastIntakeDocsKey = nextIntakeKey;
+      intakeSignedDocs.value = [];
+      void loadIntakeSignedDocumentsForChild();
+    }
+    if (isLearning) {
+      void loadSelectedChildLearningProgress();
+    }
+    // Daily notes block is only rendered for non-clinical, non-learning program portals.
+    if (id && hasAccess && !isClinical && !isLearning) {
+      guardianDailyNotes.value = [];
+      guardianNoteDate.value = new Date().toISOString().slice(0, 10);
+      void loadGuardianDailyNotes();
+    } else {
+      guardianDailyNotes.value = [];
+    }
+  },
+  { immediate: true }
+);
 
 watch(
   [dashboardTabs, loading],
@@ -2014,20 +2092,20 @@ watch(
 
 onMounted(async () => {
   try {
-    const access=await api.get('/dependent-portal/status');
-    if(access.data?.personalPortal){await router.replace('/my-portal');return;}
+    const access = await api.get('/dependent-portal/status', { skipGlobalLoading: true });
+    if (access.data?.personalPortal) { await router.replace('/my-portal'); return; }
   } catch {
     // This check only redirects a dependent's personal portal. A failure here
     // must not replace the family dashboard with a dead-end message.
   }
-  await fetchOverview();
-  if(!limitedServicePortal.value)fetchGenEvents();
+  await fetchOverview({ useLoginHandoff: true });
+  if (!limitedServicePortal.value) void fetchGenEvents();
 });
 
 watch(
   () => portalAgency.value?.id,
   () => {
-    void loadSelectedChildLearningProgress();
+    if (standardsLearningVisible.value) void loadSelectedChildLearningProgress();
   }
 );
 </script>

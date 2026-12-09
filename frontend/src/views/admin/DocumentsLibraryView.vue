@@ -1502,16 +1502,20 @@ const canDelete = (template) => {
 
 onMounted(async () => {
   if (authStore.user?.role === 'admin') {
-    await agencyStore.fetchUserAgencies();
+    if (!Array.isArray(agencyStore.userAgencies) || agencyStore.userAgencies.length === 0) {
+      await agencyStore.fetchUserAgencies();
+    }
     if (agencyStore.userAgencies?.length > 0) {
       selectedAgencyId.value = agencyStore.userAgencies[0].id;
     }
   }
-  // Fetch platform branding to ensure master brand icon is available
-  await brandingStore.fetchPlatformBranding();
-  await fetchAgencies();
   loadFiltersFromStorage();
-  await loadTemplates();
+  // Run branding, agencies, and document templates concurrently instead of sequentially.
+  await Promise.allSettled([
+    !brandingStore.platformBranding ? brandingStore.fetchPlatformBranding() : Promise.resolve(),
+    fetchAgencies(),
+    loadTemplates()
+  ]);
 });
 </script>
 

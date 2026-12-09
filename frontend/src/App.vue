@@ -18,6 +18,7 @@
   </PlotlineWorkspaceShell>
   <main v-else-if="auth.isAuthenticated && companyScope.locked.value" role="status">Opening company…</main>
   <main v-else-if="route.matched?.length === 0 || enteringStandaloneCompany" role="status">Opening workspace…</main>
+  <PortalAccountShell v-else-if="portalAccountSurface"><router-view /></PortalAccountShell>
   <AppWorkspace v-else />
 </template>
 
@@ -37,6 +38,7 @@ import {usePlotlineCompanyScope} from './composables/usePlotlineCompanyScope';
 // The ordinary workspace owns employee widgets and polling. Never mount it for
 // an assistant, including during a direct navigation to a forbidden staff URL.
 const PlotlineCompanyView = defineAsyncComponent(() => import('./views/PlotlineCompanyView.vue'));
+const PortalAccountShell = defineAsyncComponent(() => import('./components/portal/PortalAccountShell.vue'));
 const AppWorkspace = defineAsyncComponent({
   loader: () => import('./AppWorkspace.vue'),
   delay: 0,
@@ -66,6 +68,16 @@ const sessionHubSurface=computed(()=>{
  return flags.tutoringSessionHubV2===true;
 });
 const assistantSurface = computed(() => String(auth.user?.role || '').toLowerCase() === 'assistant' || route.meta?.assistantSurface === true);
+// Guardian / dependent / school-staff accounts never use the staff global navigation bar or employee widgets.
+// Mounting PortalAccountShell avoids downloading AppWorkspace and firing staff-only background polls while
+// preserving BrandingProvider, AccountSecurityNotice, SessionLockScreen, and inactivity tracking.
+const portalAccountRoles = new Set(['client_guardian', 'guardian', 'client', 'school_staff']);
+const portalAccountSurface = computed(() => (
+  auth.isAuthenticated
+  && !assistantSurface.value
+  && !route.meta?.familyCommandCenter
+  && portalAccountRoles.has(String(auth.user?.role || '').toLowerCase())
+));
 // Sign-in must remain available when an unrelated employee widget cannot load.
 // Login views own their branding; authentication and route guards stay in place.
 const publicLoginNames = new Set(['Login', 'OrganizationLogin', 'ParentOrganizationLogin']);

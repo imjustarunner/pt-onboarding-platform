@@ -4011,7 +4011,11 @@ watch(isSscSstcTenant, (v) => {
 });
 
 watch(showCreateModal, (open) => {
-  if (!open || !isSscSstcTenant.value) return;
+  if (!open) return;
+  if (!Array.isArray(packages.value) || packages.value.length === 0) {
+    void fetchPackages().catch(() => {});
+  }
+  if (!isSscSstcTenant.value) return;
   const clubId = Number(selectedClubId.value || 0);
   if (clubId) {
     userForm.value.primaryAgencyId = String(clubId);
@@ -4515,7 +4519,7 @@ onMounted(async () => {
   try {
     const role = String(authStore.user?.role || '').toLowerCase();
     // For super admins, don't overwrite the brand/agency preview selection.
-    if (role !== 'super_admin') {
+    if (role !== 'super_admin' && (!Array.isArray(agencyStore.userAgencies) || agencyStore.userAgencies.length === 0)) {
       await agencyStore.fetchUserAgencies();
     }
     // If ?clubId= was specified (e.g. from a club dashboard's "Member Management" link),
@@ -4536,11 +4540,8 @@ onMounted(async () => {
   } catch {
     // ignore (best effort)
   }
-  // Start every request concurrently, but only block rendering on the user list.
-  // Agencies/packages only feed filter dropdowns and modals, so they resolve in the
-  // background without holding up the table.
+  // Start agency hydration concurrently (onboarding packages load lazily when Create User opens).
   const agenciesReady = fetchAgencies().catch(() => {});
-  fetchPackages().catch(() => {});
   await fetchUsers();
   // Default agency/org selection depends on the org catalog being present.
   agenciesReady.then(() => resolveDefaultAgencyAndOrg());

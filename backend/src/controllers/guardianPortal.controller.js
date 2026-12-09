@@ -3,7 +3,7 @@ import { listEnrollmentCopies } from '../services/guardianEnrollmentCopies.servi
 import { attachGuardianSchoolAffiliations } from '../services/guardianSchoolAffiliations.service.js';
 import { guardianCanReadIntakeDocuments } from '../utils/guardianDocumentAccess.js';
 import pool from '../config/database.js';
-import {guardianCareContexts,guardianServiceContext} from '../services/clientServiceEnrollment.service.js';
+import {guardianCareContextsBatch,guardianServiceContext} from '../services/clientServiceEnrollment.service.js';
 import { fetchSkillBuildersGroupProvidersForPortal } from '../services/skillBuildersEventProviders.service.js';
 import Agency from '../models/Agency.model.js';
 import ClientGuardian from '../models/ClientGuardian.model.js';
@@ -170,7 +170,10 @@ export const getGuardianPortalOverview = async (req, res, next) => {
       } catch (error) { console.warn('Enrollment texting activation deferred', { code: error.code || 'consent_review_required' }); }
     }
     let guardianClients = await attachGuardianSchoolAffiliations((linkedClients || []).map(enrichGuardianClientRow), { guardianUserId: uid, providerClientIds: eventVisibleClients.map(c => Number(c.client_id)), documentClientIds: documentVisibleClients.map(c => Number(c.client_id)) });
-    await Promise.all(guardianClients.map(async client=>{client.care_contexts=await guardianCareContexts(client,uid);}));
+    const careContextMap = await guardianCareContextsBatch(guardianClients);
+    for (const client of guardianClients) {
+      client.care_contexts = careContextMap.get(Number(client.client_id)) || [];
+    }
     guardianClients = await attachCaseloadIdentities(guardianClients, { idKey: 'client_id' });
     const meRaw = guardianClients.find((c) => String(c?.relationship_type || '').toLowerCase() === 'self') || null;
     const me = meRaw || null;

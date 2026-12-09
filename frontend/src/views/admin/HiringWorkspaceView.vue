@@ -26,13 +26,13 @@
   </main>
 </template>
 <script setup>
-import {computed,ref,watch} from 'vue';
+import {computed,defineAsyncComponent,ref,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
 import {useAgencyStore} from '../../store/agency';
 import {usePlotlineCompanyScope} from '../../composables/usePlotlineCompanyScope';
 import api from '../../services/api';
 import HiringHubSwitcher from '../../components/hiring/HiringHubSwitcher.vue';
-import HiringCandidatesView from './HiringCandidatesView.vue';
+const HiringCandidatesView = defineAsyncComponent(() => import('./HiringCandidatesView.vue'));
 const route=useRoute(),router=useRouter(),agencyStore=useAgencyStore();
 const companyScope=usePlotlineCompanyScope(route,agencyStore);
 const orgPrefix=computed(()=>route.params.organizationSlug?`/${route.params.organizationSlug}`:'');
@@ -84,7 +84,7 @@ async function showNotHired({agencyId}){ await router.push({path:orgPrefix.value
 async function load(){
  const current=++version;loading.value=true;error.value='';rows.value=[];
  try {
-  const {data}=await api.get('/hiring/workspace',{params:{...listQuery(),stage:stage.value}});
+  const {data}=await api.get('/hiring/workspace',{params:{...listQuery(),stage:stage.value},skipGlobalLoading:true});
   if(current!==version)return;
   companies.value=data.companies||[];rows.value=data.rows||[];summary.value=data.summary||{};total.value=Number(data.total||0);
  }catch(e){if(current===version)error.value=e.response?.data?.error?.message||'Could not load the hiring workspace. Please refresh to retry.';}

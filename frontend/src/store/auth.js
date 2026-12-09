@@ -49,7 +49,41 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref(storedUser);
   const loginVisitId = ref(sessionStorage.getItem('eventSplashVisit') || crypto.randomUUID());
   sessionStorage.setItem('eventSplashVisit', loginVisitId.value);
+  const lastVerifiedAt = ref(0);
+  const lastVerifiedUserId = ref(null);
   let userRefreshGeneration = 0;
+
+  const markStartupVerified = (serverUser = null) => {
+    if (serverUser && typeof serverUser === 'object') {
+      const prev = user.value || {};
+      const merged = {
+        ...prev,
+        ...serverUser,
+        capabilities: {
+          ...(prev.capabilities || {}),
+          ...(serverUser.capabilities || {})
+        }
+      };
+      if (!Array.isArray(serverUser.credentialingAgencyIds) && Array.isArray(prev.credentialingAgencyIds)) {
+        merged.credentialingAgencyIds = prev.credentialingAgencyIds;
+      }
+      if (!Array.isArray(serverUser.payrollAgencyIds) && Array.isArray(prev.payrollAgencyIds)) {
+        merged.payrollAgencyIds = prev.payrollAgencyIds;
+      }
+      if (!Array.isArray(serverUser.departmentAgencyIds) && Array.isArray(prev.departmentAgencyIds)) {
+        merged.departmentAgencyIds = prev.departmentAgencyIds;
+      }
+      user.value = merged;
+      try { localStorage.setItem('user', JSON.stringify(merged)); } catch { /* ignore */ }
+    }
+    lastVerifiedAt.value = Date.now();
+    lastVerifiedUserId.value = user.value?.id != null ? Number(user.value.id) : null;
+  };
+
+  const isRecentlyVerified = (maxAgeMs = 15000) => {
+    const uid = user.value?.id != null ? Number(user.value.id) : null;
+    return !!(uid && lastVerifiedUserId.value === uid && (Date.now() - lastVerifiedAt.value) < maxAgeMs);
+  };
   if (isDemoWindowSession()) {
     token.value = getDemoWindowToken();
   }
@@ -129,6 +163,8 @@ export const useAuthStore = defineStore('auth', () => {
       clearDemoWindowSession();
     }
     token.value = null;
+    lastVerifiedAt.value = 0;
+    lastVerifiedUserId.value = null;
     clearUnifiedInboxCache();
     clearScheduleSummaryCache();
     user.value = null;
@@ -468,6 +504,8 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     passwordlessLogin,
     logout,
-    refreshUser
+    refreshUser,
+    markStartupVerified,
+    isRecentlyVerified
   };
 });

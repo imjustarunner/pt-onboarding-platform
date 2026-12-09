@@ -23,7 +23,7 @@ import { nluCompactMark, tenantFaviconUrl } from '../utils/tenantBrandAssets.js'
 const _themeInflight = new Map();  // cacheKey → Promise
 const _themeCache    = new Map();  // cacheKey → { data, ts }
 const _themeFailUntil = new Map(); // cacheKey → ts (skip refetch until)
-const THEME_CACHE_TTL_MS = 5000;
+const THEME_CACHE_TTL_MS = 60000;
 // After a theme fetch fails (e.g. 403 from an edge rate-block, or a network
 // error), do NOT refetch the same portal for this long. Without this, a reactive
 // re-trigger loops on /agencies/portal/:slug/theme, which both floods the console
