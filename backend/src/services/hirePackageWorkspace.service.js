@@ -62,6 +62,26 @@ export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
     ORDER BY a.id DESC`, [userId,agencyId]) : [[]];
   const [submissions] = await db.execute('SELECT phase, step_key FROM hire_portal_submissions WHERE user_id = ? AND completed_at IS NOT NULL', [userId]);
   const prehireFiles = await listPrehireReceiptFiles(userId, agencyId, db);
+  const [staffEvidenceRows] = await db.execute(
+    `SELECT id, title, doc_type, note_text, original_name FROM user_admin_docs
+     WHERE user_id = ? AND doc_type IN ('employment_contract', 'onboarding_step_evidence')
+       AND storage_path IS NOT NULL AND COALESCE(is_deleted, 0) = 0 ORDER BY id DESC`,
+    [userId]
+  );
+  const staffEvidenceFiles = (staffEvidenceRows || [])
+    .filter((row) => {
+      try {
+        return Number(JSON.parse(row.note_text || '{}')?.agencyId) === Number(agencyId);
+      } catch {
+        return false;
+      }
+    })
+    .map((row) => ({
+      id: row.id,
+      title: row.title || row.original_name || 'Staff evidence',
+      phase: row.doc_type === 'employment_contract' ? 'pre_hire' : 'onboarding',
+      kind: row.doc_type === 'employment_contract' ? 'agreement_evidence' : 'onboarding_evidence'
+    }));
   const workflowFiles = ctx.journey.onboarding_completed_at || ctx.journey.prehire_completed_at
     ? await submittedWorkflowFiles(userId, agencyId, null, db) : [];
   let credentialReview = null;
@@ -106,6 +126,7 @@ export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
     credentialReview: phase === 'pre_hire' ? credentialReview : null,
     files: [
       ...(phase === 'pre_hire' ? prehireFiles : []),
+      ...staffEvidenceFiles.filter(file => file.phase === phase).map(({ id, title, kind }) => ({ id, title, kind })),
       ...workflowFiles.filter(file => file.phase === phase).map(({ id, title }) => ({ id, title, kind: 'workflow' }))
     ],
     tasks: tasks.filter(t => taskPhase(t, ctx.user.status) === phase).map(t => ({
@@ -243,6 +264,22 @@ export async function readHirePackageArtifact({ userId, agencyId, kind, id }, db
     const [[row]] = await db.execute('SELECT storage_path FROM user_admin_docs WHERE id=? AND user_id=? AND COALESCE(is_deleted,0)=0', [id, userId]);
     if (!row?.storage_path) return null;
     return { bytes: await StorageService.readObject(row.storage_path), filename: file.title, contentType: 'application/octet-stream' };
+  }
+  if (kind === 'agreement_evidence' || kind === 'onboarding_evidence') {
+    if (!Number.isSafeInteger(Number(id)) || Number(id) < 1) return null;
+    const docType = kind === 'agreement_evidence' ? 'employment_contract' : 'onboarding_step_evidence';
+    const [[row]] = await db.execute(
+      'SELECT storage_path, note_text, original_name, title FROM user_admin_docs WHERE id=? AND user_id=? AND doc_type=? AND COALESCE(is_deleted,0)=0',
+      [id, userId, docType]
+    );
+    let details = {};
+    try { details = JSON.parse(row?.note_text || '{}'); } catch { /* ignore */ }
+    if (!row?.storage_path || Number(details?.agencyId) !== Number(agencyId)) return null;
+    return {
+      bytes: await StorageService.readObject(row.storage_path),
+      filename: row.original_name || `${row.title || 'evidence'}.pdf`,
+      contentType: 'application/pdf'
+    };
   }
   return null;
 }

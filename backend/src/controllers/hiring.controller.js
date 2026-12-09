@@ -4183,17 +4183,26 @@ export const sendPreHire = async (req, res, next) => {
     if (preparedPacket.workflow.supervisorRole) req.body.contractTokens = { ...req.body.contractTokens,
       IS_SUPERVISOR: '1', SUPERVISOR_DUTIES: preparedPacket.workflow.supervisorClause };
 
+    const { findActivePriorAgreementEvidence } = await import('../services/hireAgreementEvidence.service.js');
+    const priorAgreementEvidence = req.body?.priorAgreementSatisfied === true
+      ? await findActivePriorAgreementEvidence({ userId: candidateUserId, agencyId })
+      : null;
+    const suppressAgreementSignature = !!priorAgreementEvidence;
+
     const [[contractSettingsRow]] = await pool.execute('SELECT prehire_settings FROM agencies WHERE id = ?', [agencyId]);
     const contractSettings = parsePrehireSettings(contractSettingsRow?.prehire_settings);
     const configId = Number(req.body.contractConfigId || preparedPacket.contractConfigId || contractSettings.default_contract_config_id);
-    if (!configId) return res.status(400).json({ error: { message: 'Choose a Contract Generator configuration and preview the completed agreement before sending.' } });
-    const { previewCandidateContract } = await import('../services/contractGenerator.service.js');
-    const checkedContract = await previewCandidateContract({ agencyId, candidateUserId, configId,
-      templateId: Number(req.body.contractBuilderTemplateId) || null, tokens: req.body.contractTokens || {},
-      compensationLevel: req.body.compensationLevel, officeLocationId: req.body.officeLocationId,
-      compensationCategory: req.body.compensationCategory, credentialOverride: req.body.credential || null });
-    if (checkedContract.unresolvedTokens?.length) return res.status(400).json({ error: { message: `Complete these contract fields: ${checkedContract.unresolvedTokens.join(', ')}` } });
-    if (req.body.contractPreviewHash && req.body.contractPreviewHash !== checkedContract.previewHash) return res.status(409).json({ error: { message: 'Contract settings changed. Update and review the agreement preview before sending.' } });
+    let checkedContract = null;
+    if (!suppressAgreementSignature) {
+      if (!configId) return res.status(400).json({ error: { message: 'Choose a Contract Generator configuration and preview the completed agreement before sending.' } });
+      const { previewCandidateContract } = await import('../services/contractGenerator.service.js');
+      checkedContract = await previewCandidateContract({ agencyId, candidateUserId, configId,
+        templateId: Number(req.body.contractBuilderTemplateId) || null, tokens: req.body.contractTokens || {},
+        compensationLevel: req.body.compensationLevel, officeLocationId: req.body.officeLocationId,
+        compensationCategory: req.body.compensationCategory, credentialOverride: req.body.credential || null });
+      if (checkedContract.unresolvedTokens?.length) return res.status(400).json({ error: { message: `Complete these contract fields: ${checkedContract.unresolvedTokens.join(', ')}` } });
+    }
+    if (!suppressAgreementSignature && req.body.contractPreviewHash && req.body.contractPreviewHash !== checkedContract?.previewHash) return res.status(409).json({ error: { message: 'Contract settings changed. Update and review the agreement preview before sending.' } });
     req.body.contractConfigId = configId;
 
     // 1. Promote to PENDING_SETUP (or keep if already there)
@@ -4414,6 +4423,7 @@ export const sendPreHire = async (req, res, next) => {
       return n;
     };
 
+    if (!suppressAgreementSignature) {
     try {
       let jobDefaultConfigId = null;
       try {
@@ -4504,6 +4514,7 @@ export const sendPreHire = async (req, res, next) => {
     } catch (contractErr) {
       console.warn('[sendPreHire] contract generate failed:', contractErr?.message || contractErr);
       contractWarning = contractErr?.message || 'Failed to generate employment contract.';
+    }
     }
 
     if (contractWarning) return res.status(400).json({ error: { message: contractWarning, code: 'CONTRACT_REQUIRED' } });

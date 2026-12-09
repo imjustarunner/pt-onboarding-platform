@@ -1,5 +1,6 @@
 import { loadHireFingerprintingGuide } from './hireFingerprintingGuide.service.js';
 import { PREHIRE_OVERRIDE_PREFIX,applyPrehireStepOverrides } from '../utils/hirePrehireStepOverrides.js';
+import { ONBOARDING_ACTION_PREFIX, applyOnboardingStepActions } from '../utils/hireOnboardingStepActions.js';
 import {hireModeRequiresPortalPassword} from '../utils/hireAccountMode.js';
 import { schoolAvailabilityStep, validateSchoolServiceAvailability } from '../utils/schoolServiceAvailability.js';
 import { persistSchoolServiceAvailability } from './schoolServiceAvailability.service.js';
@@ -33,14 +34,14 @@ export async function portalPacket(userId, agencyId, db = pool) {
 }
 
 export async function portalStepSubmissions(userId, { completionOnly = false, handbookMetadata = false } = {}) {
-  const valueColumn = !completionOnly ? 'encrypted_value,' : `CASE WHEN step_key LIKE '${PREHIRE_OVERRIDE_PREFIX}%'${handbookMetadata ? " OR step_key = 'handbook'" : ''} THEN encrypted_value END AS encrypted_value,`;
+  const valueColumn = !completionOnly ? 'encrypted_value,' : `CASE WHEN step_key LIKE '${PREHIRE_OVERRIDE_PREFIX}%'${handbookMetadata ? ` OR step_key = 'handbook' OR step_key LIKE '${ONBOARDING_ACTION_PREFIX}%'` : ''} THEN encrypted_value END AS encrypted_value,`;
   const [rows] = await pool.execute(`SELECT phase, step_key, ${valueColumn} completed_at FROM hire_portal_submissions WHERE user_id = ?`, [userId]);
-  return Object.fromEntries(rows.map((r) => [`${r.phase}:${r.step_key}`, { value: !completionOnly || r.step_key.startsWith(PREHIRE_OVERRIDE_PREFIX) || (handbookMetadata && r.step_key === 'handbook' && r.encrypted_value) ? JSON.parse(decryptGuardianIntake(jsonObject(r.encrypted_value))) : {}, completedAt: r.completed_at }]));
+  return Object.fromEntries(rows.map((r) => [`${r.phase}:${r.step_key}`, { value: !completionOnly || r.step_key.startsWith(PREHIRE_OVERRIDE_PREFIX) || (handbookMetadata && r.encrypted_value && (r.step_key === 'handbook' || r.step_key.startsWith(ONBOARDING_ACTION_PREFIX))) ? JSON.parse(decryptGuardianIntake(jsonObject(r.encrypted_value))) : {}, completedAt: r.completed_at }]));
 }
 
 export function requiredSubmissionKeys(steps, hasWorkEmail = false) {
   const savedKinds = new Set(['school-availability', 'user-setup', 'staff-communications', 'clinical-profile', 'profile', 'headshot', 'handbook', 'work-email', 'upload', 'video', 'meeting', 'link', 'acknowledgement', 'fingerprinting']);
-  return steps.filter((step) => !step.staffOverride && step.required !== false && savedKinds.has(step.kind)
+  return steps.filter((step) => !step.staffOverride && !step.staffDecision && step.required !== false && savedKinds.has(step.kind)
     && !(step.kind === 'work-email' && hasWorkEmail)).map((step) => step.key);
 }
 
@@ -296,6 +297,7 @@ export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks,
     add(phase, { key: 'review', kind: 'review', title: 'Final review', required: false, complete: phase === 'pre_hire' ? prehireClosed : onboardingClosed });
   }
   steps.pre_hire=applyPrehireStepOverrides(steps.pre_hire,submissions);
+  steps.onboarding=applyOnboardingStepActions(steps.onboarding,submissions);
   if (previewPacket) return {
     config, steps, assignedOffice: user.work_location || '', supervisor: { name: config.supervisorName || '' },
     progress: { pre_hire: summarizeSteps(steps.pre_hire) },

@@ -62,6 +62,7 @@
         <p>Candidate response · {{ current.credentialReview.confirmed || 'No credentials listed' }}</p>
         <p v-if="current.credentialReview.agreement !== current.credentialReview.confirmed">Review the updated credentials before confirming the person’s credential record.</p>
       </section>
+      <OnboardingStepActions v-if="phase === 'onboarding' && !current.preparing" :key="'osa-' + agencyId + '-' + userId" :user-id="userId" :agency-id="agencyId" @changed="load" />
       <section v-if="current.files?.length || signedTasks.length" class="card">
         <h3>Submitted {{ phaseLabel.toLowerCase() }} documents</h3>
         <ul class="assignments">
@@ -86,6 +87,7 @@ import api from '../../services/api';
 import IssuedChecklistPreview from '../../components/hiring/IssuedChecklistPreview.vue';
 import HiringPersonBar from '../../components/hiring/HiringPersonBar.vue';
 import ManageHireTraining from '../../components/hiring/ManageHireTraining.vue';
+import OnboardingStepActions from '../../components/hiring/OnboardingStepActions.vue';
 import TrainingReviewPreview from '../../components/hiring/TrainingReviewPreview.vue';
 import HireWorkflowEditor from '../../components/admin/HireWorkflowEditor.vue';
 import HirePackageContents from '../../components/hiring/HirePackageContents.vue';

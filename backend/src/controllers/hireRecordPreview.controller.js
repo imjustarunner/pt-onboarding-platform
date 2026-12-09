@@ -37,10 +37,10 @@ export async function previewIssuedChecklist(req, res, next) {
     const items = workflow.steps[phase].map(step => {
       const learning = step.learningId && training.find(row => row.id === step.learningId);
       return { key: step.key, title: step.title, required: step.required !== false,
-        status: step.staffOverride ? 'Staff exception' : step.complete ? 'Completed' : step.submissionComplete ? 'Awaiting review' : step.kind === 'unavailable' ? 'Blocked' : step.task?.status === 'in_progress' || learning ? 'In progress' : 'Outstanding',
+        status: step.staffOverride ? 'Staff exception' : step.staffDecision?.action === 'override_waive' ? 'Staff waived' : step.staffDecision?.action === 'mark_complete' ? 'Staff completed' : step.complete ? 'Completed' : step.submissionComplete ? 'Awaiting review' : step.kind === 'unavailable' ? 'Blocked' : step.task?.status === 'in_progress' || learning ? 'In progress' : 'Outstanding',
         documentTaskId: step.task?.taskType === 'document' ? step.task.id : null,
         moduleId: step.task?.taskType === 'training' ? step.task.referenceId : null,
-        instructions: step.instructions || '', completedAt: step.task?.completedAt || learning?.completed_at || step.staffOverride?.at || null,
+        instructions: step.instructions || '', completedAt: step.task?.completedAt || learning?.completed_at || step.staffOverride?.at || step.staffDecision?.at || null,
         activeSeconds: learning && learning.seconds != null ? Number(learning.seconds) : null };
     });
     res.set('Cache-Control','private, no-store').json({ phase, items, progress:workflow.progress[phase],

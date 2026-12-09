@@ -166,6 +166,7 @@
         <iframe v-if="contractPreview" ref="contractPreviewFrame" class="sph-preview" :srcdoc="contractHandbookSrcdoc(contractPreview.html)" sandbox="allow-scripts" title="Candidate employment agreement preview" />
         <StandardAgreementApproval v-if="requiresActivation" :agency-id="agencyId" :config-id="Number(contractConfigId)" :agency-name="contractOverrides.COMPANY_NAME || wizardTokens.COMPANY_NAME || 'this organization'" :preview-ready="!!contractPreview?.html?.trim() && previewMatches && !contractPreview.unresolvedTokens?.length" :library-url="contractsPath" @approved="refreshContractLibrary" />
         <label v-if="contractPreview && previewMatches && !contractPreview.unresolvedTokens?.length" class="sph-check"><input v-model="contractReviewed" type="checkbox" />I reviewed this agreement and its values.</label>
+        <AgreementEvidence :user-id="Number(userId)" :agency-id="agencyId" step-key="agreement" :template-id="contractConfigId" :pre-send="true" :existing-evidence="priorAgreementEvidence" @saved="onPriorAgreementSaved" />
       </section>
 
       <section v-show="setupStep === 2" class="sph-card">
@@ -242,10 +243,10 @@
       <section v-show="setupStep === 4" class="sph-card">
         <h2>Preview the candidate portal</h2>
         <p class="muted">Walk through the branded portal and open the agreement, background check authorization, and other materials before sending.</p>
-        <button class="btn btn-secondary" type="button" :disabled="portalPreviewLoading || !contractReviewed || !previewMatches || uploadingFiles" @click="openPortalPreview">Preview candidate portal</button>
+        <button class="btn btn-secondary" type="button" :disabled="portalPreviewLoading || !agreementSatisfied || uploadingFiles" @click="openPortalPreview">Preview candidate portal</button>
         <p v-if="portalPreviewError" class="error" role="alert">{{ portalPreviewError }}</p>
         <p v-if="stepsReviewed" role="status" class="sph-ok">Candidate portal reviewed.</p>
-        <p v-else-if="!contractReviewed || !previewMatches" class="muted">Review the current agreement in Contract &amp; cosigners first.</p>
+        <p v-else-if="!agreementSatisfied" class="muted">Review the current agreement or attach prior signed agreement evidence in Contract &amp; cosigners first.</p>
       </section>
 
       <section v-show="setupStep === 5" class="sph-card">
@@ -254,9 +255,9 @@
         <ol class="sph-final-sequence"><li v-for="item in candidateSteps" :key="item.key"><strong>{{ item.title }}</strong> · {{ item.action }}<span class="muted small">{{ item.source }}</span></li></ol>
         <p>Workplace handbook: internal reference available during pre-hire; review and signed acknowledgment during onboarding.</p>
         <p v-if="!stepsReviewed" class="error">Open the candidate portal preview and choose Looks good before sending.</p>
-        <p>Agreement: {{ agreementBuilder?.options.find(option => option.value === agreementVariant)?.label || contractConfigs.find(c => c.id === contractConfigId)?.name || 'Choose an agreement' }} · {{ contractReviewed ? 'Preview reviewed' : 'Preview must be reviewed' }}</p>
+        <p>Agreement: {{ priorAgreementEvidence ? `Prior signed agreement attached (v${priorAgreementEvidence.version || 1})` : `${agreementBuilder?.options.find(option => option.value === agreementVariant)?.label || contractConfigs.find(c => c.id === contractConfigId)?.name || 'Choose an agreement'} · ${contractReviewed ? 'Preview reviewed' : 'Preview must be reviewed'}` }}</p>
         <p>Compensation: Category {{ contract.compensationCategory || 'not selected' }}, Level {{ contract.compensationLevel || 'not selected' }}</p>
-        <p v-if="!contractReviewed || !previewMatches" class="error">Return to Contract &amp; cosigners, update the preview, and confirm you reviewed it.</p>
+        <p v-if="!agreementSatisfied" class="error">Return to Contract &amp; cosigners, update the preview, and confirm you reviewed it.</p>
         <p>Cosigners: {{ chosenSignerNames || 'None selected' }}</p>
         <p v-if="extraFiles.length">Additional employee files: {{ extraFiles.map(f => f.title || f.name).join(', ') }}</p>
         <p v-if="missingResources.length" class="error">Attach the missing resources in Select materials: {{ missingResources.map(r => r.title || 'Untitled step').join(', ') }}.</p>
@@ -321,6 +322,7 @@
 
 <script setup>
 import PrehireReferenceGate from '../../components/hiring/PrehireReferenceGate.vue';
+import AgreementEvidence from '../../components/hiring/AgreementEvidence.vue';
 import IssuedChecklistPreview from '../../components/hiring/IssuedChecklistPreview.vue';
 import HiringPersonBar from '../../components/hiring/HiringPersonBar.vue';
 import { prehireIssueDestination } from '../../utils/nluPrehireForm.js';
@@ -721,6 +723,7 @@ const initiate = async () => {
         contractBuilderTemplateId: null,
         libraryContractTemplateId: libraryContractTemplateId.value,
         includeSupervisor: effectiveIncludeSupervisor.value,
+        priorAgreementSatisfied: !!priorAgreementEvidence.value,
         ...invitationMessage()
       },
       { params: { agencyId: agencyId.value }, skipGlobalLoading: true }
@@ -778,6 +781,13 @@ watch(setupStep, async () => {
 const contractFields = [{ key: 'COMPANY_NAME', label: 'Employer name' }, { key: 'COMPANY_ADDRESS', label: 'Employer address' }, { key: 'JOB_TITLE', label: 'Employment title' }, { key: 'ROLE_LABEL', label: 'Role label' }, { key: 'SERVICE_FOCUS', label: 'Service focus' }, { key: 'LICENSE_TYPE', label: 'License / credential' }, { key: 'ASSIGNED_OFFICE_NAME', label: 'Assigned office' }, { key: 'ASSIGNED_OFFICE_ADDRESS', label: 'Office address' }];
 const visibleContractFields = computed(()=>contractFields.filter(field=>contractTenant.value!=='isi'||field.key!=='SERVICE_FOCUS'));
 const contractOverrides = reactive({}), contractPreview = ref(null), contractReviewed = ref(false), previewBusy = ref(false), previewError = ref('');
+const priorAgreementEvidence = ref(null);
+function onPriorAgreementSaved(data) {
+  if (data?.evidence) {
+    priorAgreementEvidence.value = data.evidence;
+    contractReviewed.value = true;
+  }
+}
 const showSchoolDays = computed(() => schoolDaysEnabled.value && /\bschools?\b/i.test(contractOverrides.SERVICE_FOCUS || ''));
 watch(showSchoolDays, visible => { if (!visible) contract.minDays = ''; });
 const contractsPath = computed(() => orgPath(`/admin/contracts?agencyId=${agencyId.value}&candidateUserId=${userId.value}&tab=library`));
@@ -871,7 +881,7 @@ async function openEmailPreview() {
 }
 const candidateSteps = computed(() => {
   const result = standardPrehireSteps.map(item => item.key === 'agreement'
-    ? {...item, agreementReady: contractReviewed.value && previewMatches.value}
+    ? {...item, agreementReady: agreementSatisfied.value}
     : item);
   for (const doc of availableJobDocs.value.filter(d => d.selected && !d.templateId)) {
     result.push({ key: `doc-${doc.id}`, documentId: doc.bodyHtml || doc.filePath ? String(doc.id) : null, title: doc.title, source: docSource(doc),
@@ -933,6 +943,7 @@ function setAdditionalContractField(key, value) {
 }
 const lastPreviewInput = ref('');
 const previewMatches = computed(() => lastPreviewInput.value === JSON.stringify(previewInput.value));
+const agreementSatisfied = computed(() => !!priorAgreementEvidence.value || (contractReviewed.value && previewMatches.value && !!contractPreview.value && !contractPreview.value.unresolvedTokens?.length));
 const previewInput = computed(() => ({ compensationLevel: contract.compensationLevel, officeLocationId: officeLocationId.value, configId: contractConfigId.value, tokens: contractTokens.value, compensationCategory: contract.compensationCategory || inferredCategory.value, credential: contractCredential.value }));
 watch(previewInput, () => { contractReviewed.value = false; }, { deep: true });
 const missingResources = computed(() => (portalWorkflow.value.resources || []).filter(r => !r.title?.trim() || (r.kind === 'document' ? !r.templateId : r.kind === 'fingerprinting' ? !fingerprintingAvailable.value : r.required !== false && !r.url)));
@@ -945,8 +956,8 @@ const sendBlocker = computed(() => {
   if (draftSaveError.value) return draftSaveError.value;
   if (missingResources.value.length || missingJobDocuments.value.length) return 'Finish attaching the missing materials under Select materials.';
   if (portalWorkflow.value.supervisorRole && (!portalWorkflow.value.supervisorClause || !portalWorkflow.value.supervisorTemplateId)) return 'Select the supervisor duties and acknowledgement under Role & supervision.';
-  if (!compensationChosen.value) return 'Choose compensation under Contract & cosigners.';
-  if (!contractReviewed.value || !previewMatches.value || !contractPreview.value || contractPreview.value.unresolvedTokens?.length) return 'Update and review the agreement under Contract & cosigners.';
+  if (!compensationChosen.value && !priorAgreementEvidence.value) return 'Choose compensation under Contract & cosigners.';
+  if (!agreementSatisfied.value) return 'Update and review the agreement under Contract & cosigners.';
   if (!stepsReviewed.value) return 'Open the candidate portal preview and choose Looks good.';
   if (prehirePackageId.value && Number(packageDetails.value?.id) !== Number(prehirePackageId.value)) return 'Wait for the selected collection to load or choose a different collection.';
   return '';
