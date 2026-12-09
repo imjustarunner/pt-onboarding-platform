@@ -92,6 +92,9 @@ async function load() {
   error.value = '';
   try {
     const {data} = await api.get(path(), {params:{agencyId:props.agencyId, diagnosisHistory:'1'},skipGlobalLoading:true});
+    if (!Array.isArray(data?.diagnoses) || !Array.isArray(data.diagnosisSets)) {
+      throw new Error('Incomplete diagnosis context');
+    }
     if (version === own) chart.value = data;
   } catch (e) {
     if (version === own) { chart.value = null; error.value = e.response?.data?.error?.message || 'Could not load diagnosis history.'; }
