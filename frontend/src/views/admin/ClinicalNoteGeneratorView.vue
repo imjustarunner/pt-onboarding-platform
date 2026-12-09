@@ -11648,7 +11648,22 @@ async function reopenArchivedDraft() {
     }
     await loadDraftIntoWorkspace(data.draft, { preserveWorkQueueItemId: !!activeWorkQueueItemId.value, expectedClientId: effectiveClientId.value });
   } catch (error) {
-    if (current()) archiveMessage.value = error?.response?.data?.error?.message || error.message || 'Could not reopen this draft.';
+    if (!current()) return;
+    archiveMessage.value = error?.response?.data?.error?.message || error.message || 'Could not reopen this draft.';
+    if (error?.response?.data?.error?.code === 'CLINICAL_DRAFT_CONFLICT') {
+      try {
+        const latest = await fetchWorkspaceDraft(id, agencyId);
+        if (!current()) return;
+        if (!latest) {
+          archiveMessage.value = 'This draft is no longer available. Open the appointment from My Schedule.';
+          return;
+        }
+        // This preview is read-only. A changed revision must be shown before any further write.
+        await loadDraftIntoWorkspace(latest, { preserveWorkQueueItemId: !!activeWorkQueueItemId.value, expectedClientId: effectiveClientId.value });
+      } catch {
+        if (current()) archiveMessage.value = 'The saved draft could not be checked. Open the appointment from My Schedule.';
+      }
+    }
   } finally { archivingDraft.value = false; }
 }
 
