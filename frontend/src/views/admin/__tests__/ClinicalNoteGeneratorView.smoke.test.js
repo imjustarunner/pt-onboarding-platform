@@ -2671,6 +2671,21 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       expect(api.patch).not.toHaveBeenCalled();
     } finally {wrapper.unmount();}
   });
+  it('reads the current snapshot without submitting another reopen if a second tab already reopened the draft',async()=>{
+    const {wrapper,state}=await revisionWorkspace();
+    const saved={...syntheticDraft(),archived_at:'2026-11-07T10:00:00Z'};
+    try {
+      await state.loadDraftIntoWorkspace(saved);
+      const latest=syntheticDraft(511,'reopened-elsewhere');
+      api.get.mockImplementation(async url=>({data:url==='/clinical-notes/recent'?{drafts:[latest]}:{}}));
+      api.post.mockRejectedValueOnce({response:{status:409,data:{error:{code:'CLINICAL_DRAFT_CONFLICT'}}}});
+      await wrapper.get('[data-testid="archived-draft"] button').trigger('click');
+      await flushPromises();
+      expect(state.draftRevision).toBe(latest.draftRevision);
+      expect(wrapper.find('[data-testid="archived-draft"]').exists()).toBe(false);
+      expect(api.post.mock.calls.filter(([path])=>path.endsWith('/archive'))).toHaveLength(1);
+    } finally {wrapper.unmount();}
+  });
   it('preserves local content when draft creation finds an existing authored record with the same narrative', async () => {
     const { wrapper, state } = await revisionWorkspace();
     state.draftId = null;
