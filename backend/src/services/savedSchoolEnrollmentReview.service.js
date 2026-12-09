@@ -135,6 +135,18 @@ export function savedEnrollmentProblems(submission, link, payload, now = Date.no
   if (email(submission.signer_email) !== email(guardian.email)) issues.push('The saved parent email differs from the original signer. Family identity review is required.');
   const roster = intakeChildRoster(data);
   if (!clients.length || roster.length !== clients.length || roster.some(c => !c.fullName || !/^\d{4}-\d{2}-\d{2}$/.test(c.dateOfBirth) || !Number.isFinite(Date.parse(c.dateOfBirth)) || new Date(c.dateOfBirth).toISOString().slice(0, 10) !== c.dateOfBirth || Date.parse(c.dateOfBirth) > now)) issues.push('Every child needs a saved name and valid date of birth.');
+  const normalizedName = value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  clients.forEach((identity, index) => {
+    const answer = data.responses?.clients?.[index] || {};
+    const first = answer.child_legal_first || answer.client_first;
+    const last = answer.child_legal_last || answer.client_last;
+    const dob = answer.child_dob || answer.client_dob || answer.date_of_birth;
+    if (first && identity.firstName && normalizedName(first) !== normalizedName(identity.firstName)
+      || last && identity.lastName && normalizedName(last) !== normalizedName(identity.lastName)
+      || dob && identity.dateOfBirth && String(dob).slice(0, 10) !== String(identity.dateOfBirth).slice(0, 10)) {
+      issues.push(`Child ${index + 1}: the saved identity and questionnaire details conflict. Family identity review is required.`);
+    }
+  });
   for (const capture of [data.smartSchoolRoi, data.smartDisclosure, ...Object.values(data.packetSections || {})].filter(Boolean)) {
     const signedEmail = capture.signerEmail || capture.signer?.email;
     if (signedEmail && email(signedEmail) !== email(guardian.email)) issues.push('An agreement was signed with a different parent email. Family review is required.');

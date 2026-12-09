@@ -143,3 +143,8 @@ it('makes staff acceptance a server-owned envelope field and preserves a complet
   expect(preserveStaffAcceptance(stored, { staffAcceptance: forged }).staffAcceptance).toEqual(stored.staffAcceptance);
   expect(staffAcceptanceMetadata(context)).toBeNull();
 });
+
+it.each([{ child_dob: '2017-02-03' }, { client_first: 'Different' }])('holds inconsistent saved child identity %j', answer => {
+  const sub = submission(); sub.intake_data.responses.clients = [answer];
+  expect(savedEnrollmentProblems(sub, link(), savedEnrollmentPayload(sub)).join(' ')).toMatch(/identity and questionnaire details conflict/);
+});
