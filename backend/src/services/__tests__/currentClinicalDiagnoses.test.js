@@ -27,7 +27,7 @@ describe('one current approved diagnostic presentation',()=>{
   expect(resolveCurrentClinicalDiagnoses({plans:[plan()],intake:{sourceImportedIntakeId:7,diagnosisDocumentedAt:'2026-12-06',diagnosisApprovedAt:'2026-12-06T16:00:00Z',diagnosesExplicitlyCleared:true,diagnoses:[]}})).toMatchObject({diagnoses:[],source:{kind:'intake'}});
  });
  it('loads scoped persisted sources and validates plan approval before resolving without any writes',async()=>{
-  const clinical={execute:vi.fn(async sql=>[sql.includes('clinical_client_context')?[]:[dx('F41.9','Earlier',{documentation_date:'2026-11-01'})]])};
+  const clinical={execute:vi.fn(async sql=>[(sql.includes('clinical_client_context') || sql.includes('clinical_diagnosis_set_uses'))?[]:[dx('F41.9','Earlier',{documentation_date:'2026-11-01'})]])};
   const full=plan();const model={listByClient:vi.fn(async()=>[{id:9,status:'active'}]),findById:vi.fn(async()=>full)};const approval=vi.fn(async()=>full.approval);
   const result=await loadCurrentClinicalDiagnoses({agencyId:2,clientId:7},{clinical,planModel:model,getApproval:approval,intake:null});expect(result.source.kind).toBe('treatment_plan');expect(model.listByClient).toHaveBeenCalledWith({agencyId:2,clientId:7});expect(approval).toHaveBeenCalledWith(full);expect(clinical.execute.mock.calls.every(([sql,args])=>sql.startsWith('SELECT')&&args[0]===2&&args[1]===7)).toBe(true);
  });

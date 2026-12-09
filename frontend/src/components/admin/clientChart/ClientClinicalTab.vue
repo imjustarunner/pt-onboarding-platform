@@ -1,6 +1,7 @@
 <template>
   <div class="detail-section cc-clinical-tab">
-    <ClinicalDiagnosisReviewPanel v-if="client?.id && client?.agency_id && canViewMedicalRecord && !isLearningClient" :agency-id="client.agency_id" :client-id="client.id" :provider-user-id="client.provider_id || client.provider_user_id || null" @changed="loadChartDiagnoses" />
+    <ClinicalDiagnosisSetHistory v-if="client?.id && client?.agency_id && canViewMedicalRecord && !isLearningClient" :key="client.agency_id+':'+client.id" :agency-id="client.agency_id" :client-id="client.id" @changed="loadChartDiagnoses" />
+    <ClinicalDiagnosisReviewPanel policy-only v-if="client?.id && client?.agency_id && canViewMedicalRecord && !isLearningClient" :agency-id="client.agency_id" :client-id="client.id" :provider-user-id="client.provider_id || client.provider_user_id || null" @changed="loadChartDiagnoses" />
     <div v-if="clinicalLoading" class="loading">Loading clinical chart…</div>
     <div v-else-if="clinicalError" class="error">{{ clinicalError }}</div>
 
@@ -74,7 +75,7 @@
 
       <div v-else class="cc-clinical-layout">
         <aside class="cc-clinical-col cc-clinical-col--left">
-          <section class="cc-card cc-clinical-card">
+          <section v-if="isLearningClient || !canViewMedicalRecord" class="cc-card cc-clinical-card">
             <h4 class="cc-clinical-card__title">
               {{ isLearningClient ? 'Areas of concern' : 'Current diagnoses and justifications' }}
             </h4>
@@ -411,6 +412,7 @@ import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue';
 import { useClientClinicalResponses } from '../../../composables/useClientClinicalResponses.js';
 import { useClientEncounters } from '../../../composables/useClientEncounters.js';
 import api from '../../../services/api.js';
+import ClinicalDiagnosisSetHistory from '../../clinical/ClinicalDiagnosisSetHistory.vue';
 import ClinicalDiagnosisReviewPanel from '../../clinical/ClinicalDiagnosisReviewPanel.vue';
 import { clinicalSummaryKeyInformation } from '../../../utils/clinicalSummaryProjection.js';
 

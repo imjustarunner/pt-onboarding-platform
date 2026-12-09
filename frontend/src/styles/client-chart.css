@@ -441,12 +441,16 @@
 }
 
 .client-chart.modal-content.large .cc-surface {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
+  display: block;
   min-height: 0;
-  max-height: 100%;
-  overflow-y: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.client-chart.modal-content.large .cc-surface > .tab-content {
+  height: auto;
+  max-height: none;
+  overflow: visible;
 }
 
 .cdp-page-shell {

@@ -2,7 +2,7 @@ import { loadClientDiagnosesWithReviews } from '../services/clinicalDiagnosisPol
 import {loadCurrentClinicalDiagnoses} from '../services/currentClinicalDiagnoses.service.js';
 import { requireNarrivaClient } from '../services/narrivaAccess.service.js';
 import { readClientClinicalContext, saveClientClinicalContext } from '../services/clientClinicalContext.service.js';
-import { diagnosisSetHistory } from "../services/clinicalDiagnosisSets.service.js";
+import { diagnosisFingerprint, diagnosisSetHistory } from "../services/clinicalDiagnosisSets.service.js";
 import { readStaffCareEligibility, requireStaffCareEligibility } from '../services/staffCareEligibility.service.js';
 import { logNoteAidChartEvent } from '../services/noteAidChartAudit.service.js';
 
@@ -14,6 +14,7 @@ export async function clientClinicalContext(req,res,next) {
       const scope = { agencyId, clientId };
       const context = await readClientClinicalContext(scope);
       const current = await loadCurrentClinicalDiagnoses(scope, {chartDiagnoses:context.diagnoses, chartContext:context});
+      const baseFingerprint = diagnosisFingerprint(current.diagnoses);
       if (current.diagnoses.some(row=>/^F43\.2/.test(row.icd10_code))) {
         const withReviews = await loadClientDiagnosesWithReviews(scope,undefined,{current});
         current.diagnoses = current.diagnoses.map((row,i)=>({...row,stressorEventMonth:row.stressor_event_month || row.stressorEventMonth || withReviews[i].review?.stressor_event_month || null}));
@@ -24,7 +25,7 @@ export async function clientClinicalContext(req,res,next) {
         history.canSetCurrent = (await readStaffCareEligibility(req.user.id, agencyId)).canProvideCare;
       }
       return res.set('Cache-Control','no-store').json({...context, diagnoses:current.diagnoses,
-        diagnosisSource:current.source, diagnosisImportWarnings:current.excluded, ...history});
+        baseFingerprint, diagnosisSource:current.source, diagnosisImportWarnings:current.excluded, ...history});
     }
     await requireStaffCareEligibility(req.user.id,agencyId);
     const result = await saveClientClinicalContext({agencyId,clientId,actorUserId:req.user.id,input:req.body});

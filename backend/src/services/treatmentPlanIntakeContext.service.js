@@ -45,10 +45,11 @@ export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=po
     const amended=await readIntakeAmendments({agencyId,clientId,intakeDraftId:draft.id,source:draft},clinical);
     if(amended.amendments.some(row=>row.approved_at)){
       const sections=Object.fromEntries(amended.sections.map(section=>[section.label || section.key,section.body]));
-      const diagnoses=amended.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1);
+      const published=amended.amendments.filter(a=>a.approved_at && a.changes.some(c=>c.key==='__diagnoses' && c.publishToCurrent!==false)).at(-1);
+      const diagnoses=published?.changes.find(c=>c.key==='__diagnoses' && c.publishToCurrent!==false);
       imported=treatmentPlanIntakeFields({...draft,note_body_enc:JSON.stringify({sections}),
         ...(diagnoses?{confirmed_dx_json:JSON.stringify({diagnoses:JSON.parse(diagnoses.after).map(d=>({...d,code:d.icd10Code}))})}:{})});
-      if(diagnoses){const approved=amended.amendments.filter(a=>a.approved_at && a.changes.some(c=>c.key==='__diagnoses')).at(-1);imported.diagnosisDocumentedAt=approved.approved_at;imported.diagnosisApprovedAt=approved.approved_at;imported.diagnosesExplicitlyCleared=JSON.parse(diagnoses.after).length===0;}
+      if(diagnoses){const approved=published;imported.diagnosisDocumentedAt=approved.approved_at;imported.diagnosisApprovedAt=approved.approved_at;imported.diagnosesExplicitlyCleared=JSON.parse(diagnoses.after).length===0;}
     }
   }
     if (imported) importedSources.push(imported);

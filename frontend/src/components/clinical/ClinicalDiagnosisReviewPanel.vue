@@ -1,9 +1,11 @@
 <template>
   <section class="diagnosis-review" aria-label="Diagnosis documentation and review">
     <div v-for="alert in alerts" :key="`${alert.code}:${alert.diagnosisId}`" class="diagnosis-alert" role="status">{{ alert.message }}</div>
-    <details :open="!embedded">
-      <summary>{{ embedded ? 'Supporting records and chart diagnosis history' : 'Current diagnoses and justifications' }}</summary>
+    <p v-if="policyOnly && importWarnings.length" role="status">Imported diagnoses need review.</p>
+    <details v-if="!policyOnly || canManagePermission" :open="!embedded && !policyOnly">
+      <summary>{{ policyOnly ? 'Supervisor diagnosis policy' : embedded ? 'Supporting records and chart diagnosis history' : 'Current diagnoses and justifications' }}</summary>
       <p v-if="loading">Loading diagnosis documentation…</p><p v-if="error" role="alert" class="error">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
+      <template v-if="!policyOnly">
       <p v-if="diagnosisSource">Current source: {{ sourceLabel }} · {{ diagnosisSource.documentedAt }}</p>
       <p v-if="importWarnings.length" role="status">Administrative or invalid entries were excluded from imported diagnoses. The original documents are retained. Review the diagnosis editor if a correction is needed.</p>
       <p v-if="!embedded">Each diagnosis includes its clinical justification. Open supporting records to document the evidence for that diagnosis.</p>
@@ -43,6 +45,7 @@
       </section>
       <p v-else-if="!loading && !diagnoses.length && !error">No active chart diagnoses.</p>
       <button type="button" :disabled="loading || busy" @click="load">Reload chart diagnoses</button>
+      </template>
       <form v-if="canManagePermission && !readOnly" data-note-field="supervisorPermission" class="supervisor-policy" @submit.prevent="savePermission">
         <strong>Supervisor permission for this provider</strong>
         <p>This preference covers the primary clinical diagnosis for this supervisee. Insurance claims require an F primary, except Medicaid H0002 screening with R69. Valid secondary diagnoses are reviewed separately.</p>
@@ -56,7 +59,7 @@
 </template>
 <script setup>
 import {computed,ref,watch} from 'vue';
-const props=defineProps({agencyId:{type:[String,Number],required:true},clientId:{type:[String,Number],required:true},providerUserId:{type:[String,Number],default:null},pendingDiagnoses:{type:Array,default:()=>[]},transport:Object,readOnly:Boolean,embedded:Boolean});
+const props=defineProps({agencyId:{type:[String,Number],required:true},clientId:{type:[String,Number],required:true},providerUserId:{type:[String,Number],default:null},pendingDiagnoses:{type:Array,default:()=>[]},transport:Object,readOnly:Boolean,embedded:Boolean,policyOnly:Boolean});
 const emit=defineEmits(['changed']);
 const diagnoses=ref([]),history=ref([]),documents=ref([]),alerts=ref([]),drafts=ref({}),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),primaryPreference=ref(''),permissionReason=ref('');
 const canManagePermission=ref(false),diagnosisSource=ref(null),importWarnings=ref([]);

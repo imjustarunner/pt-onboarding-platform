@@ -53,7 +53,7 @@
           </button>
         </div>
 
-        <div v-show="!headerCollapsed"><slot name="quick-actions" /></div>
+        <slot name="quick-actions" />
         </div>
 
         <div class="tab-content">
@@ -91,7 +91,7 @@ defineEmits(['close', 'update:activeTab', 'update:activeSub', 'alert-click', 'wo
 
 .cc-tab-rail { display:flex; align-items:center; gap:8px; }
 .cc-tab-rail .modal-tabs { flex:1; min-width:0; }
-.cc-page-navigation { margin:0 20px 16px; border:1px solid color-mix(in srgb,var(--cc-accent,#b18a36) 35%,var(--border,#d9e4f1)); border-top:3px solid var(--cc-accent,#b18a36); border-radius:0 0 12px 12px; overflow:hidden; background:color-mix(in srgb,var(--cc-accent,#b18a36) 5%,var(--bg,#fff)); }
+.cc-page-navigation { margin:0 0 12px; border:1px solid color-mix(in srgb,var(--cc-accent,#b18a36) 35%,var(--border,#d9e4f1)); border-top:0; border-radius:0 0 12px 12px; overflow:hidden; background:color-mix(in srgb,var(--cc-accent,#b18a36) 5%,var(--bg,#fff)); }
 .cc-page-navigation :deep(.profile-quick-actions) { border-bottom:0; background:transparent; padding-top:10px; }
 .cc-subnav {
   display: flex;
@@ -129,7 +129,7 @@ defineEmits(['close', 'update:activeTab', 'update:activeSub', 'alert-click', 'wo
 .cc-subnav__btn:focus-visible { outline:2px solid var(--primary,#166534); outline-offset:2px; }
 @media(max-width:600px) { .cc-tab-rail { display:flex; align-items:center; gap:8px; }
 .cc-tab-rail .modal-tabs { flex:1; min-width:0; }
-.cc-page-navigation { margin:0 20px 16px; border:1px solid color-mix(in srgb,var(--cc-accent,#b18a36) 35%,var(--border,#d9e4f1)); border-top:3px solid var(--cc-accent,#b18a36); border-radius:0 0 12px 12px; overflow:hidden; background:color-mix(in srgb,var(--cc-accent,#b18a36) 5%,var(--bg,#fff)); }
+.cc-page-navigation { margin:0 0 12px; border:1px solid color-mix(in srgb,var(--cc-accent,#b18a36) 35%,var(--border,#d9e4f1)); border-top:0; border-radius:0 0 12px 12px; overflow:hidden; background:color-mix(in srgb,var(--cc-accent,#b18a36) 5%,var(--bg,#fff)); }
 .cc-page-navigation :deep(.profile-quick-actions) { border-bottom:0; background:transparent; padding-top:10px; }
 .cc-subnav { padding:10px 12px; } .cc-subnav__label { width:100%; } .cc-tab-description { display:none; } }
 .cc-surface--collapsed .cc-tab-description { display: none; }

@@ -1521,8 +1521,14 @@
             <small class="hint">Review or edit this recommendation before completing review. It is included in the completed termination note.</small>
           </div>
           <section v-if="showStructuredChartPanel && chartDiagnosisMode !== 'none' && !chartNoteReadOnly && !signedNoteViewerId && (!narrivaPreGenerationRequired || displayPanels.length)" class="na-session-card" data-note-section="Diagnoses">
-            <ClientClinicalContextEditor v-if="isProgressAid && effectiveClientId && canRecordProgressPrimaryDiagnosis"
-              mode="diagnoses" :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId"
+            <label v-if="isProgressAid && encounterDiagnosisContext && !progressDiagnosisChange">Diagnosis set for this note
+              <select :value="diagnosisSetSource?.setId===encounterDiagnosisContext.earlier.id ? 'encounter' : 'newer'" @change="chooseEncounterDiagnoses($event.target.value==='newer')">
+                <option value="encounter">In effect on the service date · {{ encounterDiagnosisContext.earlier.effectiveDate }}</option>
+                <option value="newer">Newer chart set · {{ encounterDiagnosisContext.source.documentedAt }}</option>
+              </select>
+            </label>
+            <ClientClinicalContextEditor :key="diagnosisSetSource?.setId || diagnosisSetSource?.documentedAt" v-if="isProgressAid && effectiveClientId && canRecordProgressPrimaryDiagnosis"
+              mode="diagnoses" note-scoped :staged="progressDiagnosisChange" :encounter-rows="encounterDiagnosisContext ? chartDiagnoses : null" @staged="stageProgressDiagnoses" :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId"
               :date-of-service="dateOfService" :filter-diagnoses="canSelectProgressDiagnosis" :diagnosis-fallback="chartDiagnoses"
               :disabled="generating || preparingNarrivaCheck" :peer-save="clinicalContextPeerSave" @dirty="diagnosisChartDirty = $event"
               @saved="onClinicalContextSaved($event, 'diagnoses')" />
@@ -2165,7 +2171,7 @@ const activeNotePlan = computed(() => {
 });
 const activeTreatmentGoals = computed(() => activePlanGoals(activeNotePlan.value));
 const primaryChartDiagnosis = computed(() => {
-  if (isIntakeOutput.value && intakeDiagnosisRecommendations.value.length) return intakeDiagnosisRecommendations.value[0];
+  if (isIntakeOutput.value && (intakeDiagnosisSelectionReviewed.value || intakeDiagnosisRecommendations.value.length)) return intakeDiagnosisRecommendations.value[0] || null;
   const activeDiagnoses = (chartDiagnoses.value || []).filter(d => d && (d.is_active == null || Number(d.is_active) === 1));
   const primary = activeDiagnoses.find(d => Number(d.is_primary) === 1);
   if (primary) return primary;
@@ -3238,9 +3244,11 @@ async function reloadProgressDiagnoses() {
   await nextTick(); await checkSigningDiagnoses();
 }
 const intakeDiagnosisRecommendations = ref([]);
+const intakeDiagnosisSelectionReviewed = ref(false);
 const diagnosisQuery = ref('');
 const diagnosisAllowed = row => canSelectSessionDiagnosis(clinicalContextDiagnosisMode.value, row);
 function updateIntakeDiagnoses(rows) {
+  intakeDiagnosisSelectionReviewed.value = true;
   intakeDiagnosisRecommendations.value = rows;
   scheduleAutosave(600);
 }
@@ -3269,7 +3277,12 @@ function synchronizeIntakeFields() {
   if (!isIntakeOutput.value || !outputObj.value || chartNoteReadOnly.value || signedNoteViewerId.value) return;
   const sections = Object.fromEntries(mergedSectionEntries.value || []);
   const diagnoses = intakeDiagnoses(sections).filter((d) => chartDiagnosisMode.value !== 'none' && (chartDiagnosisMode.value !== 'zr_only' || isSocialDeterminantCode(d.icd10_code)));
-  intakeDiagnosisRecommendations.value = diagnoses.map((d) => { const old=intakeDiagnosisRecommendations.value.find(previous => previous.icd10_code === d.icd10_code); return {...d,id:old?.id,stressorEventMonth:old?.stressorEventMonth,generatedJustification:d.justification,justification:old && old.justification !== old.generatedJustification ? old.justification : d.justification}; });
+  if (!intakeDiagnosisSelectionReviewed.value) {
+    const carried = intakeDiagnosisRecommendations.value.filter(row => row.generatedJustification === undefined);
+    const suggestions = diagnoses.filter(row => !carried.some(existing => existing.icd10_code === row.icd10_code));
+    intakeDiagnosisRecommendations.value = [...carried, ...suggestions.map(row => ({...row, generatedJustification:row.justification}))]
+      .map((row,index) => ({...row, is_primary:index === 0 ? 1 : 0}));
+  }
   if (diagnoses.length) chartDiagnosticJustification.value = intakeSection(sections, 'Diagnostic Justification');
   const next = intakeAssessments(sections);
   chartMentalStatus.value = mergeGeneratedAssessment(chartMentalStatus.value, intakeAssessmentSnapshot.value?.mentalStatusExam, next.mentalStatusExam);
@@ -3290,7 +3303,10 @@ function draftStructuredChart() {
     presentingProblem: chartPresentingProblem.value,
     diagnosticJustification: recordDiagnosticJustification(),
     diagnoses: structuredChartDiagnoses.value,
+    ...(isProgressAid.value && progressDiagnosisChange.value ? {diagnosisChange:progressDiagnosisChange.value} : {}),
     intakeDiagnoses: intakeDiagnosisRecommendations.value,
+    intakeDiagnosisSelectionReviewed: intakeDiagnosisSelectionReviewed.value,
+    diagnosisSetSource:diagnosisSetSource.value,
     intakeDiagnosisAppliedFingerprint: intakeDiagnosisAppliedFingerprint.value,
     intakeAssessmentSnapshot: intakeAssessmentSnapshot.value
   };
@@ -3652,14 +3668,34 @@ const mseSkipLabel = computed(() => {
   if (code === 'H0023') return 'Mental status exam is not used for H0023 outreach.';
   return 'Mental status exam skipped for this service.';
 });
+const progressDiagnosisChange=ref(null);
+const savedProgressDiagnoses=ref(null);
+const encounterDiagnosisContext=ref(null), diagnosisSetSource=ref(null);
+function chooseEncounterDiagnoses(useNewer) {
+  const context=encounterDiagnosisContext.value;
+  if (!context || progressDiagnosisChange.value) return;
+  chartDiagnoses.value=useNewer ? context.newer : context.earlier.diagnoses;
+  diagnosisSetSource.value=useNewer ? context.source : {kind:'chart',setId:context.earlier.id,documentedAt:context.earlier.effectiveDate};
+  savedProgressDiagnoses.value=chartDiagnoses.value;
+  progressEventMonths.value={};
+  diagnosesConfirmed.value=false;
+  scheduleAutosave(600);
+}
+function stageProgressDiagnoses(change) {
+  progressDiagnosisChange.value=change; chartDiagnoses.value=change.rows;
+  savedProgressDiagnoses.value=change.rows; progressEventMonths.value={};
+  diagnosisChartDirty.value=false; diagnosesConfirmed.value=false;
+  chartDiagnosticJustification.value=change.rows[0]?.justification || '';
+  scheduleAutosave(600);
+}
 const progressEventMonths = ref({});
 watch([effectiveClientId, chartAgencyIdForSave, sessionClinicalSessionId, sessionOfficeEventId], () => {
-  progressEventMonths.value = {};
+  progressEventMonths.value = {}; savedProgressDiagnoses.value=null; progressDiagnosisChange.value=null; encounterDiagnosisContext.value=null; diagnosisSetSource.value=null;
 }, { flush: 'sync' });
 const structuredChartDiagnoses = computed(() => {
-  const list = isIntakeOutput.value && intakeDiagnosisRecommendations.value.length
+  const list = isIntakeOutput.value && (intakeDiagnosisSelectionReviewed.value || intakeDiagnosisRecommendations.value.length)
     ? intakeDiagnosisRecommendations.value
-    : chartDiagnoses.value.map(row => {
+    : (isProgressAid.value && progressDiagnosisChange.value ? progressDiagnosisChange.value.rows : chartDiagnoses.value).map(row => {
       const code = row.icd10_code || row.icd10Code || row.code;
       return Object.hasOwn(progressEventMonths.value, code)
         ? { ...row, stressorEventMonth: progressEventMonths.value[code] } : row;
@@ -8895,6 +8931,7 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
           {
             agencyId: Number(noteAidAgencyId.value || currentAgencyId.value || 0),
             signingToken: createdNote?.signingToken,
+            confirmDiagnosisUpdate: isProgressAid.value && progressDiagnosisChange.value?.publish===true,
             accurateAndComplete: true,
             ...(planExceptionAccepted.value ? { acknowledgePlanException: true } : {}),
             medicalNecessityAttested: !isReviewOnlyAid.value && !isTreatmentSummaryAid.value,
@@ -9224,11 +9261,12 @@ const resetClientClinicalContext = () => {
   chartPlanLoadSeq += 1;
   intakeLoadSeq += 1;
   acknowledgePlanException.value = false;
-  progressEventMonths.value = {};
+  progressEventMonths.value = {}; savedProgressDiagnoses.value=null; progressDiagnosisChange.value=null; diagnosisSetSource.value=null;
   treatmentPlanRenewalPolicy.value = { ...DEFAULT_RENEWAL_POLICY };
   latestTreatmentPlan.value = null;
   chartDiagnoses.value = [];
   intakeDiagnosisRecommendations.value = [];
+  intakeDiagnosisSelectionReviewed.value = false;
   intakeDiagnosisAppliedFingerprint.value = '';
   intakeAssessmentSnapshot.value = null;
   showPlanImportReview.value = false;
@@ -9326,7 +9364,7 @@ const loadClientTreatmentPlan = async (clientId) => {
     for (const aid of agencies) {
       try {
         const res = await api.get(`/medical-billing/clients/${cid}/chart`, {
-          params: { agencyId: aid, dateOfService:dateOfService.value || undefined },
+          params: { agencyId: aid, dateOfService:dateOfService.value || undefined, encounterDiagnosisSet:isProgressAid.value?'1':undefined },
           skipGlobalLoading: true
         });
         if (!currentRequest()) return;
@@ -9335,6 +9373,15 @@ const loadClientTreatmentPlan = async (clientId) => {
           currentChartPresentingProblem.value = res.data?.presentingProblem ?? null;
           if (res.data?.currentClinicalContext) loadChartMedications(res.data.currentClinicalContext);
           encounterDiagnoses = Array.isArray(res.data?.diagnoses) ? res.data.diagnoses : [];
+          const earlier=res.data?.encounterDiagnosisSet;
+          encounterDiagnosisContext.value=earlier ? {earlier,newer:encounterDiagnoses,source:res.data.diagnosisSource} : null;
+          if (!progressDiagnosisChange.value && savedProgressDiagnoses.value === null) {
+            diagnosisSetSource.value=res.data?.diagnosisSource || null;
+            if (earlier) {
+              encounterDiagnoses=earlier.diagnoses;
+              diagnosisSetSource.value={kind:'chart',setId:earlier.id,documentedAt:earlier.effectiveDate};
+            }
+          }
           encounterIntakeNotes = Array.isArray(res.data?.intakeNotes) ? res.data.intakeNotes : [];
           encounterIntakeStatus = res.data?.treatmentPlanIntakeStatus || '';
           encounterIntakeContext = res.data?.intakeContext || null;
@@ -9397,7 +9444,8 @@ const loadClientTreatmentPlan = async (clientId) => {
       notePlanOverride.value = null;
     }
     if (!currentRequest()) return;
-    chartDiagnoses.value = encounterDiagnoses ?? bestDiagnoses;
+    chartDiagnoses.value = progressDiagnosisChange.value?.rows ?? savedProgressDiagnoses.value ?? encounterDiagnoses ?? (encounterChartLoaded ? [] : bestDiagnoses);
+    if (isIntakeOutput.value && !intakeDiagnosisSelectionReviewed.value && !draftId.value && !intakeDiagnosisRecommendations.value.length && encounterDiagnoses?.length) intakeDiagnosisRecommendations.value=encounterDiagnoses.map(row=>({...row}));
     chartObjectiveRatings.value = bestRatings;
     chartSessions.value = bestSessions;
     chartNotesMeta.value = bestNotes;
@@ -9432,7 +9480,7 @@ const loadClientTreatmentPlan = async (clientId) => {
   } catch (e) {
     if (!currentRequest()) return;
     latestTreatmentPlan.value = null;
-    chartDiagnoses.value = [];
+    chartDiagnoses.value = savedProgressDiagnoses.value ?? [];
     chartObjectiveRatings.value = [];
     clientPlanError.value =
       e.response?.data?.error?.message || e.message || 'Could not load treatment plan';
@@ -11424,12 +11472,19 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
     chartRiskAssessment.value = savedChart.riskAssessment || defaultRiskAssessment();
     chartMedications.value = savedChart.medications || defaultMedicationsBlock();
     chartDiagnosticJustification.value = savedChart.diagnosticJustification || '';
-    for (const diagnosis of savedChart.diagnoses || []) chartDiagnoses.value = mergeSessionDiagnosis(chartDiagnoses.value, diagnosis);
+    if (isProgressAid.value && Array.isArray(savedChart.diagnoses)) {
+      savedProgressDiagnoses.value=savedChart.diagnoses;
+      chartDiagnoses.value=savedChart.diagnoses;
+      diagnosisSetSource.value=savedChart.diagnosisSetSource || null;
+      progressDiagnosisChange.value=Number(savedChart.diagnosisChange?.clientId)===Number(effectiveClientId.value)
+        ? {...savedChart.diagnosisChange,rows:savedChart.diagnoses} : null;
+    } else for (const diagnosis of savedChart.diagnoses || []) chartDiagnoses.value = mergeSessionDiagnosis(chartDiagnoses.value, diagnosis);
     if (!isIntakeOutput.value) progressEventMonths.value = Object.fromEntries(
       (savedChart.diagnoses || []).filter(row => row.stressorEventMonth !== undefined)
         .map(row => [row.icd10_code || row.icd10Code || row.code, row.stressorEventMonth])
     );
     intakeDiagnosisRecommendations.value = savedChart.intakeDiagnoses || [];
+    intakeDiagnosisSelectionReviewed.value = savedChart.intakeDiagnosisSelectionReviewed === true;
     intakeDiagnosisAppliedFingerprint.value = savedChart.intakeDiagnosisAppliedFingerprint || '';
     intakeAssessmentSnapshot.value = savedChart.intakeAssessmentSnapshot || null;
   } else {

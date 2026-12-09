@@ -1,8 +1,10 @@
 import { saveDiagnosisReview } from './clinicalDiagnosisPolicy.service.js';
-import { appendDiagnosisSet, diagnosisSetHistory } from './clinicalDiagnosisSets.service.js';
+import { appendDiagnosisSet, diagnosisSetHistory, diagnosisFingerprint } from './clinicalDiagnosisSets.service.js';
 import { maybeDecryptNotePayload, maybeEncryptNotePayload } from './clinicalNoteCrypto.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { upsertClinicalDiagnosis } from './clinicalDiagnosisAttach.service.js';
+import { isAdministrativeDiagnosis } from '../../../frontend/src/utils/diagnosisContent.js';
+import { isBillableDiagnosisCode } from './clinicalDiagnosisCatalog.js';
 import { normalizeTreatmentPlanDiagnoses } from './treatmentPlanPrecedence.service.js';
 
 export async function readClientClinicalContext({agencyId,clientId}, db=clinicalPool) {
@@ -34,6 +36,7 @@ export async function saveClientClinicalContext({agencyId,clientId,actorUserId,i
   if (diagnoses && (diagnoses.length !== input.diagnoses.length || diagnoses.some(row => !row.justification))) {
     throw Object.assign(new Error('Each diagnosis needs its code and clinical justification.'), { status: 400 });
   }
+  if (diagnoses) validateClinicalCodes(diagnoses);
   const medications = hasMedications ? normalizeChartMedications(input.medications) : null;
   const db = await database.getConnection();
   try {
@@ -48,7 +51,11 @@ export async function saveClientClinicalContext({agencyId,clientId,actorUserId,i
       if (!chosen.selectable) throw Object.assign(new Error('Review the codes and enter a justification for each diagnosis in the chart editor.'), {status:422});
       diagnoses = chosen.diagnoses;
     }
-    if (diagnoses) await publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses,sourceRef:selection ? input.diagnosisSetKey : null},db);
+    let baseline;
+    if (hasDiagnoses && input.baseFingerprint) {
+      baseline = await reviewedBaseline({agencyId,clientId},input.baseFingerprint,db);
+    }
+    if (diagnoses) await publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses,sourceRef:selection ? input.diagnosisSetKey : null,removalReasons:input.removalReasons,baseline},db);
     if (medications) {
       await db.execute('UPDATE clinical_client_context SET medications_json=? WHERE agency_id=? AND client_id=?',
         [maybeEncryptNotePayload(JSON.stringify(medications)), agencyId, clientId]);
@@ -95,7 +102,51 @@ async function preserveChangedDiagnosisHistory({ agencyId, clientId, diagnoses }
   [agencyId, clientId, ...changed.map(row => row.id)]);
 }
 
-export async function publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses,sourceRef=null},db) {
+// Resolve document attribution on the server while the chart edit lock is held.
+async function reviewedBaseline(scope, expected, db) {
+  const {loadCurrentClinicalDiagnoses} = await import('./currentClinicalDiagnoses.service.js');
+  const current = await loadCurrentClinicalDiagnoses(scope,{clinical:db});
+  if (diagnosisFingerprint(current.diagnoses) !== expected) throw Object.assign(new Error('Diagnoses on file changed. Review the newer set before updating the chart.'),{status:409});
+  const history = await diagnosisSetHistory(scope,db);
+  const kind = {treatment_plan:'plan',intake:current.source?.reference?.split(':')[0],chart:'chart'}[current.source?.kind];
+  const existing = history.find(set => diagnosisFingerprint(set.diagnoses) === expected && (
+    current.source?.setId ? set.source==='chart' && set.id===current.source.setId :
+    kind === 'chart' ? ['chart','reviewed_chart'].includes(set.source) :
+    (set.source === kind && Number(set.id) === Number(current.source?.id)) || set.changes?.event?.source === kind+':'+current.source?.id
+  ));
+  if (existing?.changes) return existing;
+  const diagnoses = normalizeTreatmentPlanDiagnoses(current.diagnoses);
+  const reference = existing && !['chart','reviewed_chart'].includes(existing.source) ? {source:existing.source+':'+existing.id,at:existing.recordedAt} : null;
+  // A legacy document establishes the last observable source, not the date of first addition.
+  return {diagnoses,changes:{lineage:Object.fromEntries(diagnoses.map(row=>[row.icd10Code,{added:null,changed:reference}]))}};
+}
+
+export async function publishProgressDiagnosisChange({note, chart, actorUserId, confirmed}, db) {
+  const change=chart?.diagnosisChange;
+  if (!change?.publish) return;
+  if (confirmed !== true || Number(change.clientId) !== Number(note.client_id) || !Number.isInteger(change.revision)) {
+    throw Object.assign(new Error('Review and confirm the diagnosis update before signing.'),{status:422});
+  }
+  const scope={agencyId:note.agency_id,clientId:note.client_id,actorUserId};
+  await db.execute('INSERT IGNORE INTO clinical_client_context (agency_id,client_id,revision,updated_by_user_id) VALUES (?,?,0,?)',[scope.agencyId,scope.clientId,actorUserId]);
+  const [[context]]=await db.execute('SELECT revision FROM clinical_client_context WHERE agency_id=? AND client_id=? FOR UPDATE',[scope.agencyId,scope.clientId]);
+  if (context.revision !== change.revision) throw Object.assign(new Error('The chart changed since this note was drafted. Review the current set before signing.'),{status:409});
+  const baseline=await reviewedBaseline(scope,change.baseFingerprint,db);
+  const diagnoses=normalizeTreatmentPlanDiagnoses(chart.diagnoses);
+  if (!Array.isArray(chart.diagnoses) || diagnoses.length!==chart.diagnoses.length || diagnoses.length>20 || diagnoses.some(row=>!row.justification)) throw Object.assign(new Error('Review every diagnosis and justification before signing.'),{status:422});
+  validateClinicalCodes(diagnoses);
+  if (diagnosisFingerprint(diagnoses)===diagnosisFingerprint(baseline.diagnoses)) return;
+  await publishReviewedDiagnoses({...scope,diagnoses,sourceRef:'progress_note:'+note.id,removalReasons:change.removalReasons,baseline},db);
+  await touchClinicalContext(scope,db);
+}
+
+function validateClinicalCodes(diagnoses) {
+    if (diagnoses.some(row=>!isBillableDiagnosisCode(row.icd10Code) || isAdministrativeDiagnosis(row))) {
+      throw Object.assign(new Error('Select a clinical diagnosis from the ICD-10-CM catalog for each entry.'),{status:422});
+    }
+}
+
+export async function publishReviewedDiagnoses({agencyId,clientId,actorUserId,diagnoses,sourceRef=null,removalReasons,baseline},db) {
     const [[prior]] = await db.execute('SELECT diagnoses_recorded_at FROM clinical_client_context WHERE agency_id=? AND client_id=? FOR UPDATE',[agencyId,clientId]);
     if (prior?.diagnoses_recorded_at) {
       const [[existing]] = await db.execute('SELECT id FROM clinical_diagnosis_sets WHERE agency_id=? AND client_id=? LIMIT 1',[agencyId,clientId]);
@@ -105,7 +156,7 @@ export async function publishReviewedDiagnoses({agencyId,clientId,actorUserId,di
       }
     }
     await db.execute(`INSERT INTO clinical_client_context(agency_id,client_id,diagnoses_explicitly_set,diagnoses_recorded_at,updated_by_user_id) VALUES(?,?,1,NOW(6),?) ON DUPLICATE KEY UPDATE diagnoses_explicitly_set=1,diagnoses_recorded_at=NOW(6),updated_by_user_id=VALUES(updated_by_user_id)`,[agencyId,clientId,actorUserId]);
-    await appendDiagnosisSet({agencyId,clientId,actorUserId},diagnoses,db,{sourceRef});
+    await appendDiagnosisSet({agencyId,clientId,actorUserId},diagnoses,db,{sourceRef,removalReasons,baseline});
     await db.execute('UPDATE clinical_client_context SET diagnoses_selected_at=diagnoses_recorded_at WHERE agency_id=? AND client_id=?',[agencyId,clientId]);
     await preserveChangedDiagnosisHistory({ agencyId, clientId, diagnoses }, db);
     const ids = [];

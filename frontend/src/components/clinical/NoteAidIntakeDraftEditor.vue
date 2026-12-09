@@ -147,6 +147,7 @@ function applyDraft(draft) {
   if (Array.isArray(list) && list.length) {
     diagnoses.value = list.map((d) => ({
       code: d.code || d.icd10Code || d.icd10_code || '',
+      stressorEventMonth:d.stressorEventMonth || d.stressor_event_month || '',
       description: d.description || '', justification: d.justification || ''
     }));
     diagnosticJustification.value = String(
@@ -187,6 +188,7 @@ function diagnosesPayload() {
   const just = String(diagnosticJustification.value || '').trim();
   return diagnoses.value.map((d, i) => ({
     code: d.code,
+    ...(/^F43\.2/.test(d.code) && d.stressorEventMonth ? {stressorEventMonth:d.stressorEventMonth} : {}),
     description: d.description,
     justification: String(d.justification || '').trim(),
     isPrimary: i === 0

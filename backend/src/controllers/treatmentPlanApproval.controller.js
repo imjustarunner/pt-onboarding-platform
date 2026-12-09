@@ -1,6 +1,6 @@
 import ClinicalTreatmentPlan from '../models/clinical/ClinicalTreatmentPlan.model.js';
 import { requireNarrivaClient } from '../services/narrivaAccess.service.js';
-import { getTreatmentPlanApproval, finalizeTreatmentPlanProviderSignature } from '../services/treatmentPlanApproval.service.js';
+import { getTreatmentPlanApproval, finalizeTreatmentPlanProviderSignature, enterPlanEventMonths, treatmentPlanContentHash } from '../services/treatmentPlanApproval.service.js';
 import { loadTreatmentPlanReview, recordTreatmentPlanReview } from '../services/narrivaTreatmentPlanReview.service.js';
 import { withHistoricalImportLock } from '../services/ehrHistoricalImportLock.service.js';
 import { logNoteAidChartEvent } from '../services/noteAidChartAudit.service.js';
@@ -33,13 +33,18 @@ export async function signPlanProviderReview(req, res, next) {
     const { plan, approval } = await withHistoricalImportLock(scope.agency_id, scope.client_id, 'plan', async () => {
       const current = await ClinicalTreatmentPlan.findById(scope.id);
       if (!current) throw Object.assign(new Error('Treatment plan not found.'), { status: 404 });
-      return finalizeTreatmentPlanProviderSignature({ user: req.user, plan: current, contentHash: req.body.contentHash, reviewedAndAccurate: req.body.reviewedAndAccurate });
+      const input = { user: req.user, plan: current, contentHash: req.body.contentHash, reviewedAndAccurate: req.body.reviewedAndAccurate, acknowledgedEventMonths: req.body.acknowledgedEventMonths };
+      if (req.body.eventMonths !== undefined) {
+        input.plan = await enterPlanEventMonths({ ...input, eventMonths: req.body.eventMonths });
+        input.contentHash = await treatmentPlanContentHash(input.plan);
+      }
+      return finalizeTreatmentPlanProviderSignature(input);
     });
-    await logNoteAidChartEvent(req, { agencyId: plan.agency_id, clientId: plan.client_id, action: 'clinical_treatment_plan_provider_signed', metadata: { planId: plan.id, contentHash: req.body.contentHash } });
+    await logNoteAidChartEvent(req, { agencyId: plan.agency_id, clientId: plan.client_id, action: 'clinical_treatment_plan_provider_signed', metadata: { planId: plan.id, contentHash: approval.contentHash } });
     try { await (await import('../services/intakeTreatmentPlanWork.service.js')).completeIntakePlanWork(plan); }
     catch { console.warn('[treatment-plan] Provider signature recorded. My Work could not be updated.'); }
     try {
-      await recordTreatmentPlanReview(plan, req.body.contentHash);
+      await recordTreatmentPlanReview(plan, approval.contentHash);
     } catch (error) {
       console.warn('[treatment-plan] Documentation review could not be saved', error.code || 'unavailable');
     }

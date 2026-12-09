@@ -1,0 +1,62 @@
+name: Diagnosis editor and treatment-plan signing
+on:
+  push:
+    branches: [codex/clinical-diagnosis-plan-signing-20261209]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clinical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: family_billing_test
+          MYSQL_USER: family_billing_test
+          MYSQL_PASSWORD: synthetic-only
+        ports: ['33316:3306']
+        options: --health-cmd="mysqladmin ping --silent" --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      TZ: America/Denver
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '33316'
+      DB_NAME: family_billing_test
+      DB_USER: family_billing_test
+      DB_PASSWORD: synthetic-only
+      AURICWELL_SIGNING_TEST_MYSQL_URL: mysql://root@127.0.0.1:33316
+      NIGHT_RELEASE_MYSQL_TEST: '1'
+      CLINICAL_REVIEW_MYSQL_TEST: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend
+      - name: Clinical regression suites
+        run: |
+          for side in backend frontend; do
+            node frontend/node_modules/vitest/vitest.mjs run --config "$side/vitest.diagnosis-editor.config.js" --reporter=default --reporter=json --outputFile="/tmp/$side.json"
+            node -e 'const r=require(process.argv[1]); if (!r.success || !r.numPassedTests || r.numPendingTests || r.numTodoTests) process.exit(1)' "/tmp/$side.json"
+          done
+          node --test backend/src/services/__tests__/treatmentPlanPrecedence.test.js
+      - name: Synthetic chart and signing walkthrough
+        run: CHROME_PATH="$(command -v google-chrome)" node frontend/scripts/diagnosis-editor-browser/run.mjs /tmp/diagnosis-screens
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-diagnosis-screens
+          path: /tmp/diagnosis-screens

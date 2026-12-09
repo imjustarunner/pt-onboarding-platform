@@ -26,7 +26,16 @@ export async function getDiagnosisReview(req,res,next) {
 }
 export async function postDiagnosisReview(req,res,next) {
   try {const context=await scope(req),diagnosisId=id(req.params.diagnosisId);if(!context.clientId||!diagnosisId)throw Object.assign(new Error('Client and diagnosis are required.'),{status:400});
-    const review=await saveDiagnosisReview({...context,diagnosisId,input:req.body});res.status(201).json({review,alerts:await listClientDiagnosisAlerts(context)});
+    const db = await clinicalPool.getConnection();
+    let review;
+    try {
+      await db.beginTransaction();
+      await db.execute('SELECT id FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND id=? FOR UPDATE',[context.agencyId,context.clientId,diagnosisId]);
+      review = await saveDiagnosisReview({...context,diagnosisId,input:req.body},db);
+      await db.commit();
+    } catch (error) { await db.rollback(); throw error; }
+    finally { db.release(); }
+    res.status(201).json({review,alerts:await listClientDiagnosisAlerts(context)});
   }catch(error){next(error);}
 }
 export async function checkNoteDiagnoses(req,res,next) {

@@ -93,3 +93,21 @@ it('names the assigned clinical supervisor waiting to approve the plan',async()=
  api.get.mockResolvedValue({data:{approval:{providerApproved:true,supervisorApproved:false,supervisorRequired:true,supervisorUserId:8,supervisorName:'QA Supervisor'},planStatus:'draft',canProviderSign:false}});
  const wrapper=mount(Panel,{props:{agencyId:4,clientId:50,planId:10}});await flushPromises();expect(wrapper.text()).toContain('QA Supervisor must review');wrapper.unmount();
 });
+
+it.each(['enter','acknowledge'])('offers an inline choice for a missing precipitating event date (%s)',async path=>{
+  api.get.mockResolvedValue({data:{approval:{contentHash:'revision',providerApproved:false,eventMonths:[{code:'F43.22',description:'Synthetic diagnosis',month:''}]},planStatus:'draft',canProviderSign:true}});
+  const wrapper=mount(Panel,{props:{agencyId:4,clientId:50,planId:10}});
+  await flushPromises();
+  expect(wrapper.text()).toContain('F43.22');
+  const button=label=>wrapper.findAll('button').find(item=>item.text().includes(label));
+  expect(button('Acknowledge and sign').attributes('disabled')).toBeDefined();
+  await wrapper.get('[type=checkbox]').setValue(true);
+  if(path==='enter'){
+    await button('Enter month and year').trigger('click');
+    await wrapper.get('[type=month]').setValue('2026-09');
+    await button('Sign plan').trigger('click');
+  }else await button('Acknowledge and sign').trigger('click');
+  expect(api.post).toHaveBeenCalledWith('/medical-billing/treatment-plans/10/provider-review',
+    {agencyId:4,clientId:50,contentHash:'revision',reviewedAndAccurate:true,...(path==='enter'?{eventMonths:[{code:'F43.22',month:'2026-09'}]}:{acknowledgedEventMonths:['F43.22']})});
+  wrapper.unmount();
+});

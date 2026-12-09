@@ -20,14 +20,25 @@
           <strong>{{ diagnosis.icd10Code }} · {{ diagnosis.description }}</strong>
           <button v-if="index" type="button" :disabled="disabled || busy" @click="diagnoses.unshift(...diagnoses.splice(index,1))">Make primary</button>
           <span v-else>Primary</span>
-          <button type="button" :disabled="disabled || busy" @click="diagnoses.splice(index,1)">Remove</button>
+          <button type="button" :disabled="disabled || busy" @click="removeDiagnosis(index)">Remove</button>
           <label v-if="/^F43\.2/.test(diagnosis.icd10Code)">Precipitating event month and year
             <input v-model="diagnosis.stressorEventMonth" type="month" :disabled="disabled || busy" /></label>
           <label>Clinical justification<textarea v-model="diagnosis.justification" required rows="3" maxlength="16000" :disabled="disabled || busy" /></label>
         </article>
+        <div v-for="item in removals" :key="item.row.icd10Code">
+          <label>{{ item.row.icd10Code }} · Reason for removal
+            <select v-model="item.reason" required><option disabled value="">Choose reason</option><option>Resolved</option><option>Entered in error</option></select>
+          </label><button type="button" @click="undo(item)">Undo removal</button>
+        </div>
+        <label v-if="noteScoped && (dirty || staged || rebasePending)"><span><input v-model="publish" type="checkbox" /> Update diagnoses on file when I sign this note</span></label>
       </template>
+      <section v-if="newerSet" aria-label="Compare updated chart diagnoses">
+        <strong>Current chart set</strong><p v-for="row in newerSet.diagnoses" :key="row.id || row.icd10_code">{{row.icd10_code}} · {{row.justification}}</p>
+        <button type="button" @click="useReviewedBaseline">Keep my proposed set after comparing</button>
+      </section>
+      <button v-if="(chartSet || noteScoped) && (conflict || staged)" type="button" @click="compareCurrent">Compare with current chart</button>
       <div class="context-actions">
-        <button v-if="dirty" type="submit" :disabled="disabled || busy || !loaded">{{ busy ? 'Saving…' : 'Save to client file' }}</button>
+        <button v-if="canSave" type="submit" :disabled="disabled || busy || !loaded">{{ busy ? 'Saving…' : noteScoped ? 'Use this set in the note' : chartSet ? 'Save as current' : 'Save to client file' }}</button>
         <button v-if="dirty" type="button" :disabled="busy" @click="reset">Cancel changes</button>
         <button v-if="(error && !loaded) || conflict" type="button" :disabled="busy" @click="reloadCurrent">Reload from client file</button>
       </div>
@@ -46,14 +57,24 @@ import ClientChartMedicationFields from './ClientChartMedicationFields.vue';
 const props = defineProps({
   agencyId: [Number, String], clientId: [Number, String], presentingProblem: String, disabled: Boolean,
   mode: { type: String, default: 'presentingProblem' },
-  dateOfService: String, filterDiagnoses: Function, peerSave: Object, medicationFallback: Object, diagnosisFallback: Array
+  noteScoped:Boolean, chartSet:Boolean, staged:Object, encounterRows:Array, dateOfService: String, filterDiagnoses: Function, peerSave: Object, medicationFallback: Object, diagnosisFallback: Array
 });
-const emit = defineEmits(['saved', 'dirty', 'loaded', 'edit-problem']);
+const emit = defineEmits(['saved', 'dirty', 'loaded', 'edit-problem','staged']);
 const heading = computed(() => ({ presentingProblem: 'Presenting problem', diagnoses: 'Diagnoses', medications: 'Medications' })[props.mode]);
 const emptyMedications = () => ({ items: [], commentsHtml: '' });
 const busy = ref(false), loaded = ref(false), conflict = ref(false), problem = ref(''), diagnoses = ref([]), medications = ref(emptyMedications());
 const query = ref(''), revision = ref(0), error = ref(''), notice = ref('');
 const baseline = ref(null);
+const sourceOnly=ref(false), newerSet=ref(null), rebasePending=ref(false);
+const removals=ref([]), publish=ref(false), baseFingerprint=ref('');
+function removeDiagnosis(index) {
+  const [row]=diagnoses.value.splice(index,1);
+  if ((props.chartSet || props.noteScoped) && JSON.parse(baseline.value).some(item=>item.icd10Code===row.icd10Code)) removals.value.push({row,index,reason:''});
+}
+function undo(item) {
+  diagnoses.value.splice(item.index,0,item.row);
+  removals.value=removals.value.filter(removed=>removed!==item);
+}
 let sequence = 0;
 const path = computed(() => `/medical-billing/clients/${props.clientId}/clinical-context`);
 const current = computed(() => {
@@ -62,6 +83,24 @@ const current = computed(() => {
   return problem.value;
 });
 const dirty = computed(() => baseline.value !== null && JSON.stringify(current.value) !== baseline.value);
+const canSave=computed(() => !newerSet.value && (dirty.value || sourceOnly.value || rebasePending.value || (props.noteScoped && props.staged && publish.value !== !!props.staged.publish)));
+function useReviewedBaseline() {
+  if (!newerSet.value) return;
+  revision.value=newerSet.value.revision;
+  baseFingerprint.value=newerSet.value.baseFingerprint;
+  const omitted=newerSet.value.diagnoses.filter(row=>!diagnoses.value.some(proposed=>proposed.icd10Code===row.icd10_code));
+  for (const row of omitted) if (!removals.value.some(item=>item.row.icd10Code===row.icd10_code)) {
+    removals.value.push({row:{icd10Code:row.icd10_code,description:row.description,justification:row.justification},index:diagnoses.value.length,reason:props.staged?.removalReasons?.[row.icd10_code] || ''});
+  }
+  newerSet.value=null; rebasePending.value=true;
+}
+async function compareCurrent() {
+  const own=sequence;
+  try {
+    const {data}=await api.get(path.value,{params:{agencyId:props.agencyId},skipGlobalLoading:true});
+    if (own===sequence) { newerSet.value=data; error.value=''; conflict.value=false; }
+  } catch { if (own===sequence) error.value='Could not load the newer chart set.'; }
+}
 watch(dirty, value => emit('dirty', value));
 watch(() => props.peerSave, value => {
   if (loaded.value && !dirty.value && value?.field !== props.mode && Number(value?.revision) > revision.value) revision.value = Number(value.revision);
@@ -73,11 +112,20 @@ watch(() => props.presentingProblem, value => {
 });
 
 function apply(data) {
+  sourceOnly.value=props.chartSet && data.diagnoses?.some(row => !row.id);
+  newerSet.value=null; rebasePending.value=false;
   revision.value = Number(data.revision) || 0;
   problem.value = data.presentingProblem ?? props.presentingProblem ?? '';
-  const currentDiagnoses = data.diagnoses?.length || data.diagnosesExplicitlySet ? data.diagnoses : props.diagnosisFallback;
+  const staged = props.noteScoped && props.staged?.clientId===Number(props.clientId) ? props.staged : null;
+  baseFingerprint.value = staged?.baseFingerprint || data.baseFingerprint || '';
+  if (staged) {
+    if (staged.revision !== revision.value || staged.baseFingerprint !== data.baseFingerprint) newerSet.value=data;
+    revision.value=staged.revision;
+  }
+  removals.value=[]; publish.value=staged?.publish===true;
+  const currentDiagnoses = staged?.rows || props.encounterRows || (data.diagnoses?.length || data.diagnosesExplicitlySet ? data.diagnoses : props.diagnosisFallback);
   diagnoses.value = (currentDiagnoses || []).map(diagnosis => ({
-    icd10Code: diagnosis.icd10_code, ...(/^F43\.2/.test(diagnosis.icd10_code) ? {stressorEventMonth:diagnosis.stressorEventMonth || diagnosis.stressor_event_month || diagnosis.review?.stressor_event_month || ''} : {}), description: diagnosis.description || '', justification: diagnosis.justification || ''
+    ...(diagnosis.id ? {id:diagnosis.id} : {}), icd10Code: diagnosis.icd10_code || diagnosis.icd10Code, ...(/^F43\.2/.test(diagnosis.icd10_code) ? {stressorEventMonth:diagnosis.stressorEventMonth || diagnosis.stressor_event_month || diagnosis.review?.stressor_event_month || ''} : {}), description: diagnosis.description || '', justification: diagnosis.justification || ''
   }));
   const list = data.medications || props.medicationFallback;
   medications.value = {
@@ -133,10 +181,13 @@ function editProblem(value) {
 }
 function addDiagnosis(row) {
   if (!loaded.value || busy.value || props.disabled || diagnoses.value.some(diagnosis => diagnosis.icd10Code === row.code)) return;
+  const removed=removals.value.find(item=>item.row.icd10Code===row.code);
+  if(removed) { undo(removed); query.value=''; return; }
   diagnoses.value.push({ icd10Code: row.code, description: row.description, justification: '' });
   query.value = '';
 }
 function reset() {
+  removals.value=[]; publish.value=props.staged?.publish===true;
   const original = JSON.parse(baseline.value);
   if (props.mode === 'medications') medications.value = original;
   else if (props.mode === 'diagnoses') diagnoses.value = original.map(({ isPrimary, ...diagnosis }) => diagnosis);
@@ -145,13 +196,27 @@ function reset() {
   notice.value = '';
 }
 async function save() {
-  if (!dirty.value || !loaded.value || busy.value || props.disabled) return;
+  if (!canSave.value || !loaded.value || busy.value || props.disabled) return;
   const own = sequence;
   busy.value = true;
   error.value = '';
   notice.value = '';
   try {
+    const removalReasons = Object.fromEntries(removals.value.map(({row,reason})=>[row.icd10Code,reason]));
+    if (removals.value.some(item=>!item.reason)) { error.value='Choose a reason for each removed diagnosis.'; return; }
+    if (props.chartSet || props.noteScoped) {
+      const codes=current.value.map(row=>row.icd10Code).join(', ') || 'No diagnoses';
+      const destination=props.noteScoped ? (publish.value ? 'Use this set in the note and update diagnoses on file at signature?' : 'Use this set only in this note?') : 'Save this set as current for the chart?';
+      if (!window.confirm(destination+'\n'+codes)) return;
+    }
+    if (props.noteScoped) {
+      const previousReasons=Object.fromEntries(Object.entries(props.staged?.removalReasons || {}).filter(([code])=>!current.value.some(row=>row.icd10Code===code)));
+      const rows=current.value.map(row=>({...((row.id) ? {id:row.id} : {}),icd10_code:row.icd10Code,description:row.description,justification:row.justification,is_primary:row.isPrimary?1:0,stressorEventMonth:row.stressorEventMonth || null}));
+      emit('staged',{rows,publish:publish.value,revision:revision.value,clientId:Number(props.clientId),baseFingerprint:baseFingerprint.value,removalReasons:{...previousReasons,...removalReasons}});
+      baseline.value=JSON.stringify(current.value); rebasePending.value=false; removals.value=[]; notice.value='Diagnosis edits saved in this note draft.'; return;
+    }
     const { data } = await api.patch(path.value, {
+      ...(props.chartSet ? {baseFingerprint:baseFingerprint.value,removalReasons} : {}),
       agencyId: Number(props.agencyId), revision: revision.value, [props.mode]: current.value
     }, { skipGlobalLoading: true });
     if (own !== sequence) return;

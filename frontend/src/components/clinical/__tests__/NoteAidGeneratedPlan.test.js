@@ -355,3 +355,18 @@ it('creates and signs a complete manual plan through the chart editor without a 
   });
   wrapper.unmount();
 });
+
+it('carries all approved diagnoses into a new manual or generated plan, keeping the primary and each rationale',async()=>{
+  const rows=['F41.1','F32.A','Z63.4'].map((code,index)=>({icd10_code:code,is_primary:index===0?1:0,justification:'Synthetic evidence '+index}));
+  api.get.mockImplementation(async path=>({data:path.endsWith('authoring-context')?{diagnoses:rows}:{}}));
+  for (const generated of [false,true]) {
+    const props={open:false,agencyId:2,clientId:42,...(generated?{mode:'generated',initialPlan:{goals:[],diagnoses:[rows[0]]}}:{})};
+    const wrapper=shallowMount(Review,{props});
+    await wrapper.setProps({open:true});await flushPromises();
+    const state=wrapper.vm.$.setupState;
+    if (!generated) await state.startManualPlan();
+    expect(state.model.diagnoses.map(row=>[row.icd10Code,row.isPrimary,row.justification])).toEqual(rows.map(row=>[row.icd10_code,!!row.is_primary,row.justification]));
+    wrapper.unmount();
+  }
+  expect(api.post).not.toHaveBeenCalled();
+});
