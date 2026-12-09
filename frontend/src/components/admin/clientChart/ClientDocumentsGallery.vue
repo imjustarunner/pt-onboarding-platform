@@ -40,6 +40,18 @@
             class="btn btn-primary btn-sm"
             @click="$emit('process-paper')"
           >Process paper packet</button>
+          <select
+            v-if="canReclassifyDocuments && phiDocumentIdForCard(card)"
+            class="cdg-type-select"
+            :aria-label="`Change document type for ${card.title || 'document'}`"
+            :disabled="reclassifyingId === phiDocumentIdForCard(card)"
+            :value="currentClassificationForCard(card)"
+            @change="reclassifyCard(card, $event.target.value)"
+          >
+            <option value="enrollment_packet">Type: Enrollment packet</option>
+            <option value="supporting_document">Type: Supporting document</option>
+            <option value="client_document">Type: Client document</option>
+          </select>
           <button
             v-if="card.viewKey"
             type="button"
@@ -108,15 +120,54 @@ const props = defineProps({
   school: Boolean,
   paperPacket: Boolean,
   canProcessPaper: Boolean,
+  canReclassifyDocuments: Boolean,
   currentPaperDocumentId: { type: Number, default: null }
 });
-defineEmits(['process-paper']);
+const emit = defineEmits(['process-paper', 'document-reclassified']);
 
 const loading = ref(false);
 const opening = ref(false);
+const reclassifyingId = ref(null);
 const error = ref('');
 const openError = ref('');
 const openFallbackUrl = ref('');
+
+function phiDocumentIdForCard(card) {
+  const key = String(card?.viewKey || card?.id || '');
+  const m = key.match(/^(?:phi|paper)-(\d+)$/);
+  return m ? Number(m[1]) : null;
+}
+
+function currentClassificationForCard(card) {
+  const docId = phiDocumentIdForCard(card);
+  const rawType = String(card?.documentType || card?.document_type || card?.kind || '').toLowerCase();
+  if (rawType === 'paper_enrollment_packet' || (docId && Number(props.currentPaperDocumentId) === docId && rawType !== 'school_supporting_document')) {
+    return 'enrollment_packet';
+  }
+  if (rawType === 'school_supporting_document' || rawType.includes('supporting')) {
+    return 'supporting_document';
+  }
+  return 'client_document';
+}
+
+async function reclassifyCard(card, nextClassification) {
+  const docId = phiDocumentIdForCard(card);
+  if (!docId || !nextClassification) return;
+  reclassifyingId.value = docId;
+  openError.value = '';
+  try {
+    await api.post(`/clients/${Number(props.clientId)}/paper-packet-processing/documents/${docId}/classification`, {
+      classification: nextClassification,
+      allowAnyDocument: true
+    });
+    await loadArtifacts();
+    emit('document-reclassified', { documentId: docId, classification: nextClassification });
+  } catch (e) {
+    openError.value = e?.response?.data?.error?.message || 'Could not change document type.';
+  } finally {
+    reclassifyingId.value = null;
+  }
+}
 const artifacts = ref([]);
 const signedPackets = ref([]);
 const selectedPacket = ref(null);
@@ -387,6 +438,7 @@ onBeforeUnmount(() => { loadVersion++; });
 
 <style scoped>
 .cdg-list .cdg-card{display:grid;grid-template-columns:1.3fr 2.5fr 1.4fr auto;align-items:center;gap:.75rem;min-height:unset}
-.cdg-list .cdg-card__actions{margin:0}
+.cdg-list .cdg-card__actions{margin:0;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cdg-type-select{font-size:12px;padding:4px 8px;border:1px solid var(--border,#cbd5e1);border-radius:6px;background:var(--bg,#ffffff);color:var(--text-primary,#1e293b)}
 @media(max-width:650px){.cdg-list .cdg-card{grid-template-columns:minmax(0,1fr) auto}.cdg-list .cdg-card__title{grid-column:1/-1}}
 </style>

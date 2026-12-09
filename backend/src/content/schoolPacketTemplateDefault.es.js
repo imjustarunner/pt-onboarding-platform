@@ -217,6 +217,45 @@ export const DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML_ES = `
   </div>
 
   <div class="page-break"></div>
+  <h2>AVISO DE UBICACIÓN ESCOLAR Y RECORDATORIOS DE CITAS (TEXTO / CORREO)</h2>
+
+  <h3>Aviso de Servicios en la Ubicación Escolar</h3>
+  <p>Los servicios bajo esta inscripción se brindan en la escuela de su hijo/a: <strong>{{SCHOOL_NAME}}</strong> ({{SCHOOL_ADDRESS}}). Las sesiones se realizan durante el horario escolar en coordinación con el personal escolar aprobado.</p>
+  <p>&#9744; <strong>Verifico y comprendo que mi hijo/a será atendido/a en la ubicación escolar indicada arriba</strong> (cuando la escuela sea la ubicación de servicio incluida).</p>
+
+  <h3>Recordatorios de Citas y Autorización de Mensajes de Texto (SMS)</h3>
+  <p><strong>No es obligatorio</strong> confirmar sus citas. Le pedimos amablemente que responda por correo electrónico y/o mensaje de texto si no puede asistir a una sesión o si su hijo/a no estará en la escuela.</p>
+  <p>Elija cómo desea recibir los recordatorios de citas (marcar Texto / SMS sirve como su autorización para recibir recordatorios de citas por mensaje de texto):</p>
+  <ul>
+    <li>&#9744; <strong>Recordatorios por Texto (SMS) y Correo Electrónico</strong> (autoriza mensajes de texto SMS)</li>
+    <li>&#9744; <strong>Solo recordatorios por Correo Electrónico</strong></li>
+    <li>&#9744; <strong>Solo recordatorios por Texto (SMS)</strong> (autoriza mensajes de texto SMS)</li>
+    <li>&#9744; <strong>Sin recordatorios de citas</strong></li>
+  </ul>
+  <p class="packet-note-gray">Aviso de SMS: Al marcar una opción de Texto (SMS) arriba y firmar abajo, usted autoriza recibir mensajes de texto de recordatorio de citas en el número telefónico del tutor proporcionado en este paquete (o indicado abajo). Pueden aplicarse tarifas de mensajes y datos. Responda STOP en cualquier momento para cancelar, o HELP para ayuda.</p>
+  <table class="form-table">
+    <tbody>
+      <tr>
+        <td class="label-col">Teléfono móvil para recordatorios (si es diferente a la Página 1)</td>
+        <td class="value-col">&nbsp;</td>
+      </tr>
+      <tr>
+        <td class="label-col">Correo electrónico para recordatorios (si es diferente a la Página 1)</td>
+        <td class="value-col">&nbsp;</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="signature-box">
+    <div class="signature-box-title">Firme o coloque sus iniciales aquí — Ubicación escolar y recordatorios</div>
+    <div class="sig-row">
+      <span class="sig-label">Firma o iniciales del padre/tutor</span>
+      <span class="sig-line"></span>
+      <span class="sig-date-label">Fecha</span>
+      <span class="sig-date-line"></span>
+    </div>
+  </div>
+
+  <div class="page-break"></div>
   <h2>RESUMEN DE RECONOCIMIENTO Y CONSENTIMIENTO</h2>
   <p>Al firmar a continuación, reconozco y doy mi consentimiento a los siguientes documentos, cuyas versiones corresponden a la fecha de la firma de este documento e incluidas en la Versión {{PACKET_VERSION}}:</p>
   <ul>
@@ -530,7 +569,7 @@ export const DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML_ES = `
   <p>Información de Contacto: Oficial de Privacidad, The Mental Range Collective, Michael Mendez, 437 Windchime Place, Colorado Springs, CO, 80919, 833-444-8726, PO@ITSCO.health</p>
   <p>Puede comunicarse con nuestro Oficial de Privacidad con cualquier pregunta sobre este aviso o para ejercer cualquiera de los derechos aquí descritos. Estamos aquí para ayudarle a entender esta política y sus derechos. Si tiene preguntas sobre el uso de herramientas de IA, aplicaciones digitales o cualquier otro aspecto de su privacidad, no dude en comunicarse con nosotros. Con gusto le explicaremos más y nos aseguraremos de que se sienta cómodo/a con la forma en que se maneja su información.</p>
   <p>Fecha de Vigencia de Este Aviso: 4-2-2026 (Este aviso reemplaza cualquier versión anterior. Última revisión el 2-24-2026).</p>
-  <p><strong>Versión 1.15</strong></p>
+  <p><strong>Versión 1.16</strong></p>
 </div>
 </section>
 `.trim();

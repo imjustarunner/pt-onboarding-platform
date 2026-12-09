@@ -417,20 +417,115 @@
           </label>
 
           <!-- Additional Handwritten Information Review (page-organized, clinical review boundary) -->
-          <div class="epw-subpanel" data-testid="additional-written-responses">
+          <!-- PSC-17 Behavioral Assessment (Quick Entry + Live Scoring) -->
+          <div class="epw-subpanel" data-testid="psc17-entry-panel">
             <div class="epw-subpanel-head">
-              <strong>Additional Handwritten Information (Captured for Review)</strong>
+              <strong>PSC-17 Behavioral Assessment (Page 2)</strong>
+              <div class="epw-psc-head-actions">
+                <button type="button" class="epw-btn epw-btn--ghost epw-btn--sm" @click="setAllPsc17('0')">Set all Never</button>
+                <button type="button" class="epw-btn epw-btn--ghost epw-btn--sm" @click="clearPsc17">Clear</button>
+              </div>
+            </div>
+            <div class="epw-psc-scorebar" data-testid="psc17-scorebar">
+              <span class="epw-chip">Answered: {{ psc17Summary.answered }}/17</span>
+              <span class="epw-chip" :class="psc17Summary.attentionElevated ? 'epw-chip--warn' : 'epw-chip--info'">
+                Attention: {{ psc17Summary.attention ?? '—' }} (≥7)
+              </span>
+              <span class="epw-chip" :class="psc17Summary.internalizingElevated ? 'epw-chip--warn' : 'epw-chip--info'">
+                Internalizing: {{ psc17Summary.internalizing ?? '—' }} (≥5)
+              </span>
+              <span class="epw-chip" :class="psc17Summary.externalizingElevated ? 'epw-chip--warn' : 'epw-chip--info'">
+                Externalizing: {{ psc17Summary.externalizing ?? '—' }} (≥7)
+              </span>
+              <span class="epw-chip" :class="psc17Summary.totalElevated ? 'epw-chip--warn' : 'epw-chip--info'">
+                Total: {{ psc17Summary.total ?? '—' }} (≥15)
+              </span>
+            </div>
+            <div class="epw-psc-grid">
+              <div v-for="item in PSC17_ITEMS" :key="item.key" class="epw-psc-row">
+                <span class="epw-psc-label">{{ item.index }}. {{ item.label }}</span>
+                <div class="epw-psc-choices" role="radiogroup" :aria-label="item.label">
+                  <button
+                    v-for="opt in PSC17_OPTIONS"
+                    :key="opt.value"
+                    type="button"
+                    class="epw-psc-pill"
+                    :class="{ 'epw-psc-pill--active': psc17[item.key] === opt.value }"
+                    @click="psc17[item.key] = psc17[item.key] === opt.value ? '' : opt.value"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Structured Additional Clinical & Intake Information (Saved to Client Clinical Profile) -->
+          <div class="epw-subpanel" data-testid="additional-clinical-intake">
+            <div class="epw-subpanel-head">
+              <strong>Additional Clinical &amp; Intake Information (Integrates to Client Profile)</strong>
               <label class="epw-inline-check">
                 <input v-model="referral.clinicalReviewRequired" type="checkbox" /> Flag for Clinical Review
               </label>
             </div>
-            <p class="epw-muted">
-              Captured from the packet without auto-copying into the clinical chart or inferring diagnoses.
-            </p>
-            <div v-if="!additionalResponses.length" class="epw-muted">
-              No additional handwritten clinical responses were detected on the packet.
+            <div class="epw-grid-3">
+              <label class="epw-field">
+                <span>History of physical abuse</span>
+                <select v-model="clinicalIntake.physicalAbuse" class="epw-input">
+                  <option value="">Not indicated</option>
+                  <option value="No">No</option>
+                  <option value="Yes">Yes</option>
+                  <option value="N/A">N/A</option>
+                </select>
+              </label>
+              <label class="epw-field">
+                <span>History of neglect</span>
+                <select v-model="clinicalIntake.neglect" class="epw-input">
+                  <option value="">Not indicated</option>
+                  <option value="No">No</option>
+                  <option value="Yes">Yes</option>
+                  <option value="N/A">N/A</option>
+                </select>
+              </label>
+              <label class="epw-field">
+                <span>History of emotional/mental abuse</span>
+                <select v-model="clinicalIntake.emotionalAbuse" class="epw-input">
+                  <option value="">Not indicated</option>
+                  <option value="No">No</option>
+                  <option value="Yes">Yes</option>
+                  <option value="N/A">N/A</option>
+                </select>
+              </label>
             </div>
-            <div v-else class="epw-response-list">
+            <label class="epw-field">
+              <span>Abuse / neglect explanation ("Please explain")</span>
+              <input v-model="clinicalIntake.abuseExplain" type="text" class="epw-input" placeholder="e.g. N/A or details written on packet" />
+            </label>
+            <label class="epw-field">
+              <span>How long has this been a concern?</span>
+              <input v-model="clinicalIntake.concernDuration" type="text" class="epw-input" placeholder="Written response from page 2" />
+            </label>
+            <label class="epw-field">
+              <span>What do you hope to gain from counseling?</span>
+              <textarea v-model="clinicalIntake.counselingGoals" rows="2" class="epw-input" placeholder="Written goals from page 2" />
+            </label>
+            <div class="epw-grid-2">
+              <label class="epw-field">
+                <span>Has anything been helpful in the past?</span>
+                <textarea v-model="clinicalIntake.helpfulInPast" rows="2" class="epw-input" placeholder="Past supports or strategies" />
+              </label>
+              <label class="epw-field">
+                <span>Additional medical / intake notes</span>
+                <textarea v-model="clinicalIntake.additionalNotes" rows="2" class="epw-input" placeholder="Any other written information from packet" />
+              </label>
+            </div>
+          </div>
+
+          <div v-if="additionalResponses.length" class="epw-subpanel" data-testid="additional-written-responses">
+            <div class="epw-subpanel-head">
+              <strong>OCR-Detected Handwritten Excerpts (Click to Jump to Page)</strong>
+            </div>
+            <div class="epw-response-list">
               <div
                 v-for="(item, idx) in additionalResponses"
                 :key="idx"
@@ -557,6 +652,46 @@
                 </select>
               </div>
             </div>
+          </div>
+
+          <!-- School Location Notice & Appointment Reminders (Text / Email Opt-In) -->
+          <div class="epw-subpanel" data-testid="reminders-location-panel">
+            <div class="epw-subpanel-head">
+              <strong>School Location Notice &amp; Appointment Reminders (Text / Email Opt-In)</strong>
+            </div>
+            <p class="epw-muted">
+              Policy: Families are not required to confirm appointments; we politely ask that they reply via email and/or text if they cannot make a session or their child will not be in school.
+            </p>
+            <label class="epw-check-row">
+              <input v-model="reminders.schoolLocationVerified" type="checkbox" data-testid="school-location-verified-checkbox" />
+              <span>
+                Verified parent/guardian is informed that their child will be seen at the school location
+                <strong v-if="schoolName">({{ schoolName }})</strong>.
+              </span>
+            </label>
+            <div class="epw-grid-3">
+              <label class="epw-field">
+                <span>Appointment reminder preference</span>
+                <select v-model="reminders.reminderPreference" class="epw-input" data-testid="reminder-preference-select">
+                  <option value="both">Text (SMS) &amp; Email reminders</option>
+                  <option value="email_only">Email reminders only</option>
+                  <option value="sms_only">Text (SMS) reminders only</option>
+                  <option value="off">No appointment reminders</option>
+                </select>
+              </label>
+              <label class="epw-field">
+                <span>Reminder mobile phone</span>
+                <input v-model="reminders.reminderPhone" type="text" class="epw-input" :placeholder="guardian1.phone || '(555) 555-5555'" />
+              </label>
+              <label class="epw-field">
+                <span>Reminder email</span>
+                <input v-model="reminders.reminderEmail" type="email" class="epw-input" :placeholder="guardian1.email || 'guardian@example.com'" />
+              </label>
+            </div>
+            <label v-if="reminders.reminderPreference === 'both' || reminders.reminderPreference === 'sms_only'" class="epw-check-row">
+              <input v-model="reminders.smsOptInSigned" type="checkbox" data-testid="sms-optin-signed-checkbox" />
+              <span>Written Text (SMS) appointment reminder opt-in is checked/signed on the packet.</span>
+            </label>
           </div>
 
           <div class="epw-step-footer">
@@ -744,6 +879,90 @@ const referral = reactive({
   referralReasons: '',
   sharedCustody: 'no',
   clinicalReviewRequired: false
+});
+
+const PSC17_OPTIONS = [
+  { value: '0', label: 'Never' },
+  { value: '1', label: 'Sometimes' },
+  { value: '2', label: 'Often' }
+];
+
+const PSC17_ITEMS = [
+  { index: 1, key: 'psc_1', label: 'Fidgety, unable to sit still' },
+  { index: 2, key: 'psc_2', label: 'Acts as if driven by a motor' },
+  { index: 3, key: 'psc_3', label: 'Daydreams too much' },
+  { index: 4, key: 'psc_4', label: 'Distracted easily' },
+  { index: 5, key: 'psc_5', label: 'Feels sad, unhappy' },
+  { index: 6, key: 'psc_6', label: 'Feels hopeless' },
+  { index: 7, key: 'psc_7', label: 'Has trouble concentrating' },
+  { index: 8, key: 'psc_8', label: 'Fights with others' },
+  { index: 9, key: 'psc_9', label: 'Is down on him or herself' },
+  { index: 10, key: 'psc_10', label: 'Worries a lot' },
+  { index: 11, key: 'psc_11', label: 'Seems to be having less fun' },
+  { index: 12, key: 'psc_12', label: 'Does not listen to rules' },
+  { index: 13, key: 'psc_13', label: "Does not understand other people's feelings" },
+  { index: 14, key: 'psc_14', label: 'Teases others' },
+  { index: 15, key: 'psc_15', label: 'Blames others for his or her troubles' },
+  { index: 16, key: 'psc_16', label: 'Takes things that do not belong to him or her' },
+  { index: 17, key: 'psc_17', label: 'Refuses to share' }
+];
+
+const psc17 = reactive(Object.fromEntries(PSC17_ITEMS.map((item) => [item.key, ''])));
+
+const clinicalIntake = reactive({
+  physicalAbuse: '',
+  neglect: '',
+  emotionalAbuse: '',
+  abuseExplain: '',
+  concernDuration: '',
+  counselingGoals: '',
+  helpfulInPast: '',
+  additionalNotes: ''
+});
+
+const reminders = reactive({
+  schoolLocationVerified: false,
+  reminderPreference: 'both',
+  smsOptInSigned: false,
+  reminderPhone: '',
+  reminderEmail: ''
+});
+
+function setAllPsc17(val) {
+  for (const item of PSC17_ITEMS) psc17[item.key] = val;
+}
+function clearPsc17() {
+  for (const item of PSC17_ITEMS) psc17[item.key] = '';
+}
+
+const psc17Summary = computed(() => {
+  const sum = (keys) => {
+    let total = 0;
+    let count = 0;
+    for (const k of keys) {
+      if (psc17[k] === '0' || psc17[k] === '1' || psc17[k] === '2') {
+        total += Number(psc17[k]);
+        count += 1;
+      }
+    }
+    return count === keys.length ? total : null;
+  };
+  const answered = PSC17_ITEMS.filter((i) => psc17[i.key] === '0' || psc17[i.key] === '1' || psc17[i.key] === '2').length;
+  const attention = sum(['psc_1', 'psc_2', 'psc_3', 'psc_4', 'psc_7']);
+  const internalizing = sum(['psc_5', 'psc_6', 'psc_9', 'psc_10', 'psc_11']);
+  const externalizing = sum(['psc_8', 'psc_12', 'psc_13', 'psc_14', 'psc_15', 'psc_16', 'psc_17']);
+  const total = answered === 17 ? attention + internalizing + externalizing : null;
+  return {
+    answered,
+    attention,
+    attentionElevated: attention !== null && attention >= 7,
+    internalizing,
+    internalizingElevated: internalizing !== null && internalizing >= 5,
+    externalizing,
+    externalizingElevated: externalizing !== null && externalizing >= 7,
+    total,
+    totalElevated: total !== null && total >= 15
+  };
 });
 
 const insuranceTypeId = ref('');
@@ -954,28 +1173,34 @@ function hydrateFromContext(data) {
   demo.address_state = c.address_state || reading.address_state || '';
   demo.address_zip = c.address_zip || reading.address_zip || '';
 
-  // Hydrate guardians cleanly (separate entries, auto-populated from reading.guardians[])
+  // Hydrate guardians cleanly (merge existing + extracted so missing fields auto-populate from packet)
   const existingGuardians = Array.isArray(data.guardians) ? data.guardians : [];
   const extractedGuardians = Array.isArray(reading.guardians) ? reading.guardians : [];
-  const g1 = existingGuardians[0] || extractedGuardians[0] || {};
-  guardian1.guardianUserId = g1.guardian_user_id || g1.user_id || state.value.guardian1Id || null;
+  const eg1 = existingGuardians[0] || {};
+  const xg1 = extractedGuardians[0] || {};
+  guardian1.guardianUserId = eg1.guardian_user_id || eg1.user_id || state.value.guardian1Id || null;
   guardian1.affiliationId = state.value.guardian1ContactId || null;
-  guardian1.firstName = g1.first_name || g1.firstName || '';
-  guardian1.lastName = g1.last_name || g1.lastName || '';
-  guardian1.relationshipTitle = g1.relationship_title || g1.relationshipTitle || g1.relationship || 'Parent/Guardian';
-  guardian1.phone = g1.phone || '';
-  guardian1.email = g1.email || '';
+  guardian1.firstName = eg1.first_name || eg1.firstName || xg1.firstName || xg1.first_name || '';
+  guardian1.lastName = eg1.last_name || eg1.lastName || xg1.lastName || xg1.last_name || '';
+  guardian1.relationshipTitle = eg1.relationship_title || eg1.relationshipTitle || xg1.relationship || 'Parent/Guardian';
+  guardian1.phone = eg1.phone || xg1.phone || '';
+  guardian1.email = eg1.email || xg1.email || '';
 
-  const g2 = existingGuardians[1] || extractedGuardians[1] || null;
-  if (g2 && (g2.first_name || g2.firstName || g2.last_name || g2.lastName || g2.phone || g2.email)) {
+  const eg2 = existingGuardians[1] || {};
+  const xg2 = extractedGuardians[1] || {};
+  const hasG2 = Boolean(
+    eg2.first_name || eg2.firstName || eg2.last_name || eg2.lastName || eg2.phone || eg2.email
+    || xg2.firstName || xg2.lastName || xg2.phone || xg2.email
+  );
+  if (hasG2) {
     secondNotListed.value = false;
-    guardian2.guardianUserId = g2.guardian_user_id || g2.user_id || state.value.guardian2Id || null;
+    guardian2.guardianUserId = eg2.guardian_user_id || eg2.user_id || state.value.guardian2Id || null;
     guardian2.affiliationId = state.value.guardian2ContactId || null;
-    guardian2.firstName = g2.first_name || g2.firstName || '';
-    guardian2.lastName = g2.last_name || g2.lastName || '';
-    guardian2.relationshipTitle = g2.relationship_title || g2.relationshipTitle || g2.relationship || 'Parent/Guardian';
-    guardian2.phone = g2.phone || '';
-    guardian2.email = g2.email || '';
+    guardian2.firstName = eg2.first_name || eg2.firstName || xg2.firstName || xg2.first_name || '';
+    guardian2.lastName = eg2.last_name || eg2.lastName || xg2.lastName || xg2.last_name || '';
+    guardian2.relationshipTitle = eg2.relationship_title || eg2.relationshipTitle || xg2.relationship || 'Parent/Guardian';
+    guardian2.phone = eg2.phone || xg2.phone || '';
+    guardian2.email = eg2.email || xg2.email || '';
   } else {
     secondNotListed.value = true;
   }
@@ -994,6 +1219,31 @@ function hydrateFromContext(data) {
     state.value.clinicalReviewRequired || reading.clinicalFlags?.clinicalReviewRequired
   );
   insuranceTypeId.value = c.insurance_type_id ? String(c.insurance_type_id) : '';
+
+  // Hydrate PSC-17 & Additional Clinical Intake (saved state first, falling back to OCR-extracted responses)
+  const savedClinical = state.value.clinicalData || {};
+  const savedPsc = savedClinical.psc17?.responses || {};
+  for (const item of PSC17_ITEMS) {
+    psc17[item.key] = savedPsc[item.key] ?? '';
+  }
+  const savedIntake = savedClinical.clinicalIntake || {};
+  const ocrEnglish = reading.englishResponses || {};
+  clinicalIntake.physicalAbuse = savedIntake.physicalAbuse || '';
+  clinicalIntake.neglect = savedIntake.neglect || '';
+  clinicalIntake.emotionalAbuse = savedIntake.emotionalAbuse || '';
+  clinicalIntake.abuseExplain = savedIntake.abuseExplain || ocrEnglish.historyExplanation || '';
+  clinicalIntake.concernDuration = savedIntake.concernDuration || ocrEnglish.concernDuration || '';
+  clinicalIntake.counselingGoals = savedIntake.counselingGoals || ocrEnglish.counselingGoals || '';
+  clinicalIntake.helpfulInPast = savedIntake.helpfulInPast || ocrEnglish.helpfulInPast || '';
+  clinicalIntake.additionalNotes = savedIntake.additionalNotes || ocrEnglish.medicalInformation || '';
+
+  // Hydrate School Location & Appointment Reminders
+  const savedReminders = state.value.remindersAndLocation || {};
+  reminders.schoolLocationVerified = Boolean(savedReminders.schoolLocationVerified);
+  reminders.reminderPreference = savedReminders.reminderPreference || 'both';
+  reminders.smsOptInSigned = Boolean(savedReminders.smsOptInSigned);
+  reminders.reminderPhone = savedReminders.reminderPhone || guardian1.phone || '';
+  reminders.reminderEmail = savedReminders.reminderEmail || guardian1.email || '';
 
   // Consents & school staff permissions
   const defaults = data.reviewDefaults || {};
@@ -1194,7 +1444,9 @@ async function saveReferralAndInsuranceStep() {
         packetReceiptDate: referral.packetReceiptDate || null,
         referralReasons: referral.referralReasons,
         clinicalReviewRequired: referral.clinicalReviewRequired,
-        additionalResponsesReviewed: true
+        additionalResponsesReviewed: true,
+        psc17: { ...psc17 },
+        clinicalIntake: { ...clinicalIntake }
       }
     });
     state.value = rSchool.data?.state || state.value;
@@ -1231,6 +1483,13 @@ async function saveConsentsStep() {
         signaturesConfirmed: consents.roiStatus === 'present' && consents.disclosureStatus === 'present',
         staffRoiConfirmed: consents.denyReviewed,
         staffChanges,
+        remindersAndLocation: {
+          schoolLocationVerified: reminders.schoolLocationVerified,
+          reminderPreference: reminders.reminderPreference,
+          smsOptInSigned: reminders.smsOptInSigned,
+          reminderPhone: reminders.reminderPhone || guardian1.phone || '',
+          reminderEmail: reminders.reminderEmail || guardian1.email || ''
+        },
         evidenceReview: {
           documentId: activeDocId.value,
           evaluationId: context.value?.vision?.id,
@@ -1441,4 +1700,12 @@ onBeforeUnmount(releaseClaim);
 .epw-drawer-head, .epw-drawer-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .epw-loading { padding: 32px; text-align: center; color: #475569; font-size: 14px; }
 .epw-hint-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.epw-psc-head-actions { display: flex; gap: 6px; }
+.epw-psc-scorebar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.epw-psc-grid { display: flex; flex-direction: column; gap: 4px; max-height: 290px; overflow-y: auto; padding-right: 4px; }
+.epw-psc-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 8px; font-size: 12px; }
+.epw-psc-label { color: #1e293b; flex: 1; }
+.epw-psc-choices { display: flex; gap: 4px; flex-shrink: 0; }
+.epw-psc-pill { border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; border-radius: 5px; padding: 3px 8px; font-size: 11.5px; cursor: pointer; }
+.epw-psc-pill--active { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; font-weight: 600; }
 </style>

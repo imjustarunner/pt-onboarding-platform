@@ -1,6 +1,6 @@
 /** Smart printable school referral packet (agency-templated). */
 
-export const SCHOOL_PRINTABLE_PACKET_VERSION = '1.15';
+export const SCHOOL_PRINTABLE_PACKET_VERSION = '1.16';
 
 /** Demo schools where the packet is always available for preview/testing. */
 export const SCHOOL_PRINTABLE_PACKET_DEMO_SLUGS = new Set(['hogwarts', 'durmstrang']);

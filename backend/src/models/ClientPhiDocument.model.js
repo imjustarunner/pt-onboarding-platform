@@ -95,11 +95,15 @@ class ClientPhiDocument {
     const [rows] = await pool.execute(
       `SELECT p.*, d.id AS source_referral_draft_id, d.submission_date AS source_submission_date, d.submitted_at AS source_submitted_at
        FROM client_phi_documents p
-       JOIN referral_packet_upload_drafts d ON d.phi_document_id = p.id
+       LEFT JOIN referral_packet_upload_drafts d ON d.phi_document_id = p.id
          AND d.created_client_id = p.client_id AND d.agency_id = p.agency_id
          AND d.status = 'submitted'
-       WHERE p.client_id = ? AND COALESCE(p.document_type,'') <> 'school_supporting_document' ${documentId ? 'AND p.id = ?' : ''}
-       ORDER BY p.uploaded_at DESC, p.id DESC`,
+       WHERE p.client_id = ?
+         AND p.removed_at IS NULL
+         AND COALESCE(p.document_type,'') <> 'school_supporting_document'
+         AND (d.id IS NOT NULL OR p.document_type = 'paper_enrollment_packet')
+         ${documentId ? 'AND p.id = ?' : ''}
+       ORDER BY (p.document_type = 'paper_enrollment_packet') DESC, p.uploaded_at DESC, p.id DESC`,
       documentId ? [clientId, documentId] : [clientId]
     );
     return rows;

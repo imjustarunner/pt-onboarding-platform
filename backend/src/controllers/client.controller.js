@@ -1,6 +1,7 @@
 import { chartRecordDate } from '../utils/chartRecordDate.js';
 import { clientDirectoryProviderScope } from '../utils/clientDirectoryProviderScope.js';
 import { projectClientPscFields } from '../utils/clinicalPscProjection.js';
+import { buildPaperPacketClinicalSections } from '../utils/paperPacketClinicalProjection.js';
 import { screeningSourceFields } from '../services/h0002SourceEvidence.js';
 import { terminationWorkflowContext, initiateClientTermination, terminationStaff, readTerminationWorkflowNote, readCompletedTerminationNote } from '../services/clientTerminationWorkflow.service.js';
 import { supervisorCanAccessClient } from '../utils/supervisorSchoolAccess.js';
@@ -6415,19 +6416,31 @@ export const getClientClinicalResponses = async (req, res, next) => {
       throw tableErr;
     }
 
+    let paperClinicalSections = [];
+    let paperCapturedAt = null;
+    try {
+      const rawDocs = access.client?.onboarding_docs_json;
+      const parsedDocs = typeof rawDocs === 'string' ? JSON.parse(rawDocs || '{}') : (rawDocs || {});
+      const paperClinical = parsedDocs?.paperProcessing?.clinicalData || null;
+      if (paperClinical) {
+        paperClinicalSections = buildPaperPacketClinicalSections(paperClinical);
+        paperCapturedAt = paperClinical.updatedAt || parsedDocs?.paperProcessing?.processedAt || null;
+      }
+    } catch { /* ignore malformed onboarding_docs_json */ }
+
     if (!submRows.length) {
-      let sections = [];
+      let sections = [...paperClinicalSections];
       if (templateMode) {
         const templateFieldDefs = await loadAgencyClinicalFieldDefs(access.client?.agency_id);
         sections = mergeClinicalSectionsWithTemplate({
-          sections: [],
+          sections,
           templateFieldDefs,
           includeStandardSections: true
         });
       }
       return res.json({
         sections,
-        capturedAt: null,
+        capturedAt: paperCapturedAt,
         encryptionKeyMissing: !!req._clinicalEncryptionKeyMissing,
         templateMode,
         editable: clinicalEditable,

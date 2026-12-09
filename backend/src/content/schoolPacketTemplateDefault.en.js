@@ -199,6 +199,45 @@ export const DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML = `
   </div>
 
   <div class="page-break"></div>
+  <h2>SCHOOL LOCATION NOTICE &amp; APPOINTMENT REMINDERS (TEXT / EMAIL OPT-IN)</h2>
+
+  <h3>School Location Service Notice</h3>
+  <p>Services under this enrollment are provided at your child's school location: <strong>{{SCHOOL_NAME}}</strong> ({{SCHOOL_ADDRESS}}). Sessions take place during school hours in coordination with approved school staff.</p>
+  <p>&#9744; <strong>I verify and understand that my child will be seen at the school location listed above</strong> (when school is the included service location).</p>
+
+  <h3>Appointment Reminders &amp; Text (SMS) Opt-In</h3>
+  <p>You are <strong>not required</strong> to confirm your appointments. We politely ask that you reply via email and/or text if you cannot make it to a session or if your child will not be in school.</p>
+  <p>Please choose how you would like to receive appointment reminders (checking Text / SMS serves as your opt-in to receive appointment reminder text messages):</p>
+  <ul>
+    <li>&#9744; <strong>Text (SMS) &amp; Email appointment reminders</strong> (opt in to SMS appointment reminders)</li>
+    <li>&#9744; <strong>Email appointment reminders only</strong></li>
+    <li>&#9744; <strong>Text (SMS) appointment reminders only</strong> (opt in to SMS appointment reminders)</li>
+    <li>&#9744; <strong>No appointment reminders</strong></li>
+  </ul>
+  <p class="packet-note-gray">SMS opt-in notice: By checking a Text (SMS) option above and signing below, you consent to receive appointment reminder text messages at the guardian phone number provided in this packet (or listed below). Message and data rates may apply. Reply STOP at any time to opt out, or HELP for assistance.</p>
+  <table class="form-table">
+    <tbody>
+      <tr>
+        <td class="label-col">Reminder Mobile Phone (if different from Page 1)</td>
+        <td class="value-col">&nbsp;</td>
+      </tr>
+      <tr>
+        <td class="label-col">Reminder Email (if different from Page 1)</td>
+        <td class="value-col">&nbsp;</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="signature-box">
+    <div class="signature-box-title">Sign or initial here — School location &amp; reminder preference</div>
+    <div class="sig-row">
+      <span class="sig-label">Parent/Guardian Signature or Initials</span>
+      <span class="sig-line"></span>
+      <span class="sig-date-label">Date</span>
+      <span class="sig-date-line"></span>
+    </div>
+  </div>
+
+  <div class="page-break"></div>
   <h2>ACKNOWLEDGEMENT AND CONSENT SUMMARY</h2>
   <p>By signing below, I acknowledge and consent to the following documents for which the versions are as of the date of the signature of this document and included in Version {{PACKET_VERSION}}:</p>
   <ul>
@@ -512,7 +551,7 @@ export const DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML = `
   <p>Contact Information: Privacy Officer, The Mental Range Collective Michael Mendez 437 Windchime Place Colorado Springs, CO, 80919 833-444-8726 PO@ITSCO.health</p>
   <p>You may contact our Privacy Officer with any questions about this notice or to exercise any of your rights described herein. We are here to help you understand this policy and your rights. If you have questions about the use of AI tools, digital apps, or any other aspect of your privacy, please do not hesitate to reach out. We will gladly explain more and ensure you feel comfortable with how your information is handled.</p>
   <p>Effective Date of This Notice: 4-2-2026 (This notice replaces any prior versions. Last revised on 2-24-2026.)</p>
-  <p><strong>Version 1.15</strong></p>
+  <p><strong>Version 1.16</strong></p>
 </div>
 </section>
 `.trim();
