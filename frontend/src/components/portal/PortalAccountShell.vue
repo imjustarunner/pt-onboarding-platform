@@ -2,7 +2,14 @@
   <BrandingProvider>
     <div class="portal-account-shell">
       <AccountSecurityNotice v-if="authStore.isAuthenticated" class="security-fallback" />
-      <slot />
+      <!-- Mirror AppWorkspace: content behind a lock or inactivity warning must not keep keyboard focus or accept input. -->
+      <div
+        class="portal-account-content"
+        :inert="contentLocked || null"
+        :aria-hidden="contentLocked ? 'true' : undefined"
+      >
+        <slot />
+      </div>
       <SessionLockScreen
         v-if="authStore.isAuthenticated"
         :is-locked="sessionLockStore.isLocked"
@@ -19,7 +26,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, watch } from 'vue';
+import { computed, onMounted, onUnmounted, unref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import BrandingProvider from '../BrandingProvider.vue';
 import AccountSecurityNotice from '../AccountSecurityNotice.vue';
@@ -31,7 +38,11 @@ import { useAgencyStore } from '../../store/agency';
 import { useBrandingStore } from '../../store/branding';
 import { useOrganizationStore } from '../../store/organization';
 import { useSessionLockStore } from '../../store/sessionLock';
-import { startActivityTracking, stopActivityTracking } from '../../utils/activityTracker';
+import {
+  resetActivityTimer,
+  startActivityTracking,
+  stopActivityTracking
+} from '../../utils/activityTracker';
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -46,12 +57,37 @@ const showFooter = computed(() => (
   && !route.meta?.fundthred
 ));
 
+const contentLocked = computed(() => !!(sessionLockStore.isLocked || sessionLockStore.warningActive));
+
 const onSessionUnlock = () => {
   sessionLockStore.unlock();
+  sessionLockStore.dismissWarning();
+  resetActivityTimer();
 };
 
+// Same session-ended path as the staff workspace so portal users return to their tenant login.
 const onSessionLockLogout = async () => {
-  await authStore.logout('session_lock_logout', { skipStatusPrompt: true });
+  stopActivityTracking({ dismissWarning: false });
+  const { getLoginUrlForRedirect, getCurrentPortalSlugFromHostCache, getCurrentPortalSlugFromPath } =
+    await import('../../utils/loginRedirect');
+  const {
+    resolveSessionTimeoutTenantKey,
+    rememberSessionEndedContext,
+    markSessionEndedRedirecting
+  } = await import('../../utils/sessionTimeoutBranding');
+  markSessionEndedRedirecting();
+  const loginUrl = getLoginUrlForRedirect(unref(authStore.user), null, { timeout: true });
+  const agency = agencyStore.currentAgency || {};
+  const tenantKey = resolveSessionTimeoutTenantKey({
+    slug: agency.slug || agency.portal_url || agency.portalUrl,
+    portalUrl: agency.portal_url || agency.portalUrl,
+    agencyName: agency.name,
+    hostSlug: getCurrentPortalSlugFromHostCache() || getCurrentPortalSlugFromPath() || ''
+  });
+  rememberSessionEndedContext({ loginUrl, tenantKey });
+  await authStore.logout('timeout', {
+    redirectTo: `/session-ended?tenant=${encodeURIComponent(tenantKey)}&login=${encodeURIComponent(loginUrl)}`
+  });
 };
 
 const syncRouteOrganization = () => {
