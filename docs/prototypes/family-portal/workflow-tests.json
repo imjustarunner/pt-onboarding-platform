@@ -1,0 +1,38 @@
+{
+  "source": "2e0db5d6b6c4dea51a33a7763d6084311f6ae588",
+  "status": "passed",
+  "suites": [
+    {
+      "runner": "Vitest / Vue / jsdom",
+      "passed": 69,
+      "files": [
+        "GuardianFamilyBilling",
+        "GuardianPlanProgress",
+        "GuardianReminderSchedule",
+        "GuardianAppointmentsPanel",
+        "FamilyNotificationTextConsent",
+        "FamilyPortalExpansion",
+        "InsuranceCardTasks",
+        "ClientAffiliatedContactsPanel",
+        "CompanyEventRsvpView"
+      ]
+    },
+    {
+      "runner": "Vitest / Node",
+      "passed": 24,
+      "files": [
+        "clientContactGuardianInvite",
+        "coGuardianReminderPolicy",
+        "guardianReminderPreferences"
+      ]
+    },
+    {
+      "runner": "Node test",
+      "passed": 19,
+      "files": [
+        "familyBilling.security"
+      ]
+    }
+  ],
+  "integration": "Synthetic and mocked component/service boundaries. Hosted guardian acceptance remains open."
+}

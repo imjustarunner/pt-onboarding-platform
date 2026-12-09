@@ -1,7 +1,7 @@
 {
   "engine": "Playwright WebKit 26.0",
   "device": "iPhone 13 emulation and desktop WebKit",
-  "passed": 18,
+  "passed": 26,
   "cases": [
     "iPhone Home shows both child names, the next visit and a direct card action",
     "Mobile bottom navigation stays visible on scroll with four touch targets",
@@ -18,6 +18,14 @@
     "Removed relationship disappears from every destination and child selector",
     "Loading is local, shell remains usable, and a delayed section resolves",
     "Empty, failed, retry and locked states have distinct content",
+    "Medicaid care requires no card while a self-pay sibling retains independent payment setup",
+    "Authorized guardian can update secondary insurance and submit both sample card images without payment setup",
+    "New assignment appears for its recipient and child on Home and in Documents then clears after completion",
+    "Requested treatment-plan acknowledgment is version specific and a shared learning plan can be view only",
+    "Grandparent reminder consent, independent second guardian invitation and personal reminder timing",
+    "Visit confirmation, cancellation preview and school absence are scoped even with reminders off",
+    "Event RSVP can be changed after a response without changing a visit or sibling",
+    "Billing-only account cannot invite a guardian, sign plans, RSVP or modify undisclosed insurance",
     "Desktop has a navigation rail, mobile has bottom tabs, neither layout overflows",
     "Standalone HTML opens offline from disk",
     "No external requests or JavaScript page errors"
@@ -26,12 +34,12 @@
     {
       "latencyMs": 150,
       "downloadKbps": 1600,
-      "standaloneHomeReadyMs": 494
+      "standaloneHomeReadyMs": 500
     },
     {
       "latencyMs": 300,
       "downloadKbps": 400,
-      "standaloneHomeReadyMs": 1228
+      "standaloneHomeReadyMs": 1466
     }
   ],
   "scope": "Synthetic, offline design prototype. Paced HTML delivery over loopback. No clinical, processor, carrier, or production session."

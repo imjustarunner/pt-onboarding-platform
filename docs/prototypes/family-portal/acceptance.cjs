@@ -119,9 +119,43 @@ async function main(){
   await p.getByText('Next visit · Alex').waitFor({timeout:6000});
  });
  await check('Empty, failed, retry and locked states have distinct content',async()=>{
-  await setting('state','empty');await has('No upcoming visits');await setting('state','error');await has('Visits unavailable');await has('Add payment method');
+  await setting('state','empty');await has('No upcoming visits');await setting('state','error');await has('Visits unavailable');await has('Add payment method');await has('Couldn’t load assigned forms');await lacks('Review enrollment form');await act('retryAssigned');await has('Review enrollment form');await has('Visits unavailable');
   await openPage('billing');await has('Billing unavailable');await lacks('$25');await act('retry');await has('$25');
   await act('security');await act('lock');await has('Portal locked');assert.doesNotMatch(await p.locator('#layout').innerText(),/Alex|Riley|Jamie|Northstar/);await act('unlock');await has('Your family');
+ });
+ await check('Medicaid care requires no card while a self-pay sibling retains independent payment setup',async()=>{
+  await setting('persona','mixed');await has('Add payment method for Riley');await act('wallet');assert.doesNotMatch(await p.locator('#sheet').innerText(),/Juniper/);await act('close');
+  await scope('A');await lacks('Add payment method');await openPage('billing');await has('No card required');assert.equal(await action('setup').count(),0);
+  await p.getByText('Private payment settings').click();await act('voluntary','A');await act('saveCard','J');await act('close');await has('No card required');
+ });
+ await check('Authorized guardian can update secondary insurance and submit both sample card images without payment setup',async()=>{
+  await setting('persona','coverage');await openPage('billing');await act('insurance','A');await p.selectOption('#policySlot','Secondary');await p.check('#frontCard');await p.check('#backCard');await p.locator('#policyForm input[required]').check();await p.getByRole('button',{name:'Submit for billing review'}).click();await act('close');await has('Update awaiting review');
+  await act('insurance','A');assert.match(await p.locator('#sheet').innerText(),/Secondary submitted · Card front and back/);await act('close');
+ });
+ await check('New assignment appears for its recipient and child on Home and in Documents then clears after completion',async()=>{
+  await setting('persona','family');await p.locator('#review').evaluate(d=>d.open=true);await act('assignSample','office');await has('Complete family check-in');await scope('R');await lacks('Complete family check-in');await scope('A');await openPage('documents');await has('Family check-in');await act('assigned','office');await act('finishAssigned','office');await act('close');await openPage('home');await lacks('Complete family check-in');
+ });
+ await check('Requested treatment-plan acknowledgment is version specific and a shared learning plan can be view only',async()=>{
+  await scope('all');await openPage('plans');await act('plan','learning');assert.match(await p.locator('#sheet').innerText(),/Shared for viewing/);assert.equal(await p.locator('#planSignature').count(),0);await act('close');
+  await act('plan','office');await p.locator('#planSignature button').click();assert.ok(await p.locator('#planSignature').isVisible());await p.fill('#demoSigner','Jamie Dale');await p.check('#reviewPlan');await p.locator('#planSignature button').click();assert.match(await p.locator('#sheet').innerText(),/Version 2/);await act('close');await openPage('home');await lacks('Sign treatment plan');await openPage('plans');await act('plan','office');assert.match(await p.locator('#sheet').innerText(),/acknowledged this version/);await act('close');
+ });
+ await check('Grandparent reminder consent, independent second guardian invitation and personal reminder timing',async()=>{
+  await scope('A');await openPage('familyAccess');await act('reminderContact','A');await p.check('#emailReminder');await p.check('#smsReminder');
+  await p.locator('#reminderForm button').click();assert.ok(await p.locator('#reminderForm').isVisible());
+  for(const c of await p.locator('#contactConsent input').all())await c.check();
+  await p.locator('#reminderForm button').click();assert.match(await p.locator('#sheet').innerText(),/must reply START/);await act('close');await has('awaiting START');
+  await act('inviteGuardian','A');await act('sendGuardian','A');await act('close');await has('Invitation pending');
+  await act('schedule','A');await p.selectOption('#reminderMode','Turn off my appointment reminders');await p.locator('#reminderSchedule button').click();await act('close');await has('Turn off my appointment reminders');await has('awaiting START');await scope('R');await lacks('Invitation pending');
+ });
+ await check('Visit confirmation, cancellation preview and school absence are scoped even with reminders off',async()=>{
+  await scope('A');await openPage('home');await act('visit','office');await act('confirmVisit','office');await act('declineVisit','office');await act('close');await act('visit','office');assert.match(await p.locator('#sheet').innerText(),/Confirmed/);await act('declineVisit','office');await act('commitDecline','office');await act('close');await openPage('visits');await has('Cancelled');await act('visit','school');await act('declineVisit','school');await act('commitDecline','school');await act('close');await has('Absence reported');
+ });
+ await check('Event RSVP can be changed after a response without changing a visit or sibling',async()=>{
+  await scope('R');await openPage('home');await act('event','learning');await act('eventReply','Maybe');await act('close');await lacks('RSVP to family reading night');
+  await openPage('visits');await has('RSVP Maybe');await act('event','learning');await act('eventReply','Yes');await act('close');await has('RSVP Yes');await has('Reading tutoring');await scope('A');await lacks('Family reading night');
+ });
+ await check('Billing-only account cannot invite a guardian, sign plans, RSVP or modify undisclosed insurance',async()=>{
+  await setting('persona','payer');await openPage('more');await lacks('Shared plans');await lacks('Family contacts');await openPage('billing');assert.equal(await action('insurance').count(),0);await openPage('visits');assert.equal(await action('event').count(),0);assert.equal(await action('visit').count(),0);
  });
  await check('Desktop has a navigation rail, mobile has bottom tabs, neither layout overflows',async()=>{
   const desktop=await browser.newPage({viewport:{width:1280,height:850}});
