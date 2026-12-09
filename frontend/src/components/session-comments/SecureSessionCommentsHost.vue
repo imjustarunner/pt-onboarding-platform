@@ -86,7 +86,14 @@ async function consumeLink() {
   if (id > 0) { mode.value = ''; openSecureSessionComment(id, Number(route.query.secureCommentClientId) || null); }
   else if (route.query.secureSessionComments === 'today') { const scope = secureCommentState.scopeKey; await load(false); if (scope === secureCommentState.scopeKey && props.enabled) { mode.value = 'list'; focus(); } }
 }
-watch(() => [props.userId, props.enabled, props.scopeKey], () => { generation++; forbiddenUntil = 0; lastFetchedAt = 0; today.value = null; mode.value = ''; openedFor = ''; busy.value = false; error.value = ''; setSecureCommentsScope(`${props.userId || 0}:${props.scopeKey || ''}:${props.enabled}`, !!props.enabled && !!props.userId); if (props.enabled && props.userId) { load(); consumeLink(); } }, { immediate: true });
+watch(() => [props.userId, props.enabled, props.scopeKey], ([nextUid, nextEnabled], [prevUid, prevEnabled] = []) => {
+  // Avoid duplicate initial fetch if scopeKey bumps within 3s while user/enabled are unchanged.
+  if (nextEnabled && prevEnabled && String(nextUid || '') === String(prevUid || '') && lastFetchedAt && (Date.now() - lastFetchedAt) < 3000) {
+    setSecureCommentsScope(`${props.userId || 0}:${props.scopeKey || ''}:${props.enabled}`, !!props.enabled && !!props.userId);
+    return;
+  }
+  generation++; forbiddenUntil = 0; lastFetchedAt = 0; today.value = null; mode.value = ''; openedFor = ''; busy.value = false; error.value = ''; setSecureCommentsScope(`${props.userId || 0}:${props.scopeKey || ''}:${props.enabled}`, !!props.enabled && !!props.userId); if (props.enabled && props.userId) { load(); consumeLink(); }
+}, { immediate: true });
 watch(() => [route.query.secureSessionComments, route.query.secureCommentAppointmentId, route.query.secureCommentClientId], consumeLink);
 watch(() => secureCommentState.revision, () => load(false));
 watch(rows, () => { if (!rows.value.length && mode.value === 'splash') mode.value = ''; });

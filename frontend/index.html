@@ -1,8 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
-    <link rel="preconnect" href="https://www.google.com" />
-    <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#1D2633">
@@ -19,6 +17,43 @@
     <meta name="twitter:title" content="Portal">
     <meta name="twitter:description" content="Care, scheduling, billing, and support.">
     <meta name="twitter:image" content="https://plottwisthq.com/api/public/share-preview/image">
+    <script>
+      // Pre-SPA canonical tenant routing: avoid booting the full SPA only to redirect.
+      // Preserves staff/admin previews, other tenants, and non-family routes.
+      (function () {
+        try {
+          var host = String(location.hostname || '').toLowerCase();
+          if (host !== 'app.itsco.health') return;
+          var storedUser = null;
+          try { storedUser = JSON.parse(localStorage.getItem('user') || 'null'); } catch (e) {}
+          var role = String((storedUser && storedUser.role) || '').toLowerCase();
+          var hasStoredAuth = Boolean(storedUser && (storedUser.id || storedUser.email));
+          var isFamilyRole = role === 'guardian' || role === 'client_guardian' || role === 'client';
+          if (hasStoredAuth && !isFamilyRole) return;
+          var sp = new URLSearchParams(location.search || '');
+          var portal = (sp.get('portal') || '').toLowerCase();
+          if (sp.has('previewMode') || (portal && portal !== 'itsco')) return;
+          var isFamilyPath = function (p) { return /^\/(?:itsco\/)?guardian(?:\/|$)/.test(p); };
+          var destPath = location.pathname || '/';
+          var destSearch = location.search || '';
+          var destHash = location.hash || '';
+          if (!isFamilyPath(destPath)) {
+            if (!/^\/(?:itsco\/)?login\/?$/.test(destPath)) return;
+            var redir = sp.get('redirect') || '';
+            if (!redir || redir[0] !== '/' || redir.indexOf('//') === 0 || /[\\\u0000-\u0020]/.test(redir)) return;
+            var u = new URL(redir, 'https://app.itsco.health');
+            var rp = (u.searchParams.get('portal') || '').toLowerCase();
+            if (!isFamilyPath(u.pathname) || u.searchParams.has('previewMode') || (rp && rp !== 'itsco')) return;
+            destPath = u.pathname;
+            destSearch = u.search;
+            destHash = u.hash;
+          }
+          var normalized = destPath.replace(/^\/itsco(?=\/)/, '');
+          window.__PT_EARLY_REDIRECT__ = true;
+          location.replace('https://auricwell.com/itsco' + normalized + destSearch + destHash);
+        } catch (e) {}
+      })();
+    </script>
     <!-- Favicon (will be replaced dynamically based on branding) -->
     <link id="app-favicon" rel="icon" href="/assets/ptco/logo-flat.webp">
     <link id="app-apple-touch-icon" rel="apple-touch-icon" href="/assets/ptco/logo-flat.webp">
@@ -44,15 +79,9 @@
       })();
     </script>
     <link rel="manifest" href="/manifest.webmanifest">
-    <script type="module">
-      import { officeSiteForHost, isOfficePath, applyOfficeInstallIdentity } from '/src/utils/officeSite.js';
-      const office = officeSiteForHost(location.hostname);
-      if (office || isOfficePath(location.pathname)) applyOfficeInstallIdentity(office?.locationId || location.pathname.match(/\d+/)?.[0]);
-    </script>
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Source+Sans+3:wght@400;500&family=IBM+Plex+Mono:wght@400;500&family=Montserrat:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Caveat:wght@500;600&display=swap" rel="stylesheet">
+    <!-- Non-blocking Google Fonts: system fonts render immediately on slow cellular links -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Manrope:wght@500;600;700&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Manrope:wght@500;600;700&display=swap"></noscript>
   </head>
   <body>
     <div id="app"><div id="portal-startup-status" role="status" style="min-height:100dvh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;color:#475569;background:#f8fafc">Loading…</div></div>

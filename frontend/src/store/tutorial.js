@@ -49,6 +49,12 @@ export const useTutorialStore = defineStore('tutorial', () => {
     }
   };
 
+  const hydrateFromPreferences = (userId, data) => {
+    if (!userId || !data || typeof data !== 'object') return;
+    progress.value = normalizeProgress(data.tutorial_progress);
+    loadedForUserId.value = userId;
+  };
+
   const ensureLoaded = async (userId) => {
     if (!userId) return;
     if (loadedForUserId.value === userId) return;
@@ -182,6 +188,7 @@ export const useTutorialStore = defineStore('tutorial', () => {
     saving,
     isLoaded,
     setEnabled,
+    hydrateFromPreferences,
     ensureLoaded,
     loadProgress,
     saveProgress,

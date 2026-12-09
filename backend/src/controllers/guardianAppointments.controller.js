@@ -43,6 +43,86 @@ export const todayResponses = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
+export function parseTodayResponseTargets(query = {}) {
+  const rawTargets = String(query.targets || '').trim();
+  const pairs = [];
+  const seen = new Set();
+
+  if (rawTargets) {
+    for (const token of rawTargets.split(',')) {
+      const [cidStr, aidStr] = token.trim().split(':');
+      const clientId = Number(cidStr);
+      const agencyId = Number(aidStr);
+      if (!Number.isInteger(clientId) || clientId <= 0 || !Number.isInteger(agencyId) || agencyId <= 0) continue;
+      const key = `${clientId}:${agencyId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pairs.push({ key, clientId, agencyId });
+      if (pairs.length >= 25) break;
+    }
+  } else if (query.clientIds) {
+    const agencyId = Number(query.agencyId);
+    for (const cidStr of String(query.clientIds).split(',')) {
+      const clientId = Number(cidStr.trim());
+      if (!Number.isInteger(clientId) || clientId <= 0 || !Number.isInteger(agencyId) || agencyId <= 0) continue;
+      const key = `${clientId}:${agencyId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pairs.push({ key, clientId, agencyId });
+      if (pairs.length >= 25) break;
+    }
+  }
+  return pairs;
+}
+
+export async function runTodayResponsesBatch({
+  userId,
+  query,
+  guardianPreviewMode = false,
+  listAppointments = listGuardianAppointments
+} = {}) {
+  if (guardianPreviewMode) {
+    return { status: 403, body: null };
+  }
+  const pairs = parseTodayResponseTargets(query);
+  const settled = await Promise.allSettled(
+    pairs.map(async ({ key, clientId, agencyId }) => {
+      const appointments = await listAppointments({
+        userId,
+        clientId,
+        agencyId,
+        responseToday: true
+      });
+      return [key, Array.isArray(appointments) ? appointments : []];
+    })
+  );
+  const byClient = {};
+  for (const result of settled) {
+    if (result.status === 'fulfilled') {
+      const [key, list] = result.value;
+      byClient[key] = list;
+    }
+  }
+  return { status: 200, body: { byClient } };
+}
+
+/**
+ * Additive batched today-responses endpoint for multi-child family dashboards.
+ * Enforces the exact same per-client/per-agency authorization as todayResponses()
+ * via listGuardianAppointments() and isolates per-child authorization denials.
+ */
+export const todayResponsesBatch = async (req, res, next) => {
+  try {
+    const result = await runTodayResponsesBatch({
+      userId: req.user.id,
+      query: req.query,
+      guardianPreviewMode: Boolean(req.guardianPreviewMode)
+    });
+    if (result.status === 403) return res.sendStatus(403);
+    res.set('Cache-Control', 'private, no-store').json(result.body);
+  } catch (error) { next(error); }
+};
+
 export const confirmAppointment = async (req, res, next) => {
   try {
     if (req.guardianPreviewMode) return res.sendStatus(403);

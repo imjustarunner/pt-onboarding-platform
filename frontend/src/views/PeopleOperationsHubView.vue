@@ -969,12 +969,22 @@ const clearHover = () => {
   hoveredCardId.value = null;
 };
 
+let lastPendingCountsKey = '';
+let pendingCountsRequestAt = 0;
+
 const loadPendingCounts = async () => {
   if (!canSeeHub.value || !canManageHiring.value || !hasHiringFeature.value) {
     applicationsPending.value = 0;
     onboardingPending.value = 0;
     return;
   }
+  const aid = Number(agencyId.value || 0);
+  const nextKey = `${aid}`;
+  if (nextKey === lastPendingCountsKey && Date.now() - pendingCountsRequestAt < 5000) {
+    return;
+  }
+  lastPendingCountsKey = nextKey;
+  pendingCountsRequestAt = Date.now();
   try {
     const params = agencyId.value ? { agencyId: agencyId.value } : undefined;
     const [dashRes, onboardRes] = await Promise.all([

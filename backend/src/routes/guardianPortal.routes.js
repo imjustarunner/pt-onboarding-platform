@@ -162,6 +162,7 @@ router.get('/clients/:clientId/enrollment-copies/:submissionId/download', async(
     res.set({'Content-Type':'application/pdf','Content-Disposition':`attachment; filename="${filename}"`,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}).send(body);
   }catch(e){next(e);}
 });
+router.get('/clients/today-responses', guardianAppointments.todayResponsesBatch);
 router.get('/clients/:clientId/appointments', guardianAppointments.list);
 router.get('/clients/:clientId/appointments/today-responses', guardianAppointments.todayResponses);
 router.post('/clients/:clientId/appointments/:appointmentId/confirm', rateLimit({windowMs:60000,max:15}), guardianAppointments.confirmAppointment);

@@ -3981,8 +3981,9 @@ watch(
 // Scope changes are resolved on the server, so refetch rather than filtering a large
 // client-side list. Debounced because agency and organization can change together.
 let _scopeRefetchTimer = null;
+let _initializingDirectory = true;
 watch([agencySort, organizationSort, directoryPersona, roleSort], () => {
-  if (isSscSstcTenant.value) return;
+  if (isSscSstcTenant.value || _initializingDirectory) return;
   clearTimeout(_scopeRefetchTimer);
   _scopeRefetchTimer = setTimeout(() => {
     void fetchUsers();
@@ -4540,10 +4541,14 @@ onMounted(async () => {
   } catch {
     // ignore (best effort)
   }
-  // Start agency hydration concurrently (onboarding packages load lazily when Create User opens).
+  // Apply default agency scope before fetching users when currentAgency is already an agency,
+  // avoiding a duplicate initial GET /users when agenciesReady finishes.
+  resolveDefaultAgencyAndOrg();
+  clearTimeout(_scopeRefetchTimer);
+  _initializingDirectory = false;
   const agenciesReady = fetchAgencies().catch(() => {});
   await fetchUsers();
-  // Default agency/org selection depends on the org catalog being present.
+  // Resolve child-org parent affiliation once the org catalog arrives (no-op if agencySort is already set).
   agenciesReady.then(() => resolveDefaultAgencyAndOrg());
   if (isSscSstcTenant.value && selectedClubId.value) {
     quickAnnouncementDraft.value.agencyId = String(selectedClubId.value);

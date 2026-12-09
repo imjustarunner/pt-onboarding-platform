@@ -354,6 +354,10 @@ export const useIndirectTimeSessionStore = defineStore('indirectTimeSession', ()
 
   useSessionPolling(() => { if (pollTimer) void refresh({ force: true }); });
   function startPolling() {
+    const aid = agencyId.value;
+    if (pollTimer && lastAgencyId.value && aid && Number(lastAgencyId.value) === Number(aid)) {
+      return;
+    }
     stopPolling();
     refresh({ force: true });
     pollTimer = setInterval(() => {

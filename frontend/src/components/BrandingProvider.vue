@@ -52,9 +52,12 @@ onMounted(() => {
 onBeforeUnmount(() => themeObserver.disconnect());
 
 onMounted(async () => {
-  // Force refresh branding on login page (when not authenticated) to get latest template
+  // Force refresh branding on login page (when not authenticated) to get latest template;
+  // for authenticated sessions, reuse platformBranding already hydrated by startStartupBranding.
   const forceRefresh = !authStore.isAuthenticated;
-  await brandingStore.fetchPlatformBranding(forceRefresh);
+  if (forceRefresh || !brandingStore.platformBranding) {
+    await brandingStore.fetchPlatformBranding(forceRefresh);
+  }
   
   // Load and apply platform fonts after branding is fetched
   if (brandingStore.platformBranding) {

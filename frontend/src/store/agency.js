@@ -207,8 +207,17 @@ export const useAgencyStore = defineStore('agency', () => {
       }
       hydrateAgencyById(agency.id);
       // Refresh the signed-in person's role and capabilities when switching companies.
+      // On initial boot hydration (null -> agencyId), skip a duplicate /users/me if
+      // verifyStartupSession / login just verified the user within the last 15 seconds.
       if (agencyChanged) {
-        import('./auth').then(({useAuthStore})=>useAuthStore().refreshUser()).catch(()=>{});
+        const switchingCompanies = Boolean(prevAgencyId && nextAgencyId && prevAgencyId !== nextAgencyId);
+        import('./auth').then(({ useAuthStore }) => {
+          const authStore = useAuthStore();
+          if (switchingCompanies || !authStore.isRecentlyVerified?.()) {
+            return authStore.refreshUser();
+          }
+          return null;
+        }).catch(() => {});
       }
     }
   };
@@ -370,9 +379,22 @@ export const useAgencyStore = defineStore('agency', () => {
     return agencyList;
   };
 
-  const fetchUserAgencies = async () => {
+  let lastFetchedMembershipsSession = null;
+  let lastFetchedMembershipsAt = 0;
+
+  const fetchUserAgencies = async (options = {}) => {
+    const force = options === true || options?.force === true;
     const session = membershipSession();
-    if (membershipRequests.has(session)) return membershipRequests.get(session);
+    if (!force && membershipRequests.has(session)) return membershipRequests.get(session);
+    if (
+      !force &&
+      session === lastFetchedMembershipsSession &&
+      Array.isArray(userAgencies.value) &&
+      userAgencies.value.length > 0 &&
+      (Date.now() - lastFetchedMembershipsAt) < 10000
+    ) {
+      return userAgencies.value;
+    }
     const pending = (async () => {
       try {
         const authStore = auth;
@@ -411,6 +433,8 @@ export const useAgencyStore = defineStore('agency', () => {
           const response = await api.get('/users/me/agencies', { skipGlobalLoading: true, timeout: 15000 });
           if (membershipSession() !== session) return [];
           userAgencies.value = response.data;
+          lastFetchedMembershipsSession = session;
+          lastFetchedMembershipsAt = Date.now();
           // Super-admin brand switcher needs the full /agencies catalog — never overwrite with memberships.
           if (roleNorm !== 'super_admin') {
             agencies.value = response.data;

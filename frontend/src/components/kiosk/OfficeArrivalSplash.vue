@@ -43,7 +43,7 @@ import {useAgencyStore} from '../../store/agency';
 import {useSessionLockStore} from '../../store/sessionLock';
 import {createWaitingRoomChime} from '../../utils/waitingRoomChime';
 const auth=useAuthStore(),agency=useAgencyStore(),lock=useSessionLockStore();
-const sessionBlocked=computed(()=>lock.isLocked||lock.verificationFailed);
+const sessionBlocked=computed(()=>(lock.isLocked && !lock.bootVerifying)||lock.verificationFailed);
 const scopeKey=computed(()=>`${Number(auth.user?.id)||0}:${Number(agency.currentAgency?.id)||0}`);
 const eligible=computed(()=>!!auth.user?.id&&!sessionBlocked.value);
 const pollError=ref('');
@@ -90,7 +90,11 @@ async function acknowledge(inAppOnly){
   catch{if(current())error.value='Acknowledgment could not be saved. Please try again.';}
   finally{if(request===version)saving.value=false;}
 }
-watch(()=>[scopeKey.value,sessionBlocked.value],()=>{
+watch(()=>[scopeKey.value,sessionBlocked.value],([nextScope,nextBlocked],[prevScope,prevBlocked])=>{
+ const [nextUid,nextAid]=String(nextScope||'').split(':');
+ const [prevUid,prevAid]=String(prevScope||'').split(':');
+ // Skip redundant initial 0 -> agencyId hydration reload within 5s for the same active user.
+ if(!nextBlocked && !prevBlocked && nextUid===prevUid && prevAid==='0' && nextAid!=='0' && lastFetchedAt && Date.now()-lastFetchedAt < 5000)return;
  version++;responseVersion++;fetching=false;saving.value=false;arrivals.value=[];responses.value=null;responsesLoading.value=false;responsesError.value='';expanded.value=false;error.value='';pollError.value='';if(eligible.value)void load();
 });
 function trapFocus(event){

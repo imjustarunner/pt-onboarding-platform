@@ -1,8 +1,8 @@
 <template>
   <BrandingProvider>
     <AccountSecurityNotice v-if="isAuthenticated && (hideGlobalNavForSchoolStaff || isImmersiveJoinRoute || route.meta?.familyCommandCenter)" class="security-fallback" />
-    <FamilySharingNoticeHost v-if="isAuthenticated && user?.id && !isLoginEntry && !secureCommunicationRouteExcluded && !isPublicOfficeRoute" :user-id="user.id" :scope-key="secureCommentsScopeGeneration" :enabled="!sessionLockStore.isLocked && !sessionLockStore.warningActive" />
-    <SecureSessionCommentsHost v-if="isAuthenticated && canUseSessionComments(user?.role) && user?.id && !isLoginEntry && !secureCommunicationRouteExcluded && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred" :user-id="user.id" :family="isFamilyPortalAccount" :scope-key="secureCommentsScopeGeneration" :enabled="!sessionLockStore.isLocked && !sessionLockStore.warningActive" />
+    <FamilySharingNoticeHost v-if="isAuthenticated && user?.id && !isLoginEntry && !secureCommunicationRouteExcluded && !isPublicOfficeRoute" :user-id="user.id" :scope-key="secureCommentsScopeGeneration" :enabled="!(sessionLockStore.isLocked && !sessionLockStore.bootVerifying) && !sessionLockStore.warningActive" />
+    <SecureSessionCommentsHost v-if="isAuthenticated && canUseSessionComments(user?.role) && user?.id && !isLoginEntry && !secureCommunicationRouteExcluded && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred" :user-id="user.id" :family="isFamilyPortalAccount" :scope-key="secureCommentsScopeGeneration" :enabled="!(sessionLockStore.isLocked && !sessionLockStore.bootVerifying) && !sessionLockStore.warningActive" />
     <InsuranceVerificationGate v-if="isAuthenticated && !sessionLockStore.isLocked && !sessionLockStore.warningActive" />
     <OfficeArrivalSplash v-if="isAuthenticated && !isFamilyPortalAccount && user?.id && !isLoginEntry && !(sessionLockStore.isLocked && !sessionLockStore.bootVerifying) && !sessionLockStore.warningActive && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred" :key="user.id" />
     <BillingFollowupSplash v-if="!appRemindersSnoozed && !route.meta?.auricwellPreview && canSeeMedicalBilling && isAuthenticated && user?.id && !isLoginEntry && !sessionLockStore.isLocked && !sessionLockStore.warningActive && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred" :key="`billing-followup-${user.id}`" />
@@ -2200,12 +2200,12 @@
         >×</button>
       </div>
       <AnnouncementToasts
-        v-if="!appRemindersSnoozed && isAuthenticated && !isFamilyPortalAccount && user?.id && (agencyStore.currentAgency?.id || agencyStore.userAgencies?.length) && !sessionLockStore.isLocked && !sessionLockStore.warningActive"
+        v-if="!appRemindersSnoozed && isAuthenticated && !isFamilyPortalAccount && user?.id && (agencyStore.currentAgency?.id || agencyStore.userAgencies?.length) && !(sessionLockStore.isLocked && !sessionLockStore.bootVerifying) && !sessionLockStore.warningActive"
         :storage-key="`staff:${user.id}:agency:${agencyStore.currentAgency?.id || 'platform'}`"
         :load-items="loadOfficeToasts"
         :record-event="recordOfficeToastEvent"
       />
-      <CompanyEventAnnouncements v-if="!appRemindersSnoozed && isAuthenticated && !isFamilyPortalAccount && user?.id && !sessionLockStore.isLocked && !sessionLockStore.warningActive" :key="`event-updates-${user.id}`" :user-id="user.id" :visit-id="authStore.loginVisitId" :agency-id="agencyStore.currentAgency?.id" />
+      <CompanyEventAnnouncements v-if="!appRemindersSnoozed && isAuthenticated && !isFamilyPortalAccount && user?.id && !(sessionLockStore.isLocked && !sessionLockStore.bootVerifying) && !sessionLockStore.warningActive" :key="`event-updates-${user.id}`" :user-id="user.id" :visit-id="authStore.loginVisitId" :agency-id="agencyStore.currentAgency?.id" />
       <ActiveMeetingToasts v-if="!appRemindersSnoozed && isAuthenticated && !isFamilyPortalAccount && user?.id" :key="user.id" :user-id="user.id" />
       <TimeCapsuleRevealSplashModal v-if="isAuthenticated && hasCapability('canManageHiring')" />
       <ToolsAssignModal
@@ -2479,7 +2479,15 @@ const isFamilyPortalAccount = computed(() => ['client_guardian', 'guardian', 'cl
 const brandingStore = useBrandingStore();
 const agencyStore = useAgencyStore();
 const secureCommentsScopeGeneration = ref(0);
-watch(() => [authStore.token, authStore.user, agencyStore.currentAgency?.id], () => { secureCommentsScopeGeneration.value++; }, { flush: 'sync' });
+watch(
+  () => [authStore.token || '', Number(authStore.user?.id || 0), Number(agencyStore.currentAgency?.id || 0)],
+  ([nextToken, nextUid, nextAid], [prevToken, prevUid, prevAid]) => {
+    // Do not double-bump on initial null -> agencyId hydration for the same user/session.
+    if (nextToken === prevToken && nextUid === prevUid && !prevAid && nextAid) return;
+    secureCommentsScopeGeneration.value++;
+  },
+  { flush: 'sync' }
+);
 const indirectTimeSessionStore = useIndirectTimeSessionStore();
 const isSummitStatsChallengeChrome = useSummitStatsChallengeChrome();
 const summitTeamBrandLabel = SUMMIT_STATS_TEAM_CHALLENGE_NAME;
@@ -6831,6 +6839,10 @@ onMounted(async () => {
           setStoredNavHoverMenusEnabled(uid, navHover);
           const prefsStore = useUserPreferencesStore();
           prefsStore.setFromApi({ ...data, nav_hover_menus_enabled: navHover });
+          try {
+            const { useTutorialStore } = await import('./store/tutorial');
+            useTutorialStore().hydrateFromPreferences?.(uid, data);
+          } catch { /* ignore */ }
           const density = data.layout_density || 'standard';
           document.documentElement.removeAttribute('data-layout-density');
           if (density !== 'standard') document.documentElement.setAttribute('data-layout-density', density);

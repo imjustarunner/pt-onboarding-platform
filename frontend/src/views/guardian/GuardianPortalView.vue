@@ -8,7 +8,7 @@
     </template>
     <template #context>
       <button v-if="hasSchoolAffiliations && selectedChildRecordAccess && selectedSchool" type="button" class="school-connection-link" @click="navigatePortal('schoolcarebridge')"><img src="/assets/schoolcarebridge/wordmark.svg" alt="SchoolCareBridge" />{{ selectedSchool.name }}</button>
-      <PortalMessageAlert v-if="!isSuperadminPreview && authStore.user?.id" :key="authStore.user.id" :spanish="familyLocale==='es'" @open="navigatePortal('family_messages')" />
+      <PortalMessageAlert v-if="secondaryWidgetsReady && !isSuperadminPreview && authStore.user?.id" :key="authStore.user.id" :spanish="familyLocale==='es'" @open="navigatePortal('family_messages')" />
       <p v-if="activePanel==='family_messages'" class="family-message-context" role="status">{{ ft("All authorized family profiles · Choose a client and service in Messages below.") }}</p>
       <div v-else-if="allFamilyProfiles.length" class="family-context">
         <PortalContextPicker v-if="familyAgencies.length > 1 && !singlePersonChartTabs" :label="ft('Agency')" :model-value="currentAgencyId" :groups="agencyPickerGroups" @update:model-value="chooseAgency" />
@@ -20,9 +20,9 @@
         <button class="more-family" type="button" @click="navigatePortal('family')">{{ ft(familyHomeLabel) }} <span>{{ familyMembers.length }}</span></button>
       </div>
     </template>
-    <GuardianAppointmentResponsePrompt v-if="!loading && !isSuperadminPreview && !route.query.appointmentAction"
+    <GuardianAppointmentResponsePrompt v-if="secondaryWidgetsReady && !loading && !isSuperadminPreview && !route.query.appointmentAction"
       :profiles="readableFamilyProfiles" @change-appointment="openAppointmentResponse" />
-    <FamilyContactReferrals v-if="!loading && !isSuperadminPreview && authStore.user?.id" :show-empty="route.query.referrals === '1'" />
+    <FamilyContactReferrals v-if="secondaryWidgetsReady && !loading && !isSuperadminPreview && authStore.user?.id" :show-empty="route.query.referrals === '1'" />
     <FamilyAgencyContacts v-if="!loading && !isSuperadminPreview && ['help','notifications','account'].includes(activePanel)" :profiles="allFamilyProfiles" @messages="agency => chooseFamilyProfile(agency.clientId, 'messages', agency.agencyId)" />
     <PlatformPreviewBanner
       v-if="isSuperadminPreview"
@@ -44,7 +44,7 @@
       <AuricWellPortalGuide v-if="!isSuperadminPreview && activePanel === 'help'" :agency-id="selectedChildAgencyId" :client-id="selectedChildId" :brand-name="auricWellPortalBrand ? 'AuricWell' : careAgencyName || 'Your portal'" :learning="standardsLearningVisible" @navigate="navigatePortal" />
       <ClientSupportAccounts v-if="!isSuperadminPreview && activePanel === 'assistance'" />
       <GuardianEnrollmentStart v-if="!isSuperadminPreview && activePanel === 'enroll'" :agency-id="currentAgencyId" :language="familyLocale" />
-      <GuardianInvitations v-if="!isSuperadminPreview && activePanel === 'family'" :agency-id="selectedChildAgencyId || currentAgencyId" :language="familyLocale" />
+      <GuardianInvitations v-if="secondaryWidgetsReady && !isSuperadminPreview && activePanel === 'family'" :agency-id="selectedChildAgencyId || currentAgencyId" :language="familyLocale" />
       <FamilyNotificationChoices v-if="activePanel === 'notifications' && !isSuperadminPreview && selectedChildRecordAccess" :agency-id="selectedChildAgencyId" :client-id="selectedChildId" :profiles="readableFamilyProfiles" :learning="familyProfilesLearningOnly(readableFamilyProfiles)" />
 
       <div v-if="programs.length === 0 && children.length === 0 && !['account','messages','payment_methods','billing','assistance','enroll'].includes(activePanel)" class="empty-state">
@@ -66,10 +66,10 @@
               <nav v-if="familyMembers.length > 1" class="family-roster" :aria-label="ft('Your family members')">
                 <button v-for="group in familyMembers" type="button" :key="group.key" @click="chooseFamilyProfile(group.person.client_id)">{{ profileLabel(group.person) }}</button>
               </nav>
-              <FamilyBillingShortcuts v-if="!isSuperadminPreview && portalNavigation.some(item => item.key === 'family_billing')"
+              <FamilyBillingShortcuts v-if="secondaryWidgetsReady && !isSuperadminPreview && portalNavigation.some(item => item.key === 'family_billing')"
                 :agencies="billingAgencies" :profiles="allFamilyProfiles" :guardian-user-id="authStore.user?.id"
                 @card-setup="openFamilyCardSetup" @billing-profile="openBillingProfile" />
-              <FamilyPendingDocuments v-if="!isSuperadminPreview && documentProfileIds.length" :client-ids="documentProfileIds" />
+              <FamilyPendingDocuments v-if="secondaryWidgetsReady && !isSuperadminPreview && documentProfileIds.length" :client-ids="documentProfileIds" />
               <FamilyDashboard :profiles="allFamilyProfiles" :preview="isSuperadminPreview" :navigation="portalNavigation" @navigate="navigatePortal" @profile="chooseFamilyProfile" /><h2>{{ familyMembers.length > 1 ? ft("Your family members") : ft("Your profile") }}</h2><p>{{ ft("Choose a profile to see their appointments, documents, and next steps.") }}</p>
               <div class="family-profile-grid"><template v-for="group in familyMembers" :key="group.key"><article v-for="person in [group.person]" :key="person.client_id" class="family-profile-card">
                 <ClientChartSwitcher v-if="group.charts.length > 1" family :charts="affiliationChoices(group)" :current-id="person.client_id" :label="`Agency affiliations for ${profileLabel(person)}`" @select="chart => chooseFamilyProfile(chart.id,null,chart.agencyId)" />
@@ -1687,12 +1687,30 @@ const submitRegistrationEnroll = async () => {
 let lastEventsAgencyId = null;
 let lastRegCatalogAgencyId = null;
 
+const secondaryWidgetsReady = ref(false);
+let secondaryWidgetsTimer = null;
+const scheduleSecondaryWidgets = () => {
+  if (secondaryWidgetsReady.value || secondaryWidgetsTimer) return;
+  secondaryWidgetsTimer = setTimeout(() => {
+    secondaryWidgetsTimer = null;
+    secondaryWidgetsReady.value = true;
+  }, 150);
+};
+
 const fetchOverview = async ({ useLoginHandoff = false } = {}) => {
   try {
     loading.value = true;
     error.value = '';
     let data = null;
-    if (useLoginHandoff && !isSuperadminPreview.value && typeof guardianStore.consumeLoginOverview === 'function') {
+    if (useLoginHandoff && !isSuperadminPreview.value && typeof window !== 'undefined' && window.__PT_PREFETCH_GUARDIAN_OVERVIEW__) {
+      const prefetchedPromise = window.__PT_PREFETCH_GUARDIAN_OVERVIEW__;
+      delete window.__PT_PREFETCH_GUARDIAN_OVERVIEW__;
+      try {
+        const prefetched = await prefetchedPromise;
+        if (prefetched && typeof prefetched === 'object') data = prefetched;
+      } catch { /* fallback to standard API fetch */ }
+    }
+    if (!data && useLoginHandoff && !isSuperadminPreview.value && typeof guardianStore.consumeLoginOverview === 'function') {
       let sid = null;
       try { sid = localStorage.getItem('sessionId'); } catch { /* ignore */ }
       data = guardianStore.consumeLoginOverview(authStore.user?.id, sid);
@@ -1713,14 +1731,18 @@ const fetchOverview = async ({ useLoginHandoff = false } = {}) => {
     if (!currentChildStillExists) {
       selectedChildId.value = firstChildId;
     }
-    // Unblock primary family dashboard render immediately; load secondary program events non-blocking
-    // and defer the registration catalog until the Registrations panel is opened.
+    // Unblock primary family dashboard render immediately; defer nonessential
+    // secondary widgets & program events until after first paint / panel open.
     loading.value = false;
-    if (!limitedServicePortal.value) {
+    scheduleSecondaryWidgets();
+    if (!limitedServicePortal.value && ['overview', 'registrations'].includes(activePanel.value)) {
       const aid = Number(portalAgency.value?.id || 0) || null;
       if (aid !== lastEventsAgencyId) {
         lastEventsAgencyId = aid;
         void fetchSkillBuilderEvents();
+      }
+      if (!genEvents.value.length && !genLoading.value) {
+        void fetchGenEvents();
       }
       if (activePanel.value === 'registrations' && aid !== lastRegCatalogAgencyId) {
         lastRegCatalogAgencyId = aid;
@@ -1741,7 +1763,9 @@ const refreshAll = async () => {
   lastEventsAgencyId = null;
   lastRegCatalogAgencyId = null;
   await fetchOverview();
-  if(!limitedServicePortal.value)await fetchGenEvents();
+  if (!limitedServicePortal.value && ['overview', 'registrations'].includes(activePanel.value)) {
+    await fetchGenEvents();
+  }
 };
 
 watch(
@@ -1749,7 +1773,7 @@ watch(
   (aid) => {
     if (limitedServicePortal.value || loading.value) return;
     const nextAid = Number(aid || 0) || null;
-    if (nextAid && nextAid !== lastEventsAgencyId) {
+    if (['overview', 'registrations'].includes(activePanel.value) && nextAid && nextAid !== lastEventsAgencyId) {
       lastEventsAgencyId = nextAid;
       void fetchSkillBuilderEvents();
     }
@@ -1761,9 +1785,16 @@ watch(
 );
 
 watch(activePanel, (panel) => {
-  if (panel === 'registrations' && !limitedServicePortal.value) {
+  if (!limitedServicePortal.value && ['overview', 'registrations'].includes(panel)) {
     const aid = Number(portalAgency.value?.id || 0) || null;
-    if (aid !== lastRegCatalogAgencyId) {
+    if (aid && aid !== lastEventsAgencyId) {
+      lastEventsAgencyId = aid;
+      void fetchSkillBuilderEvents();
+    }
+    if (!genEvents.value.length && !genLoading.value) {
+      void fetchGenEvents();
+    }
+    if (panel === 'registrations' && aid !== lastRegCatalogAgencyId) {
       lastRegCatalogAgencyId = aid;
       void fetchRegistrationCatalog();
     }
@@ -2073,8 +2104,12 @@ const formatNoteTime = (dt) => {
 
 let lastIntakeDocsKey = '';
 watch(
-  [selectedChildId, selectedChildRecordAccess, currentAgencyId, selectedServiceId, clinicalGuardianContext, standardsLearningVisible],
-  ([id, hasAccess, aid, sid, isClinical, isLearning]) => {
+  [loading, selectedChildId, selectedChildRecordAccess, currentAgencyId, selectedServiceId, clinicalGuardianContext, standardsLearningVisible],
+  ([isLoading, id, hasAccess, aid, sid, isClinical, isLearning]) => {
+    // Wait until initial overview hydration settles before firing child-scoped
+    // requests; avoids duplicate intake-documents and premature daily-notes calls
+    // before clinicalGuardianContext and selectedServiceId resolve.
+    if (isLoading) return;
     const nextIntakeKey = `${id || ''}:${aid || ''}:${sid || ''}:${hasAccess ? 1 : 0}`;
     if (!id || !hasAccess) {
       intakeSignedDocs.value = [];
@@ -2087,8 +2122,8 @@ watch(
     if (isLearning) {
       void loadSelectedChildLearningProgress();
     }
-    // Daily notes block is only rendered for non-clinical, non-learning program portals.
-    if (id && hasAccess && !isClinical && !isLearning) {
+    // Daily notes block is only rendered on the child overview panel for non-clinical, non-learning portals.
+    if (id && hasAccess && !isClinical && !isLearning && activePanel.value === 'overview') {
       guardianDailyNotes.value = [];
       guardianNoteDate.value = new Date().toISOString().slice(0, 10);
       void loadGuardianDailyNotes();
@@ -2143,7 +2178,6 @@ onMounted(async () => {
     // must not replace the family dashboard with a dead-end message.
   }
   await fetchOverview({ useLoginHandoff: true });
-  if (!limitedServicePortal.value) void fetchGenEvents();
 });
 
 watch(

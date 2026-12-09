@@ -7592,9 +7592,13 @@ const fetchSupervisees = async () => {
   }
 };
 
-const fetchSupervisors = async () => {
+let lastSupervisorsLoadedId = null;
+
+const fetchSupervisors = async ({ force = false } = {}) => {
   const id = Number(userId.value || 0);
   if (!Number.isFinite(id) || id <= 0) return;
+  if (!force && lastSupervisorsLoadedId === id) return;
+  lastSupervisorsLoadedId = id;
 
   try {
     supervisorsLoading.value = true;
@@ -7616,7 +7620,7 @@ watch(
 );
 
 const onSupervisionAssignmentsChanged = () => {
-  void Promise.allSettled([fetchSupervisees(), fetchSupervisors()]);
+  void Promise.allSettled([fetchSupervisees(), fetchSupervisors({ force: true })]);
   void refreshOverview?.();
 };
 

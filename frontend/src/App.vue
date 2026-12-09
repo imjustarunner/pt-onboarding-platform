@@ -26,14 +26,17 @@
 import { computed, defineAsyncComponent, h } from 'vue';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from './store/auth';
-import {useAgencyStore} from './store/agency';
-import TutoringHubBoundary from './components/tutoring/TutoringHubBoundary.vue';
-import PlotlineWorkspaceShell from './components/plotline/PlotlineWorkspaceShell.vue';
-import PlotlineSessionBoundary from './components/plotline/PlotlineSessionBoundary.vue';
-import AssistantAppShell from './components/assistants/AssistantAppShell.vue';
-import PublicWebsiteShell from './components/public/PublicWebsiteShell.vue';
+import { useAgencyStore } from './store/agency';
 import { isStandalonePlotline } from './utils/workingOrganization.js';
-import {usePlotlineCompanyScope} from './composables/usePlotlineCompanyScope';
+import { usePlotlineCompanyScope } from './composables/usePlotlineCompanyScope';
+
+// Lazy-load surface shells so non-matching workspaces (e.g. family portal vs
+// PlotLine vs tutoring vs public websites) never pay upfront parse/download cost.
+const TutoringHubBoundary = defineAsyncComponent(() => import('./components/tutoring/TutoringHubBoundary.vue'));
+const PlotlineWorkspaceShell = defineAsyncComponent(() => import('./components/plotline/PlotlineWorkspaceShell.vue'));
+const PlotlineSessionBoundary = defineAsyncComponent(() => import('./components/plotline/PlotlineSessionBoundary.vue'));
+const AssistantAppShell = defineAsyncComponent(() => import('./components/assistants/AssistantAppShell.vue'));
+const PublicWebsiteShell = defineAsyncComponent(() => import('./components/public/PublicWebsiteShell.vue'));
 
 // The ordinary workspace owns employee widgets and polling. Never mount it for
 // an assistant, including during a direct navigation to a forbidden staff URL.

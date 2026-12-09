@@ -61,20 +61,57 @@ async function confirm() {
   } finally { busy.value = false; }
 }
 
+const mapAppointmentRow = (target, row) => {
+  const raw = String(row.startAt || '');
+  const start = new Date(/(Z|[+-]\d{2}:\d{2})$/i.test(raw) ? raw : raw.replace(' ', 'T') + 'Z');
+  return { ...target, ...row, start:+start, when:start.toLocaleTimeString(locale.value, { timeZone:row.timeZone, timeStyle:'short' }) };
+};
+
 watch(() => targets.value.map(row => `${row.clientId}:${row.agencyId}`).join(','), async () => {
   const sequence = ++generation;
-  const settled = await Promise.allSettled(targets.value.map(async target => {
-    const { data } = await api.get(`/guardian-portal/clients/${target.clientId}/appointments/today-responses`, {
-      params:{ agencyId:target.agencyId }, skipGlobalLoading:true
-    });
-    return (data.appointments || []).map(row => {
-      const raw = String(row.startAt || '');
-      const start = new Date(/(Z|[+-]\d{2}:\d{2})$/i.test(raw) ? raw : raw.replace(' ', 'T') + 'Z');
-      return { ...target, ...row, start:+start, when:start.toLocaleTimeString(locale.value, { timeZone:row.timeZone, timeStyle:'short' }) };
-    });
-  }));
+  const currentTargets = targets.value;
+  if (!currentTargets.length) {
+    appointments.value = [];
+    return;
+  }
+
+  let rows = [];
+  if (currentTargets.length > 1) {
+    try {
+      const targetParam = currentTargets.map(t => `${t.clientId}:${t.agencyId}`).join(',');
+      const { data } = await api.get('/guardian-portal/clients/today-responses', {
+        params: { targets: targetParam },
+        skipGlobalLoading: true
+      });
+      const byClient = data?.byClient || {};
+      rows = currentTargets.flatMap(target =>
+        (byClient[`${target.clientId}:${target.agencyId}`] || []).map(row => mapAppointmentRow(target, row))
+      );
+    } catch (err) {
+      // Graceful fallback if talking to an older backend without the batch route
+      if (err?.response?.status === 404) {
+        const settled = await Promise.allSettled(currentTargets.map(async target => {
+          const { data } = await api.get(`/guardian-portal/clients/${target.clientId}/appointments/today-responses`, {
+            params:{ agencyId:target.agencyId }, skipGlobalLoading:true
+          });
+          return (data.appointments || []).map(row => mapAppointmentRow(target, row));
+        }));
+        rows = settled.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+      }
+    }
+  } else {
+    const target = currentTargets[0];
+    try {
+      const { data } = await api.get(`/guardian-portal/clients/${target.clientId}/appointments/today-responses`, {
+        params:{ agencyId:target.agencyId }, skipGlobalLoading:true
+      });
+      rows = (data.appointments || []).map(row => mapAppointmentRow(target, row));
+    } catch {
+      rows = [];
+    }
+  }
+
   if (sequence !== generation) return;
-  const rows = settled.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   appointments.value = [...new Map(rows.filter(row => !dismissed.has(row.id)).map(row => [row.id,row])).values()]
     .sort((a,b) => a.start - b.start);
 }, { immediate:true });
