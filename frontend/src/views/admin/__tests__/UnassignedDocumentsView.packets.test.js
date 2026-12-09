@@ -29,3 +29,19 @@ it('keeps a queue-load failure distinct from an empty queue', async () => {
   const w = mount(View); await flushPromises();
   expect(w.text()).toContain('Could not load unfinished packets'); expect(w.text()).not.toContain('No unfinished packet uploads'); w.unmount();
 });
+
+it('shows a partial submission as a review of its existing client without offering another submission', async () => {
+  api.get.mockImplementation(async url => {
+    if (url.endsWith('/packet-drafts')) return { data: { total: 1, drafts: [{
+      id: 12, initials: 'SynStu', status: 'failed', file_available: 1, created_client_id: 900
+    }] } };
+    return { data: [] };
+  });
+  const w = mount(View, { global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } });
+  await flushPromises();
+  expect(w.text()).toContain('Client created — submission needs review');
+  expect(w.get('a').attributes('href')).toBe('/admin/clients/900');
+  expect(w.text()).not.toContain('Review / Resume');
+  expect(w.find('[data-testid="review"]').exists()).toBe(false);
+  w.unmount();
+});

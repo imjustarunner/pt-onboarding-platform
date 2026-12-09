@@ -8,6 +8,11 @@
           Saved school and office enrollments that have not been submitted, including stopped and expired forms.
           Open a form to see saved progress, reminder status, and support emails.
         </p>
+        <p class="subtitle">
+          Paper packet uploads appear in Submitted Documents → Unsubmitted Packets.
+          <router-link v-if="canReviewPackets" :to="paperPacketsTo">Open paper packet uploads</router-link>
+          <span v-else>Ask an agency administrator to check that queue.</span>
+        </p>
       </div>
       <div class="header-actions">
         <select
@@ -227,6 +232,11 @@ const agencies = computed(() =>
 );
 
 const agencyId = ref(Number(agencyStore.currentAgency?.id || 0));
+const canReviewPackets = computed(() => ['admin', 'super_admin'].includes(String(authStore.user?.role || '').toLowerCase()));
+const paperPacketsTo = computed(() => ({
+  path: `${route.params.organizationSlug ? `/${route.params.organizationSlug}` : ''}/admin/unassigned-documents`,
+  query: agencyId.value ? { agencyId: String(agencyId.value) } : {}
+}));
 const scope = ref(normalizeScope(route.query.scope));
 const schoolOrganizationId = ref(
   route.query.schoolOrganizationId || route.query.schoolId

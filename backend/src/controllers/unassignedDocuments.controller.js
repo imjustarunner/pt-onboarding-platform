@@ -35,7 +35,7 @@ export const listUnassignedDocuments = async (req, res, next) => {
         IntakeSubmissionDocument.countUnassigned({
           agencyId: Number.isFinite(agencyId) ? agencyId : null, excludeMedicalRecords
         }),
-        ReferralPacketDraft.listOpen({ agencyIds, countOnly: true })
+        ReferralPacketDraft.listOpen({ agencyIds, countOnly: true, includeLinked: true })
       ]);
       return res.json({ count: Number(count) + packets.total });
     }

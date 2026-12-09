@@ -14,6 +14,9 @@
         <router-link class="btn btn-secondary link-btn" :to="unfinishedFormsTo">
           Unfinished Digital Forms
         </router-link>
+        <router-link v-if="canReviewPackets" class="btn btn-secondary link-btn" :to="paperPacketsTo">
+          Unsubmitted Paper Packets
+        </router-link>
         <select
           v-if="agencies.length > 1"
           v-model.number="agencyId"
@@ -213,6 +216,11 @@ const agencies = computed(() =>
 );
 
 const agencyId = ref(Number(agencyStore.currentAgency?.id || 0));
+const canReviewPackets = computed(() => ['admin', 'super_admin'].includes(String(authStore.user?.role || '').toLowerCase()));
+const paperPacketsTo = computed(() => ({
+  path: `${route.params.organizationSlug ? `/${route.params.organizationSlug}` : ''}/admin/unassigned-documents`,
+  query: agencyId.value ? { agencyId: String(agencyId.value) } : {}
+}));
 const schoolYear = ref(computeCurrentSchoolYearLabel());
 const loading = ref(false);
 const error = ref('');

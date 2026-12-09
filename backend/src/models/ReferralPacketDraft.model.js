@@ -89,8 +89,11 @@ class ReferralPacketDraft {
     return rows[0] || null;
   }
 
-  static async listOpen({ agencyIds = [], organizationId = null, uploadedByUserId = null, limit = 50, offset = 0, countOnly = false } = {}) {
-    const conditions = ["d.status IN ('draft', 'failed', 'submitting')", 'd.created_client_id IS NULL'];
+  static async listOpen({ agencyIds = [], organizationId = null, uploadedByUserId = null, limit = 50, offset = 0, countOnly = false, includeLinked = false } = {}) {
+    const conditions = ["d.status IN ('draft', 'failed', 'submitting')"];
+    // Submission can fail after client creation. Agency reviewers must still see
+    // that upload; uploader resume lists keep their existing unlinked-only scope.
+    if (!includeLinked) conditions.push('d.created_client_id IS NULL');
     const values = [];
     if (agencyIds !== null) {
       if (!agencyIds.length) return { drafts: [], total: 0 };
@@ -104,7 +107,7 @@ class ReferralPacketDraft {
     if (countOnly) return { drafts: [], total: Number(total) };
     const [drafts] = await pool.query(
       `SELECT d.id, d.organization_id, d.agency_id, d.uploaded_by_user_id, d.phi_document_id,
-              d.submission_date, d.upload_note, d.first_name, d.last_name, d.initials, d.status,
+              d.submission_date, d.upload_note, d.first_name, d.last_name, d.initials, d.status, d.created_client_id,
               d.created_at, a.name organization_name, a.slug organization_slug,
               CONCAT_WS(' ', u.first_name, u.last_name) uploader_name,
               p.scan_status, p.removed_at, (p.id IS NOT NULL AND p.removed_at IS NULL) file_available

@@ -11,13 +11,13 @@ beforeEach(() => {
 it('scopes paginated packet metadata to the actual agency membership', async () => {
   const res = { json: vi.fn() }, next = vi.fn();
   await listUnsubmittedPackets({ user: { id: 7, role: 'admin' }, query: { limit: '500', offset: '-9' } }, res, next);
-  expect(m.list).toHaveBeenCalledWith({ agencyIds: [2], limit: 100, offset: 0 });
+  expect(m.list).toHaveBeenCalledWith({ agencyIds: [2], limit: 100, offset: 0, includeLinked: true });
   expect(res.json).toHaveBeenCalledWith({ drafts: [{ id: 10, initials: 'SynStu' }], total: 1, limit: 100, offset: 0 });
   expect(next).not.toHaveBeenCalled();
 });
 it('does not turn a forged agency filter into access to another agency', async () => {
   await listUnsubmittedPackets({ user: { id: 7, role: 'admin' }, query: { agencyId: '3' } }, { json: vi.fn() }, vi.fn());
-  expect(m.list).toHaveBeenCalledWith({ agencyIds: [], limit: 50, offset: 0 });
+  expect(m.list).toHaveBeenCalledWith({ agencyIds: [], limit: 50, offset: 0, includeLinked: true });
 });
 it('rejects malformed filters before querying packets', async () => {
   const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };

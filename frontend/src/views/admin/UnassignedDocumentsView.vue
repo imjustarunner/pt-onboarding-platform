@@ -14,7 +14,7 @@
 
     <section class="packet-drafts" aria-labelledby="packet-drafts-title">
       <h2 id="packet-drafts-title">Unsubmitted Packets ({{ packetTotal }})</h2>
-      <p>These uploaded files are saved drafts. They have not created a client or reached the intake queue. Review each packet before submitting; older drafts may duplicate an existing client.</p>
+      <p>Paper packet uploads that have not finished submission appear here. Some already have a client record and need staff review. Review each packet before submitting; older drafts may duplicate an existing client.</p>
       <div v-if="packetLoading" role="status">Loading unfinished packets…</div>
       <div v-else-if="packetError" class="error" role="alert">
         {{ packetError }}
@@ -30,8 +30,11 @@
               <td>{{ draft.organization_name }}</td>
               <td>{{ draft.uploader_name || 'Public upload' }}</td>
               <td>{{ formatDate(draft.created_at) }}</td>
-              <td>{{ draft.status === 'failed' ? 'Needs retry' : draft.status === 'submitting' ? 'Submission in progress' : 'Unsubmitted draft' }}<span v-if="!draft.file_available"> · File unavailable</span></td>
-              <td><button class="btn btn-primary btn-sm" type="button" :disabled="!draft.file_available" @click="reviewPacket = draft">Review / Resume</button></td>
+              <td>{{ draft.status === 'submitting' ? 'Submission in progress' : draft.created_client_id ? 'Client created — submission needs review' : draft.status === 'failed' ? 'Needs retry' : 'Unsubmitted draft' }}<span v-if="!draft.file_available"> · File unavailable</span></td>
+              <td>
+                <router-link v-if="draft.created_client_id" class="btn btn-secondary btn-sm" :to="clientReviewTo(draft.created_client_id)">Review client #{{ draft.created_client_id }}</router-link>
+                <button v-else class="btn btn-primary btn-sm" type="button" :disabled="!draft.file_available" @click="reviewPacket = draft">Review / Resume</button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -184,6 +187,7 @@ const packetError = ref('');
 const packetOffset = ref(0);
 const packetLimit = 50;
 const reviewPacket = ref(null);
+const clientReviewTo = id => `${route.params?.organizationSlug ? `/${route.params.organizationSlug}` : ''}/admin/clients/${id}`;
 let packetRequest = 0;
 
 const fetchPacketDrafts = async () => {

@@ -45,7 +45,7 @@ it('resolves current recovery access before starting both independent count read
   const request = listUnassignedDocuments({ user: { id: 7, role: 'super_admin' }, query: { agencyId: '2', summary: '1' } }, res, next);
   expect(mocks.count).not.toHaveBeenCalled(); expect(mocks.packets).not.toHaveBeenCalled();
   authorize([2]); await Promise.resolve();
-  expect(mocks.count).toHaveBeenCalledOnce(); expect(mocks.packets).toHaveBeenCalledWith({ agencyIds: [2], countOnly: true });
+  expect(mocks.count).toHaveBeenCalledOnce(); expect(mocks.packets).toHaveBeenCalledWith({ agencyIds: [2], countOnly: true, includeLinked: true });
   finishDocuments(5); finishPackets({ total: 3 }); await request;
   expect(res.json).toHaveBeenCalledWith({ count: 8 }); expect(next).not.toHaveBeenCalled();
 });
