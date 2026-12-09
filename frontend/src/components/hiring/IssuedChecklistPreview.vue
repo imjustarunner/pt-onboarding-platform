@@ -18,7 +18,9 @@
           <strong>{{ step.title }}</strong> · {{ step.required ? 'Required' : 'Optional' }} · {{ step.status }}
           <p v-if="step.instructions">{{ step.instructions }}</p>
           <p>Active time · {{ step.activeSeconds == null ? 'Not tracked' : Math.round(step.activeSeconds / 60) + ' min' }}<span v-if="step.completedAt"> · Completed {{ date(step.completedAt) }}</span></p>
-          <HireSetupDocumentPreview v-if="step.documentTaskId" :agency-id="agencyId" :assigned-url="`/hiring/candidates/${userId}/hire-artifacts/assigned/${step.documentTaskId}`" :title="step.title" />
+          <IssuedAgreementPreview v-if="step.agreementTaskId" :agency-id="agencyId" :user-id="userId" :task-id="step.agreementTaskId" :title="step.title" />
+          <HireSetupDocumentPreview v-else-if="step.documentTaskId" :agency-id="agencyId" :assigned-url="`/hiring/candidates/${userId}/hire-artifacts/assigned/${step.documentTaskId}`" :title="step.title" />
+          <IssuedAgreementPreview v-if="step.agreementEvidenceId" :agency-id="agencyId" :user-id="userId" :evidence-id="step.agreementEvidenceId" :title="step.title" />
           <TrainingReviewPreview v-if="step.moduleId" :agency-id="agencyId" :content-key="'module:' + step.moduleId" :title="step.title" />
         </li></ul>
       </template>
@@ -28,6 +30,7 @@
 <script setup>
 import { ref, watch, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import api from '../../services/api';
+const IssuedAgreementPreview = defineAsyncComponent(() => import('./IssuedAgreementPreview.vue'));
 const HireSetupDocumentPreview = defineAsyncComponent(() => import('./HireSetupDocumentPreview.vue'));
 const TrainingReviewPreview = defineAsyncComponent(() => import('./TrainingReviewPreview.vue'));
 const props = defineProps({ userId: [String, Number], agencyId: [String, Number], name: String });

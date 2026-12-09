@@ -2251,6 +2251,8 @@
 
         <UserDocumentsTab
           v-if="activeTab === 'documents' && !isViewingGuardian"
+          :key="userId + ':' + hiringProfileAgencyId"
+          :agency-id="canOpenHiringApplications ? hiringProfileAgencyId : undefined"
           :userId="userId"
           :highlight-task-id="route.query.taskId ? parseInt(route.query.taskId) : null"
           :viewOnly="!canEditUser"

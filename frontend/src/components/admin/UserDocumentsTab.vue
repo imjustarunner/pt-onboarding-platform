@@ -1,9 +1,11 @@
 <template>
   <div class="user-documents-tab">
+    <IssuedAgreementPreview v-if="previewAgreement" :key="previewAgreement.id" auto-open :agency-id="previewAgreement.assigned_to_agency_id" :user-id="userId" :task-id="previewAgreement.id" :title="previewAgreement.title" @close="previewAgreement = null" />
     <DocumentsHubPanel
       :title="guardianAccount ? 'Guardian account documents' : 'User Documents'"
       :subtitle="guardianAccount ? 'Forms assigned directly to this guardian.' : 'Manage document assignments, signatures, and compliance records for this user.'"
       mode="admin"
+      :agreement-previews="!!agencyId && !guardianAccount"
       :tasks="documentTasks"
       :loading="loading"
       :error="error"
@@ -201,11 +203,14 @@ import { useDocumentsStore } from '../../store/documents';
 import DocumentAuditTrailViewer from '../documents/DocumentAuditTrailViewer.vue';
 import DocumentAssignmentDialog from '../documents/DocumentAssignmentDialog.vue';
 import UserSpecificDocumentUploadDialog from '../documents/UserSpecificDocumentUploadDialog.vue';
+import IssuedAgreementPreview from '../hiring/IssuedAgreementPreview.vue';
+import { isHireEmploymentAgreement } from '../../navigation/hireDocuments.js';
 import DocumentsHubPanel from '../documents/DocumentsHubPanel.vue';
 import { computeDocumentStats } from '../../utils/documentUiHelpers';
 
 const props = defineProps({
   guardianAccount: Boolean,
+  agencyId: [String,Number],
   userId: {
     type: Number,
     required: true
@@ -238,6 +243,8 @@ const signedDocuments = ref([]);
 const assignedUserName = ref('');
 const showAuditModal = ref(false);
 const selectedTaskId = ref(null);
+const previewAgreement = ref(null);
+watch(() => [props.userId, props.agencyId], () => { previewAgreement.value = null; }, {flush:'sync'});
 const showAssignDialog = ref(false);
 const showUploadDialog = ref(false);
 const selectedTemplate = ref(null);
@@ -261,6 +268,12 @@ const completedDocumentsCount = computed(() => computeDocumentStats(documentTask
 
 const onHubAction = ({ type, task }) => {
   const id = task.id;
+  if (['sign','view'].includes(type) && props.agencyId && !props.guardianAccount && isHireEmploymentAgreement(task.metadata)) {
+    if (Number(task.assigned_to_user_id) === Number(props.userId) && Number(task.assigned_to_agency_id) === Number(props.agencyId)) {
+      previewAgreement.value = task;
+    } else error.value = 'Open this agreement in its assigned company and employee record.';
+    return;
+  }
   if (type === 'sign') viewDocument(id);
   else if (type === 'view') {
     if (task.status === 'completed' && task.document_action_type === 'signature') viewSignedDocument(id);
@@ -387,6 +400,7 @@ const fetchDocumentTasks = async () => {
       response = await api.get('/tasks/all', {
         params: {
           taskType: 'document',
+          ...(props.agencyId ? {assignedToAgencyId:props.agencyId} : {}),
           assignedToUserId: userIdNum
         }
       });

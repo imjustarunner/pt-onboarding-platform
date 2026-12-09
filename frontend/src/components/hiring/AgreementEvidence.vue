@@ -3,6 +3,7 @@
     <h3>Already have a signed agreement?</h3>
     <p>Attach the signed copy or select the agreement already in Plotline. The original signature stays intact. Other pre-hire requirements remain on the checklist.</p>
     <div v-if="recorded" class="recorded-summary" role="status">
+      <IssuedAgreementPreview v-if="recorded.documentId" :user-id="userId" :agency-id="agencyId" :evidence-id="recorded.documentId" title="Recorded employment agreement" />
       <strong>Recorded agreement evidence (v{{ recorded.version || 1 }})</strong>
       <span> · {{ recorded.source === 'signed_in_app' ? 'Signed in Plotline' : 'Externally signed PDF' }}</span>
       <span v-if="recorded.signedDate"> · Signed {{ recorded.signedDate }}</span>
@@ -52,6 +53,7 @@
   </section>
 </template>
 <script setup>
+import IssuedAgreementPreview from './IssuedAgreementPreview.vue';
 import { ref, watch, onBeforeUnmount } from 'vue';
 import api from '../../services/api';
 

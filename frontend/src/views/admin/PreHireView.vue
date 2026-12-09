@@ -259,6 +259,8 @@
             </div>
           </div>
           <div class="phr-detail-header-actions">
+            <IssuedAgreementPreview v-if="activeAgreements.length === 1" :user-id="selectedUser.id" :agency-id="selectedAgencyId" :task-id="activeAgreements[0].id" :title="activeAgreements[0].title" />
+            <button v-else-if="activeAgreements.length > 1" type="button" class="phr-btn phr-btn-secondary phr-btn-sm" @click="activeTab = 'Documents'">View assigned agreements ({{ activeAgreements.length }})</button>
             <router-link :to="packagesRoute(selectedUser.id)" class="phr-btn phr-btn-secondary phr-btn-sm">Manage hire packages</router-link>
             <PeopleFollowupButton :user-id="selectedUser.id" :agency-id="selectedAgencyId" :person-name="fullName(selectedUser)" @changed="load" />
             <button class="phr-btn phr-btn-ghost phr-btn-sm" @click="selectedId = null">← Back to list</button>
@@ -401,6 +403,7 @@
                     <span v-for="t in group.signers" :key="t.id" class="phr-role-badge">{{ t.countersign_role_label || 'Countersign' }}</span>
                   </div>
                 </div>
+                <IssuedAgreementPreview v-if="group.agreement" :agency-id="selectedAgencyId" :user-id="selectedUser.id" :task-id="group.agreement.id" :title="group.agreement.title" />
                 <span class="phr-status-pill phr-pill-amber">{{ group.signers.length }} to countersign</span>
               </div>
             </div>
@@ -414,6 +417,7 @@
                 <div v-for="t in candidateTasks" :key="t.id" class="phr-task-item">
                   <span class="phr-task-icon">{{ t.status === 'completed' ? '✓' : '○' }}</span>
                   <span class="phr-task-title" :class="{ 'phr-task-done': t.status === 'completed' }">{{ t.title }}</span>
+                  <IssuedAgreementPreview v-if="isHireEmploymentAgreement(t.metadata)" :agency-id="selectedAgencyId" :user-id="selectedUser.id" :task-id="t.id" :title="t.title" />
                   <span v-if="t.is_required" class="phr-required-badge">Required</span>
                   <span class="phr-task-status-pill" :class="t.status === 'completed' ? 'phr-pill-green' : 'phr-pill-gray'">
                     {{ t.status === 'completed' ? 'Done' : 'Pending' }}
@@ -471,6 +475,7 @@
                       <span class="phr-task-status-pill" :class="t.status === 'completed' ? 'phr-pill-green' : 'phr-pill-gray'">
                         {{ t.status === 'completed' ? 'Completed' : t.document_action_type === 'signature' ? 'Awaiting signature' : 'Awaiting review' }}
                       </span>
+                      <IssuedAgreementPreview v-if="isHireEmploymentAgreement(t.metadata)" :agency-id="selectedAgencyId" :user-id="selectedUser.id" :task-id="t.id" :title="t.title" />
                       <span v-if="t.is_required" class="phr-required-badge">Required</span>
                     </div>
                   </div>
@@ -585,6 +590,8 @@ import { usePlotlineCompanyScope } from '../../composables/usePlotlineCompanySco
 import { useAgencyStore } from '../../store/agency';
 import { useBrandingStore } from '../../store/branding';
 import PromoteToOnboardingModal from '../../components/hiring/PromoteToOnboardingModal.vue';
+import IssuedAgreementPreview from '../../components/hiring/IssuedAgreementPreview.vue';
+import { isHireEmploymentAgreement } from '../../navigation/hireDocuments.js';
 import IssuedChecklistPreview from '../../components/hiring/IssuedChecklistPreview.vue';
 import HiringPersonBar from '../../components/hiring/HiringPersonBar.vue';
 import HiringHubSwitcher from '../../components/hiring/HiringHubSwitcher.vue';
@@ -812,7 +819,8 @@ const pendingCountersignGroups = computed(() => {
     if (!map.has(key)) {
       const raw = String(t.title || 'Employment agreement');
       const title = raw.replace(/^Countersign:\s*/i, '').trim() || raw;
-      map.set(key, { key, title, signers: [] });
+      const agreement = candidateTasks.value.find(task => Number(task.id) === Number(t.reference_id) && isHireEmploymentAgreement(task.metadata));
+      map.set(key, { key, title, signers: [], agreement });
     }
     map.get(key).signers.push(t);
   }
@@ -821,6 +829,12 @@ const pendingCountersignGroups = computed(() => {
 const candidateTasks = computed(() =>
   tasks.value.filter((t) => t.document_action_type !== 'countersignature')
 );
+
+const activeAgreements = computed(() => candidateTasks.value.filter(task =>
+  Number(task.assigned_to_user_id) === Number(selectedId.value) &&
+  Number(task.assigned_to_agency_id) === Number(selectedAgencyId.value) &&
+  !['overridden','archived','deleted'].includes(task.status) && isHireEmploymentAgreement(task.metadata)
+));
 
 // ── Selected user ─────────────────────────────────────────────────────────────
 const selectedUser = computed(() => candidates.value.find((c) => c.id === selectedId.value) || null);

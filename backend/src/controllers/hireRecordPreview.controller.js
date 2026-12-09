@@ -1,3 +1,4 @@
+import { isEmploymentContract } from '../utils/contractSignatureFields.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import { authorizeHireEvidence } from '../services/hireAgreementEvidence.service.js';
@@ -38,6 +39,8 @@ export async function previewIssuedChecklist(req, res, next) {
       const learning = step.learningId && training.find(row => row.id === step.learningId);
       return { key: step.key, title: step.title, required: step.required !== false,
         status: step.staffOverride ? 'Staff exception' : step.staffDecision?.action === 'override_waive' ? 'Staff waived' : step.staffDecision?.action === 'mark_complete' ? 'Staff completed' : step.complete ? 'Completed' : step.submissionComplete ? 'Awaiting review' : step.kind === 'unavailable' ? 'Blocked' : step.task?.status === 'in_progress' || learning ? 'In progress' : 'Outstanding',
+        ...(step.task?.taskType === 'document' && isEmploymentContract(step.task.metadata) ? { agreementTaskId:step.task.id } : {}),
+        ...(step.staffOverride?.evidence?.documentId ? { agreementEvidenceId:step.staffOverride.evidence.documentId } : {}),
         documentTaskId: step.task?.taskType === 'document' ? step.task.id : null,
         moduleId: step.task?.taskType === 'training' ? step.task.referenceId : null,
         instructions: step.instructions || '', completedAt: step.task?.completedAt || learning?.completed_at || step.staffOverride?.at || step.staffDecision?.at || null,

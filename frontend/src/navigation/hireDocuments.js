@@ -1,3 +1,8 @@
+export function isHireEmploymentAgreement(metadata = {}) {
+  if (typeof metadata === 'string') { try { metadata = JSON.parse(metadata); } catch { return false; } }
+  return !!(metadata?.contractGeneration || metadata?.employmentContract || metadata?.autoFromSendPreHire);
+}
+
 // Old collections can still contain copies of forms now provided by the portal.
 // Match authorization/acknowledgment titles, not background-check instructions.
 export function builtInHireDocument(document = {}) {

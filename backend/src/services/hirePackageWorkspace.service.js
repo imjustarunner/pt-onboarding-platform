@@ -211,7 +211,11 @@ async function submittedWorkflowFiles(userId, agencyId, id, db) {
   return files;
 }
 
-export async function readHirePackageArtifact({ userId, agencyId, kind, id }, db = pool) {
+export async function readHirePackageArtifact({ userId, agencyId, kind, id, canReadSigned }, db = pool) {
+  if (kind === 'agreement') {
+    const { readIssuedAgreement } = await import('./hireIssuedAgreement.service.js');
+    return readIssuedAgreement({ userId, agencyId, id, canReadSigned }, db);
+  }
   const StorageService = (await import('./storage.service.js')).default;
   if (kind === 'assigned') {
     // A retained assignment wins even when its file is missing. Substituting

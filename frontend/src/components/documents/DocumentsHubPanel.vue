@@ -158,6 +158,8 @@
           >
             {{ task.document_action_type === 'signature' ? 'Sign' : 'Review' }}
           </button>
+          <button v-else-if="agreementPreviews && isHireEmploymentAgreement(task.metadata)" type="button"
+            class="doc-hub__btn doc-hub__btn--ghost doc-hub__btn--sm" @click="emitAction('view', task)">Preview agreement</button>
         </li>
       </ul>
     </div>
@@ -300,8 +302,9 @@
                           <button
                             type="button"
                             class="doc-hub__icon-btn"
-                            title="View"
-                            @click="emitAction(task.status === 'completed' ? 'view' : 'sign', task)"
+                            :title="agreementPreviews && isHireEmploymentAgreement(task.metadata) ? 'Preview agreement' : 'View'"
+                            :aria-label="agreementPreviews && isHireEmploymentAgreement(task.metadata) ? 'Preview ' + task.title : 'View ' + task.title"
+                            @click="emitAction((agreementPreviews && isHireEmploymentAgreement(task.metadata)) || task.status === 'completed' ? 'view' : 'sign', task)"
                           >
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                           </button>
@@ -432,6 +435,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useAuthStore } from '../../store/auth';
 import { useDocumentCategoryOrder } from '../../composables/useDocumentCategoryOrder';
+import { isHireEmploymentAgreement } from '../../navigation/hireDocuments.js';
 import {
   computeHubStats,
   computeSectionProgress,
@@ -458,6 +462,7 @@ import {
 const props = defineProps({
   title: { type: String, required: true },
   subtitle: { type: String, default: '' },
+  agreementPreviews: Boolean,
   mode: { type: String, default: 'self' }, // 'self' | 'admin'
   tasks: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },

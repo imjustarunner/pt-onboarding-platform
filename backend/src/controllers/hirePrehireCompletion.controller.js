@@ -1,3 +1,4 @@
+import { isEmploymentContract } from '../utils/contractSignatureFields.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import {completePrehireForReview} from '../services/hirePrehireCompletion.service.js';
@@ -32,7 +33,8 @@ export async function getPrehireRequirements(req,res,next) {
   if(Number(state.agency.id)!==agencyId)throw Object.assign(new Error('Select the candidate’s pre-hire agency.'),{status:403});
   const {canOverridePrehireStep}=await import('../utils/hirePrehireStepOverrides.js');
   res.set('Cache-Control','private, no-store');res.json({editable:['PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW'].includes(state.candidate.status)&&!state.journey?.prehireCompletedAt,
-   steps:state.workflow.steps.pre_hire.filter(s=>s.required!==false&&s.key!=='review').map(s=>({key:s.key,title:s.title,complete:s.complete,staffOverride:s.staffOverride || null,canOverride:canOverridePrehireStep(s)}))});
+   steps:state.workflow.steps.pre_hire.filter(s=>s.required!==false&&s.key!=='review').map(s=>({key:s.key,title:s.title,complete:s.complete,
+     ...(s.task?.taskType === 'document' && isEmploymentContract(s.task.metadata) ? { agreementTaskId:s.task.id } : {}),staffOverride:s.staffOverride || null,canOverride:canOverridePrehireStep(s)}))});
  }catch(e){next(e);}
 }
 export async function postPrehireRequirementOverride(req,res,next) {

@@ -42,7 +42,8 @@
       <section id="assigned-items" class="card"><h3>Assigned documents and training</h3>
         <ManageHireTraining v-if="state.canManageTraining && phase === 'onboarding' && !current.closed && !current.preparing" :key="agencyId + '-' + userId" :user-id="userId" :agency-id="agencyId" :tasks="current.tasks" @changed="refreshTraining" /><p v-if="!current.tasks.length">{{ current.preparing ? 'Assignments will appear when onboarding starts.' : 'No document or training assignments in this phase yet.' }}</p><ul v-else class="assignments"><li v-for="task in current.tasks" :key="task.id"><div><strong>{{ task.title }}</strong>
           <TrainingReviewPreview v-if="task.moduleId" :agency-id="agencyId" :content-key="'module:' + task.moduleId" :title="task.title" />
-          <button v-if="task.type === 'document'" type="button" @click="downloadArtifact(task.signed ? 'signed' : 'assigned', task.id, task.title + '.pdf')">Open assigned PDF</button>
+          <IssuedAgreementPreview v-if="task.employmentAgreement" :user-id="userId" :agency-id="agencyId" :task-id="task.id" :title="task.title" />
+          <button v-else-if="task.type === 'document'" type="button" @click="downloadArtifact(task.signed ? 'signed' : 'assigned', task.id, task.title + '.pdf')">Open assigned PDF</button>
         </div><div class="task-status">{{ task.status.replaceAll('_', ' ') }}
           <time v-if="task.completedAt">{{ new Date(task.completedAt).toLocaleString() }}</time>
         </div></li></ul>
@@ -84,6 +85,7 @@ import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import { useAgencyStore } from '../../store/agency';
 import api from '../../services/api';
+import IssuedAgreementPreview from '../../components/hiring/IssuedAgreementPreview.vue';
 import IssuedChecklistPreview from '../../components/hiring/IssuedChecklistPreview.vue';
 import HiringPersonBar from '../../components/hiring/HiringPersonBar.vue';
 import ManageHireTraining from '../../components/hiring/ManageHireTraining.vue';

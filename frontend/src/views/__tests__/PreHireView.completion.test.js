@@ -51,3 +51,22 @@ it('opens the real onboarding setup from the list without changing the employee'
   expect(http.post).not.toHaveBeenCalled();
  } finally {w.unmount();}
 });
+
+it('previews the employee’s own issued agreement from the header, countersignature and Documents rows', async () => {
+  candidate.status='PENDING_SETUP';
+  const task={id:12,title:'QA employment agreement',assigned_to_user_id:8,assigned_to_agency_id:2,metadata:{contractGeneration:true},task_type:'document',document_action_type:'signature',status:'pending'};
+  const counter={id:17,reference_id:12,title:'Countersign: QA employment agreement',document_action_type:'countersignature',status:'pending'};
+  http.get.mockImplementation(async(url,config)=>({data:url==='/hiring/prehire-candidates' ? [candidate] :
+    url==='/tasks/all' ? (config.params.assignedToUserId ? [task] : [counter]) : []}));
+  const w=shallowMount(View,{global:{stubs:{RouterLink:true}}});
+  try {
+    await flushPromises();await w.get('tr.phr-tr').trigger('click');await flushPromises();
+    for (const area of ['.phr-detail-header-actions','.phr-countersign-section','.phr-tasks-section']) {
+      const preview=w.get(area).getComponent({name:'IssuedAgreementPreview'});
+      expect(preview.props()).toMatchObject({taskId:12,userId:8});
+    }
+    await w.findAll('button').find(b=>b.text()==='Documents').trigger('click');
+    expect(w.get('.phr-tab-docs').getComponent({name:'IssuedAgreementPreview'}).props('taskId')).toBe(12);
+    expect(http.post).not.toHaveBeenCalled();
+  } finally {w.unmount();}
+});

@@ -1,9 +1,6 @@
 import { rgb, StandardFonts } from 'pdf-lib';
 
-export function isEmploymentContract(metadata = {}) {
-  if (typeof metadata === 'string') { try { metadata = JSON.parse(metadata); } catch { return false; } }
-  return !!(metadata?.contractGeneration || metadata?.employmentContract || metadata?.autoFromSendPreHire);
-}
+export { isHireEmploymentAgreement as isEmploymentContract } from '../../../frontend/src/navigation/hireDocuments.js';
 
 const printable = value => String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '');
 

@@ -5016,18 +5016,28 @@ export async function downloadHirePackageArtifact(req, res, next) {
     const agencyId = await followupCompany(req);
     const userId = Number(req.params.userId);
     if (!Number.isSafeInteger(userId) || userId < 1 || !await ensureCandidateInAgency(userId, agencyId)) return res.sendStatus(404);
-    if (!['admin','super_admin','support'].includes(req.user.role)) {
+    const kind = req.params.kind;
+    let canReadSigned = ['admin','super_admin','support'].includes(req.user.role);
+    if (!canReadSigned) {
       const { internalReviewForHire } = await import('../services/hireFollowup.service.js');
-      if (!(await internalReviewForHire(userId, agencyId, req.user.id))?.assignedToMe) return res.sendStatus(403);
+      canReadSigned = !!(await internalReviewForHire(userId, agencyId, req.user.id))?.assignedToMe;
+      if (!canReadSigned) {
+        if (kind !== 'agreement') return res.sendStatus(403);
+        // Existing hiring agreement reviewers may read issued terms. Signed
+        // artifacts continue to use the internal-review document permissions.
+        const { authorizeHireEvidence } = await import('../services/hireAgreementEvidence.service.js');
+        await authorizeHireEvidence({ userId, agencyId, actorUserId:req.user.id, companyId:req.plotlineCompanyId || req.plotlineHiringAgencyId });
+      }
     }
     const { readHirePackageArtifact } = await import('../services/hirePackageWorkspace.service.js');
-    const artifact = await readHirePackageArtifact({ userId, agencyId, kind: req.params.kind, id: req.params.artifactId });
+    const artifact = await readHirePackageArtifact({ userId, agencyId, kind, id: req.params.artifactId, canReadSigned });
     if (!artifact) return res.sendStatus(404);
     await pool.execute(`INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)`,
       ['hire_package_artifact_viewed', req.user.id, agencyId, JSON.stringify({
         targetUserId: userId, artifactType: req.params.kind, artifactId: req.params.artifactId
       })]);
     res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    if (artifact.copy) res.set('X-Hire-Agreement-Copy', artifact.copy);
     const filename = String(artifact.filename || 'hire-document').replace(/[\/\\\x00-\x1f\x7f]/g, '_').slice(0, 180);
     res.attachment(filename).type(artifact.contentType).send(artifact.bytes);
   } catch (error) { next(error); }
