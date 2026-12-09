@@ -2,7 +2,7 @@ import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
 
 /**
  * Phase 1 retention:
- * - Auto-archive drafts older than `archiveAfterDays` (default 7) that are still active.
+ * - Auto-archive drafts after `archiveAfterDays` of inactivity (default 7), excluding unfinished linked queue items.
  * - Hard-delete drafts older than `hardDeleteAfterDays` (default 7 years = 2555 days).
  * Work-queue session ToDos are retained (no 24h purge of signed/completed rows).
  */

@@ -218,10 +218,43 @@ describe.skipIf(!nativeUrl)('native MySQL encrypted draft history (owned disposa
     expect(await histories(original.id)).toHaveLength(0);
   });
   it('records automated archive provenance without assigning the clinician as actor', async () => {
-    const original=await legacy();await state.pool.execute('UPDATE clinical_note_drafts SET created_at=NOW()-INTERVAL 20 DAY WHERE id=?',[original.id]);
+    const original=await legacy();await state.pool.execute('UPDATE clinical_note_drafts SET created_at=NOW()-INTERVAL 20 DAY,updated_at=NOW()-INTERVAL 8 DAY WHERE id=?',[original.id]);
     expect(await ClinicalNoteDraft.autoArchiveOlderThanDays({days:7})).toBe(1);
     expect((await histories(original.id)).at(-1)).toMatchObject({event_type:'archived',actor_kind:'system',actor_user_id:null,automation_principal:'clinical-note-draft-cleanup'});
     await expect(reader.list({draftId:original.id,user})).rejects.toMatchObject({status:404});
+  });
+  it.each(['true','false'])('keeps recently edited and unfinished queued drafts with history %s', async enabled => {
+    vi.stubEnv('CLINICAL_DRAFT_HISTORY_ENABLED', enabled);
+    const recent = await legacy(), queued = await legacy(), idle = await legacy();
+    await state.pool.execute('UPDATE clinical_note_drafts SET created_at=NOW()-INTERVAL 20 DAY,updated_at=NOW()-INTERVAL 1 DAY WHERE id=?', [recent.id]);
+    await state.pool.execute('UPDATE clinical_note_drafts SET created_at=NOW()-INTERVAL 20 DAY,updated_at=NOW()-INTERVAL 10 DAY WHERE id IN (?,?)', [queued.id,idle.id]);
+    await state.pool.execute("INSERT INTO note_aid_work_queue_items(id,user_id,draft_id,status) VALUES (1,7,?,'started')", [queued.id]);
+    expect(await ClinicalNoteDraft.autoArchiveOlderThanDays({days:7})).toBe(1);
+    expect((await read(recent.id)).archived_at).toBeNull();
+    expect((await read(queued.id)).archived_at).toBeNull();
+    expect((await read(idle.id)).archived_at).toBeTruthy();
+  });
+  it('reopens the compared snapshot in place and rejects stale, successor and completed drafts', async () => {
+    const original = await legacy();
+    const archived = await ClinicalNoteDraft.setArchivedForUser({ draftId:original.id,userId:7,archived:true });
+    const reopen = row => ClinicalNoteDraft.setArchivedForUser({draftId:row.id,userId:7,archived:false,expectedSnapshot:row});
+    const other = await legacy();
+    await expect(reopen(archived)).rejects.toMatchObject({status:409});
+    await state.pool.execute('DELETE FROM clinical_note_drafts WHERE id=?',[other.id]);
+    await state.pool.execute("INSERT INTO note_aid_work_queue_items(id,user_id,draft_id,status) VALUES (1,7,?,'signed')", [original.id]);
+    await expect(reopen(archived)).rejects.toMatchObject({status:409});
+    await state.pool.execute('DELETE FROM note_aid_work_queue_items WHERE id=1');
+    const current = await reopen(archived);
+    expect(current).toMatchObject({id:original.id, archived_at:null, input_text:original.input_text, output_json:original.output_json});
+    expect(await reopen(archived)).toBeNull();
+    expect((await histories(original.id)).at(-1)).toMatchObject({event_type:'reopened',actor_user_id:7});
+    expect(await ClinicalNoteDraft.autoArchiveOlderThanDays({days:7})).toBe(0);
+  });
+  it('prevents reopening when a chart note already exists for the encounter', async () => {
+    const row=await legacy();
+    await state.pool.query('INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id) VALUES (20,2,10,7)');
+    await state.pool.query('INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id) VALUES (1,2,10,20)');
+    await expect(lockDraftTextRestore({agencyId:2,clientId:10,clinicalSessionId:20,draftId:row.id,userId:7},{clinicalDatabase:state.pool,reopening:true})).rejects.toMatchObject({status:409,code:'CLINICAL_DRAFT_NOT_EDITABLE'});
   });
   it('paginates stable checkpoint IDs without clinical text in the listing', async () => {
     let row=await legacy();for(let index=0;index<4;index++)row=await save(row,`Synthetic revision ${index}`);

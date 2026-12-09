@@ -2609,6 +2609,68 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally { wrapper.unmount(); }
   });
 
+  it('pauses archived-draft retries and retains the open note during a second-tab recovery', async () => {
+    const { wrapper, state } = await revisionWorkspace();
+    const original = state.inputText;
+    const ratings = [{objectiveId:35,raterKind:'clinician',rating:2}];
+    state.sessionObjectiveRatings = ratings;
+    api.patch.mockRejectedValueOnce({ response:{status:409,data:{error:{code:'CLINICAL_DRAFT_NOT_EDITABLE'}}} });
+    try {
+      await state.autosave();
+      await state.autosave();
+      await state.generateNote();
+      expect(api.patch).toHaveBeenCalledTimes(1);
+      expect(state.inputText).toBe(original);
+      expect(state.sessionObjectiveRatings).toEqual(ratings);
+      expect(state.hasUnsavedWorkspaceDraft()).toBe(true);
+      const alert=wrapper.get('[data-testid="draft-save-conflict"]');
+      expect(alert.text()).toContain('another tab');
+      expect(alert.find('button').exists()).toBe(false);
+      expect(state.noteSigningIssues.some(issue=>issue.code==='draft_conflict')).toBe(true);
+      expect(api.post.mock.calls.some(([url])=>url.endsWith('/archive'))).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
+  it('shows saved archived text read-only and resumes the same draft only after a confirmed reopen', async () => {
+    const {wrapper,state}=await revisionWorkspace();
+    const archived={...syntheticDraft(), archived_at:'2026-11-07T10:00:00Z'};
+    try {
+      await state.loadDraftIntoWorkspace(archived);
+      const preview=wrapper.get('[data-testid="archived-draft"]');
+      expect(preview.text()).toContain(archived.input_text);
+      expect(wrapper.find('textarea[aria-label="Session Narrative"]').exists()).toBe(false);
+      await state.autosave();
+      expect(api.patch).not.toHaveBeenCalled();
+      api.post.mockImplementation(async (url,body)=>{
+        if(url.endsWith('/archive')) {
+          expect(body).toMatchObject({archived:false,expectedRevision:archived.draftRevision});
+          expect(body).not.toHaveProperty('inputText');
+          return {data:{draft:syntheticDraft(511,'revision-reopened')}};
+        }
+        return {data:{}};
+      });
+      await preview.get('button').trigger('click');
+      await flushPromises();
+      expect(state.draftId).toBe(511);
+      expect(state.draftRevision).toBe('revision-reopened');
+      expect(state.inputText).toBe(archived.input_text);
+      expect(wrapper.find('[data-testid="archived-draft"]').exists()).toBe(false);
+    } finally {wrapper.unmount();}
+  });
+  it('keeps an archived note read-only when the encounter already has a chart note', async () => {
+    const {wrapper,state} = await revisionWorkspace();
+    const saved={...syntheticDraft(), archived_at:'2026-11-07T10:00:00Z'};
+    try {
+      await state.loadDraftIntoWorkspace(saved);
+      api.post.mockRejectedValueOnce({response:{status:409,data:{error:{code:'CLINICAL_DRAFT_NOT_EDITABLE',message:'This appointment already has a chart note.'}}}});
+      await wrapper.get('[data-testid="archived-draft"] button').trigger('click');
+      await flushPromises();
+      expect(wrapper.get('[data-testid="archived-draft"]').text()).toContain('already has a chart note');
+      expect(state.inputText).toBe(saved.input_text);
+      expect(state.draftRevision).toBe(saved.draftRevision);
+      await state.autosave();
+      expect(api.patch).not.toHaveBeenCalled();
+    } finally {wrapper.unmount();}
+  });
   it('preserves local content when draft creation finds an existing authored record with the same narrative', async () => {
     const { wrapper, state } = await revisionWorkspace();
     state.draftId = null;
