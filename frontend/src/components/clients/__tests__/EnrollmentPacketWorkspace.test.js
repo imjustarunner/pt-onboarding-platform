@@ -148,4 +148,29 @@ describe('EnrollmentPacketWorkspace', () => {
     expect(wrapper.emitted('completed')).toBeTruthy();
     expect(wrapper.emitted('open-next')?.[0]).toEqual([505]);
   });
+
+  it('supports PSC-17 live scoring, additional clinical intake fields, and school location + SMS opt-in step', async () => {
+    const wrapper = mount(EnrollmentPacketWorkspace, {
+      props: { clientId: 501 }
+    });
+    await flushPromises();
+
+    // Step 3: PSC-17 quick-entry + live scoring + additional clinical intake
+    await wrapper.find('[data-testid="step-tab-referral"]').trigger('click');
+    expect(wrapper.find('[data-testid="psc17-entry-panel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="additional-clinical-intake"]').exists()).toBe(true);
+
+    // Click "Set all Never" -> Answered: 17/17, Total: 0
+    const setAllNeverBtn = wrapper.findAll('[data-testid="psc17-entry-panel"] button').find((b) => b.text() === 'Set all Never');
+    await setAllNeverBtn.trigger('click');
+    expect(wrapper.find('[data-testid="psc17-scorebar"]').text()).toContain('Answered: 17/17');
+    expect(wrapper.find('[data-testid="psc17-scorebar"]').text()).toContain('Total: 0');
+
+    // Step 4: School location notice & appointment reminders (SMS opt-in)
+    await wrapper.find('[data-testid="step-tab-consents"]').trigger('click');
+    expect(wrapper.find('[data-testid="reminders-location-panel"]').exists()).toBe(true);
+    await wrapper.find('[data-testid="school-location-verified-checkbox"]').setValue(true);
+    await wrapper.find('[data-testid="sms-optin-signed-checkbox"]').setValue(true);
+    expect(wrapper.find('[data-testid="reminders-location-panel"]').text()).toContain('not required to confirm appointments');
+  });
 });

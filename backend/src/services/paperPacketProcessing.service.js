@@ -1,5 +1,7 @@
 import {paperReadingForStaff,reviewedPaperReadingPatch} from './paperPacketReading.service.js';
 import ClientContactAffiliation from '../models/ClientContactAffiliation.model.js';
+import { normalizePaperClinicalData } from '../utils/paperPacketClinicalProjection.js';
+import { contactReminderPhoneHash } from '../utils/contactReminderConsent.js';
 import {withPaperProcessingClientLock} from './paperProcessingSource.service.js';
 import crypto from 'node:crypto';
 import {paperPacketRoiExpiresAtYmd} from '../utils/paperPacketRoiExpiry.js';
@@ -216,6 +218,16 @@ async function saveStep({ clientId, actorId, step, data = {} }, overrides = {}) 
       state.additionalResponsesReviewedAt = new Date().toISOString();
       state.additionalResponsesReviewedByUserId = Number(actorId);
     }
+    if (data.psc17 !== undefined || data.clinicalIntake !== undefined) {
+      const normalizedClinical = normalizePaperClinicalData({
+        psc17: data.psc17 !== undefined ? data.psc17 : state.clinicalData?.psc17?.responses,
+        clinicalIntake: data.clinicalIntake !== undefined ? data.clinicalIntake : state.clinicalData?.clinicalIntake
+      });
+      state.clinicalData = normalizedClinical;
+      if (normalizedClinical?.psc17?.total?.elevated === true) {
+        state.clinicalReviewRequired = true;
+      }
+    }
   } else if (step === 'insurance') {
     if (data.reviewed !== true) throw fail('Review and save the insurance or self-pay information before continuing.');
     const {type,missingFields,fingerprint} = await inspectPaperInsurance(client, data.insuranceTypeId, deps);
@@ -345,6 +357,40 @@ async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirm
           actorUserId: actorId,
           note: 'Administrative paper packet processing completed; routed for insurance verification'
         }).catch(() => null);
+      }
+      // Apply appointment reminder & written SMS opt-in preferences recorded from the paper packet
+      if (state.remindersAndLocation?.reminderPreference && deps.contacts?.listForClient && deps.contacts?.update) {
+        try {
+          const pref = state.remindersAndLocation.reminderPreference;
+          const emailOn = pref === 'both' || pref === 'email_only';
+          const smsOn = pref === 'both' || pref === 'sms_only';
+          const smsSigned = Boolean(state.remindersAndLocation.smsOptInSigned) && smsOn;
+          const contacts = await deps.contacts.listForClient(client.id);
+          const primaryContact = (contacts || []).find((c) => Number(c.id) === Number(state.guardian1ContactId)) || (contacts || [])[0] || null;
+          if (primaryContact?.id) {
+            const phoneForHash = state.remindersAndLocation.reminderPhone || primaryContact.contact_phone || primaryContact.phone || '';
+            const phoneHash = phoneForHash ? contactReminderPhoneHash(phoneForHash) : null;
+            await deps.contacts.update(primaryContact.id, {
+              emailRemindersEnabled: emailOn ? 1 : 0,
+              smsRemindersEnabled: smsOn ? 1 : 0,
+              ...(smsSigned && phoneHash ? {
+                smsOptIn: 1,
+                smsConsentStatus: 'opted_in',
+                smsConsentEventAt: new Date()
+              } : {})
+            });
+            if (smsSigned && phoneHash && deps.database?.execute) {
+              await deps.database.execute(
+                `UPDATE client_contact_affiliations
+                    SET sms_opt_in = 1, sms_consent_status = 'opted_in', sms_consent_phone_hash = ?, sms_consent_event_at = NOW()
+                  WHERE id = ? AND client_id = ?`,
+                [phoneHash, primaryContact.id, client.id]
+              ).catch(() => null);
+            }
+          }
+        } catch {
+          // Reminder preference sync is best-effort and never blocks packet completion.
+        }
       }
     }
     // Eligibility starts only after the completed packet is durably submitted.
@@ -555,6 +601,21 @@ async function saveReviewedConsent({client,state,data,actorId,deps}){
   for(const change of changes){const id=Number(change.schoolStaffUserId);if(!allowed.has(id)||seen.has(id)||!['packet','limited','roi','roi_docs'].includes(change.nextState))throw fail('A staff selection does not belong to the current school.');seen.add(id);}
   const scoped=atomic?{...deps,database:connection}:deps;
   state.consentReview={...manual,documentId:state.documentId,evaluationId:vision.id,reviewedByUserId:actorId,reviewedAt:new Date().toISOString()};
+  if (data.remindersAndLocation && typeof data.remindersAndLocation === 'object') {
+    const rl = data.remindersAndLocation;
+    const pref = ['both', 'email_only', 'sms_only', 'off'].includes(String(rl.reminderPreference || ''))
+      ? String(rl.reminderPreference)
+      : null;
+    state.remindersAndLocation = {
+      schoolLocationVerified: Boolean(rl.schoolLocationVerified),
+      reminderPreference: pref,
+      smsOptInSigned: Boolean(rl.smsOptInSigned),
+      reminderPhone: String(rl.reminderPhone || '').trim().slice(0, 64) || null,
+      reminderEmail: String(rl.reminderEmail || '').trim().slice(0, 255) || null,
+      recordedAt: new Date().toISOString(),
+      recordedByUserId: Number(actorId)
+    };
+  }
   state.completedSteps=[...new Set([...(state.completedSteps||[]),'consents'])];delete state.workingDraftEnc;state.updatedAt=new Date().toISOString();
   // CAS takes the source/revision lock before any permission write. The same
   // transaction rolls this back if any staff update or current roster fails.

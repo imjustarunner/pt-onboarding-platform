@@ -182,7 +182,7 @@ function takeValue(lines, index, rest, { multiLine = false } = {}) {
   if (!multiLine) {
     if (cleaned) return { value: cleaned, next: index + 1 };
     let j = index + 1;
-    while (j < lines.length && !String(lines[j] || '').trim()) j += 1;
+    while (j < lines.length && (!String(lines[j] || '').trim() || /^[_=\-–—.\s]+$/.test(String(lines[j] || '').trim()))) j += 1;
     if (j >= lines.length) return { value: '', next: j };
     const candidate = String(lines[j] || '').trim();
     if (matchLabel(candidate) || STOP_LINE.test(foldPaperText(candidate)) || YES_NO_RULES.some(([, re]) => re.test(foldPaperText(candidate)))) {
@@ -244,6 +244,7 @@ function preprocessInlineLabels(text) {
     .replace(/([^\n])\s{2,}(?=(?:grade|grado|age|edad|zip(?:\s*code)?|relationship\s+to\s+(?:client|dependent)|date)(?:\s*[:_]|\s+\d))/gi, '$1\n')
     .replace(/([^\n])\s+(?=(?:state|estado)\s*(?:[:_]|$|\s+[A-Za-z]{2}\b))/gi, '$1\n')
     .replace(/([^\n])\s+(?=(?:zip\s*code|c[oó]digo\s+postal)\b)/giu, '$1\n')
+    .replace(/([^\n])\s{2,}(?=(?:your\s+phone(?:\s+number)?|your\s+email(?:\s+address)?|other\s+parent\/guardian|su\s+tel[eé]fono|su\s+correo\s+electr[oó]nico)\b)/giu, '$1\n')
     .replace(/\s+(?=(?:primary\s+insurance|secondary\s+insurance|policy\s+holder|secondary\s+holder|member\s+id|secondary\s+id|policy\s+group|secondary\s+group)\b)/gi, '\n')
     .replace(/\s+(?=(?:seguro\s+primario|seguro\s+secundario|titular\s+de\s+la\s+p[oó]liza|titular\s+secundario|n[uú]mero\s+de\s+identificaci[oó]n\s+de\s+miembro|n[uú]mero\s+de\s+identificaci[oó]n\s+secundario|n[uú]mero\s+de\s+grupo\s+de\s+la\s+p[oó]liza|n[uú]mero\s+de\s+grupo\s+secundario)\b)/giu, '\n');
 }

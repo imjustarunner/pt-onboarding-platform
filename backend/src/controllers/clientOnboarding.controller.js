@@ -22,20 +22,24 @@ import {
   getProcessingHistory
 } from '../services/enrollmentPacketQueue.service.js';
 import { completePaperPacketTask, listPaperPacketTasks } from '../services/paperPacketTask.service.js';
-import { classifySchoolSupportingDocument } from '../services/schoolDocumentClassification.service.js';
+import { classifySchoolSupportingDocument, reclassifyClientDocument } from '../services/schoolDocumentClassification.service.js';
 
 export const postSchoolDocumentClassification = async (req, res, next) => {
   try {
     if (!['super_admin','admin','support','staff'].includes(req.user?.role)) return res.status(403).json({error:{message:'Backoffice access required'}});
     const clientId = Number(req.params.id), documentId = Number(req.params.docId);
+    const classification = String(req.body?.classification || '').trim();
+    const allowed = ['supporting_document', 'enrollment_packet', 'client_document'];
     if (!Number.isSafeInteger(clientId) || clientId < 1 || !Number.isSafeInteger(documentId) || documentId < 1
-      || req.body?.classification !== 'supporting_document') return res.status(400).json({error:{message:'Choose a school upload and supporting document classification.'}});
+      || !allowed.includes(classification)) return res.status(400).json({error:{message:'Choose a valid document and classification (enrollment_packet, supporting_document, or client_document).'}});
     const access = await requireClientAccess(req, clientId);
     if (!access.ok) return res.status(access.status).json({error:{message:access.message}});
     if (req.user.scopedAgencyId && Number(req.user.scopedAgencyId) !== Number(access.client.agency_id)) return res.status(403).json({error:{message:'Client not available in this agency.'}});
-    const result = await classifySchoolSupportingDocument({clientId,agencyId:access.client.agency_id,documentId,actorId:Number(req.user.id)});
+    const result = classification === 'supporting_document' && req.body?.allowAnyDocument !== true
+      ? await classifySchoolSupportingDocument({clientId,agencyId:access.client.agency_id,documentId,actorId:Number(req.user.id)})
+      : await reclassifyClientDocument({clientId,agencyId:access.client.agency_id,documentId,classification,actorId:Number(req.user.id)});
     await logAuditEvent(req,{actionType:'school_document_classified',agencyId:access.client.agency_id,targetType:'client',targetId:clientId,
-      metadata:{documentId,classification:'supporting_document',alreadyClassified:!!result.alreadyClassified}});
+      metadata:{documentId,classification,alreadyClassified:!!result.alreadyClassified}});
     return res.set('Cache-Control','no-store').json(result);
   } catch (error) { next(error); }
 };

@@ -3,14 +3,22 @@
     <div class="cc-enc-toolbar">
       <div class="cc-enc-toolbar__meta">
         <h3>Client documents</h3>
+        <span v-if="canProcessPaper && paperProcessed" class="cc-paper-done-badge" role="status">Paper packet processed</span>
       </div>
-      <button v-if="canProcessPaper" type="button" class="btn btn-primary" @click="$emit('client-actions', 'process')">Process paper packet</button>
+      <button
+        v-if="canProcessPaper"
+        type="button"
+        :class="paperProcessed ? 'btn btn-secondary' : 'btn btn-primary'"
+        @click="$emit('client-actions', 'process')"
+      >
+        {{ paperProcessed ? 'View paper packet review' : 'Process paper packet' }}
+      </button>
       <button type="button" class="btn btn-secondary btn-sm" :disabled="refreshing" @click="refreshAll">
         {{ refreshing ? 'Refreshing…' : 'Refresh' }}
       </button>
     </div>
 
-    <p v-if="canProcessPaper" class="hint">Use Process paper packet to review the uploaded PDF, confirm its signatures and staff permissions, and finish enrollment. Viewing the PDF alone does not complete that review.</p>
+    <p v-if="canProcessPaper && !paperProcessed" class="hint">Use Process paper packet to review the uploaded PDF, confirm its signatures and staff permissions, and finish enrollment. Viewing the PDF alone does not complete that review.</p>
 
     <div class="cc-docs-phi-banner">
       Documentation may contain PHI. Access is logged. Only open files when you have a legitimate need.
@@ -26,9 +34,11 @@
       :operational-only="!canOpenClinicalDocuments"
       :school="client?.client_type === 'school' || isPaperPacketClient(client)"
       :paper-packet="isPaperPacketClient(client)"
-      :can-process-paper="canProcessPaper"
+      :can-process-paper="canProcessPaper && !paperProcessed"
+      :can-reclassify-documents="canEditPaperwork"
       :current-paper-document-id="currentPaperDocumentId"
       @process-paper="$emit('client-actions', 'process')"
+      @document-reclassified="onDocumentReclassified"
       ref="galleryRef"
       :client-id="clientId"
     />
@@ -75,7 +85,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import api from '../../../services/api';
-import { isPaperPacketClient } from '../../../utils/paperPacketClient.js';
+import { isPaperPacketClient, isPaperPacketProcessed } from '../../../utils/paperPacketClient.js';
 import PhiDocumentsPanel from '../PhiDocumentsPanel.vue';
 import ClientUpdateModal from '../ClientUpdateModal.vue';
 import {useAuthStore} from '../../../store/auth';
@@ -93,9 +103,14 @@ const props = defineProps({
   pendingViewKey: { type: String, default: '' }
 });
 
-const emit = defineEmits(['opened-view-key','client-actions']);
+const emit = defineEmits(['opened-view-key','client-actions','client-updated']);
 
 const canProcessPaper = computed(() => props.canEditPaperwork && isPaperPacketClient(props.client));
+const paperProcessed = computed(() => isPaperPacketProcessed(props.client));
+async function onDocumentReclassified() {
+  await refreshAll();
+  emit('client-updated');
+}
 const currentPaperDocumentId = computed(() => {
   let docs = props.client?.onboarding_docs_json || {};
   if (typeof docs === 'string') { try { docs = JSON.parse(docs); } catch { return null; } }
@@ -232,5 +247,16 @@ defineExpose({ openGalleryArtifact, refreshAll, openUpload });
 }
 .cc-docs-extra .cc-docs-layout {
   margin-top: 12px;
+}
+.cc-paper-done-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #dcfce7;
+  color: #166534;
+  margin-left: 8px;
 }
 </style>

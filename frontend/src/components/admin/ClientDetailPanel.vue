@@ -2742,6 +2742,7 @@
           :open-paper-packet="openPaperPacket"
           @opened-view-key="pendingChartViewKey = ''"
           @client-actions="openClientActions"
+          @client-updated="refreshClientInPlace"
         />
 
 
@@ -2796,7 +2797,7 @@
             :initial-paper-action="clientActionsInitialAction"
             as-modal
             @close="clientActionsOpen = false"
-            @updated="emit('updated', client)"
+            @updated="refreshClientInPlace"
           />
         </div>
       </div>
@@ -2869,7 +2870,7 @@ import api from '../../services/api';
 import { openEnrollmentReceipt, openOperationalDocument } from '../../utils/openEnrollmentReceipt.js';
 import { canAccessMedicalBilling, canAccessClientAccountSupport } from '../../config/medicalBillingAccess';
 import ClientChartTodoMenu from './clientChart/ClientChartTodoMenu.vue';
-import {isPaperPacketClient} from '../../utils/paperPacketClient.js';
+import {isPaperPacketClient, isPaperPacketProcessed} from '../../utils/paperPacketClient.js';
 import ClientInsuranceEditor from '../billing/ClientInsuranceEditor.vue';
 import ClientCareCoverageSummary from '../billing/ClientCareCoverageSummary.vue';
 import ClientPaymentFollowup from '../billing/ClientPaymentFollowup.vue';
@@ -3364,6 +3365,20 @@ const clientRenewalModalOpen = ref(false);
 const clientActionsOpen = ref(false);
 const clientActionsInitialAction = ref('');
 function openClientActions(action = '') { clientActionsInitialAction.value = typeof action === 'string' ? action : ''; clientActionsOpen.value = true; }
+async function refreshClientInPlace() {
+  try {
+    if (props.client?.id) {
+      const { data } = await api.get(`/clients/${props.client.id}`, { skipGlobalLoading: true });
+      const fresh = data?.client || data;
+      if (fresh && typeof fresh === 'object') {
+        Object.assign(props.client, fresh);
+        emit('updated', fresh);
+        return;
+      }
+    }
+  } catch { /* fallback to emitting current client */ }
+  emit('updated', props.client);
+}
 const clientUpdateModalOpen = ref(false);
 const clientDisclosureStatus = ref('');
 
@@ -5047,7 +5062,7 @@ const canEditPaperwork = computed(() => {
   return ['super_admin', 'admin', 'support', 'staff'].includes(r) && hasAgencyAccess.value;
 });
 
-const paperProcessingAvailable=computed(()=>canEditPaperwork.value&&isPaperPacketClient(props.client));
+const paperProcessingAvailable=computed(()=>canEditPaperwork.value&&isPaperPacketClient(props.client)&&!isPaperPacketProcessed(props.client));
 
 const clientPaperwork = useClientPaperwork(
   computed(() => props.client),
