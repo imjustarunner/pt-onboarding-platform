@@ -464,6 +464,7 @@ export async function listGuardianFamilyDocuments(user) {
         .filter((item) => item.status !== 'completed')
         .map((item) => ({
           ...item,
+          clientId: child.id,
           childName: child.name,
           sessionUrl: `/family-documents/${session.public_token}?item=${item.id}`
         })));

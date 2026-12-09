@@ -5,12 +5,15 @@ import {splitSqlStatements,stripSqlLineComments} from '../../../../database/migr
 const state=vi.hoisted(()=>({db:null}));
 vi.mock('../../config/database.js',()=>({onTableWrite:vi.fn(),default:{execute:(...args)=>state.db.execute(...args),getConnection:()=>state.db.getConnection()}}));
 vi.mock('../clinicalEligibility.service.js',()=>({default:{ensureAgencyAccess:async()=>{}}}));
-import {saveFamilyInsurance,getFamilyBillingSummary} from '../familyBilling.service.js';
+import {saveFamilyInsurance,getFamilyBillingSummary,getFamilyBillingProfiles} from '../familyBilling.service.js';
 import {readClientInsurance} from '../clientInsurance.service.js';
 import {cardContext,uploadCard} from '../insuranceCards/service.js';
 import {cardCycle} from '../insuranceCards/policy.js';
 import Profiles from '../../models/GuardianInsuranceProfile.model.js';
 import {saveClientInsurance,getClientInsurance} from '../../controllers/clientInsurance.controller.js';
+
+import {listPaymentTasks} from '../familyLedger/tasks.js';
+import {encryptFamilyBilling} from '../familyBillingEncryption.service.js';
 
 const socket=process.env.EVIDENCE_TEST_SOCKET;
 describe.skipIf(!socket)('independent guardian policies with real SQL and encryption',()=>{
@@ -23,7 +26,7 @@ describe.skipIf(!socket)('independent guardian policies with real SQL and encryp
   const root=await mysql.createConnection({socketPath:socket,user:'root'});await root.query('CREATE DATABASE guardian_insurance_readiness_test');await root.end();
   state.db=mysql.createPool({socketPath:socket,user:'root',database:'guardian_insurance_readiness_test',timezone:'Z',connectionLimit:4});
   let fixture=await fs.readFile(new URL('../../../fixtures/family-billing-security.sql',import.meta.url),'utf8');fixture=fixture.slice(fixture.indexOf('CREATE TABLE agencies'));
-  const migrations=['613_guardian_insurance_payment.sql','1413_private_family_billing.sql','1687_dependent_portal_access.sql','1688_client_portal_independence.sql','1736_payment_setup_followups.sql','1486_client_coverage_verification.sql','1790_stedi_insurance_discovery.sql'];
+  const migrations=['613_guardian_insurance_payment.sql','1413_private_family_billing.sql','1687_dependent_portal_access.sql','1688_client_portal_independence.sql','1736_payment_setup_followups.sql','1486_client_coverage_verification.sql','1790_stedi_insurance_discovery.sql','1658_intake_eligibility_jobs.sql','1762_paper_packet_demo_candidate.sql','1828_client_chart_import_records.sql','1832_client_billing_account_setup.sql','1494_payer_setup_requests.sql','1876_portal_setup_links_and_billing_notices.sql'];
   for(const statement of splitSqlStatements(stripSqlLineComments(fixture)))await state.db.query(statement);
   for(const name of migrations){const sql=await fs.readFile(new URL(`../../../../database/migrations/${name}`,import.meta.url),'utf8');for(const statement of splitSqlStatements(stripSqlLineComments(sql)))await state.db.query(statement);}
   const followups=await fs.readFile(new URL('../../../../database/migrations/1640_insurance_followups_and_payer_shares.sql',import.meta.url),'utf8');
@@ -46,6 +49,33 @@ describe.skipIf(!socket)('independent guardian policies with real SQL and encryp
   second=await saveFamilyInsurance({userId:20,agencyId:1,clientIds:[101],primary:secondary,coverageScope:'client',coverageConfirmed:true});
  });
  afterAll(async()=>{if(state.db){await state.db.query('DROP DATABASE guardian_insurance_readiness_test');await state.db.end();}});
+ it('projects the authorized billing roster without payer, wallet or policy details', async () => {
+   const profiles = await getFamilyBillingProfiles(10,1);
+   expect(profiles).toEqual([
+     {clientId:101,clientName:'Child One',canSaveCard:true},
+     {clientId:102,clientName:'Child Two',canSaveCard:true}
+   ]);
+   expect(await getFamilyBillingProfiles(10,2)).toEqual([]);
+ });
+ it('filters an authorized child before the task limit, including legacy string IDs', async () => {
+   const ddl = await fs.readFile(new URL('../../../../database/migrations/1414_family_receivables_and_workflows.sql',import.meta.url),'utf8');
+   const table = splitSqlStatements(stripSqlLineComments(ddl)).find(sql=>sql.startsWith('CREATE TABLE family_billing_tasks '));
+   await state.db.query(table);
+   const insert = async (childIds, guardian, title) => {
+     const waiver = encryptFamilyBilling({serviceTerms:[]}, 'billing-task:1:'+guardian);
+     await state.db.execute(`INSERT INTO family_billing_tasks
+       (agency_id,guardian_user_id,client_ids_json,title,token_hash,expires_at,terms_version,waiver_encrypted,created_by_user_id)
+       VALUES (1,?,?,?,SHA2(UUID(),256),DATE_ADD(NOW(),INTERVAL 1 DAY),'fixture',?,99)`,
+       [guardian,JSON.stringify(childIds),title,waiver]);
+   };
+   await insert(['101'],10,'Older assignment');
+   await insert([101,102],10,'Both children');
+   await insert([101],20,'Other guardian');
+   for(let i=0;i<100;i++) await insert([102],10,'Sibling only');
+   const rows = await listPaymentTasks({userId:10,agencyId:1,clientId:101});
+   expect(rows.map(r=>r.title)).toEqual(['Both children','Older assignment']);
+   expect(await listPaymentTasks({userId:10,agencyId:2,clientId:101})).toEqual([]);
+ });
  it('accepts both holders without payer liability and keeps each policy private',async()=>{
   const [[count]]=await state.db.query('SELECT COUNT(*) n FROM client_billing_payers');expect(count.n).toBe(0);
   expect((await readClientInsurance(101,1)).primary.memberId).toBe(primary.memberId);

@@ -26,7 +26,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, unref, watch } from 'vue';
+import { computed, provide, onMounted, onUnmounted, unref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import BrandingProvider from '../BrandingProvider.vue';
 import AccountSecurityNotice from '../AccountSecurityNotice.vue';
@@ -59,6 +59,7 @@ const showFooter = computed(() => (
 
 const contentLocked = computed(() => !!(sessionLockStore.isLocked || sessionLockStore.warningActive));
 
+provide('familyPortalContentLocked', contentLocked);
 const onSessionUnlock = () => {
   sessionLockStore.unlock();
   sessionLockStore.dismissWarning();

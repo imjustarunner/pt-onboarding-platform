@@ -9,6 +9,7 @@ const paths = {
   help: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM9 8a3 3 0 0 1 6 1c0 2-3 2-3 4m0 3v1',
   upload: 'M12 16V3m-5 5 5-5 5 5M3 15v6h18v-6',
   forms: 'M4 4h5v5H4ZM15 4h5v5h-5ZM4 15h5v5H4Zm11-1v3h-3m8-3v6h-5m0-3h5',
+  more: 'M4 6h16M4 12h16M4 18h16',
   events: 'm12 3 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z',
   building: 'M4 21V3h16v18M2 21h20M8 7h2m4 0h2M8 11h2m4 0h2M9 21v-6h6v6',
   back: 'M20 12H4m6-6-6 6 6 6',

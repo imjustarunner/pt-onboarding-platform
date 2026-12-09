@@ -53,7 +53,7 @@ async function initialize() {
     else{
       const overview=(await api.get('/guardian-billing/overview',{params:{agencyId:props.agencyId}})).data;
       if(disposed||generation!==requestGeneration)return;
-      if(Array.isArray(overview.clients)&&!overview.clients.some(client=>client.canManageBilling&&!client.medicaid)){sourceEligible.value=false;return;}
+      if(Array.isArray(overview.clients)&&!overview.clients.some(client => client.canSaveCard ?? (client.canManageBilling && !client.medicaid))){sourceEligible.value=false;return;}
       cfg=overview.stripe;
     }
     if(disposed||generation!==requestGeneration||!collectionAllowed.value)return;
