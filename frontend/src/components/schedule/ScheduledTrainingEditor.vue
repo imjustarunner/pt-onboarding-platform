@@ -15,13 +15,13 @@
         <label>Date <input v-model="s.date" type="date" required /></label><label>Start <input v-model="s.start" type="time" required /></label><label>End <input v-model="s.end" type="time" required /></label>
         <button v-if="sessions.length>1" type="button" @click="sessions.splice(i,1)">Remove date</button>
       </div><button type="button" @click="sessions.push({date:'',start:'17:00',end:'19:00'})">Add training day</button></fieldset>
-      <label class="check"><input v-model="form.agencyVisible" type="checkbox" /> Show on the entire agency’s schedule</label>
+      <label class="check"><input v-model="form.agencyVisible" type="checkbox" /> Open to staff on the agency schedule</label>
       <label class="check"><input v-model="form.rsvpEnabled" type="checkbox" /> Allow participants to RSVP</label>
       <template v-if="form.rsvpEnabled">
         <label class="check"><input v-model="form.closeEarly" type="checkbox" @change="!form.closeEarly && (form.autoCancelEmptyTraining=false)" /> Close RSVP 30 minutes before each session</label>
         <label v-if="form.closeEarly" class="check"><input v-model="form.autoCancelEmptyTraining" type="checkbox" /> Automatically cancel dates with no attending participants at that cutoff. Trainers do not count.</label>
       </template>
-      <p v-if="!form.rsvpEnabled && form.agencyVisible">Agency staff can join without registering.</p>
+      <p v-if="form.agencyVisible">Agency staff can select Join training with or without an RSVP.</p>
       <label class="check"><input v-model="form.notifyParticipants" type="checkbox" /> Send training notifications</label>
       <fieldset><legend>Participants</legend><button type="button" @click="inviteAll">Invite all staff</button><button type="button" @click="participants={}">Clear invitees</button>
         <p>Bachelor’s-level staff and practicum / intern students default to mandatory. Review and change any invitation below.</p>
@@ -29,7 +29,8 @@
         <div class="training-people"><label v-for="p in filteredPeople" :key="p.id" class="training-person"><span>{{ p.name }} <small>{{ p.credential }}</small></span><select v-model="participants[p.id]" :aria-label="`${p.name} invitation`"><option value="">Not invited</option><option value="mandatory">Mandatory</option><option value="optional">Optional</option></select></label></div>
       </fieldset>
       <div class="training-columns"><label>Agenda (optional, one item per line)<textarea v-model="agenda" /></label><label>Goals (optional, one per line)<textarea v-model="goals" /></label></div>
-      <fieldset><legend>Meeting defaults</legend><label class="check"><input v-model="form.videoAllowed" type="checkbox" /> Attendees may use video</label><label class="check"><input v-model="form.videoDefaultOn" type="checkbox" :disabled="!form.videoAllowed" /> Attendee video starts on</label><label class="check"><input v-model="form.muteAll" type="checkbox" /> Attendees stay muted until a proctor approves their raised hand</label><label class="check"><input v-model="transcription" type="checkbox" /> Transcribe training</label><p>Proctors have priority for screen sharing. Required attendance is recorded as unpaid indirect time for students, or Support Activity for paid staff.</p></fieldset>
+      <label>Training pay<select v-model="form.trainingPayPolicy"><option value="mandatory_only">Mandatory attendees only</option><option value="all_attendees">All eligible attendees</option><option value="unpaid">Unpaid training</option></select></label>
+      <fieldset><legend>Meeting defaults</legend><label class="check"><input v-model="form.videoAllowed" type="checkbox" /> Attendees may use video</label><label class="check"><input v-model="form.videoDefaultOn" type="checkbox" :disabled="!form.videoAllowed" /> Attendee video starts on</label><label class="check"><input v-model="form.muteAll" type="checkbox" /> Attendees stay muted until a proctor approves their raised hand</label><label class="check"><input v-model="transcription" type="checkbox" /> Transcribe training</label><p>Proctors have priority for screen sharing. Pay uses recorded time in the training. Student time follows the indirect-hours policy.</p></fieldset>
       <label v-if="form.notifyParticipants">Message with invitation (optional)<textarea v-model="deliverySettings.invitationMessage" maxlength="5000" /></label>
       <MeetingNotificationRulesEditor v-if="form.notifyParticipants" :agency-id="agencyId" :model-value="{...deliverySettings,rsvpEnabled:form.rsvpEnabled}" @update:model-value="deliverySettings=$event" />
       <MeetingReminderEditor v-if="form.notifyParticipants && !Array.isArray(deliverySettings.notificationRules)" v-model="reminders" /><p v-if="form.notifyParticipants && form.rsvpEnabled && !Array.isArray(deliverySettings.notificationRules)">These registration reminders apply to mandatory attendees who have not responded. Optional attendees receive a reminder one week before and one final reminder three days before; no decline is required if they will not attend. Registration reminders stop after an RSVP. Confirmed attendees receive one join reminder 24 hours before and one 5 minutes before. Declined invitations receive no reminders.</p>
@@ -53,7 +54,7 @@ const emit=defineEmits(['close','saved']);
 const people=ref([]),loading=ref(true),saving=ref(false),error=ref(''),createdId=ref(null),uploadStatus=ref(''),search=ref(''),files=ref([]);
 const form=reactive({
   title:props.initial.title || '',topic:props.initial.topic || '',proctorId:0,coproctorIds:[],
-  timeZone:props.initial.timeZone || 'America/Denver',agencyVisible:false,notifyParticipants:true,rsvpEnabled:true,closeEarly:true,autoCancelEmptyTraining:false,
+  timeZone:props.initial.timeZone || 'America/Denver',agencyVisible:false,trainingPayPolicy:'mandatory_only',notifyParticipants:true,rsvpEnabled:true,closeEarly:true,autoCancelEmptyTraining:false,
   videoAllowed:false,videoDefaultOn:false,muteAll:true
 });
 const deliverySettings=ref({});

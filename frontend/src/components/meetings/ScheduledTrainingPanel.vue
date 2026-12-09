@@ -39,6 +39,12 @@
     <div v-if="!live && rsvpEnabled" class="training-response-summary"><button v-for="status in responseStatuses" :key="status" class="rsvp-status" :class="`rsvp-status--${status}`" type="button" @click="activeTab='RSVP'">{{status==='accepted'?'Attending':status==='declined'?'Not attending':'Pending'}}: {{state.participants.filter(p=>(p.rsvp || 'pending')===status).length}}</button></div>
     <p>Trainers: {{proctors.map(p=>p.name).join(', ')}}</p><p>{{state.event.topic}}</p>
     <p v-if="state.invited">{{myInvitation?.is_required ? 'Mandatory attendance' : 'Optional attendance'}} · Training in the app</p>
+    <label v-if="!live && state.canManageTrainingPay && state.sessionUpcoming">Pay for this training date
+      <select :value="state.event.trainingPayPolicy || 'mandatory_only'" :disabled="saving" @change="savePayPolicy($event)">
+        <option value="mandatory_only">Mandatory attendees only</option><option value="all_attendees">All eligible attendees</option><option value="unpaid">Unpaid training</option>
+      </select>
+    </label>
+    <p v-else>Training pay · {{ {mandatory_only:'Mandatory attendees only',all_attendees:'All eligible attendees',unpaid:'Unpaid training'}[state.event.trainingPayPolicy || 'mandatory_only'] }}</p>
     <TrainingSessionActions v-if="sessionOnly && !live" :key="eventId" :state="state" @changed="sessionChanged" @cancelled="$emit('cancelled')" />
    </div>
    <div v-if="!live && activeTab==='RSVP'"><h4>{{ state.canSeeDeclined ? 'RSVP responses' : 'Attending' }}</h4><p v-if="!visibleResponses.length">No confirmed attendees yet.</p><ul><li v-for="person in visibleResponses" :key="person.id"><strong>{{person.name}}</strong> <span class="rsvp-status" :class="`rsvp-status--${person.rsvp || 'pending'}`">{{person.rsvp==='declined'?'Not attending':person.rsvp==='accepted'?'Attending':'Pending'}}</span><span v-if="person.rsvp_decline_reason"> · Reason: {{person.rsvp_decline_reason}}</span></li></ul></div>
@@ -46,7 +52,7 @@
    <div v-if="state.proctor && (live || activeTab==='Overview')" class="training-controls">
     <label><input type="checkbox" :checked="state.event.videoAllowed" :disabled="saving" @change="change({videoAllowed:$event.target.checked})" /> Allow attendee video</label>
     <label><input type="checkbox" :checked="state.event.videoDefaultOn" :disabled="saving || !state.event.videoAllowed" @change="change({videoDefaultOn:$event.target.checked})" /> Attendee video on by default</label>
-    <label><input type="checkbox" :checked="state.event.agencyVisible" @change="change({agencyVisible:$event.target.checked})" /> Show on agency schedule</label>
+    <label><input type="checkbox" :checked="state.event.agencyVisible" @change="change({agencyVisible:$event.target.checked})" /> Open to staff on the agency schedule</label>
     <button v-if="live" type="button" @click="change({muteAll:true})">Mute all attendees</button><button v-if="live && state.event.muteAll" type="button" @click="change({muteAll:false})">Allow attendees to unmute</button>
     <label v-if="!live && !sessionOnly"><input type="checkbox" :checked="rsvpEnabled" :disabled="saving" @change="change({rsvpEnabled:$event.target.checked})" /> Allow participants to RSVP</label>
     <template v-if="rsvpEnabled && !sessionOnly">
@@ -63,7 +69,7 @@
    <label v-if="state.proctor">Add document or asset (up to 25 MB)<input type="file" :disabled="busy" @change="upload" /></label>
    </div>
    <template v-if="!live && state.invited && activeTab==='Agenda'"><MeetingAgendaPanel meeting-type="provider_schedule_event" :meeting-id="eventId" :can-add-item="state.proctor" /><MeetingGoalsActionsPanel :event-id="eventId" section="goals" :disabled="!state.proctor" /></template>
-   <MeetingAttendancePanel v-if="!live && state.invited && activeTab==='Attendance'" :event-id="eventId" />
+   <MeetingAttendancePanel v-if="!live && (state.invited || state.canManageTrainingPay) && activeTab==='Attendance'" :event-id="eventId" />
    <MeetingNotesPanel v-if="!live && state.invited && activeTab==='Notes'" :event-id="eventId" :read-only="!state.proctor" :initial-expanded="true" />
    <p v-if="state.log && (live || activeTab==='Overview' || activeTab==='Attendance')">Recorded attendance: {{Math.round(state.log.attendance_seconds/60)}} minutes · {{state.log.credit_type==='indirect'?'Unpaid indirect training time':state.log.credit_type==='support_activity'?'Support Activity':state.log.credit_type==='admin_time'?'Administrative time override':'Optional attendance'}}</p>
   </template>
@@ -154,6 +160,19 @@ async function rsvp(response){
   declining.value=false;declineReason.value='';stateVersion++;await reloadAfterChange();emit('rsvp-saved');window.dispatchEvent(new CustomEvent('meeting-rsvp-changed'));
  }catch(e){error.value=e.response?.data?.error?.message || 'Could not save RSVP.';}
  finally{rsvpSaving.value=false;}
+}
+async function savePayPolicy(event){
+ const select=event.target;
+ const value=select.value;
+ select.value=state.value.event.trainingPayPolicy || 'mandatory_only';
+ saving.value=true;
+ error.value='';
+ try {
+  const {data}=await api.patch(`${base.value}/pay-policy`,{trainingPayPolicy:value});
+  stateVersion++;
+  state.value.event.trainingPayPolicy=data.trainingPayPolicy;
+ } catch(e) {error.value=e.response?.data?.error?.message || 'Could not save training pay.';}
+ finally {saving.value=false;}
 }
 async function change(body){
  if(saving.value)return;

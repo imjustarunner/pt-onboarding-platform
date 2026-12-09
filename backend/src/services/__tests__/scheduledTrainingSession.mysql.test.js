@@ -1,17 +1,18 @@
 import mysql from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { notifyWaitingTrainingHost } from '../scheduledTrainingHostWaiting.service.js';
 import { cancelEmptyTrainingSessions } from '../emptyTrainingCancellation.service.js';
 import { randomUUID } from 'node:crypto';
 
 const fixture = vi.hoisted(() => ({db:null}));
-vi.mock('../../config/database.js', () => ({ default:{
+vi.mock('../../config/database.js', () => ({onTableWrite:vi.fn(),default:{
   execute:(...args)=>fixture.db.execute(...args),
   getConnection:()=>fixture.db.getConnection()
 }}));
 vi.mock('../storage.service.js', () => ({default:{}}));
 vi.mock('../meetingInvitations.service.js',()=>({sendMeetingScheduleChange:vi.fn(),queueMeetingInvitations:vi.fn()}));
 vi.mock('../vonageVideo.service.js', () => ({default:{}}));
-import { getTraining, trainingRsvp, updateSessionRegistration, updateTrainingSeriesPolicy } from '../../controllers/scheduledTraining.controller.js';
+import { getTraining, trainingRsvp, updateTrainingPayPolicy, updateSessionRegistration, updateTrainingSeriesPolicy } from '../../controllers/scheduledTraining.controller.js';
 import { cancelMeetingOccurrences } from '../recurringScheduleCancellation.service.js';
 
 const socketPath = process.env.TRAINING_SESSION_TEST_SOCKET;
@@ -31,7 +32,9 @@ describe.skipIf(!socketPath)('calendar actions on a three-date scheduled trainin
     await server.query('CREATE DATABASE '+schema);
     fixture.db = mysql.createPool({socketPath,user:'root',database:schema,timezone:'Z',multipleStatements:true});
     await fixture.db.query(`
-      CREATE TABLE provider_schedule_event_join_presence(event_id INT PRIMARY KEY);
+      CREATE TABLE provider_schedule_event_join_presence(event_id INT,join_identity VARCHAR(80),last_seen_at DATETIME,left_at DATETIME,PRIMARY KEY(event_id,join_identity));
+      CREATE TABLE agency_meeting_attendance_rollups(event_id INT,user_id INT,total_seconds INT);
+      CREATE TABLE meeting_schedule_change_deliveries(change_key CHAR(64),user_id INT,meeting_type VARCHAR(24),meeting_ids_json JSON,action_kind VARCHAR(24),delivery_status VARCHAR(20) DEFAULT 'sending',communication_id INT,PRIMARY KEY(change_key,user_id));
       CREATE TABLE agencies(id INT PRIMARY KEY,is_active BOOL,is_archived BOOL);
       CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),preferred_name VARCHAR(50),
         role VARCHAR(50),email VARCHAR(80),is_assistant_account BOOL DEFAULT 0,is_active BOOL DEFAULT 1,is_demo BOOL DEFAULT 0,is_archived BOOL DEFAULT 0,status VARCHAR(30) DEFAULT 'ACTIVE');
@@ -40,7 +43,7 @@ describe.skipIf(!socketPath)('calendar actions on a three-date scheduled trainin
         status VARCHAR(20) DEFAULT 'ACTIVE',kind VARCHAR(20) DEFAULT 'TEAM_MEETING',meeting_subtype VARCHAR(20) DEFAULT 'training',
         start_at DATETIME,end_at DATETIME,meeting_completed_at DATETIME,title VARCHAR(100),event_timezone VARCHAR(80) DEFAULT 'America/Denver',
         meeting_settings_json JSON,recurrence_series_id VARCHAR(20),recurrence_horizon_held BOOL DEFAULT 0,recurrence_calendar_pending BOOL DEFAULT 0,
-        updated_at DATETIME,client_id INT);
+        updated_at DATETIME,client_id INT,is_private BOOL DEFAULT 0);
       CREATE TABLE scheduled_trainings(event_id INT PRIMARY KEY,series_key VARCHAR(20),topic VARCHAR(50),agency_visible BOOL,
         video_default_on BOOL,video_allowed BOOL,mute_all BOOL);
       CREATE TABLE provider_schedule_event_attendees(event_id INT,user_id INT,PRIMARY KEY(event_id,user_id));
@@ -66,6 +69,29 @@ describe.skipIf(!socketPath)('calendar actions on a three-date scheduled trainin
     if (server) { await server.query('DROP DATABASE '+schema); await server.end(); }
   });
 
+  it('edits pay on the selected upcoming date and locks the policy once there is attendance',async()=>{
+    await expect(invoke(updateTrainingPayPolicy,3,{trainingPayPolicy:'all_attendees'},11)).rejects.toMatchObject({status:403});
+    await expect(invoke(updateTrainingPayPolicy,1,{trainingPayPolicy:'other'},11)).rejects.toMatchObject({status:400});
+    expect(await invoke(updateTrainingPayPolicy,1,{trainingPayPolicy:'all_attendees'},11)).toEqual({trainingPayPolicy:'all_attendees'});
+    expect((await invoke(getTraining,1,{},11)).event.trainingPayPolicy).toBe('all_attendees');
+    expect((await invoke(getTraining,1,{},12)).event.trainingPayPolicy).toBe('mandatory_only');
+    await fixture.db.query('INSERT INTO agency_meeting_attendance_rollups VALUES (11,3,51)');
+    await expect(invoke(updateTrainingPayPolicy,1,{trainingPayPolicy:'unpaid'},11)).rejects.toMatchObject({status:409});
+    await fixture.db.query('DELETE FROM agency_meeting_attendance_rollups WHERE event_id=11');
+    await fixture.db.query('UPDATE provider_schedule_events SET updated_by_user_id=NULL WHERE id=11');
+  });
+  it('alerts once across simultaneous lobby arrivals, and suppresses alerts when the host has joined',async()=>{
+    const db=fixture.db;
+    const event={id:11,provider_id:2,agency_id:2,kind:'TEAM_MEETING',meeting_subtype:'training'};
+    const send=vi.fn(async()=>({messageId:'synthetic-message',communicationId:10}));
+    await db.execute("INSERT INTO provider_schedule_event_join_presence VALUES (11,'user-3',UTC_TIMESTAMP(),NULL),(11,'user-4',UTC_TIMESTAMP(),NULL),(13,'user-2',UTC_TIMESTAMP(),NULL),(13,'user-3',UTC_TIMESTAMP(),NULL)");
+    await Promise.all([3,4,4].map(id=>notifyWaitingTrainingHost(event,id,db,send)));
+    await notifyWaitingTrainingHost({...event,id:13},3,db,send);
+    expect(send).toHaveBeenCalledTimes(1);
+    const [receipts]=await db.query('SELECT user_id,delivery_status,communication_id FROM meeting_schedule_change_deliveries');
+    expect(receipts).toEqual([{user_id:2,delivery_status:'sent',communication_id:10}]);
+    await db.query('DELETE FROM provider_schedule_event_join_presence WHERE event_id IN (11,13)');
+  });
   it('loads calendar details, enables a single RSVP, records both kinds of attendee and cancels that date independently',async () => {
     const detail = await invoke(getTraining,1);
     expect(detail).toMatchObject({proctor:false,invited:false,canManageSchedule:true,canManageSessionRsvp:true,event:{id:12,title:'Second',rsvpEnabled:false}});
@@ -75,6 +101,7 @@ describe.skipIf(!socketPath)('calendar actions on a three-date scheduled trainin
     await expect(invoke(updateSessionRegistration,1,{rsvpEnabled:true,registrationClosesAt:'2099-05-03T12:00:00Z'})).rejects.toMatchObject({status:400});
     await invoke(updateSessionRegistration,1,{rsvpEnabled:true,registrationClosesAt:'2099-05-02T17:00:00Z'});
     expect(await invoke(getTraining,3)).toMatchObject({sessionRegistrationClosesAt:'2099-05-02T17:00:00.000Z',canManageSchedule:false,event:{rsvpEnabled:true}});
+    expect(await invoke(getTraining,4)).toMatchObject({canJoin:true,invited:false,event:{rsvpEnabled:true}});
     await expect(invoke(trainingRsvp,3,{scope:'single',response:'declined'})).rejects.toMatchObject({status:400});
     await invoke(trainingRsvp,3,{scope:'single',response:'accepted'});
     await invoke(trainingRsvp,4,{scope:'single',response:'accepted'});
@@ -110,7 +137,7 @@ describe.skipIf(!socketPath)('calendar actions on a three-date scheduled trainin
     expect(await cancelEmptyTrainingSessions({notify})).toBe(0);
     await db.query("UPDATE provider_schedule_events SET start_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 29 MINUTE)");
     await db.query("INSERT INTO meeting_participant_preferences(event_id,user_id,rsvp,is_cohost) VALUES (11,3,'accepted',0),(12,2,'accepted',0),(12,3,'accepted',1)");
-    await db.query('INSERT INTO provider_schedule_event_join_presence VALUES(13)');
+    await db.query("INSERT INTO provider_schedule_event_join_presence(event_id,join_identity) VALUES(13,'user-2')");
     await expect(invoke(trainingRsvp,3,{scope:'single',response:'accepted'},12)).rejects.toMatchObject({status:409});
     await expect(invoke(trainingRsvp,3,{scope:'single',response:'declined'},12)).rejects.toMatchObject({status:409});
     expect(await cancelEmptyTrainingSessions({notify})).toBe(1);

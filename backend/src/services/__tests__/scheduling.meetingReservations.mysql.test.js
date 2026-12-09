@@ -6,7 +6,7 @@ vi.mock('../../config/clinicalDatabase.js', () => ({ default: {} }));
 vi.mock('../appointmentConflict.service.js', () => ({ assertAppointmentWindowAvailable: vi.fn() }));
 vi.mock('../supervisionReviewTime.service.js', () => ({ assertNoReviewTimeOverlap: vi.fn() }));
 vi.mock('../clinicalNoteCrypto.service.js', () => ({ maybeEncryptNotePayload: s => s, maybeDecryptNotePayload: s => s }));
-import { canJoinAgencyOpenTeamMeeting, canJoinAgencyTrainingWithoutRsvp } from '../meetingJoinPolicy.service.js';
+import { canJoinAgencyOpenTeamMeeting, canJoinOpenAgencyTraining } from '../meetingJoinPolicy.service.js';
 import { providerScheduleWindowQuery } from '../../utils/providerScheduleWindowQuery.js';
 import { createMeetingReservationService } from '../meetingReservations.service.js';
 
@@ -101,18 +101,22 @@ describe.skipIf(!socketPath && !port)('meeting reservations with real SQL transa
       await db.execute('UPDATE user_agencies SET is_active=1 WHERE user_id=8');
     }
   });
-  it('allows agency-visible training drop-ins only when RSVP is off', async () => {
+  it('allows agency-visible training drop-ins with RSVP enabled or disabled', async () => {
     const [result] = await db.execute(`INSERT INTO provider_schedule_events
       (agency_id,provider_id,kind,title,meeting_subtype,status,meeting_settings_json)
       VALUES (2,7,'TEAM_MEETING','Synthetic training','training','ACTIVE',JSON_OBJECT('rsvpEnabled',CAST('false' AS JSON)))`);
     await db.execute('INSERT INTO scheduled_trainings VALUES (?,1)', [result.insertId]);
     try {
       const [[event]] = await db.execute('SELECT * FROM provider_schedule_events WHERE id=?',[result.insertId]);
-      expect(await canJoinAgencyTrainingWithoutRsvp(event,8,db)).toBe(true);
-      expect(await canJoinAgencyTrainingWithoutRsvp(event,99,db)).toBe(false);
-      expect(await canJoinAgencyTrainingWithoutRsvp({...event,meeting_settings_json:{rsvpEnabled:true}},8,db)).toBe(false);
+      expect(await canJoinOpenAgencyTraining(event,8,db)).toBe(true);
+      expect(await canJoinOpenAgencyTraining(event,99,db)).toBe(false);
+      await db.execute("UPDATE provider_schedule_events SET meeting_settings_json=JSON_OBJECT('rsvpEnabled',CAST('true' AS JSON)) WHERE id=?",[event.id]);
+      expect(await canJoinOpenAgencyTraining({...event,meeting_settings_json:{rsvpEnabled:true}},8,db)).toBe(true);
+      await db.execute('UPDATE provider_schedule_events SET is_private=1 WHERE id=?',[event.id]);
+      expect(await canJoinOpenAgencyTraining(event,8,db)).toBe(false);
+      await db.execute('UPDATE provider_schedule_events SET is_private=0 WHERE id=?',[event.id]);
       await db.execute('UPDATE scheduled_trainings SET agency_visible=0 WHERE event_id=?',[result.insertId]);
-      expect(await canJoinAgencyTrainingWithoutRsvp(event,8,db)).toBe(false);
+      expect(await canJoinOpenAgencyTraining(event,8,db)).toBe(false);
     } finally {
       await db.execute('DELETE FROM scheduled_trainings WHERE event_id=?',[result.insertId]);
     }
