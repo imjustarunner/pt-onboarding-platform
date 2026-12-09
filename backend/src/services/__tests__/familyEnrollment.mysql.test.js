@@ -22,6 +22,8 @@ import { listPendingAcceptanceClients, listPendingOfficeClients } from '../clien
 import { findNameDuplicateGroups } from '../clientNameDuplicate.service.js';
 import User from '../../models/User.model.js';
 import { enrollmentOptions } from '../guardianEnrollmentStart.service.js';
+import {splitSqlStatements,stripSqlLineComments} from '../../utils/migrationSql.js';
+import {ensureOriginalRevision,getRevisionSummary} from '../clinicalNoteVersion.service.js';
 import { CLIENT_MERGE_FIELDS } from '../../utils/identityHygiene.js';
 import {previewBulkClientProviderAssignment,applyBulkClientProviderAssignment} from '../bulkClientProviderAssignment.service.js';
 import {previewPeopleMerge,applyPeopleMerge} from '../../controllers/identityHygiene.controller.js';
@@ -295,14 +297,12 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const [[profile]] = await state.pool.query('SELECT client_id,profile_encrypted FROM client_guardian_intake_profiles');expect(profile).toEqual({ client_id: 1, profile_encrypted: 'encrypted-snapshot' });
   const [[audit]] = await state.pool.query('SELECT changed_by_user_id,to_value FROM client_status_history');expect(audit).toEqual({ changed_by_user_id: 40, to_value: '1' });
  });
- it('links signed charts as one family identity while retaining both guardians and original signed chart ownership',async()=>{
+ it('routes same-agency signed charts to the real merge review without silently linking them',async()=>{
   await state.pool.execute("INSERT INTO clinical_notes(id,agency_id,client_id,provider_signed_at) VALUES(99,450,2,'2026-12-01')");
-  const review=await reviewClientChartIdentity({id:40,role:'super_admin'},1,[2]);expect(review).toMatchObject({crossAgency:false,preserveClinicalCharts:true});
-  await linkClientChartIdentity({review,actorUserId:40});
-  const [links]=await state.pool.query('SELECT client_id,guardian_user_id FROM client_guardians ORDER BY client_id,guardian_user_id');
-  expect(links).toEqual([{client_id:1,guardian_user_id:8},{client_id:1,guardian_user_id:9},{client_id:2,guardian_user_id:8},{client_id:2,guardian_user_id:9}]);
+  const review=await reviewClientChartIdentity({id:40,role:'super_admin'},1,[2]);expect(review).toMatchObject({crossAgency:false,preserveClinicalCharts:false});
+  await expect(linkClientChartIdentity({review,actorUserId:40})).rejects.toMatchObject({status:409});
   expect((await state.pool.query('SELECT client_id FROM clinical_notes WHERE id=99'))[0][0].client_id).toBe(2);
-  expect(new Set((await state.pool.query('SELECT identity_id FROM client_chart_identity_members WHERE client_id IN (1,2)'))[0].map(row=>row.identity_id)).size).toBe(1);
+  expect((await state.pool.query('SELECT COUNT(*) AS n FROM client_chart_identity_members'))[0][0].n).toBe(0);
  });
  it('rejects stale retention review after a document arrives',async()=>{
   const token=(await previewClientMerge({keepId:1,sourceIds:[2]})).retentionReviewToken;
@@ -321,9 +321,9 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   await expect(reviewedMerge({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toThrow('different agencies');
   const [[client]] = await state.pool.query('SELECT status FROM clients WHERE id=2');expect(client.status).toBe('PACKET');
  });
- it('preserves enrollment, source identity and signed clinical records when a source note is signed', async () => {
+ it('preserves enrollment, source identity and signed records when signature-history storage is unavailable', async () => {
   await state.pool.query("INSERT INTO clinical_notes(id,agency_id,client_id,provider_signed_at,is_deleted) VALUES(7,450,2,'2026-10-01 12:00:00',1)");
-  await expect(reviewedMerge({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toHaveProperty('status', 409);
+  await expect(reviewedMerge({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toHaveProperty('status', 503);
   const [[client]] = await state.pool.query('SELECT status,identifier_code FROM clients WHERE id=2');expect(client).toEqual({status:'PACKET',identifier_code:'100002'});
   const [[copy]] = await state.pool.query('SELECT client_id,signed_pdf_path FROM intake_submission_documents WHERE id=1');expect(copy).toEqual({client_id:2,signed_pdf_path:'a-signed.pdf'});
   const [[note]] = await state.pool.query('SELECT client_id,is_deleted FROM clinical_notes WHERE id=7');expect(note).toEqual({client_id:2,is_deleted:1});
@@ -737,4 +737,79 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const result=await findNameDuplicateGroups({agencyIds:[450]});expect(result.groups).toHaveLength(1);expect(result.groups[0].members.map(row=>row.id)).toEqual([1,2]);
   await schoolMerge(1,await schoolPreview(1));const [[client]]=await state.pool.query('SELECT full_name,client_status_id FROM clients WHERE id=1');expect(client).toEqual({full_name:'Samuel Rivera',client_status_id:2});
  });
+ it('merges three same-agency office charts, including an inactive already-linked chart, and preserves the external agency link',async()=>{
+  await state.pool.query("UPDATE clients SET full_name='Synthetic Morgan Sample',status=IF(id=2,'ARCHIVED','ACTIVE'),client_type='clinical' WHERE id IN(1,2);INSERT INTO clients(id,agency_id,full_name,date_of_birth,status,identifier_code,client_type) VALUES(3,450,'Synthetic M. Sample','2015-01-01','ACTIVE','100003','clinical'),(4,2,'Synthetic Morgan Sample','2015-01-01','ACTIVE','100004','clinical');INSERT INTO client_chart_identity_members(client_id,identity_id) VALUES(1,'existing-link'),(2,'existing-link'),(3,'existing-link'),(4,'existing-link')");
+  const before=await findNameDuplicateGroups({agencyIds:[450,2]});expect(before.groups.some(group=>[1,2,3].every(id=>group.members.some(member=>member.id===id)))).toBe(true);
+  const actor={id:40,role:'super_admin'},review=await reviewClientChartIdentity(actor,1,[2,3]);expect(review.crossAgency).toBe(false);expect(review.preserveClinicalCharts).toBe(false);
+  const input={keepId:1,sourceIds:[2,3],actorUserId:40,reviewedClientCharts:review.records};await reviewedMerge(input);
+  expect((await state.pool.query('SELECT id,status FROM clients ORDER BY id'))[0]).toEqual([{id:1,status:'ACTIVE'},{id:2,status:'ARCHIVED'},{id:3,status:'ARCHIVED'},{id:4,status:'ACTIVE'}]);
+  expect((await state.pool.query('SELECT client_id,identity_id FROM client_chart_identity_members ORDER BY client_id'))[0]).toEqual([{client_id:1,identity_id:'existing-link'},{client_id:4,identity_id:'existing-link'}]);
+  expect((await state.pool.query('SELECT client_id FROM intake_submission_documents'))[0].every(row=>row.client_id===1)).toBe(true);
+  expect((await findNameDuplicateGroups({agencyIds:[450,2]})).groups).toEqual([]);
+  await expect(reviewClientChartIdentity(actor,1,[2])).rejects.toMatchObject({status:409});
+  await expect(reviewedMerge({keepId:1,sourceIds:[2],actorUserId:40})).rejects.toThrow('already been merged');
+ });
+
+ it('retains the explicit two-chart school reconciliation when three charts are selected',async()=>{
+  await state.pool.query("UPDATE clients SET client_type='school';INSERT INTO clients(id,agency_id,full_name,date_of_birth,status,identifier_code,client_type) VALUES(3,450,'Synthetic Child','2015-01-01','ACTIVE','100003','school')");
+  await expect(reviewClientChartIdentity({id:40,role:'super_admin'},1,[2,3])).rejects.toThrow('two at a time');
+ });
+
+ it('truly merges signed same-agency office records across both data planes without rewriting signed versions or submitted claims',async()=>{
+  const clinicalName=`${database}_signed`;
+  await admin.query(`CREATE DATABASE ${clinicalName}`);
+  const clinical=mysql.createPool({...connection,user:'root',password:'',database:clinicalName,multipleStatements:true,timezone:'Z'});
+  try{
+   for(const file of ['001_create_clinical_data_plane.sql','002_medical_billing_foundations.sql','003_session_service_code_location.sql','006_diagnosis_justification_and_plan_note_links.sql','007_treatment_plan_effective_date_direction_diagnoses.sql','013_addenda_interventions_billing_audit.sql','018_claimmd_workflow.sql','021_typed_note_entries.sql','027_immutable_note_revisions.sql','052_covering_note_signature.sql','055_reviewed_client_merge_reassociations.sql']){
+    const sql=await readFile(new URL('../../../../database/clinical_migrations/'+file,import.meta.url),'utf8');for(const statement of splitSqlStatements(stripSqlLineComments(sql)))await clinical.query(statement);
+   }
+   state.clinicalOverride=clinical;
+   await state.pool.query("UPDATE clients SET status=IF(id=2,'ARCHIVED','ACTIVE'),client_type='clinical';INSERT INTO clients(id,agency_id,full_name,date_of_birth,status,identifier_code,client_type) VALUES(3,450,'Synthetic Child','2015-01-01','ACTIVE','100003','clinical')");
+   for(const id of [2,3]){
+    await clinical.execute("INSERT INTO clinical_sessions(id,agency_id,client_id,office_event_id,provider_user_id,scheduled_start_at,scheduled_end_at,service_code) VALUES(?,450,?,?,40,'2026-12-01 17:00:00','2026-12-01 18:00:00','90837')",[id,id,70+id]);
+    await clinical.execute("INSERT INTO clinical_notes(id,clinical_session_id,agency_id,client_id,title,note_payload,metadata_json,created_by_user_id,provider_signed_at,provider_signed_by_user_id) VALUES(?,?,450,?,'Synthetic signed note',?, ?,40,'2026-12-01 18:00:00',40)",[id,id,id,`Original signed text ${id}`,JSON.stringify({serviceCode:'90837',dateOfService:'2026-12-01'})]);
+    await clinical.execute("INSERT INTO clinical_claims(id,clinical_session_id,agency_id,client_id,claim_status,amount_cents,claim_payload,created_by_user_id) VALUES(?,?,450,?,'PAID',10000,?,40)",[id,id,id,`Original accepted claim ${id}`]);
+   }
+   await clinical.execute("INSERT INTO clinical_note_addenda(clinical_note_id,agency_id,client_id,body,created_by_user_id,entry_kind,entry_reason,author_signed_at) VALUES(2,450,2,'Original signed addition',40,'addendum','Synthetic original','2026-12-01 19:00:00')");
+   const [[originalNote]]=await clinical.query('SELECT * FROM clinical_notes WHERE id=2');const [[session]]=await clinical.query('SELECT * FROM clinical_sessions WHERE id=2');
+   await ensureOriginalRevision({db:clinical,note:originalNote,session,signatureEvent:true,actorUserId:40});
+   await expect(clinical.execute('UPDATE clinical_notes SET client_id=1 WHERE id=2')).rejects.toThrow('immutable');
+   await expect(clinical.execute('UPDATE clinical_note_addenda SET client_id=1 WHERE clinical_note_id=2')).rejects.toThrow('immutable');
+   const original=await getRevisionSummary({noteId:2,agencyId:450},clinical);
+   const [signaturesBefore]=await clinical.query('SELECT * FROM clinical_note_revision_signatures ORDER BY id');
+   // Deliberately corrupt a claim inside the clinical XA branch. The integrity
+   // check must reject it and roll back both clinical and main-plane transfers.
+   state.clinicalOverride={execute:(...args)=>clinical.execute(...args),getConnection:async()=>{
+    const db=await clinical.getConnection();
+    return new Proxy(db,{get(target,key){
+     if(key==='execute')return async(sql,args)=>{const result=await target.execute(sql,args);if(sql.startsWith('UPDATE clinical_claims SET client_id='))await target.execute('UPDATE clinical_claims SET amount_cents=999 WHERE id=2');return result;};
+     const value=target[key];return typeof value==='function'?value.bind(target):value;
+    }});
+   }};
+   await expect(reviewedMerge({keepId:1,sourceIds:[2,3],actorUserId:40})).rejects.toThrow('financial history changed');
+   state.clinicalOverride=clinical;
+   expect((await clinical.query('SELECT client_id,amount_cents FROM clinical_claims WHERE id=2'))[0][0]).toEqual({client_id:2,amount_cents:10000});
+   expect((await clinical.query('SELECT client_id FROM clinical_notes WHERE id=2'))[0][0].client_id).toBe(2);
+   expect((await clinical.query('SELECT * FROM clinical_client_merge_reassociations'))[0]).toEqual([]);
+   expect((await clinical.query('SELECT * FROM clinical_note_revision_signatures ORDER BY id'))[0]).toEqual(signaturesBefore);
+   expect((await state.pool.query("SELECT COUNT(*) AS n FROM client_status_history WHERE field_changed='merged_into_client'"))[0][0].n).toBe(0);
+   expect((await state.pool.query('SELECT client_id FROM intake_submission_documents WHERE id=2'))[0][0].client_id).toBe(2);
+   const result=await reviewedMerge({keepId:1,sourceIds:[2,3],actorUserId:40});expect(result.mergedSourceIds).toEqual([2,3]);
+   const [notes]=await clinical.query('SELECT id,client_id,note_payload,provider_signed_by_user_id,provider_signed_at FROM clinical_notes ORDER BY id');expect(notes.map(row=>row.client_id)).toEqual([1,1]);expect(notes.map(row=>row.note_payload)).toEqual(['Original signed text 2','Original signed text 3']);expect(notes.every(row=>row.provider_signed_by_user_id===40&&row.provider_signed_at)).toBe(true);
+   const after=await getRevisionSummary({noteId:2,agencyId:450},clinical);expect(after.effectiveRevision.snapshot).toEqual(original.effectiveRevision.snapshot);expect(after.effectiveRevision.contentHash).toEqual(original.effectiveRevision.contentHash);expect(after.effectiveRevision.snapshot.encounterContext.clientId).toBe(2);
+   expect((await clinical.query('SELECT * FROM clinical_note_revision_signatures ORDER BY id'))[0]).toEqual(signaturesBefore);
+   expect((await clinical.query('SELECT client_id,body,author_signed_at FROM clinical_note_addenda'))[0][0]).toMatchObject({client_id:1,body:'Original signed addition'});
+   await expect(clinical.execute("UPDATE clinical_notes SET note_payload='Tampered' WHERE id=2")).rejects.toThrow('immutable');
+   await expect(clinical.execute("UPDATE clinical_note_addenda SET body='Tampered' WHERE clinical_note_id=2")).rejects.toThrow('immutable');
+   await expect(clinical.execute('UPDATE clinical_note_addenda SET body=body WHERE clinical_note_id=2')).rejects.toThrow('immutable');
+   await expect(clinical.execute('UPDATE clinical_notes SET client_id=99 WHERE id=2')).rejects.toThrow('immutable');
+   await expect(clinical.query('DELETE FROM clinical_client_merge_reassociations')).rejects.toThrow('cannot be deleted');
+   const legacy=await getRevisionSummary({noteId:3,agencyId:450},clinical);expect(legacy.effectiveRevision.provenance.kind).toBe('legacy_observed');expect(legacy.effectiveRevision.signatures).toEqual([]);expect(legacy.effectiveRevision.snapshot.encounterContext.clientId).toBe(3);
+   expect((await clinical.query('SELECT id,client_id,claim_status,amount_cents,claim_payload FROM clinical_claims ORDER BY id'))[0]).toEqual([{id:2,client_id:1,claim_status:'PAID',amount_cents:10000,claim_payload:'Original accepted claim 2'},{id:3,client_id:1,claim_status:'PAID',amount_cents:10000,claim_payload:'Original accepted claim 3'}]);
+   expect((await state.pool.query('SELECT id,status FROM clients ORDER BY id'))[0]).toEqual([{id:1,status:'ACTIVE'},{id:2,status:'ARCHIVED'},{id:3,status:'ARCHIVED'}]);
+   expect((await state.pool.query("SELECT COUNT(*) AS n FROM client_status_history WHERE field_changed='merged_into_client'"))[0][0].n).toBe(2);
+   const [[operation]]=await state.pool.query("SELECT state,manifest_json FROM client_merge_operations WHERE state='complete'");expect(operation.state).toBe('complete');expect(operation.manifest_json.signedRecordRetention.notes).toHaveLength(2);
+  }finally{state.clinicalOverride=null;await clinical.end();await admin.query(`DROP DATABASE ${clinicalName}`);}
+ });
+
 });

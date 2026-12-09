@@ -1058,7 +1058,7 @@ export const getClientNameDuplicates = async (req, res, next) => {
     const requestedAgencyId = requestedAgency == null || requestedAgency === '' ? null : Number(requestedAgency);
     const organizationId = parseInt(String(req.query.organizationId || req.query.organization_id || ''), 10);
     const includeArchived =
-      String(req.query.includeArchived || '').toLowerCase() === 'true'
+      req.query.includeArchived == null || String(req.query.includeArchived).toLowerCase() === 'true'
       || String(req.query.includeArchived || '') === '1';
 
     const agencies = await clientDuplicateReviewAgencies(req.user);

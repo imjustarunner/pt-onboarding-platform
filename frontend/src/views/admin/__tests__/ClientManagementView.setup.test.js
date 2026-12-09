@@ -188,7 +188,7 @@ it('includes inactive charts by default, labels them, and removes them when unch
   const checkbox=view.findAll('label').find(label=>label.text()==='Include Inactive').get('input');
   expect(checkbox.element.checked).toBe(true);
   expect(view.get('.cm-client-row--inactive').text()).toContain('Inactive');
-  expect(view.get('.cm-client-row--inactive').find('input[type="checkbox"]').exists()).toBe(false);
+  expect(view.get('.cm-client-row--inactive').get('input[type="checkbox"]').attributes('aria-label')).toContain('Compare inactive chart');
   await checkbox.setValue(false);await flushPromises();
   expect(apiMock.get.mock.calls.some(([url])=>url.includes('/clients?')&&url.includes('includeInactive=false'))).toBe(true);
   expect(view.find('.cm-client-row--inactive').exists()).toBe(false);
@@ -243,4 +243,21 @@ it('opens bulk provider assignment from multi-selection and retains only unsucce
   editor.vm.$emit('updated',{successfulIds:[71],items:[{clientId:71,status:'updated'},{clientId:72,status:'failed'}]});await flushPromises();
   expect([...wrapper.vm.selectedIds]).toEqual([72]);expect(wrapper.vm.selectedClientRecords.has(72)).toBe(true);
  }finally{wrapper.unmount();}
+});
+
+it('offers one merge comparison for two selected active office charts and an inactive office chart',async()=>{
+ authMock.user.role='support';
+ const wrapper=await assignmentDirectory();
+ try{
+  const rows=[71,72,73].map(id=>({id,agency_id:2,full_name:'Synthetic Client',identifier_code:String(100000+id),client_type:'clinical',status:id===73?'ARCHIVED':'ACTIVE'}));
+  expect(wrapper.vm.canSelectInactiveForMerge(rows[2])).toBe(true);
+  wrapper.vm.selectedIds=new Set([71,72]);wrapper.vm.selectedClientRecords=new Map(rows.slice(0,2).map(row=>[row.id,row]));
+  wrapper.vm.inactiveMergeSelection=new Map([[73,rows[2]]]);await flushPromises();
+  expect(wrapper.vm.selectedMergePair.map(row=>row.id)).toEqual([71,72,73]);
+  const bar=wrapper.get('[aria-label="Client charts to compare"]');
+  expect(bar.text()).toContain('inactive client chart');
+  const button=bar.findAll('button').find(row=>row.text()==='Merge accounts');expect(button).toBeDefined();
+  expect(button.attributes('disabled')).toBeUndefined();
+  expect(wrapper.vm.canSelectInactiveForMerge({...rows[2],merged_into_client_id:71})).toBe(false);
+ }finally{wrapper.unmount();clearClientManagementWorkspaces();}
 });
