@@ -110,10 +110,10 @@
       <MobileSupportMessages v-if="isMobile && toolsVisited.support" v-show="tab==='support'" :api-base="apiBase" :session-token="session" :visible="tab==='support' && !overlayOpen && !moreOpen"/>
       <MobileLiveChat v-if="isMobile && toolsVisited.livechat" v-show="tab==='livechat'" :api-base="apiBase" :session-token="session" :chat-id="route.query.chatId" :visible="tab==='livechat' && !overlayOpen && !moreOpen"/>
       <MobileClients v-if="isMobile && clientsVisited" v-show="tab==='clients'" :visible="tab==='clients' && !overlayOpen && !moreOpen" :api-base="apiBase" :session-token="session" @open="openMobileClient" @open-main="emit('open-main',$event)" />
-      <StaffSessionSnapshot v-if="isMobile && tab==='calendar' && sessionAgencyId && !privacyHidden"
+      <StaffSessionSnapshot v-if="isMobile && tab==='snapshot' && sessionAgencyId && !privacyHidden"
         :agency-id="sessionAgencyId" :request="requestMobileSnapshot" :show-documentation="!serviceWorkspace.learningOnly"
         :shortcuts="snapshotShortcuts" v-model:collapsed="dashboardSnapshotCollapsed" class="qv-snapshot" compact />
-      <MobileCalendar ref="mobileCalendar" :show-intro="todayIntro" @intro-dismiss="dismissTodayIntro" @compose-email="openMobileEmailDraft" v-if="isMobile && calendarVisited" v-show="tab==='calendar'" :visible="tab==='calendar' && !overlayOpen && !moreOpen" :api-base="apiBase" :session-token="session" :user-id="sessionUserId" :agency-id="sessionAgencyId" @open="openMobileCalendarItem" @comments="openMobileSessionCommentDetails" @message="provider=>messageUser(provider.id || provider.providerId || provider,provider.name)" @open-full="emit('open-main',$event)" />
+      <MobileCalendar @open-snapshot="navigateTo('snapshot')" ref="mobileCalendar" :show-intro="todayIntro" @intro-dismiss="dismissTodayIntro" @compose-email="openMobileEmailDraft" v-if="isMobile && calendarVisited" v-show="tab==='calendar'" :visible="tab==='calendar' && !overlayOpen && !moreOpen" :api-base="apiBase" :session-token="session" :user-id="sessionUserId" :agency-id="sessionAgencyId" @open="openMobileCalendarItem" @comments="openMobileSessionCommentDetails" @message="provider=>messageUser(provider.id || provider.providerId || provider,provider.name)" @open-full="emit('open-main',$event)" />
       <MobileClinicalWorkspace v-if="isMobile && tab==='clinical'" :api-base="apiBase" :session-token="session" :user-id="sessionUserId" @open-main="emit('open-main',$event)" @signed="recordMobileSignature" @finished="finishMobileSignature" />
       <MobileClientSummary v-if="isMobile && tab==='client'" :api-base="apiBase" :session-token="session" :client-id="route.query.clientId" :agency-id="route.query.agencyId || sessionAgencyId" @open-main="emit('open-main',$event)" @back="returnInApp({view:'clients'})" @contact="openMobileClinicalContact" />
       <MobileClinicalSession v-if="isMobile && tab==='session'" :api-base="apiBase" :session-token="session" @open-main="emit('open-main',$event)" @contact="openMobileClinicalContact" @edit="editMobileCalendarItem" @refresh-calendar="mobileCalendar?.refresh()" />
@@ -962,14 +962,14 @@ const isLocked = ref(false);
 const tab = ref('home');
 const dashboardSnapshotCollapsed = ref(true);
 const snapshotShortcuts = computed(() => ({
-  schedule: () => mobileCalendar.value?.$el?.scrollIntoView?.({ block: 'start' }),
+  schedule: () => navigateTo('calendar'),
   conversa: () => navigateTo('home'),
   work: serviceWorkspace.value.learningOnly ? null : () => navigateTo('mywork'),
   tasks: () => navigateTo('tasks')
 }));
 async function requestMobileSnapshot({ weeksAgo, snapshotAgencyId }) {
   const { data } = await axios.get(apiBase.replace(/\/quick-view$/, '/mobile') + '/my-session-snapshot', {
-    params: { weeksAgo, snapshotAgencyId }, headers: authHeaders(), withCredentials: true
+    params: { weeksAgo, snapshotAgencyId }, headers: authHeaders(), withCredentials: true, timeout: 30000
   });
   return data;
 }
@@ -1141,7 +1141,7 @@ async function navigateTo(destination,{fromRoute=false}={}) {
     if (destination === 'home') {if(isMobile.value)tab.value='home';else await switchMsgSuite(msgSuite.value);}
     else if (destination === 'calendar') { if(isMobile.value){tab.value='calendar';return;} if (showOffice.value) { tab.value = 'calendar'; await loadOffice(); } else await loadCalendar(); }
     else if (destination === 'tasks') await loadTasks(taskView.value);
-    else if (['students','tutoring-profile','childcare','mywork','clinical','client','clients','session','exchange','support','livechat','applicants'].includes(destination) && isMobile.value)tab.value=destination;
+    else if (['snapshot','students','tutoring-profile','childcare','mywork','clinical','client','clients','session','exchange','support','livechat','applicants'].includes(destination) && isMobile.value)tab.value=destination;
     else if (destination === 'noteaid') await switchNoteAid();
     else if (destination === 'contacts'){if(isMobile.value)tab.value='contacts';else await loadContacts();}
     else if (destination === 'presence') tab.value = 'presence';

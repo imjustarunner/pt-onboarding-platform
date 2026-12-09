@@ -76,3 +76,42 @@ it('swipes across dates and keeps vertical scrolling and time grips independent'
   await swipe(w.get('.range-grip'), 65, 100);
   expect(date()).toBe('2026-11-11');
 });
+
+it('keeps a failed or malformed calendar distinct from a successful empty day and permits retry', async () => {
+  api.get.mockResolvedValueOnce({data:'<html>unavailable</html>'});
+  await start();
+  await w.get('.modes button:last-child').trigger('click');
+  expect(w.get('[role="alert"]').text()).toMatch(/schedule could not be loaded/i);
+  expect(w.text()).not.toContain('Nothing scheduled');
+  await w.get('[aria-label="Refresh schedule"]').trigger('click');
+  await flushPromises();
+  expect(w.find('[role="alert"]').exists()).toBe(false);
+  expect(w.text()).toContain('Nothing scheduled');
+});
+
+it('keeps one bounded read in flight when reopening Today and ignores a superseded day', async () => {
+  let complete;
+  api.get.mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve;}));
+  await start();
+  const calendarReads=()=>api.get.mock.calls.filter(([url])=>url.endsWith('/calendar/day'));
+  await w.setProps({visible:false});
+  await w.setProps({visible:true});
+  expect(calendarReads()).toHaveLength(1);
+  const options=calendarReads()[0][1];
+  expect(options.timeout).toBeGreaterThan(0);
+  await w.get('[aria-label="Next day"]').trigger('click');
+  await flushPromises();
+  expect(options.signal.aborted).toBe(true);
+  complete({data:{items:[{id:'old',title:'Prior day',startAt:appointment.startAt,endAt:appointment.endAt}]}});
+  await flushPromises();
+  expect(w.text()).not.toContain('Prior day');
+});
+
+it('retains the last valid calendar day when the date control is cleared', async () => {
+  await start();
+  const input=w.get('[aria-label="Calendar date"]');
+  const previous=input.element.value;
+  await input.setValue('');
+  await flushPromises();
+  expect(input.element.value).toBe(previous);
+});
