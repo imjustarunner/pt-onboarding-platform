@@ -4,6 +4,8 @@ export default defineConfig({
   root: new URL('.', import.meta.url).pathname, plugins: [vue()],
   test: { environment: 'jsdom', restoreMocks: true, include: [
     'src/views/__tests__/PublicIntakePacketContinue.test.js',
+    'src/views/__tests__/PublicIntakeInsuranceContinue.test.js',
+    'src/components/public-intake/__tests__/InsurancePaymentEnrollment.test.js',
     'src/views/__tests__/PublicIntakeLegalLocale.test.js',
     'src/views/__tests__/PublicIntakeSchoolChildren.test.js',
     'src/views/__tests__/PublicIntakeProviderSelection.test.js',

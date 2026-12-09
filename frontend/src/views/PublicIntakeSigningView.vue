@@ -2690,12 +2690,15 @@
           <button
             class="btn btn-primary"
             type="button"
-            :disabled="submitLoading || isUploadStepBlockingContinue || currentDocumentUnavailable"
+            :disabled="submitLoading || flowAdvancePending || insuranceContinuePending || isUploadStepBlockingContinue || currentDocumentUnavailable"
+            :aria-busy="flowAdvancePending || insuranceContinuePending"
+            :aria-describedby="currentFlowStep?.type === 'insurance_info' && stepError ? 'insurance-continue-error' : undefined"
             @click="handleCurrentFlowContinue"
           >
-            {{ submitLoading ? t('submitting') : flowAdvancePending ? t('saving') : currentFlowContinueLabel }}
+            {{ submitLoading ? t('submitting') : (flowAdvancePending || insuranceContinuePending) ? t('saving') : currentFlowContinueLabel }}
           </button>
         </div>
+        <p v-if="currentFlowStep?.type === 'insurance_info' && stepError" id="insurance-continue-error" class="error" role="alert">{{ stepError }}</p>
         </div>
         <AdaptiveIntakeHelpPanel
           v-if="officeHelpColumnVisible"
@@ -12055,7 +12058,15 @@ function clearInsuranceErrorsOnEdit(insBag) {
   }
 }
 
+const insuranceContinuePending = ref(false);
 const completeInsuranceStep = async () => {
+  if (insuranceContinuePending.value) return;
+  insuranceContinuePending.value = true;
+  try { await saveInsuranceStep(); }
+  finally { insuranceContinuePending.value = false; }
+};
+
+const saveInsuranceStep = async () => {
   const step = currentFlowStep.value;
   if (!step || step.type !== 'insurance_info') return;
   if (useCoGuardianInsuranceOnFile.value) {
@@ -12090,6 +12101,7 @@ const completeInsuranceStep = async () => {
   if (!combined && insuranceStepRef.value?.validateCoverageConfirmations
     && !insuranceStepRef.value.validateCoverageConfirmations()) {
     stepError.value = tx(insuranceStepRef.value.getCoverageValidationError?.() || 'Please confirm coverage for every listed client.');
+    nextTick(() => insuranceStepRef.value?.scrollToAnchor?.('coverage'));
     return;
   }
   const photoFiles = combined?.getPhotoFiles?.() || insuranceStepRef.value?.getPhotoFiles?.();
@@ -13615,14 +13627,14 @@ const intakePagerLabel = computed(() => {
 const intakePagerPrimaryLabel = computed(() => {
   if (step.value === WHO_FOR_STEP) return t('continueToIntakePacket');
   if (step.value === 1) return consentLoading.value ? t('saving') : t('iConsentContinue');
-  if (step.value === 2) return submitLoading.value ? t('submitting') : flowAdvancePending.value ? t('saving') : currentFlowContinueLabel.value;
+  if (step.value === 2) return submitLoading.value ? t('submitting') : (flowAdvancePending.value || insuranceContinuePending.value) ? t('saving') : currentFlowContinueLabel.value;
   return t('continue');
 });
 
 const intakePagerPrimaryDisabled = computed(() => {
   if (step.value === WHO_FOR_STEP) return false;
   if (step.value === 1) return consentLoading.value;
-  if (step.value === 2) return submitLoading.value || flowAdvancePending.value || isUploadStepBlockingContinue.value;
+  if (step.value === 2) return submitLoading.value || flowAdvancePending.value || insuranceContinuePending.value || isUploadStepBlockingContinue.value;
   return false;
 });
 

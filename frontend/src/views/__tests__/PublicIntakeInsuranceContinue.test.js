@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => wrapper?.unmount());
 
-async function render({ school = false, insuranceInfo = {}, children = [] } = {}) {
+async function render({ school = false, insuranceInfo = {}, children = [], attach = false } = {}) {
   const scope = school ? 'school' : 'agency';
   const data = {
     link: { id: 1, form_type: 'intake', scope_type: scope, organization_id: 2, agency_id: 1,
@@ -36,8 +36,9 @@ async function render({ school = false, insuranceInfo = {}, children = [] } = {}
     agency: { id: 1, name: 'Example Agency' }, templates: []
   };
   get.mockReset().mockImplementation(async url => ({ data: url === '/public-intake/insurance-continue' ? data : {} }));
-  wrapper = mount(PublicIntakeSigningView, { global: {
+  wrapper = mount(PublicIntakeSigningView, { attachTo: attach ? document.body : undefined, global: {
     plugins: [createPinia()],
+    directives: { 'address-autocomplete': {} },
     stubs: { DigitalFormShell: { template: '<main><slot /></main>' }, SignaturePad: true, SecureCardSetup: true }
   } });
   await flushPromises();
@@ -51,6 +52,62 @@ async function render({ school = false, insuranceInfo = {}, children = [] } = {}
 }
 
 const insurance = () => wrapper.vm.intakeResponses.submission.insuranceInfo;
+
+it.each([
+  { insurerName: 'Commercial', memberId: 'SYNTHETIC-POLICY' },
+  { insurerName: 'Health First Colorado', isMedicaid: true }
+])('explains a blocked school Continue beside the button and focuses the missing coverage confirmation: %j', async primary => {
+  await render({ school: true, attach: true,
+    children: [{ firstName: 'Synthetic', lastName: 'Student', dateOfBirth: '2015-01-01' }], insuranceInfo: { primary } });
+  wrapper.vm.guardianFirstName = 'Synthetic'; wrapper.vm.guardianLastName = 'Guardian';
+  wrapper.vm.lastSignatureData = 'data:image/png;base64,' + 'S'.repeat(100);
+  await flushPromises();
+  const button = () => wrapper.findAll('button').find(b => b.text() === 'Save & continue');
+  expect(button().element.disabled).toBe(false);
+  await button().trigger('click'); await flushPromises();
+  expect(wrapper.vm.currentFlowStep.type).toBe('insurance_info');
+  expect(wrapper.get('#insurance-continue-error').text()).toContain('confirm coverage for every listed client');
+  expect(document.activeElement).toBe(wrapper.get('[data-pi-ins-anchor="coverage"]').element);
+  const form = wrapper.findComponent(SchoolInsurance);
+  await form.get('section.pi-ins-claim-details > label.checkbox-row input').setValue(true);
+  await form.get('.pi-ins-auth-apply').trigger('click'); await flushPromises();
+  await button().trigger('click'); await flushPromises();
+  expect(wrapper.vm.stepError).toBe('');
+  expect(wrapper.vm.currentFlowStep.type).toBe('communications');
+});
+
+it('shows pending school insurance work and returns to an actionable coverage check after the upload finishes', async () => {
+  await render({ school: true,
+    children: [{ firstName: 'Synthetic', lastName: 'Student', dateOfBirth: '2015-01-01' }],
+    insuranceInfo: { primary: { insurerName: 'Commercial', memberId: 'SYNTHETIC-POLICY' }, clientCoverages: [{ clientIndex: 0, confirmed: true }] }
+  });
+  wrapper.vm.submissionId = 123;
+  wrapper.vm.lastSignatureData = 'data:image/png;base64,' + 'S'.repeat(100);
+  await flushPromises();
+  let finishUpload;
+  post.mockImplementation(url => url.endsWith('/insurance-card-photos')
+    ? new Promise(resolve => { finishUpload = resolve; }) : Promise.resolve({ data: { ok: true } }));
+  const form = wrapper.findComponent(SchoolInsurance);
+  const input = form.find('input[type="file"]');
+  Object.defineProperty(input.element, 'files', { configurable: true,
+    value: [new File(['synthetic-card'], 'synthetic.pdf', { type: 'application/pdf' })] });
+  await input.trigger('change'); await flushPromises();
+  const button = wrapper.findAll('button').find(b => b.text() === 'Save & continue');
+  await button.trigger('click'); await flushPromises();
+  expect(button.attributes('aria-busy')).toBe('true');
+  expect(button.element.disabled).toBe(true);
+  expect(button.text()).toContain('Saving');
+  finishUpload({ data: { urls: { primary_front_url: 'gs://synthetic/private-card.enc' } } });
+  await flushPromises();
+  expect(button.element.disabled).toBe(false);
+  expect(wrapper.get('#insurance-continue-error').text()).toContain('confirm coverage');
+  expect(insurance().authorizationAgreed).toBe(false);
+  await form.get('section.pi-ins-claim-details > label.checkbox-row input').setValue(true);
+  await form.get('.pi-ins-auth-apply').trigger('click'); await flushPromises();
+  await button.trigger('click'); await flushPromises();
+  expect(wrapper.vm.currentFlowStep.type).toBe('communications');
+  expect(post.mock.calls.filter(([url]) => url.endsWith('/insurance-card-photos'))).toHaveLength(1);
+});
 async function clickChoice(component, text) {
   await component.findAll('button').find(button => button.text().startsWith(text)).trigger('click');
   await flushPromises();

@@ -357,7 +357,7 @@
       </template>
     </div>
 
-    <section v-if="showInsuranceForm" class="pi-ins-claim-details">
+    <section v-if="showInsuranceForm" class="pi-ins-claim-details" data-pi-ins-anchor="coverage" tabindex="-1">
       <h4>{{ tx("Coverage and subscriber details") }}</h4>
       <p>{{ tx("The subscriber may be the parent or the child. Check the policy details and confirm who is covered. A matching name alone does not verify coverage.") }}</p>
       <label>{{ tx("Policy applies to") }} <select v-model="coverageScope" @change="push"><option value="client">{{ tx("One client") }}</option><option value="account_holder">{{ tx("Account holder with covered dependents") }}</option></select>
@@ -1263,6 +1263,7 @@ function scrollToAnchor(anchor) {
         : null);
   if (el && typeof el.scrollIntoView === 'function') {
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (anchor === 'coverage') el.focus?.({ preventScroll: true });
   }
 }
 
