@@ -1504,7 +1504,7 @@
               @mouseenter="scheduleCalendarStackHover($event, d, slot.hour, slot.minute)"
               @mouseleave="onCalendarStackMouseLeave($event)"
               @keydown.stop
-              @keydown.esc="hoveredPickCellKey = ''"
+              @keydown.esc="closeCalendarStack()"
               @focusout="onCalendarStackFocusOut($event)"
             >
               <button
@@ -1514,7 +1514,7 @@
                 class="cell-multi-pick-badge"
                 :aria-label="scheduleSideBySide ? 'Enlarge schedule items' : 'View overlapping items side by side'"
               >{{ scheduleSideBySide ? 'Zoom' : `${cellPickableBlocks(d, slot.hour, slot.minute).length} items` }}</button>
-              <div v-if="isCellPickExpanded(d, slot.hour, slot.minute)" class="cell-expanded-list"
+              <div v-if="isCellPickExpanded(d, slot.hour, slot.minute)" class="cell-expanded-list" popover="manual"
                 :style="calendarStackPosition" role="group" :aria-label="scheduleSideBySide ? 'Enlarged schedule items' : 'Overlapping schedule items'"
                 @mouseenter="clearCalendarStackClose"
                 @mousedown.stop @pointerdown.stop @click.stop>
@@ -13525,6 +13525,8 @@ const calendarStackItems = computed(() => {
   const context = calendarStackContext.value;
   return context ? cellBlocks(context.day, context.hour, context.minute, true) : [];
 });
+let pinnedCalendarStack = false;
+let calendarStackAnchor = null;
 let calendarStackCloseTimer = null;
 let calendarStackOpenTimer = null;
 function cancelCalendarStackHover() {
@@ -13532,10 +13534,11 @@ function cancelCalendarStackHover() {
   calendarStackOpenTimer = null;
 }
 function onScheduleGridCellEnter(day, hour, minute, event) {
-  if (hoveredPickCellKey.value && hoveredPickCellKey.value !== cellPickKey(day, hour, minute)) closeCalendarStack();
+  if (!pinnedCalendarStack && hoveredPickCellKey.value && hoveredPickCellKey.value !== cellPickKey(day, hour, minute)) closeCalendarStack();
   if (minute === 0) onCellMouseEnter(day, hour, event);
 }
 function scheduleCalendarStackHover(event, day, hour, minute) {
+  if (pinnedCalendarStack) return;
   const preview = event.currentTarget.querySelector('.cell-expanded-list')?.getBoundingClientRect();
   if (event.target.closest?.('.cell-expanded-list') || (preview && event.clientX >= preview.left && event.clientX < preview.right
     && event.clientY >= preview.top && event.clientY < preview.bottom)) {
@@ -13552,6 +13555,8 @@ function clearCalendarStackClose() {
   calendarStackCloseTimer = null;
 }
 function closeCalendarStack() {
+  pinnedCalendarStack = false;
+  calendarStackAnchor = null;
   cancelCalendarStackHover();
   clearCalendarStackClose();
   hoveredPickCellKey.value = '';
@@ -13562,12 +13567,17 @@ function onCalendarStackViewportChange(event) {
   if (event.target?.closest?.('.cell-expanded-list')) return;
   closeCalendarStack();
 }
+function dismissCalendarStackOutside(event) {
+  if (calendarStackAnchor && !calendarStackAnchor.contains(event.target)) closeCalendarStack();
+}
 onMounted(() => {
+  window.addEventListener('pointerdown', dismissCalendarStackOutside, true);
   window.addEventListener('scroll', onCalendarStackViewportChange, true);
   window.addEventListener('resize', onCalendarStackViewportChange);
 });
 onUnmounted(() => {
   closeCalendarStack();
+  window.removeEventListener('pointerdown', dismissCalendarStackOutside, true);
   window.removeEventListener('scroll', onCalendarStackViewportChange, true);
   window.removeEventListener('resize', onCalendarStackViewportChange);
 });
@@ -13593,10 +13603,15 @@ function openCalendarStack(event, day, hour, minute, explicit = false) {
     : { day, hour, minute };
   const items = cellBlocks(context.day, context.hour, context.minute, true);
   if (!items.length) return;
-  // Keep the entire day column clear, including its next-hour plus buttons.
-  const rect = (container.closest?.('.sched-cell') || container).getBoundingClientRect();
+  // Anchor to the item under the pointer, including when the event spans rows.
+  const hit = document.elementFromPoint?.(event.clientX || 0, event.clientY || 0);
+  const tile = hit?.closest('.cell-block, .cell-multi-pick-badge');
+  const anchor = container.contains(tile) && tile ? tile : container.closest?.('.sched-cell') || container;
+  const rect = anchor.getBoundingClientRect();
+  // DOM rectangles are viewport pixels. Fixed offsets inside a magnified calendar are CSS pixels.
+  const zoom = Number(container.currentCSSZoom) || 1;
   const margin = 12;
-  const gap = 8;
+  const gap = 0;
   const rightSpace = window.innerWidth - rect.right - gap - margin;
   const leftSpace = rect.left - gap - margin;
   const side = rightSpace >= 360 || rightSpace >= leftSpace ? 'right' : 'left';
@@ -13607,14 +13622,26 @@ function openCalendarStack(event, day, hour, minute, explicit = false) {
     closeCalendarStack();
     return;
   }
-  const width = Math.min(420, space >= 200 ? space : window.innerWidth - margin * 2);
+  const width = Math.min(420 * zoom, space >= 200 ? space : window.innerWidth - margin * 2);
   const left = space < 200 ? (window.innerWidth - width) / 2
     : side === 'right' ? rect.right + gap : rect.left - gap - width;
-  const maxHeight = Math.min(440, window.innerHeight - margin * 2);
+  const maxHeight = Math.min(440 * zoom, window.innerHeight - margin * 2);
   const top = Math.max(margin, Math.min(Number(event.clientY) || rect.top, window.innerHeight - maxHeight - margin));
-  calendarStackPosition.value = { position:'fixed', left:`${left}px`, top:`${top}px`, width:`${width}px`, maxHeight:`${maxHeight}px` };
+  calendarStackPosition.value = { position:'fixed', left:`${left / zoom}px`, top:`${top / zoom}px`, width:`${width / zoom}px`, maxHeight:`${maxHeight / zoom}px` };
+  pinnedCalendarStack = explicit;
+  calendarStackAnchor = container;
   calendarStackContext.value = context;
   hoveredPickCellKey.value = cellPickKey(day, hour, minute);
+  nextTick(() => {
+    const list = container.querySelector('.cell-expanded-list');
+    // The browser top layer uses viewport coordinates even inside a transformed calendar.
+    if (list?.isConnected && list.showPopover && !list.matches(':popover-open')) list.showPopover();
+    const height = list?.getBoundingClientRect().height;
+    if (height > 0) {
+      const y = Math.max(margin, Math.min(Number(event.clientY) || rect.top, window.innerHeight - height - margin));
+      calendarStackPosition.value = { ...calendarStackPosition.value, top:`${y / zoom}px` };
+    }
+  });
 }
 const calendarStackItemStyle = (item) => {
   const style = cellBlockStyle(item);
@@ -13622,7 +13649,7 @@ const calendarStackItemStyle = (item) => {
 };
 function openExpandedCalendarItem(event, item) {
   const { day, hour, minute } = calendarStackContext.value;
-  hoveredPickCellKey.value = '';
+  closeCalendarStack();
   onCellBlockClick(event, item, day, hour, minute, true);
 }
 async function toggleCalendarStack(event, day, hour, minute) {
@@ -13632,16 +13659,17 @@ async function toggleCalendarStack(event, day, hour, minute) {
   container?.querySelector('.cell-expanded-item')?.focus();
 }
 function onCalendarStackMouseLeave(event) {
+  if (pinnedCalendarStack) return;
   cancelCalendarStackHover();
   const container = event.currentTarget;
   clearCalendarStackClose();
   // Allow the pointer to cross the small gap to the adjacent preview.
   calendarStackCloseTimer = setTimeout(() => {
     if (!container.contains(document.activeElement)) closeCalendarStack();
-  }, 160);
+  }, 600);
 }
 function onCalendarStackFocusOut(event) {
-  if (!event.currentTarget.contains(event.relatedTarget)) hoveredPickCellKey.value = '';
+  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeCalendarStack();
 }
 
 const CELL_PICKABLE_KINDS = new Set([
@@ -22710,7 +22738,6 @@ function meetingTypePalette(b, dark) {
 }
 
 const cellBlockStyle = (b) => {
-  if (b?.scheduleOverlap && !singleColorEnabled.value) return { '--blockFill':'#fff7ed', '--blockBorder':'#c2410c', '--blockText':'#7c2d12', outline:'2px solid #c2410c', outlineOffset:'-2px' };
   const kind = String(b?.kind || '');
   const style = {zIndex:3};
   const dark = darkScheduleTheme.value;
@@ -22934,6 +22961,9 @@ const cellBlockStyle = (b) => {
   if (finalPalette) {
     applyTypeFillVars(style,finalPalette);
     Object.assign(style,{background:finalPalette.fill,backgroundColor:finalPalette.fill,borderColor:finalPalette.border,color:finalPalette.text});
+  }
+  if (b?.scheduleOverlap && !singleColorEnabled.value) {
+    Object.assign(style, { '--blockFill':'#fff7ed', '--blockBorder':'#c2410c', '--blockText':'#7c2d12', outline:'2px solid #c2410c', outlineOffset:'-2px' });
   }
   return style;
 };
@@ -32630,6 +32660,7 @@ watch(editorClientSchoolLocationOptions, (schools, previous) => {
 .cell-blocks--pick-expanded { z-index: 16; }
 
 .cell-expanded-list {
+  inset: auto; margin: 0;
   position: fixed; z-index: 50;
   max-width: calc(100vw - 24px); box-sizing: border-box; max-height: min(440px, 65vh); overflow: auto;
   display: flex; flex-direction: column; gap: 8px; padding: 10px;
