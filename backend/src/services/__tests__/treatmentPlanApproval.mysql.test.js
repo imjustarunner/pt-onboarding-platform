@@ -9,13 +9,15 @@ vi.mock('../../config/clinicalDatabase.js', () => ({ default: {} }));
 vi.mock('../../models/clinical/ClinicalTreatmentPlan.model.js', () => ({ default: {
   findById: async id => {
     const [[row]] = await state.connection.execute('SELECT * FROM clinical_treatment_plans WHERE id=?', [id]);
-    return row ? { ...row, goals: [] } : null;
+    if (!row) return null;
+    const [diagnoses] = await state.connection.execute('SELECT * FROM clinical_treatment_plan_diagnoses WHERE treatment_plan_id=? ORDER BY id', [id]);
+    return { ...row, goals: [], planDiagnoses: diagnoses };
   }
 } }));
 vi.mock('../clinicalDiagnosisPolicy.service.js', () => ({ validateDiagnosisWrite: vi.fn(), saveDiagnosisReview: vi.fn() }));
 import { mayPublishChartDiagnoses, upsertClinicalDiagnosis } from '../clinicalDiagnosisAttach.service.js';
 import ClinicalTreatmentPlan from '../../models/clinical/ClinicalTreatmentPlan.model.js';
-import { completeTreatmentPlanSupervisorApproval, treatmentPlanContentHash } from '../treatmentPlanApproval.service.js';
+import { enterPlanEventMonths, finalizeTreatmentPlanProviderSignature, supervisorReviewablePlans, completeTreatmentPlanSupervisorApproval, treatmentPlanContentHash } from '../treatmentPlanApproval.service.js';
 
 describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVIDER_REFERRAL_TEST_SOCKET)('treatment-plan approval on disposable MySQL', () => {
   let plan, hash, approved, failActivation;
@@ -38,6 +40,11 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
     await state.connection.query(ddl.match(/CREATE TABLE IF NOT EXISTS clinical_diagnoses\b[\s\S]*?;/)[0]
       .replace('CREATE TABLE IF NOT EXISTS', process.env.PROVIDER_REFERRAL_TEST_SOCKET ? 'CREATE TABLE' : 'CREATE TEMPORARY TABLE'));
     await state.connection.query("ALTER TABLE clinical_diagnoses ADD concern_kind VARCHAR(32) NOT NULL DEFAULT 'clinical', ADD justification TEXT NULL");
+    const table = process.env.PROVIDER_REFERRAL_TEST_SOCKET ? 'TABLE' : 'TEMPORARY TABLE';
+    await state.connection.query(`CREATE ${table} clinical_treatment_plan_diagnoses (id INT PRIMARY KEY, treatment_plan_id INT, icd10_code VARCHAR(10), description VARCHAR(128), stressor_event_month VARCHAR(7))`);
+    const signoffs = await readFile(new URL('../../../../database/migrations/1846_narriva_plan_provider_signoffs.sql', import.meta.url), 'utf8');
+    await state.connection.query(signoffs.replace('TABLE IF NOT EXISTS', table));
+    await state.connection.query(`CREATE ${table} clinical_document_reviews (id INT PRIMARY KEY, agency_id INT, document_type VARCHAR(40), document_id INT)`);
     const diagnosisMigration = await readFile(new URL('../../../../database/clinical_migrations/044_diagnosis_documentation_date.sql', import.meta.url), 'utf8');
     await state.connection.query(diagnosisMigration);
     // Relevant additive columns from clinical migrations 007 and 011.
@@ -49,6 +56,8 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
   });
   afterAll(async () => {if(process.env.PROVIDER_REFERRAL_TEST_SOCKET&&state.connection)await state.connection.query(`DROP DATABASE ${localDatabase}`); await state.connection?.end(); state.connection = null; });
   beforeEach(async () => {
+    await state.connection.execute('DELETE FROM clinical_treatment_plan_diagnoses');
+    await state.connection.execute('DELETE FROM clinical_treatment_plan_provider_signoffs');
     await state.connection.execute('DELETE FROM clinical_diagnoses');
     await state.connection.execute('DELETE FROM clinical_provider_treatment_plan_assignments');
     await state.connection.execute('DELETE FROM clinical_treatment_plans');
@@ -85,6 +94,35 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
       ? [approved ? [{ provider_user_id: 7, content_hash: hash, signed_at: '2026-11-29' }] : []]
       : [[{ provider_user_id: 7, supervisor_user_id: 9, outcome: 'approved', content_hash: hash, created_at: '2026-11-29' }]] },
     supervisorModel: { findBySuperviseeAndType: async () => ({ supervisor_id: 9 }) }
+  });
+  it.each(['enter', 'acknowledge', 'already recorded', 'cancel'])('verifies the signed revision and queue membership for %s', async path => {
+    const db = state.connection;
+    await db.execute('INSERT INTO clinical_treatment_plan_diagnoses VALUES (1,20,?,?,?)', ['F43.22','Synthetic adjustment diagnosis',path === 'already recorded' ? '2026-09' : null]);
+    plan = await ClinicalTreatmentPlan.findById(20);
+    const input = { user:{id:7,role:'provider'},plan,contentHash:await treatmentPlanContentHash(plan),reviewedAndAccurate:true };
+    const deps = {...dependencies(), database:db, requireCare:async()=>{}};
+    const scope = {agencyId:450,providerUserId:7};
+    expect(await supervisorReviewablePlans([plan],scope,db)).toEqual([]);
+    if (path === 'cancel') {
+      await expect(finalizeTreatmentPlanProviderSignature({...input,reviewedAndAccurate:false},deps)).rejects.toThrow();
+      expect(await supervisorReviewablePlans([plan],scope,db)).toEqual([]);
+      return;
+    }
+    if (path === 'enter') {
+      input.plan = await enterPlanEventMonths({...input,eventMonths:[{code:'F43.22',month:'2026-09'}]},deps);
+      input.contentHash = await treatmentPlanContentHash(input.plan);
+    }
+    if (path === 'acknowledge') input.acknowledgedEventMonths=['F43.22'];
+    const {approval}=await finalizeTreatmentPlanProviderSignature(input,deps);
+    expect(approval).toMatchObject({providerApproved:true, supervisorApproved:false, supervisorRequired:true,supervisorUserId:9});
+    const reopened=await ClinicalTreatmentPlan.findById(20);
+    expect(reopened.planDiagnoses[0].stressor_event_month).toBe(path === 'acknowledge' ? null : '2026-09');
+    const [[receipt]]=await db.query('SELECT * FROM clinical_treatment_plan_provider_signoffs');
+    expect(receipt.provider_user_id).toBe(7);
+    expect(receipt.signed_at).toBeTruthy();
+    expect(receipt.content_hash).toBe(await treatmentPlanContentHash(reopened));
+    expect(receipt.statement.includes('unknown for F43.22')).toBe(path === 'acknowledge');
+    expect((await supervisorReviewablePlans([reopened],scope,db)).map(item=>item.id)).toEqual([20]);
   });
   const statuses = async () => {
     const [rows] = await state.connection.execute('SELECT id,status FROM clinical_treatment_plans ORDER BY id');

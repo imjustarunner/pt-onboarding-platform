@@ -1,16 +1,18 @@
+import { providerStatement } from '../services/treatmentPlanEventMonth.js';
 import { noteServiceProviderId } from '../utils/clinicalNoteAttribution.js';
 import { withBookedServiceLocation } from '../services/bookedClinicalLocation.service.js';
 import { approvedH0004Units, checkH0004Lines } from '../services/h0004ClaimUnits.service.js';
+import {encounterDiagnosisSet,recordDocumentDiagnoses} from '../services/clinicalDiagnosisSets.service.js';
 import {loadCurrentClinicalDiagnoses} from '../services/currentClinicalDiagnoses.service.js';
 import { chartDocumentationContext } from '../services/chartDocumentationContext.service.js';
 import { chartPlanSummary } from '../services/clientChartPlanSummary.service.js';
-import { readClientClinicalContext, publishPresentingProblem, touchClinicalContext } from '../services/clientClinicalContext.service.js';
+import { readClientClinicalContext, publishProgressDiagnosisChange, publishPresentingProblem, touchClinicalContext } from '../services/clientClinicalContext.service.js';
 import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
 import { objectiveTargetReached } from '../../../frontend/src/utils/treatmentGoalAchievement.js';
 import { treatmentPlanWritingGuidance } from '../services/treatmentPlanWritingGuidance.service.js';
 import { loadTreatmentPlanIntakeContext } from '../services/treatmentPlanIntakeContext.service.js';
 import { treatmentPlanPathway } from '../../../frontend/src/utils/treatmentPlanPathway.js';
-import { readStaffCareEligibility } from '../services/staffCareEligibility.service.js';
+import { readStaffCareEligibility, requireStaffCareEligibility } from '../services/staffCareEligibility.service.js';
 import { normalizeTreatmentPlanDiagnoses } from '../services/treatmentPlanPrecedence.service.js';
 import {clinicalServiceRequirements} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import { visibleClinicalWork } from '../services/clinicalWorkArchiveRead.service.js';
@@ -437,7 +439,8 @@ export async function getTreatmentPlanAuthoringContext(req, res, next) {
     const [intakeStatus, context] = await Promise.all([
       readPlanIntakeStatus({ agencyId, clientId }), readClientClinicalContext({ agencyId, clientId })
     ]);
-    return res.set('Cache-Control', 'no-store').json({ intakeStatus, presentingProblem: context.presentingProblem, diagnoses: context.diagnoses, diagnosesExplicitlySet: context.diagnosesExplicitlySet });
+    const current=await loadCurrentClinicalDiagnoses({agencyId,clientId},{chartDiagnoses:context.diagnoses,chartContext:context});
+    return res.set('Cache-Control', 'no-store').json({ intakeStatus, presentingProblem: context.presentingProblem, diagnoses: current.diagnoses, diagnosesExplicitlySet: context.diagnosesExplicitlySet });
   } catch (error) { next(error); }
 }
 
@@ -696,6 +699,9 @@ async function saveTreatmentPlanRequest(req,res,next) {
       }
     }
 
+    if (finalizeRequested && req.body.signPlan === true) {
+      providerStatement(planDxList, req.body.effectiveDate || req.body.effective_date, req.body.acknowledgedEventMonths);
+    }
     let revisionSourceTool = null;
     if (requestedStatus === 'draft' && req.body.revisionOfPlanId != null) {
       const parent = await ClinicalTreatmentPlan.findById(parseIntValue(req.body.revisionOfPlanId));
@@ -801,7 +807,7 @@ async function saveTreatmentPlanRequest(req,res,next) {
         const { finalizeTreatmentPlanProviderSignature, treatmentPlanContentHash } =
           await import('../services/treatmentPlanApproval.service.js');
         const contentHash = await treatmentPlanContentHash(refreshed);
-        const signed = await finalizeTreatmentPlanProviderSignature({ user: req.user, plan: refreshed, contentHash, reviewedAndAccurate: true });
+        const signed = await finalizeTreatmentPlanProviderSignature({ user: req.user, plan: refreshed, contentHash, reviewedAndAccurate: true, acknowledgedEventMonths: req.body.acknowledgedEventMonths });
         refreshed = signed.plan;
         providerApproval = signed.approval;
         await logNoteAidChartEvent(req, { agencyId, clientId, action: 'clinical_treatment_plan_provider_signed',
@@ -1157,6 +1163,12 @@ export const listClientChart = async (req, res, next) => {
     const currentContext = await readClientClinicalContext({agencyId,clientId});
     const diagnosticContext=await loadCurrentClinicalDiagnoses({agencyId,clientId},{chartDiagnoses:diagnoses,chartContext:currentContext,plans,intake:intakeContext});
     diagnoses=diagnosticContext.diagnoses;
+    let encounterSet=null;
+    const serviceDay=documentationContext.dateOfService;
+    if (req.query.encounterDiagnosisSet==='1' && serviceDay && diagnosticContext.source?.documentedAt > serviceDay) {
+      const stored=await encounterDiagnosisSet({agencyId,clientId},serviceDay);
+      if (stored) encounterSet={id:stored.id,effectiveDate:stored.effectiveDate || stored.recordedAt.slice(0,10),diagnoses:stored.diagnoses.map(row=>({...row,icd10_code:row.icd10Code,is_primary:row.isPrimary?1:0}))};
+    }
     const adjustmentIds = diagnoses.filter(row => row.id && /^F43\.2/i.test(row.icd10_code)).map(row => row.id);
     const [dateReviews] = adjustmentIds.length ? await clinicalPool.execute(
       `SELECT diagnosis_id,stressor_event_month FROM clinical_diagnosis_reviews WHERE agency_id=? AND client_id=?
@@ -1287,7 +1299,7 @@ export const listClientChart = async (req, res, next) => {
       documentationProviderUserId:documentationContext.providerUserId,
       documentationDate:documentationContext.dateOfService || null,
       diagnoses: diagnoses || [],
-      diagnosisSource:diagnosticContext.source,diagnosisImportWarnings:diagnosticContext.excluded,
+      diagnosisSource:diagnosticContext.source,encounterDiagnosisSet:encounterSet,diagnosisImportWarnings:diagnosticContext.excluded,
       diagnosisAlerts: await listClientDiagnosisAlerts({agencyId,clientId}),
       presentingProblem: presentingProblem ?? null,
       currentClinicalContext: { presentingProblem: currentContext.presentingProblem, medications: currentContext.medications, revision: currentContext.revision },
@@ -2221,6 +2233,8 @@ async function saveSignedIntakeDiagnoses({note, meta, session, actorUserId, db})
   const isAdditional = (meta.assessmentContext?.assessmentKind || meta.narrivaContext?.assessmentKind) === 'additional';
   const publish = !isAdditional && /^\d{4}-\d{2}-\d{2}$/.test(documentationDate)
     && await mayPublishChartDiagnoses({ agencyId: note.agency_id,clientId: note.client_id, documentationDate, psychosocial: code === 'H0031' }, db);
+  const affectedScope={agencyId:note.agency_id,clientId:note.client_id,actorUserId,documentationDate};
+  const before=publish ? (await readClientClinicalContext(affectedScope,db)).diagnoses : [];
   const primary = valid.find(row => Number(row.is_primary) === 1) || valid[0];
   const saved = [];
   for (const row of valid) {
@@ -2241,6 +2255,11 @@ async function saveSignedIntakeDiagnoses({note, meta, session, actorUserId, db})
       }
     }
     saved.push({id, icd10Code, primary: row === primary});
+  }
+  if (publish) {
+    const codes = new Set(valid.map(row=>row.icd10_code));
+    const clinicalRows=valid.filter(row=>!['R69','Z03.89'].includes(row.icd10_code));
+    if (clinicalRows.length) await recordDocumentDiagnoses(affectedScope,before,[...clinicalRows,...before.filter(row=>!codes.has(row.icd10_code))],'signed_intake:'+note.id,db);
   }
   const primaryId = saved.find(row => row.primary)?.id;
   if (primaryId) {
@@ -2497,7 +2516,12 @@ export const signClinicalNote = async (req, res, next) => {
     const nonBillable = isNonBillableDocument(note);
     if (!nonBillable) await assertClientDiagnosisPolicy({ progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.covering_rendered_by_user_id || note.provider_signed_by_user_id || note.created_by_user_id || lockedSession?.provider_user_id, serviceCode: lockedSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(lockedSession?.metadata_json).serviceDate, note });
     if (!nonBillable && isProgressClinicalNote(note,meta)) {
-      await saveProgressDiagnosisTiming({note,meta,actorUserId:req.user.id,db:signingDb});
+      if (meta.structuredChart?.diagnosisChange?.publish) {
+        await requireStaffCareEligibility(req.user.id,note.agency_id);
+        await publishProgressDiagnosisChange({note,chart:meta.structuredChart,actorUserId:req.user.id,confirmed:req.body?.confirmDiagnosisUpdate},signingDb);
+      } else if (!meta.structuredChart?.diagnosisChange) {
+        await saveProgressDiagnosisTiming({note,meta,actorUserId:req.user.id,db:signingDb});
+      }
     }
     const savedIntakeDiagnoses = await saveSignedIntakeDiagnoses({note,meta,session:lockedSession,actorUserId:req.user.id,db:signingDb});
     const mandatoryTypes = nonBillable ? await requiredDocumentReviewTypes(note.agency_id, note.client_id, note.created_at) : [];

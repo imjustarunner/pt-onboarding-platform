@@ -1,4 +1,6 @@
-import { publishPresentingProblem } from './clientClinicalContext.service.js';
+import { planEventMonths, providerStatement } from './treatmentPlanEventMonth.js';
+import { recordDocumentDiagnoses } from './clinicalDiagnosisSets.service.js';
+import { readClientClinicalContext, publishPresentingProblem } from './clientClinicalContext.service.js';
 import crypto from 'node:crypto';
 import { treatmentPlanDate } from '../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
 import { mayPublishChartDiagnoses, upsertClinicalDiagnosis } from './clinicalDiagnosisAttach.service.js';
@@ -59,6 +61,7 @@ export async function getTreatmentPlanApproval(plan, dependencies = {}) {
   ]);
   const approval = treatmentPlanApprovalState({ plan, contentHash, providerSignoff: providerResult[0]?.[0], supervisorReview: supervisorResult[0]?.[0], ...authority,
     legacyHash: crypto.createHash('sha256').update(JSON.stringify(plan)).digest('hex') });
+  approval.eventMonths = planEventMonths(plan.planDiagnoses);
   const review = supervisorResult[0]?.[0];
   if (approval.changesRequested) approval.changeRequest = {
     feedback: decryptFamilyBilling(review.feedback_encrypted, `document-review:${plan.agency_id}:treatment_plan:${plan.id}`)?.feedback || '',
@@ -105,17 +108,47 @@ export async function assertTreatmentPlanShareApproval(plan, dependencies) {
   if (!approval.ready || plan.status === 'draft') throw fail('Complete the required signatures and finalize this treatment-plan version before sharing it for client approval.');
   return approval;
 }
-export async function attestTreatmentPlanProvider({ user, plan, contentHash, reviewedAndAccurate }, { database = pool, requireCare = requireStaffCareEligibility } = {}) {
+export async function attestTreatmentPlanProvider({ user, plan, contentHash, reviewedAndAccurate, acknowledgedEventMonths }, { database = pool, requireCare = requireStaffCareEligibility } = {}) {
   if (!user?.id || !SIGNING_ROLES.has(String(user.role || '').toLowerCase()) || Number(user.id) !== Number(plan.created_by_user_id)) throw fail('The plan author must review and attest to their own plan.', 403);
   await requireCare(user.id, plan.agency_id);
   const current = await treatmentPlanContentHash(plan);
   if (reviewedAndAccurate !== true || contentHash !== current) throw fail('Open the current treatment plan and confirm its accuracy before signing.');
   if (['discarded', 'superseded', 'void', 'deleted', 'inactive'].includes(String(plan.status || '').toLowerCase())) throw fail('This plan is no longer available for review.');
+  const statement = providerStatement(plan.planDiagnoses, plan.effective_date || plan.created_at, acknowledgedEventMonths);
   await database.execute(`INSERT IGNORE INTO clinical_treatment_plan_provider_signoffs
     (agency_id,client_id,treatment_plan_id,provider_user_id,content_hash,statement) VALUES (?,?,?,?,?,?)`,
-  [plan.agency_id, plan.client_id, plan.id, user.id, current, 'I reviewed this treatment plan and confirm the clinical content is accurate, supported, and appropriate for the client.']);
+  [plan.agency_id, plan.client_id, plan.id, user.id, current, statement]);
   return current;
 }
+// Saved drafts are edited under the same chart lock as provider review. A later
+// signoff failure leaves the entered month in the unsigned draft for retry.
+export async function enterPlanEventMonths(input, dependencies = {}) {
+  const { user, plan, eventMonths, contentHash, reviewedAndAccurate } = input;
+  const { database = pool, clinicalDatabase = clinicalPool, requireCare = requireStaffCareEligibility } = dependencies;
+  if (Number(user.id) !== Number(plan.created_by_user_id) || !SIGNING_ROLES.has(user.role)) throw fail('Only the plan author can edit these dates.', 403);
+  await requireCare(user.id, plan.agency_id);
+  if (!Array.isArray(eventMonths) || !eventMonths.length || eventMonths.length > 20 || reviewedAndAccurate !== true) throw fail('Review the dates before signing.');
+  const conn = await clinicalDatabase.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.execute('SELECT id FROM clinical_treatment_plans WHERE agency_id=? AND client_id=? AND id=? FOR UPDATE', [plan.agency_id, plan.client_id, plan.id]);
+    const latest = await ClinicalTreatmentPlan.findById(plan.id, conn);
+    if (!latest || latest.status !== 'draft' || await treatmentPlanContentHash(latest) !== contentHash) throw fail('Reopen the current unsigned plan before changing a date.');
+    const [[signature]] = await database.execute('SELECT id FROM clinical_treatment_plan_provider_signoffs WHERE agency_id=? AND client_id=? AND treatment_plan_id=? LIMIT 1', [plan.agency_id,plan.client_id,plan.id]);
+    if (signature) throw fail('Create a new revision to change a signed plan.');
+    for (const entry of eventMonths) {
+      const row = latest.planDiagnoses.find(row => row.icd10_code === entry?.code && /^F43\.2/.test(row.icd10_code));
+      if (!row || row.stressor_event_month || !entry.month) throw fail('Review the current diagnosis and its missing date.');
+      row.stressor_event_month = entry.month;
+      await conn.execute('UPDATE clinical_treatment_plan_diagnoses SET stressor_event_month=? WHERE treatment_plan_id=? AND id=?', [entry.month, plan.id, row.id]);
+    }
+    providerStatement(latest.planDiagnoses, latest.effective_date || latest.created_at, input.acknowledgedEventMonths);
+    await conn.commit();
+    return latest;
+  } catch (error) { await conn.rollback(); throw error; }
+  finally { conn.release(); }
+}
+
 export async function finalizeTreatmentPlanProviderSignature(input, dependencies = {}) {
   await attestTreatmentPlanProvider(input, dependencies);
   const approval = await getTreatmentPlanApproval(input.plan, dependencies);
@@ -137,9 +170,12 @@ async function activateApprovedTreatmentPlan(plan, dependencies = {}) {
     if (!latest || await treatmentPlanContentHash(latest) !== await treatmentPlanContentHash(plan)) throw fail('The plan changed during review. Review its current content before approval.');
     const approval = await getTreatmentPlanApproval(latest, dependencies);
     if (!approval.ready) throw fail('Complete the required approval for the current treatment-plan content.');
-    if (latest.status === 'draft') for (const row of latest.planDiagnoses || []) {
-      if (/^F43\.2/.test(row.icd10_code) && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(row.stressor_event_month || '') || row.stressor_event_month > (treatmentPlanDate(latest.effective_date || latest.created_at) || '').slice(0,7)))
-        throw fail('Document the precipitating event month and year on the treatment plan before finalizing it.');
+    if (latest.status === 'draft') {
+      const missing = planEventMonths(latest.planDiagnoses).filter(row => !row.month).map(row => row.code);
+      const statement = providerStatement(latest.planDiagnoses, latest.effective_date || latest.created_at, missing);
+      if (missing.length && approval.providerSignoff?.statement !== statement) {
+        throw fail('This revision needs a provider acknowledgment of the missing precipitating event date.');
+      }
     }
     if (latest.status === 'draft') await publishPresentingProblem({agencyId:latest.agency_id,clientId:latest.client_id,
       presentingProblem:latest.presentingProblem ?? latest.presenting_problem,actorUserId:latest.created_by_user_id},connection);
@@ -148,12 +184,15 @@ async function activateApprovedTreatmentPlan(plan, dependencies = {}) {
       const documentationDate = treatmentPlanDate(latest.effective_date || latest.created_at);
       const scope = { agencyId: latest.agency_id, clientId: latest.client_id, documentationDate };
       if (documentationDate && await mayPublishChartDiagnoses(scope, connection)) {
+        const before=(await readClientClinicalContext(scope,connection)).diagnoses;
         for (const row of planDiagnoses) {
           await upsertClinicalDiagnosis({
             ...scope, createdByUserId: latest.created_by_user_id, icd10Code: row.icd10_code,
             description: row.description, justification: row.justification, setPrimary: Number(row.is_primary) === 1
           }, { transaction: connection, documentationDate });
         }
+        const codes=new Set(planDiagnoses.map(row=>row.icd10_code));
+        await recordDocumentDiagnoses({...scope,actorUserId:latest.created_by_user_id},before,[...planDiagnoses,...before.filter(row=>!codes.has(row.icd10_code))],'plan:'+latest.id,connection);
       }
     }
     const [defaults]=await connection.execute(`SELECT a.* FROM clinical_provider_treatment_plan_assignments a
@@ -178,4 +217,16 @@ async function activateApprovedTreatmentPlan(plan, dependencies = {}) {
     return ClinicalTreatmentPlan.findById(plan.id);
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }
+}
+
+export async function supervisorReviewablePlans(planCandidates, { agencyId, providerUserId }, database = pool) {
+  const draftPlanIds = planCandidates.filter(plan => plan.status === 'draft' && Number(plan.created_by_user_id) === providerUserId)
+    .map(plan => plan.id);
+  const [providerSignoffs] = draftPlanIds.length ? await database.execute(
+    `SELECT DISTINCT treatment_plan_id FROM clinical_treatment_plan_provider_signoffs
+      WHERE agency_id=? AND provider_user_id=? AND treatment_plan_id IN (${draftPlanIds.map(() => '?').join(',')})`,
+    [agencyId, providerUserId, ...draftPlanIds]
+  ) : [[]];
+  const signedPlanIds = new Set(providerSignoffs.map(row => Number(row.treatment_plan_id)));
+  return planCandidates.filter(plan => plan.status !== 'draft' || signedPlanIds.has(Number(plan.id)));
 }

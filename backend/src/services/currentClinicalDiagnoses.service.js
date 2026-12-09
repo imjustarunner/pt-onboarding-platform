@@ -1,3 +1,4 @@
+import { latestChartDiagnosisSet, documentedDiagnosisSet, diagnosisFingerprint } from './clinicalDiagnosisSets.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import {isBillableDiagnosisCode} from './clinicalDiagnosisCatalog.js';
 import {reviewedDiagnosisRows} from '../../../frontend/src/utils/diagnosisContent.js';
@@ -47,6 +48,29 @@ export async function loadCurrentClinicalDiagnoses(scope,options={}) {
     const full=row.planDiagnoses ? row : await model.findById(row.id);
     return full?{...full,approval:row.approval || await getApproval(full)}:null;
   }));
-  const intake=Object.hasOwn(options,'intake') ? options.intake : await (await import('./treatmentPlanIntakeContext.service.js')).loadTreatmentPlanIntakeContext(scope);
-  return resolveCurrentClinicalDiagnoses({chartDiagnoses,chartContext,plans:plans.filter(Boolean),intake});
+  const intake=Object.hasOwn(options,'intake') ? options.intake : await (await import('./treatmentPlanIntakeContext.service.js')).loadTreatmentPlanIntakeContext(scope,{clinical});
+  const result=resolveCurrentClinicalDiagnoses({chartDiagnoses,chartContext,plans:plans.filter(Boolean),intake});
+  if (!result.source) return result;
+  const source=result.source;
+  if (source.kind==='intake') source.reference=(intake.sourceIntakeNoteId?'signed_intake:':'approved_import:')+source.id;
+  if (source.kind==='treatment_plan') source.reference='plan:'+source.id;
+  const saved=source.reference
+    ? await documentedDiagnosisSet(scope,source.reference,clinical)
+    : await latestChartDiagnosisSet(scope,clinical);
+  if (!saved) return result;
+  const index=new Map(saved.diagnoses.map((row,i)=>[row.icd10Code,i]));
+  const ordered=[...result.diagnoses].sort((a,b)=>b.is_primary-a.is_primary || (index.get(a.icd10_code) ?? Infinity)-(index.get(b.icd10_code) ?? Infinity));
+  // The chart projection stores months separately. Only restore them from a
+  // matching set, and never assign a version to divergent clinical content.
+  const projected=ordered.map(row=>{
+    const month=saved.diagnoses[index.get(row.icd10_code)]?.stressorEventMonth;
+    return source.kind==='chart' && month && !row.stressor_event_month && !row.stressorEventMonth
+      ? {...row,stressorEventMonth:month} : row;
+  });
+  if (diagnosisFingerprint(projected)===diagnosisFingerprint(saved.diagnoses)) {
+    result.diagnoses=projected;
+    source.setId=saved.id;
+    if (source.kind==='chart') source.reference=saved.changes?.event?.source || saved.selectedFrom;
+  }
+  return result;
 }

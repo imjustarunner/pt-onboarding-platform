@@ -1,3 +1,4 @@
+import { supervisorReviewablePlans } from '../services/treatmentPlanApproval.service.js';
 import crypto from 'node:crypto';
 import { reviewSnapshotToken, effectiveServiceDetails, pendingServiceDetails, reviewRequestsForDisplay } from '../services/clinicalSupervisorReview.service.js';
 import pool from '../config/database.js';
@@ -190,15 +191,7 @@ export async function listSuperviseeDocumentReviews(req,res,next) {
     const [notes]=await clinicalPool.execute(`SELECT n.*, (SELECT COUNT(*) FROM clinical_note_addenda a WHERE a.clinical_note_id=n.id AND a.agency_id=n.agency_id) AS addendum_count FROM clinical_notes n WHERE n.agency_id = ? AND n.created_by_user_id = ? AND n.is_deleted = 0 AND n.provider_signed_at IS NOT NULL AND ${sharedNotePredicate('n')} ${clientId?'AND n.client_id=?':''} ORDER BY n.updated_at DESC, n.id DESC LIMIT 100 OFFSET ${offset}`,values);
     const approvedNotes = await Promise.all(notes.map(async note => (await getApprovedClinicalContext({ note })).note));
     const [planCandidates]=await clinicalPool.execute(`SELECT p.id,p.client_id,p.created_by_user_id,p.title,p.status,p.created_at FROM clinical_treatment_plans p WHERE p.agency_id = ? AND (p.created_by_user_id = ? OR EXISTS (SELECT 1 FROM clinical_notes n WHERE n.agency_id=p.agency_id AND n.client_id=p.client_id AND n.created_by_user_id=? AND n.is_deleted=0 AND n.provider_signed_at IS NOT NULL AND ${sharedNotePredicate('n')})) AND p.status IN ('draft','active','final') ${clientId?'AND p.client_id=?':''} ORDER BY p.id DESC LIMIT 100 OFFSET ${offset}`,[s.agencyId,s.providerUserId,s.providerUserId,...(clientId?[clientId]:[])]);
-    const draftPlanIds = planCandidates.filter(plan => plan.status === 'draft' && Number(plan.created_by_user_id) === s.providerUserId)
-      .map(plan => plan.id);
-    const [providerSignoffs] = draftPlanIds.length ? await pool.execute(
-      `SELECT DISTINCT treatment_plan_id FROM clinical_treatment_plan_provider_signoffs
-        WHERE agency_id=? AND provider_user_id=? AND treatment_plan_id IN (${draftPlanIds.map(() => '?').join(',')})`,
-      [s.agencyId, s.providerUserId, ...draftPlanIds]
-    ) : [[]];
-    const signedPlanIds = new Set(providerSignoffs.map(row => Number(row.treatment_plan_id)));
-    const plans = planCandidates.filter(plan => plan.status !== 'draft' || signedPlanIds.has(Number(plan.id)));
+    const plans = await supervisorReviewablePlans(planCandidates, s, pool);
     const reviewFilters=[], reviewIds=[];
     for(const [type,rows] of [['note',approvedNotes],['treatment_plan',plans]]) if(rows.length) {
       reviewFilters.push(`(r.document_type=? AND r.document_id IN (${rows.map(()=>'?').join(',')}))`);

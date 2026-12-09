@@ -135,7 +135,9 @@ export async function saveDiagnosisReview({agencyId,clientId,diagnosisId,actorUs
   const month = String(input.stressorEventMonth ?? previous?.stressor_event_month ?? '').trim();
   if(!reason || reason.length>2000)throw fail(400,'A review reason is required (up to 2,000 characters).');
   if(month && (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month > new Date().toISOString().slice(0,7)))throw fail(400,'Enter an event month as YYYY-MM that is not in the future.');
-  const documentInput=input.evidenceDocumentIds ?? array(previous?.evidence_document_ids_json);
+  const documentInput = input.linkDocumentId === undefined
+    ? input.evidenceDocumentIds ?? array(previous?.evidence_document_ids_json)
+    : [...array(previous?.evidence_document_ids_json), input.linkDocumentId];
   if(!Array.isArray(documentInput))throw fail(400,'Supporting documents must be an array of existing document IDs.');
   const documents=[...new Set(documentInput.map(Number))];
   if(documents.some(id=>!Number.isSafeInteger(id)||id<1)||documents.length>20)throw fail(400,'Choose up to 20 existing supporting documents.');
@@ -143,7 +145,13 @@ export async function saveDiagnosisReview({agencyId,clientId,diagnosisId,actorUs
   let evaluator = hasNewEvaluation ? null : previous?.qualified_evaluator_user_id || null;
   let evaluationAuthoredAt = hasNewEvaluation ? null : previous?.evaluation_authored_at || previous?.reviewed_at || null;
   if(hasNewEvaluation && evaluationNote){const [[actor]]=await pool.execute('SELECT credential FROM users WHERE id=? LIMIT 1',[actorUserId]);if(!isFullyLicensedCredentialText(actor?.credential))throw fail(403,'A qualified licensed clinician must document their own evaluation. An uploaded outside medical record may be selected instead.');if(evaluationNote.length>12000)throw fail(400,'Evaluation notes must be under 12,000 characters.');evaluator=actorUserId;evaluationAuthoredAt=new Date();}
-  const [result]=await db.execute('INSERT INTO clinical_diagnosis_reviews (diagnosis_id,agency_id,client_id,evidence_document_ids_json,evaluation_note,qualified_evaluator_user_id,evaluation_authored_at,stressor_event_month,review_reason,reviewed_by_user_id) VALUES (?,?,?,?,?,?,?,?,?,?)',[diagnosisId,agencyId,clientId,JSON.stringify(documents),evaluationNote ? maybeEncryptNotePayload(evaluationNote) : null,evaluator,evaluationAuthoredAt,month || null,maybeEncryptNotePayload(reason),actorUserId]);
+  let setId=null;
+  if (input.diagnosisSetId != null) {
+    const [[current]]=await db.execute('SELECT id FROM clinical_diagnosis_sets WHERE agency_id=? AND client_id=? ORDER BY recorded_at DESC,id DESC LIMIT 1',[agencyId,clientId]);
+    if (!current || Number(current.id)!==Number(input.diagnosisSetId)) throw fail(409,'The diagnosis set changed. Reopen the current set before linking evidence.');
+    setId=current.id;
+  }
+  const [result]=await db.execute('INSERT INTO clinical_diagnosis_reviews (diagnosis_id,agency_id,client_id,evidence_document_ids_json,evaluation_note,qualified_evaluator_user_id,evaluation_authored_at,stressor_event_month,review_reason,diagnosis_set_id,reviewed_by_user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[diagnosisId,agencyId,clientId,JSON.stringify(documents),evaluationNote ? maybeEncryptNotePayload(evaluationNote) : null,evaluator,evaluationAuthoredAt,month || null,maybeEncryptNotePayload(reason),setId,actorUserId]);
   return {id:result.insertId,diagnosisId,reviewedByUserId:actorUserId};
 }
 export async function readSupervisorDiagnosisPermission({agencyId,providerUserId}) {

@@ -161,6 +161,9 @@
             Start again from the committed list
           </button>
         </div>
+        <details v-if="active.kind === 'chart_current' && !hasChanges" :key="active.key" @toggle="expandedChart=$event.target.open ? active.key : null"><summary>Diagnoses on file · chart editor and history</summary>
+          <ClinicalDiagnosisSetHistory v-if="expandedChart===active.key" :key="id+':'+active.clientId" :agency-id="id" :client-id="active.clientId" @changed="select(active.key)" />
+        </details>
         <div v-if="active.pending" class="notice">
           A signed amendment is awaiting supervisor approval.
           <template v-if="cap.approveAmendment"
@@ -329,6 +332,7 @@
   </section>
 </template>
 <script setup>
+import ClinicalDiagnosisSetHistory from '../../components/clinical/ClinicalDiagnosisSetHistory.vue';
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import api from '../../services/api';
@@ -337,6 +341,7 @@ const props = defineProps({ agencyId: Number });
 const agency = useAgencyStore();
 const id = computed(() => Number(props.agencyId || agency.currentAgency?.id));
 const labels = { open: 'To review', follow: 'Needs follow-up', done: 'Reviewed' };
+const expandedChart = ref(null);
 const items = ref([]),
   active = ref(null),
   rows = ref([]),

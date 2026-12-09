@@ -12,8 +12,9 @@ import { requireStaffCareEligibility } from './staffCareEligibility.service.js';
 import { resolveNoteDocumentationPolicy } from './supervisedBillingPolicy.service.js';
 import { isFullyLicensedCredentialText } from '../utils/credentialNormalization.js';
 import { assertClinicalSigner } from './clinicalNoteSigningToken.service.js';
-import { normalizeTreatmentPlanDiagnoses } from './treatmentPlanPrecedence.service.js';
 import { validateDiagnosisWrite } from './clinicalDiagnosisPolicy.service.js';
+import { loadCurrentClinicalDiagnoses } from './currentClinicalDiagnoses.service.js';
+import { normalizeTreatmentPlanDiagnoses } from './treatmentPlanPrecedence.service.js';
 import { publishPresentingProblem, publishReviewedDiagnoses, touchClinicalContext } from './clientClinicalContext.service.js';
 
 const fail = (message,status=409) => Object.assign(new Error(message),{status});
@@ -61,13 +62,18 @@ async function publishAmendedProblem(scope, changes, db) {
  if(change)await publishPresentingProblem({...scope,presentingProblem:change.after},db);
  const diagnosisChange=changes.find(change=>change.key==='__diagnoses');
  if(diagnosisChange && diagnosisChange.effect !== 'historical_intake_only'){
-  await publishReviewedDiagnoses({...scope,diagnoses:parse(diagnosisChange.after)},db);
+  await publishReviewedDiagnoses({...scope,sourceRef:'approved_import:'+scope.intakeDraftId,diagnoses:parse(diagnosisChange.after)},db);
   await touchClinicalContext(scope,db);
  }
  const rationale=changes.find(change=>/diagnostic[ _]justification|diagnostic rationale/i.test(change.key+' '+change.label));
- if(rationale?.diagnosisCode && !diagnosisChange){
-  await db.execute('UPDATE clinical_diagnoses SET justification=? WHERE agency_id=? AND client_id=? AND is_active=1 AND is_primary=1 AND icd10_code=?',[rationale.after,scope.agencyId,scope.clientId,rationale.diagnosisCode]);
-  await touchClinicalContext(scope,db);
+ if(rationale?.diagnosisCode && !diagnosisChange && rationale.effect !== 'historical_intake_only'){
+  const current=await loadCurrentClinicalDiagnoses(scope,{clinical:db});
+  const diagnoses=normalizeTreatmentPlanDiagnoses(current.diagnoses);
+  if (diagnoses[0]?.icd10Code===rationale.diagnosisCode && diagnoses[0].justification!==rationale.after) {
+    diagnoses[0]={...diagnoses[0],justification:rationale.after};
+    await publishReviewedDiagnoses({...scope,sourceRef:'approved_import:'+scope.intakeDraftId,diagnoses},db);
+    await touchClinicalContext(scope,db);
+  }
  }
 }
 export async function signIntakeSectionAmendment(user,scope,input,{database=clinicalPool,transaction=null,historicalReview=null}={}) {
@@ -95,7 +101,7 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
     const confirmed=intakeDiagnoses(source.confirmed_dx_json);
     const primary=confirmed.find(d=>d.isPrimary || Number(d.is_primary)===1) || (confirmed.length===1?confirmed[0]:null);
     changes.push({key:section.key,label:before.label,before:before.body,after:section.body,
-      ...(/diagnostic[ _]justification|diagnostic rationale/i.test(section.key+' '+before.label) && primary?{diagnosisCode:primary.code || primary.icd10Code || primary.icd10_code}:{})});
+      ...(/diagnostic[ _]justification|diagnostic rationale/i.test(section.key+' '+before.label) && primary?{diagnosisCode:primary.code || primary.icd10Code || primary.icd10_code,...(input.historicalIntakeOnly===true ? {effect:'historical_intake_only',publishToCurrent:false} : {})}:{})});
    }
   }
   let historicalDiagnoses=null;
@@ -113,7 +119,7 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
    if((!historicalDiagnoses && (!Array.isArray(input.diagnoses) || diagnoses.length!==input.diagnoses.length)) || (!historicalReview && diagnoses.length>20))throw fail('Review the diagnosis codes being amended.',400);
    for(const diagnosis of diagnoses)await validateDiagnosisWrite({...scope,createdByUserId:user.id,...diagnosis,icd10Code:diagnosis.icd10Code || diagnosis.icd10_code || diagnosis.code});
    const previous=current.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1)?.after || source.confirmed_dx_json || '{}';
-   if(JSON.stringify(diagnoses)!==previous)changes.push({key:'__diagnoses',label:'Confirmed diagnoses and justification',before:previous,after:JSON.stringify(diagnoses),...(historicalDiagnoses ? {effect:'historical_intake_only',ownerRequest:reviewedIntakeRequest} : {}),...(historicalReview ? {effect:'historical_intake_only',requiresClinicalReview:diagnoses.length===0} : {})});
+   if(JSON.stringify(diagnoses)!==previous)changes.push({key:'__diagnoses',label:'Confirmed diagnoses and justification',before:previous,after:JSON.stringify(diagnoses),...(input.historicalIntakeOnly===true ? {effect:'historical_intake_only',publishToCurrent:false} : {}),...(historicalDiagnoses ? {effect:'historical_intake_only',ownerRequest:reviewedIntakeRequest} : {}),...(historicalReview ? {effect:'historical_intake_only',requiresClinicalReview:diagnoses.length===0} : {})});
   }
   if(!changes.length)throw fail('Change at least one intake section before signing.',400);
   const contentHash=hash({scope,sourceHash:current.sourceHash,reason:input.reason.trim(),changes,authorUserId:user.id});

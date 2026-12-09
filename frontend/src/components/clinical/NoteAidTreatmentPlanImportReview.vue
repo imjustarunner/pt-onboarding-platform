@@ -480,6 +480,15 @@
         <button v-if="guidedItem" type="button" class="na-btn-outline" :disabled="saving" @click="save({ finalize: false })">Save progress</button>
         <section v-show="!guidedItem" class="na-plan-section" :id="sectionId('signature')" tabindex="-1">
           <h2>Signature</h2>
+        <section v-if="inPage && (missingEventMonths.length || enteringMonths)" class="na-month-review" aria-label="Precipitating event dates">
+          <template v-for="row in model.diagnoses.filter(d => /^F43\.2/.test(d.icd10Code))" :key="row.icd10Code">
+            <p v-if="!row.stressorEventMonth"><strong>{{ row.icd10Code }} · {{ row.description }}</strong><br>Missing the month and year of the event that precipitated this adjustment disorder.</p>
+            <label v-if="enteringMonths">{{ row.icd10Code }} · Precipitating event month and year
+              <input v-model="row.stressorEventMonth" type="month" :max="model.effectiveDate?.slice(0,7)" />
+            </label>
+          </template>
+          <button v-if="!enteringMonths" type="button" class="na-btn-outline" @click="openMonthInputs">Enter month and year</button>
+        </section>
         <div v-if="attemptedFinalize && finalizationIssues.length" class="error" role="alert" tabindex="-1">
           <strong>Complete these items before signing</strong>
           <ul>
@@ -515,9 +524,9 @@
             type="button"
             class="na-btn-primary"
             :disabled="saving"
-            @click="save({ finalize: true })"
+            @click="save({ finalize: true, acknowledge: inPage && missingEventMonths.length > 0 })"
           >
-            {{ finalizing ? (inPage ? 'Signing…' : 'Saving…') : (guidedImportReview ? 'Sign plan and return to note' : inPage ? 'Sign treatment plan' : 'Finalize treatment plan') }}
+            {{ finalizing ? (inPage ? 'Signing…' : 'Saving…') : inPage && missingEventMonths.length ? 'Acknowledge and sign' : (guidedImportReview ? 'Sign plan and return to note' : inPage ? 'Sign treatment plan' : 'Finalize treatment plan') }}
           </button>
         </div>
         </section>
@@ -610,8 +619,10 @@ const intakeStateText = computed(() => ({
   none: 'No intake on file'
 })[intakeState.value] || 'Intake status unavailable');
 
+let contextForOpen;
 async function loadPlanIntakeStatus(scope) {
-  if (!inPage.value || (props.intakeStatus && !isUpdaterMode.value)) return null;
+  const newPlan=!props.planId && !props.initialPlan?.id && !props.initialText;
+  if (!newPlan && (!inPage.value || (props.intakeStatus && !isUpdaterMode.value))) return null;
   try {
     const { data } = await api.get('/medical-billing/treatment-plans/authoring-context', {
       params: { agencyId:Number(props.agencyId), clientId:Number(props.clientId) }, skipGlobalLoading:true
@@ -718,7 +729,12 @@ function startPlanAction(type, goal, objective) {
 async function startManualPlan() {
   if (saving.value || parsing.value || loadingPlan.value) return;
   if (model.value && !window.confirm('Clear the draft goals, objectives, interventions and care recommendations and write them yourself?')) return;
-  if (!model.value) applyPlanRecord({ goals: [] });
+  if (!model.value) {
+    const scope=editScope;
+    const context=await contextForOpen;
+    if (scope!==editScope || model.value) return;
+    applyPlanRecord({ goals: [], diagnoses:context?.diagnoses || [] });
+  }
   cancelPlanSuggestion();
   planAction.value = null;
   aiContentUsed.value = false;
@@ -751,6 +767,15 @@ const draftRevision = ref(0), draftNotice = ref('');
 const suggestingPlan = ref(false), includeOtherQuestions = ref(false);
 const usesChartDraft = ref(false);
 const attemptedFinalize = ref(false);
+const enteringMonths = ref(false);
+const missingEventMonths = computed(() => (model.value?.diagnoses || []).filter(d => /^F43\.2/.test(d.icd10Code) && !d.stressorEventMonth));
+async function openMonthInputs(event) {
+  const section = event.currentTarget.closest('section');
+  enteringMonths.value = true;
+  await nextTick();
+  const inputs = [...section.querySelectorAll('input')];
+  (inputs.find(input => !input.value) || inputs[0])?.focus();
+}
 const scoreEntered = value => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 10;
 const invalidDirection = objective => !['increase', 'decrease'].includes(objective.scaleDirection)
   || (isObjectiveScaleValid(objective.scaleCurrent, objective.scaleTarget)
@@ -1744,8 +1769,9 @@ watch(
     diagnosisQuery.value = '';
     planIntakeStatus.value = '';
     suggestionSources.value = [];
-    const authoringContext = loadPlanIntakeStatus(editScope);
+    const authoringContext = contextForOpen = loadPlanIntakeStatus(editScope);
     attemptedFinalize.value = false;
+    enteringMonths.value = false;
     bulkDurationMonths.value = 0;
     saving.value = false;
     finalizing.value = false;
@@ -1762,9 +1788,18 @@ watch(
     aiContentUsed.value = !!props.initialPlan?.aiGenerated;
     if (isUpdaterMode.value || isDraftEditor.value) {
       const scope = editScope;
-      void Promise.all([loadPlan(), authoringContext]).then(([, context]) => {
+      const loading=loadPlan();
+      const initialDiagnoses=JSON.stringify(model.value?.diagnoses);
+      void Promise.all([loading, authoringContext]).then(([, context]) => {
         if (scope !== editScope) return;
-        if (!manualOnly.value && isUpdaterMode.value && context && model.value && !usesChartDraft.value) {
+        if (context?.diagnoses?.length && model.value && !props.planId && !props.initialPlan?.id
+            && !props.initialPlan?.recordsImportSource && !props.initialText && !isUpdaterMode.value
+            && JSON.stringify(model.value.diagnoses)===initialDiagnoses) {
+          const carried=planDiagnosisFields(context.diagnoses).diagnoses;
+          const existingCodes=new Set(carried.map(row=>row.icd10Code));
+          model.value.diagnoses=[...carried,...model.value.diagnoses.filter(row=>!existingCodes.has(row.icd10Code)).map(row=>({...row,isPrimary:false}))];
+        }
+        if (isUpdaterMode.value && context && model.value && !usesChartDraft.value && (!manualOnly.value || !model.value.diagnoses.length)) {
           if (typeof context.presentingProblem === 'string') model.value.presentingProblem = context.presentingProblem;
           if (context.diagnosesExplicitlySet || context.diagnoses?.length) model.value.diagnoses = planDiagnosisFields(context.diagnoses || []).diagnoses;
         }
@@ -1794,7 +1829,7 @@ const finalizationIssues = computed(() => {
     else if (!String(draft.diagnosisDeferralReason || '').trim()) add('diagnoses', 'Document why diagnosis is deferred and what assessment is still needed.', 'diagnosis-deferred');
   }
   if (inPage.value) for (const diagnosis of draft.diagnoses) {
-    if (/^F43\.2/.test(diagnosis.icd10Code) && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(diagnosis.stressorEventMonth || '') || diagnosis.stressorEventMonth > draft.effectiveDate?.slice(0,7))) add('diagnoses', `Enter the precipitating month and year for ${diagnosis.icd10Code}.`, `month-${diagnosis.icd10Code}`);
+    if (/^F43\.2/.test(diagnosis.icd10Code) && diagnosis.stressorEventMonth && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(diagnosis.stressorEventMonth || '') || diagnosis.stressorEventMonth > draft.effectiveDate?.slice(0,7))) add('diagnoses', `Enter the precipitating month and year for ${diagnosis.icd10Code}.`, `month-${diagnosis.icd10Code}`);
     if (!diagnosis.justification.trim()) add('diagnoses', `Enter clinical justification for ${diagnosis.icd10Code}.`, `dx-${diagnosis.icd10Code}`);
   }
   if (!draft.goals.length) add('goals', 'Add a treatment goal.', 'add-goal');
@@ -1838,7 +1873,7 @@ function reviewedPlanSignoff() {
   return finalizing.value && finalizationIssues.value.length === 0;
 }
 
-async function save({ finalize = true, autosave = false } = {}) {
+async function save({ finalize = true, autosave = false, acknowledge = false } = {}) {
   if (!model.value || saving.value) return;
   const scope = editScope;
   attemptedFinalize.value = finalize;
@@ -1847,6 +1882,11 @@ async function save({ finalize = true, autosave = false } = {}) {
   if (firstIssue) {
     await nextTick();
     jumpToSection(firstIssue.section, firstIssue.field);
+    return;
+  }
+  const acknowledgedEventMonths = acknowledge ? missingEventMonths.value.map(d => d.icd10Code) : [];
+  if (finalize && inPage.value && missingEventMonths.value.length && !acknowledge) {
+    jumpToSection('signature');
     return;
   }
   if (!autosave) cancelPlanSuggestion();
@@ -1888,6 +1928,7 @@ async function save({ finalize = true, autosave = false } = {}) {
       revisionOfPlanId: isUpdaterMode.value && asDraft && !usesChartDraft.value ? loadedPlanId.value : undefined,
       planAuthoring: planAuthoring.value,
       signPlan: inPage.value && reviewedPlanSignoff(),
+      acknowledgedEventMonths,
       sourceIntakeNoteId: props.sourceIntakeNoteId || undefined,
       ...draftPayload(),
       ...(usesChartDraft.value ? {narrivaChartDraft:true,chartDraftPlanId:loadedPlanId.value,draftRevision:draftRevision.value} :
@@ -2356,4 +2397,8 @@ async function discardDraft() {
 .na-plan-paper .na-plan-section {padding:11px}
 .na-plan-paper .na-plan-diagnosis,.na-plan-paper .na-import-card,.na-plan-paper .na-import-obj {padding:8px}
 .na-plan-paper :is(input,textarea,select,button)[id] {scroll-margin-top:150px}
+</style>
+
+<style scoped>
+.na-month-review{border-inline-start:3px solid #956126;background:#fff7e9;padding:8px 14px;margin:8px 0}.na-month-review label{display:block;margin:.45rem 0}
 </style>
