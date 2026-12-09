@@ -54,8 +54,19 @@ export function createTutoringWorkspaceService({ db = pool, services = readProvi
   async function students(user, agencyId) {
     const access = await context(user, agencyId);
     if (!access.canTutor) throw fail(403, 'Tutoring is not enabled for you in this agency.');
-    const [rows] = await db.execute(`SELECT DISTINCT c.id,c.full_name,c.initials,c.identifier_code FROM clients c WHERE UPPER(COALESCE(c.status,''))<>'ARCHIVED' AND (c.agency_id=? OR EXISTS(SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1)) AND (EXISTS(SELECT 1 FROM client_service_enrollments e WHERE e.client_id=c.id AND e.agency_id=? AND e.provider_user_id=? AND e.service_kind='tutoring' AND e.is_active=1) OR EXISTS(SELECT 1 FROM student_subjects s WHERE s.client_id=c.id AND s.agency_id=? AND s.primary_tutor_user_id=? AND s.status NOT IN ('completed','discharged','archived'))) ORDER BY c.full_name,c.id`, [access.agencyId,access.agencyId,access.agencyId, user.id, access.agencyId, user.id]);
-    return { agencyId: access.agencyId, students: rows.map(row => ({ id: row.id, displayName: row.full_name || row.initials || row.identifier_code || `Student ${row.id}` })) };
+    const aid = access.agencyId;
+    const [rows] = await db.execute(`SELECT DISTINCT c.id,c.full_name,c.initials,c.identifier_code,
+      COALESCE(ca.default_service_location_id,CASE WHEN c.agency_id=? THEN c.default_service_location_id END) AS default_location_id,
+      COALESCE(ca.default_place_of_service,CASE WHEN c.agency_id=? THEN c.default_place_of_service END) AS default_pos
+      FROM clients c LEFT JOIN client_agency_assignments ca ON ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1
+      WHERE UPPER(COALESCE(c.status,''))<>'ARCHIVED' AND (c.agency_id=? OR ca.agency_id IS NOT NULL)
+      AND (EXISTS(SELECT 1 FROM client_service_enrollments e WHERE e.client_id=c.id AND e.agency_id=? AND e.provider_user_id=?
+        AND e.service_kind='tutoring' AND e.is_active=1 AND COALESCE(e.service_status,'active')='active')
+      OR EXISTS(SELECT 1 FROM student_subjects s WHERE s.client_id=c.id AND s.agency_id=? AND s.primary_tutor_user_id=?
+        AND s.status NOT IN ('completed','discharged','archived'))) ORDER BY c.full_name,c.id`, [aid, aid, aid, aid, aid, user.id, aid, user.id]);
+    return { agencyId: aid, students: rows.map(row => ({ id: row.id,
+      displayName: row.full_name || row.initials || row.identifier_code || `Student ${row.id}`,
+      defaultServiceLocationId: Number(row.default_location_id) || null, defaultPlaceOfService: row.default_pos || null })) };
   }
   return { context, profile, save, students };
 }

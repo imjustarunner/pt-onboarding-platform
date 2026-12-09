@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import Panel from '../AppointmentCommunicationsPanel.vue';
+import AppointmentConversa from '../AppointmentConversa.vue';
 import api from '../../../services/api';
 vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 const row = (id, deliveryId, status) => ({ id, channel: 'email', kind: 'cancellation', createdAt: '2026-10-20 14:00:00', metadata: { cancellationDeliveryId: deliveryId, deliveryStatus: status, body: 'Your appointment was canceled due to provider illness.', clientFacingReason: 'Provider illness', recipient: 'client@example.test' } });
@@ -54,4 +55,49 @@ it('filters actual reminders separately from scheduling activity and displays co
  expect(wrapper.findAll('li')).toHaveLength(1);
  expect(wrapper.get('li').text()).toContain('Actual message text');
  wrapper.unmount();
+});
+
+
+describe('appointment texts in Conversa', () => {
+ const props = { appointmentId: 5, agencyId: 6, clientId: 21, clientName: 'Example Student' };
+ const options = { props, global: { stubs: { SecureFamilyAudience: true } } };
+
+ it('uses the selected eligible guardian and displayed line in the appointment send request', async () => {
+   const from = '+12025550101';
+   const phone = '+12025550102';
+   api.get.mockResolvedValue({ data: { person: { displayName: props.clientName,
+     methods: [{ id: 'sms', available: true }], appointmentText: { recipients: [
+       { id: 0, name: props.clientName, phone: '+12025550103', numberId: 8, from },
+       { id: 45, name: 'Example Guardian', phone, numberId: 8, from }
+     ] } } } });
+   api.post.mockResolvedValue({ data: { ok: true } });
+   const wrapper = mount(AppointmentConversa, options);
+   await flushPromises();
+   await wrapper.findAll('button').find(button => button.text() === 'Text').trigger('click');
+   await wrapper.get('select').setValue('45');
+   expect(wrapper.text()).toContain('Example Guardian');
+   expect(wrapper.text()).toContain('From '+from);
+   await wrapper.get('textarea').setValue('Please call the office.');
+   await wrapper.findAll('button').find(button => button.text() === 'Send through Conversa').trigger('click');
+   await flushPromises();
+   expect(api.get).toHaveBeenCalledWith('/messages/hub/people/client%3A21%406', { params: { agencyId: 6, appointmentId: 5 }, skipGlobalLoading: true });
+   expect(api.post).toHaveBeenCalledWith('/messages/hub/send', expect.objectContaining({
+     agencyId: 6, appointmentId: 5, personKey: 'client:21@6', method: 'sms',
+     appointmentTextRecipient: { recipientId: 45, phone, numberId: 8, from }
+   }), expect.anything());
+   wrapper.unmount();
+ });
+
+ it('displays the real unavailable reason and prevents composing or sending', async () => {
+   api.get.mockResolvedValue({ data: { person: { displayName: props.clientName,
+     methods: [{ id: 'sms', available: false, reason: 'The recipient opted out.' }], appointmentText: { recipients: [] } } } });
+   const wrapper = mount(AppointmentConversa, options);
+   await flushPromises();
+   await wrapper.findAll('button').find(button => button.text() === 'Text').trigger('click');
+   expect(wrapper.text()).toContain('The recipient opted out.');
+   expect(wrapper.get('textarea').element.disabled).toBe(true);
+   expect(wrapper.findAll('button').find(button => button.text() === 'Send through Conversa').element.disabled).toBe(true);
+   expect(api.post).not.toHaveBeenCalled();
+   wrapper.unmount();
+ });
 });

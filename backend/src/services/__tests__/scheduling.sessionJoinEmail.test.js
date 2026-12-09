@@ -120,3 +120,23 @@ it('uses the clinical family host for a relative authorized joining destination'
  const result=await appointmentJoinEmail({appointment,clientId:22,to:'guardian@example.test',context:scoped},d);
  expect(result.url).toBe('https://auricwell.com/itsco/guardian/appointments/1/join?clientId=22&agencyId=6');expect(result.html).toContain('data-appointment-join="true"');expect(result.html).not.toContain('app.itsco.health');
 });
+
+
+it('gives an authorized email recipient a portal appointment link when Meet is still being prepared', async () => {
+ const d = fixture();
+ const google = { ...appointment, videoRoomMode: 'google_meet' };
+ d.db.execute.mockImplementation(async sql => sql.includes('private_meet_url') ? [[]] : [[{ id: 9 }]]);
+ d.prepareMeet = vi.fn().mockRejectedValue(new Error('Calendar temporarily unavailable'));
+ const input = { appointment: google, clientId: 22, recipientUserId: 9, to: 'guardian@example.test', context };
+ const result = await appointmentJoinEmail(input, d);
+ expect(result).toMatchObject({ label: 'Open appointment in AuricWell', url: 'https://tenant.example/guardian?panel=appointments&clientId=22&appointmentId=1' });
+ expect(d.db.execute.mock.calls[0][0]).toContain('u.id=? AND LOWER(u.email)=LOWER(?)');
+ expect(d.db.execute.mock.calls[0][1]).toEqual([22, 1, 9, 'guardian@example.test']);
+ expect(result.text).toContain('latest join information');
+ expect(d.conference).not.toHaveBeenCalled();
+
+ d.db.execute.mockResolvedValueOnce([[]]);
+ expect(await appointmentJoinEmail({ ...input, to: 'unrelated@example.test' }, d)).toBeNull();
+ d.authorize.mockResolvedValueOnce({ ...client, permissions_json: { canViewAppointments: false } });
+ expect(await appointmentJoinEmail(input, d)).toBeNull();
+});

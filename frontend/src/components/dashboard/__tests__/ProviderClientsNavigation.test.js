@@ -38,7 +38,7 @@ it('renders the caseload from one request before memberships and badges finish',
   m.get.mockImplementation((url, ...args) => url === '/users/me/agencies' ? memberships : original(url, ...args));
   await render();
   expect(m.get.mock.calls.filter(([url]) => url === '/clients')).toEqual([
-    ['/clients', { params: { caseload: 'mine', includeServiceContext: 1 }, skipGlobalLoading: true }]
+    ['/clients', { params: { caseload: 'mine', includeServiceContext: 1, learningRoster: 1 }, skipGlobalLoading: true }]
   ]);
   expect(wrapper.text()).toContain('AAA');
   expect(wrapper.text()).toContain('BBB');
@@ -133,4 +133,28 @@ it('previews a pending office client on hover and opens the chart on click', asy
   await flushPromises();
   expect(wrapper.findComponent({ name:'ClientQuickView' }).exists()).toBe(false);
   expect(wrapper.findComponent({ name:'ClientDetailPanel' }).exists()).toBe(true);
+});
+
+
+it('shows a mixed-service client under both filters and uses the assigned tutoring agency for scheduling', async () => {
+  const original = m.get.getMockImplementation();
+  m.get.mockImplementation((url, ...args) => url === '/clients' ? Promise.resolve({ data: [{
+    id: 20, agency_id: 2, initials: 'Mixed Student', status: 'ACTIVE', client_type: 'clinical',
+    service_contexts: [
+      { agency_id: 2, service_kind: 'counseling', is_active: 1, default_place_of_service: '11' },
+      { agency_id: 6, service_kind: 'tutoring', is_active: 1, default_place_of_service: '10' }
+    ]
+  }] }) : original(url, ...args));
+  await render();
+  const service = wrapper.findAll('select').find(select => select.text().includes('Learning') && select.text().includes('Clinical'));
+  await service.setValue('counseling');
+  expect(wrapper.get('tbody').text()).toContain('Mixed Student');
+  await service.setValue('tutoring');
+  await tab('Virtual Clients').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('tbody').text()).toContain('Mixed Student');
+  await wrapper.findAll('button').find(button => button.text() === 'Schedule tutoring').trigger('click');
+  const panel = wrapper.get('[aria-label="Schedule tutoring"]');
+  expect(panel.html()).toContain('agency-id="6"');
+  expect(panel.html()).toContain('booking-client-id="20"');
 });

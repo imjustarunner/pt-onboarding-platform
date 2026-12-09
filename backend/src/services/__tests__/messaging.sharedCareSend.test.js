@@ -14,6 +14,8 @@ vi.mock('../../models/PhoneNumber.model.js', () => ({ default: { findById: vi.fn
 vi.mock('../../models/ClientGuardian.model.js', () => ({ default: { listForClient: vi.fn(async () => []) } }));
 vi.mock('../channelInboxAdapter.service.js', () => ({ syncSmsThreads: vi.fn(async () => {}) }));
 vi.mock('../smsProfileAudit.service.js', () => ({ recordSmsProfileAudit: vi.fn() }));
+vi.mock('../notifyre.service.js', () => ({ smsTransport: vi.fn(), sendNotifyreSms: vi.fn() }));
+import { smsTransport } from '../notifyre.service.js';
 import pool from '../../config/database.js';
 import User from '../../models/User.model.js';
 import Client from '../../models/Client.model.js';
@@ -128,4 +130,23 @@ it('requires two separate registered lines before sending from the provider inbo
  configuredReminderNumberId.mockResolvedValue(null);
  await expect(sendClinicalSms({ userId: 10, clientId: 4, body: 'Hi' })).rejects.toMatchObject({ status: 409 });
  expect(MessageLog.createOutbound).not.toHaveBeenCalled();
+});
+
+
+it('sends an appointment text through the scoped clinical path to the displayed guardian, then blocks changed consent', async () => {
+  const phone = '+17195550190';
+  const from = '+17195550200';
+  ClientGuardian.listForClient.mockResolvedValue([{ guardian_user_id: 90, access_enabled: 1, is_active: 1, phone, relationship_type: 'guardian' }]);
+  const request = { userId: 10, clientId: 4, guardianUserId: 90, body: 'Please call the office.',
+    appointmentAgencyId: 2, expectedTextDestination: { from, to: phone, recipientId: 90 }, numberId: 1, startsParentContactConversation: true };
+  await sendClinicalSms({ ...request, preview: true });
+  expect(smsTransport).toHaveBeenCalledWith(expect.objectContaining({ from, to: phone }));
+  expect(Vonage.sendSms).not.toHaveBeenCalled();
+
+  await sendClinicalSms(request);
+  expect(Vonage.sendSms).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ from, to: phone, recipientUserId: 90, agencyId: 2 }));
+  prepareSmsDelivery.mockRejectedValueOnce(Object.assign(new Error('Recipient opted out'), { status: 403 }));
+  await expect(sendClinicalSms({ ...request, preview: true })).rejects.toMatchObject({ status: 403 });
+  await expect(sendClinicalSms({ ...request, expectedTextDestination: { ...request.expectedTextDestination, to: '+17195550999' } })).rejects.toMatchObject({ status: 409 });
+  expect(Vonage.sendSms).toHaveBeenCalledTimes(1);
 });

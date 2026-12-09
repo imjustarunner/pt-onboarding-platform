@@ -11,7 +11,7 @@ vi.mock('../../models/User.model.js', () => ({ default: { getAgencies: vi.fn().m
 vi.mock('../../models/Appointment.model.js', () => ({ default: { create: vi.fn(), findById: vi.fn(), getBilling: vi.fn(), listParticipants: vi.fn(), replaceParticipants: vi.fn(), setServiceCodes: vi.fn(), upsertBilling: vi.fn() } }));
 vi.mock('../../models/TenantService.model.js', () => ({ default: { findById: vi.fn(), listForAgency: vi.fn() } }));
 vi.mock('../../models/StaffServiceAssignment.model.js', () => ({ default: { listServiceIdsForUser: vi.fn().mockResolvedValue([]) } }));
-vi.mock('../../models/AgencyBusinessType.model.js', () => ({ default: {} }));
+vi.mock('../../models/AgencyBusinessType.model.js', () => ({ default: { listForAgency: vi.fn().mockResolvedValue([]) } }));
 vi.mock('../../models/BookingPackage.model.js', () => ({ default: { findEntitlementById: vi.fn(), applyAppointmentUsage: vi.fn() } }));
 vi.mock('../../models/BookingCancellationPolicy.model.js', () => ({ default: {} }));
 vi.mock('../appointmentClinicalLink.service.js', () => ({ ensureAppointmentClinicalLink: vi.fn(), assertAppointmentClients: vi.fn().mockResolvedValue([{ client_type: 'clinical' }]) }));
@@ -27,7 +27,12 @@ import BookingPackage from '../../models/BookingPackage.model.js';
 import { getAgencySelfPayOnly, resolveSelfPayQuote } from '../selfPayRates.service.js';
 import { validateSchedulingSelection } from '../schedulingTaxonomy.service.js';
 import { ensureAppointmentClinicalLink } from '../appointmentClinicalLink.service.js';
-import { createAppointment } from '../appointment.service.js';
+vi.mock('../practiceCategories.service.js', () => ({ resolveEffectivePracticeCategories: vi.fn() }));
+vi.mock('../providerServiceOfferings.service.js', () => ({ assignmentServicesForProviders: vi.fn() }));
+import { resolveEffectivePracticeCategories } from '../practiceCategories.service.js';
+import { assignmentServicesForProviders } from '../providerServiceOfferings.service.js';
+import StaffServiceAssignment from '../../models/StaffServiceAssignment.model.js';
+import { createAppointment, resolveBookingOptions } from '../appointment.service.js';
 import { scheduleSessionNotifications } from '../sessionNotification.service.js';
 import { appointmentScheduleNotices } from '../appointmentScheduleNotice.service.js';
 import * as afterHours from '../clinicalAfterHours.service.js';
@@ -35,6 +40,7 @@ import pool from '../../config/database.js';
 const args = { agencyId: 1, tenantServiceId: 10, providerUserId: 9, startAt: '2026-09-15T16:00:00Z', endAt: '2026-09-15T16:50:00Z', participants: [{ clientId: 8, role: 'client' }] };
 beforeEach(() => {
   vi.clearAllMocks();
+  StaffServiceAssignment.listServiceIdsForUser.mockResolvedValue([]);
   pool.execute.mockResolvedValue([[]]);
   getAgencySelfPayOnly.mockResolvedValue(true);
   resolveSelfPayQuote.mockResolvedValue({ amountCents: 12500, rateCents: 15000, rateUnit: 'hour', source: 'provider' });
@@ -156,4 +162,24 @@ it.each([{serviceCode:'90837'},{serviceCode:'TUTORING',addonServiceCodes:['90785
  TenantService.findById.mockResolvedValue({id:10,isActive:true,businessType:'tutoring',serviceCode:'TUTORING',defaultDurationMinutes:60});
  await expect(createAppointment({...args,...invalid})).rejects.toMatchObject({code:'CLIENT_SERVICE_CONTEXT_MISMATCH'});
  expect(Appointment.create).not.toHaveBeenCalled();
+});
+
+
+it('lets a mixed-service provider select and book the approved tutoring offering alongside their assigned clinical service', async () => {
+  const tutoring = { id: 10, agencyId: 1, isActive: true, isStaffBookable: true, businessType: 'tutoring',
+    serviceCode: 'TUTORING', billingMethod: 'self_pay', allowsIndividual: true };
+  const counseling = { id: 11, isActive: true, isStaffBookable: true, businessType: 'mental_health', serviceCode: '90837' };
+  TenantService.listForAgency.mockResolvedValue([tutoring, counseling]);
+  TenantService.findById.mockResolvedValue(tutoring);
+  StaffServiceAssignment.listServiceIdsForUser.mockResolvedValue([11]);
+  resolveEffectivePracticeCategories.mockResolvedValue({ categories: ['mental_health', 'tutoring'] });
+  assignmentServicesForProviders.mockResolvedValue(new Map([[9, ['counseling', 'tutoring']]]));
+  getAgencySelfPayOnly.mockResolvedValue(false);
+  expect((await resolveBookingOptions({ agencyId: 1, providerId: 9, sessionOnly: true })).services.map(service => service.id)).toEqual([10, 11]);
+  await createAppointment({ ...args, serviceCode: 'TUTORING' });
+  expect(Appointment.create).toHaveBeenCalledWith(expect.objectContaining({ providerUserId: 9, tenantServiceId: 10, businessType: 'tutoring' }));
+
+  assignmentServicesForProviders.mockResolvedValue(new Map([[9, ['counseling']]]));
+  expect((await resolveBookingOptions({ agencyId: 1, providerId: 9, sessionOnly: true })).services.map(service => service.id)).toEqual([11]);
+  await expect(createAppointment({ ...args, serviceCode: 'TUTORING' })).rejects.toMatchObject({ status: 400, message: 'Provider is not assigned to this service' });
 });

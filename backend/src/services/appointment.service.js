@@ -58,6 +58,19 @@ function participantModeFromList(participants = []) {
   return clients.length > 1 ? 'multi' : 'individual';
 }
 
+const isTutoringCatalogService = service => ['tutoring', 'learning'].includes(service?.businessType);
+
+async function providerOffersTutoringForBooking(agencyId, providerId, service) {
+  if (!isTutoringCatalogService(service) || !service.isStaffBookable) return false;
+  const [{ resolveEffectivePracticeCategories }, { assignmentServicesForProviders }] = await Promise.all([
+    import('./practiceCategories.service.js'), import('./providerServiceOfferings.service.js')
+  ]);
+  const [practice, offerings] = await Promise.all([
+    resolveEffectivePracticeCategories(agencyId, providerId), assignmentServicesForProviders(agencyId, [providerId])
+  ]);
+  return practice.categories.includes('tutoring') && offerings.get(Number(providerId))?.includes('tutoring') === true;
+}
+
 export async function resolveBookingOptions({
   agencyId,
   serviceId = null,
@@ -81,7 +94,7 @@ export async function resolveBookingOptions({
   if (providerId) {
     const allowed = new Set(await StaffServiceAssignment.listServiceIdsForUser(aid, providerId));
     // If staff has no assignments yet, keep all staff-bookable services (soft onboarding).
-    if (allowed.size) services = services.filter((s) => allowed.has(s.id));
+    if (allowed.size) services = services.filter(s => allowed.has(s.id) || (sessionOnly && isTutoringCatalogService(s)));
   }
   if (serviceId) {
     services = services.filter((s) => Number(s.id) === Number(serviceId));
@@ -309,7 +322,8 @@ async function createLockedAppointment({
     businessType = service.businessType;
     if (providerUserId) {
       const allowed = await StaffServiceAssignment.listServiceIdsForUser(aid, providerUserId);
-      if (allowed.length && !allowed.includes(Number(tenantServiceId))) {
+      if (allowed.length && !allowed.includes(Number(tenantServiceId))
+          && !await providerOffersTutoringForBooking(aid, providerUserId, service)) {
         throw Object.assign(new Error('Provider is not assigned to this service'), { status: 400 });
       }
     }
@@ -666,7 +680,10 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
     const service=await TenantService.findById(patch.tenantServiceId,existing.agencyId);
     if(!service?.isActive)throw Object.assign(new Error('tenantServiceId not found'),{status:400});
     const allowed=await StaffServiceAssignment.listServiceIdsForUser(existing.agencyId,patch.providerUserId||existing.providerUserId);
-    if(allowed.length && !allowed.includes(Number(patch.tenantServiceId)))throw Object.assign(new Error('Provider is not assigned to this service'),{status:400});
+    if (allowed.length && !allowed.includes(Number(patch.tenantServiceId))
+        && !await providerOffersTutoringForBooking(existing.agencyId, patch.providerUserId || existing.providerUserId, service)) {
+      throw Object.assign(new Error('Provider is not assigned to this service'), { status: 400 });
+    }
     patch.businessType=service.businessType;
   }
   if (clinicalContextChanged || patch.participants || patch.billing?.settlementMode) {

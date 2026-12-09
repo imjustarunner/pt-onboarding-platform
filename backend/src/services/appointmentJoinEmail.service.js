@@ -32,15 +32,21 @@ export async function appointmentJoinEmail({appointment,clientId,to,context,reci
  if(!active(appointment)||appointment.videoRoomMode==='none')return null;
  const d={db:pool,authorize:authorizedAppointmentClient,join:guardianAppointmentJoin,conference:appointmentGoogleConference,...dependencies};
  try{
+  const recipientId = Number(recipientUserId) || null;
+  const email = String(to || '').trim();
+  if (!recipientId && !email) return null;
+  const identity = recipientId ? ['u.id=?', recipientId] : ['LOWER(u.email)=LOWER(?)', email];
+  const matchDeliveryEmail = Boolean(recipientId && email);
   const [[recipient]]=await d.db.execute(`SELECT u.id FROM users u JOIN client_guardians g ON g.guardian_user_id=u.id AND g.client_id=?
     JOIN appointment_participants p ON p.client_id=g.client_id AND p.appointment_id=?
-    WHERE ${Number(recipientUserId)>0?'u.id=?':'LOWER(u.email)=LOWER(?)'} AND u.is_active=1 AND g.access_enabled=1 LIMIT 1`,[clientId,appointment.id,Number(recipientUserId)>0?Number(recipientUserId):to]);
+    WHERE ${identity[0]} ${matchDeliveryEmail ? 'AND LOWER(u.email)=LOWER(?)' : ''} AND u.is_active=1 AND g.access_enabled=1 LIMIT 1`,
+    [clientId, appointment.id, identity[1], ...(matchDeliveryEmail ? [email] : [])]);
   if(!recipient)return null;
   const client=await d.authorize(recipient.id,clientId,{agencyId:appointment.agencyId});
   let permissions=client.permissions_json||{};
   if(typeof permissions==='string'){try{permissions=JSON.parse(permissions);}catch{return null;}}
   if(!permissions||typeof permissions!=='object'||Array.isArray(permissions))return null;
-  if(permissions.billingOnly||permissions.noView||permissions.noViewOtherGuardian||permissions.coGuardianInviteRestricted)return null;
+  if(permissions.billingOnly||permissions.noView||permissions.noViewOtherGuardian||permissions.coGuardianInviteRestricted||permissions.canViewAppointments===false)return null;
   if(client.portal_access?.limited||!guardianContextAllowsAppointment(client,appointment))return null;
   const [[event]]=appointment.videoRoomMode !== 'google_meet' && appointment.providerScheduleEventId?await d.db.execute('SELECT google_meet_link FROM provider_schedule_events WHERE id=? AND agency_id=? AND provider_id=?',[appointment.providerScheduleEventId,appointment.agencyId,appointment.providerUserId]):[[]];
   const meetLink = appointment.videoRoomMode === 'google_meet'
@@ -48,8 +54,15 @@ export async function appointmentJoinEmail({appointment,clientId,to,context,reci
       || await (dependencies.prepareMeet || prepareStaffAppointmentMeet)(appointment).catch(() => null)
     : event?.google_meet_link || null;
   const destination=await d.join({...appointment,googleMeetLink:meetLink},client,d.db,{includeFutureDestination:true});
-  if(!destination)return null;
+  if(!destination && (!email || appointment.videoRoomMode !== 'google_meet' || meetLink))return null;
   context ||= await (await import('./clientPortalEmail.service.js')).clientEmailContext({agencyId:appointment.agencyId,clientId,...(['learning','tutoring'].includes(appointment.businessType)?{learning:true}:{})});
+  if (!destination) {
+    const label = 'Open appointment in AuricWell';
+    const portal = client.portal_access?.selfAccess === true || client.relationship_type === 'self' ? 'my-portal' : 'guardian';
+    const url = context.url(`${portal}?panel=appointments&clientId=${Number(clientId)}&appointmentId=${Number(appointment.id)}`);
+    const detailsText = 'Open your appointment for the latest join information.';
+    return { url, label, detailsText, detailsHtml: '', text: `${label}:\n${url}\n\n${detailsText}`, html: appointmentCta({ label, url, action: 'join' }, { primary: true }) };
+  }
   const bookedTutoring = destination.startsWith('/tutoring/appointment/') && Number(context.tenant?.id) === Number(appointment.agencyId);
   let url = bookedTutoring ? buildPublicAppUrl(context.tenant,destination) : destination.startsWith('/') ? context.url(destination.slice(1)) : destination;
   if(bookedTutoring){const guest=await (dependencies.guestLink|| (await import('./tutoringGuest.service.js')).issueTutoringGuestLink)(appointment,clientId,recipient.id,d.db);if(guest)url=guest;}

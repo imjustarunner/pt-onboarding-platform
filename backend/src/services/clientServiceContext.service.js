@@ -87,9 +87,14 @@ export async function attachRosterServiceContexts(clients, { agencyIds, provider
   if (!clients.length || !agencyIds.length) return clients;
   const ids = [...new Set(clients.map(row => Number(row.id)))];
   const [services] = await db.execute(`SELECT e.client_id,e.agency_id,e.service_kind,e.label,e.service_status,e.is_active,
-    a.name AS agency_name,o.name AS organization_name,o.organization_type
+    a.name AS agency_name,a.slug AS agency_slug,o.name AS organization_name,o.organization_type,
+    COALESCE(loc.place_of_service, ca.default_place_of_service,
+      CASE WHEN c.agency_id=e.agency_id THEN c.default_place_of_service END) AS default_place_of_service
     FROM client_service_enrollments e JOIN clients c ON c.id=e.client_id JOIN agencies a ON a.id=e.agency_id
     LEFT JOIN agencies o ON o.id=e.organization_id
+    LEFT JOIN client_agency_assignments ca ON ca.client_id=c.id AND ca.agency_id=e.agency_id AND ca.is_active=1
+    LEFT JOIN agency_service_locations loc ON loc.agency_id=e.agency_id AND loc.id=COALESCE(ca.default_service_location_id,
+      CASE WHEN c.agency_id=e.agency_id THEN c.default_service_location_id END)
     WHERE e.client_id IN (${ids.map(() => '?').join(',')}) AND e.agency_id IN (${agencyIds.map(() => '?').join(',')})
     AND (c.agency_id=e.agency_id OR EXISTS (SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=e.agency_id AND ca.is_active=1))
     ${providerId ? 'AND (e.provider_user_id=? OR e.provider_user_id=0)' : ''}`,

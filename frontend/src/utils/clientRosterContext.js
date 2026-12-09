@@ -22,6 +22,26 @@ export function rosterServiceContexts(client = {}) {
   const visible = active.length ? active : rows;
   return [...new Map(visible.map(row => [`${row.agency_id}:${row.service_kind}:${row.organization_name || ''}:${row.service_status}`, row])).values()];
 }
+
+export function rosterClientServices(client = {}, agencyId = null) {
+  return [client, ...(client.linkedCaseloadCharts || [])].flatMap(chart => {
+    const rows = chart.service_contexts || [];
+    const active = rows.filter(row => Number(row.is_active) === 1 && (!row.service_status || row.service_status === 'active'));
+    if (!rows.length && chart.agency_id) {
+      const kind = { clinical: 'counseling', school: 'counseling', learning: 'tutoring', tutoring: 'tutoring' }[chart.client_type];
+      if (kind) active.push({ service_kind: kind, agency_id: chart.agency_id, default_place_of_service: chart.default_place_of_service });
+    }
+    return active.filter(row => !agencyId || Number(row.agency_id) === Number(agencyId))
+      .map(row => ({ ...row, clientId: chart.id }));
+  });
+}
+
+export function serviceRosterSetting(service) {
+  const pos = String(service?.default_place_of_service || '').padStart(2, '0');
+  if (['02', '10'].includes(pos)) return 'Virtual';
+  if (pos === '03') return 'In School';
+  return 'In Office';
+}
 const serviceNames = { counseling:'Clinical', tutoring:'Learning', consultation:'Consulting', coaching:'Coaching' };
 export function chartServiceLabel(kind, label) {
   const name = serviceNames[kind];
