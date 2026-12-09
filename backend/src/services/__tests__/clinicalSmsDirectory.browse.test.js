@@ -8,7 +8,9 @@ vi.mock('../../models/UserCallSettings.model.js',()=>({default:{getByUserId:mock
 vi.mock('../../models/Client.model.js',()=>({default:{findById:mocks.client}}));
 vi.mock('../../models/ClientGuardian.model.js',()=>({default:{listForClient:mocks.guardians}}));
 vi.mock('../clinicalSmsLine.service.js',()=>({availableClinicalSmsLine:mocks.line}));
-vi.mock('../clinicalSmsAccess.service.js',()=>({assertClinicalSmsRecipient:mocks.access}));
+vi.mock('../clinicalSmsAccess.service.js',async importOriginal=>({
+ ...(await importOriginal()),assertClinicalSmsRecipient:mocks.access
+}));
 vi.mock('../providerSmsRelayIdentity.service.js',()=>({resolveRelayFamily:mocks.family}));
 vi.mock('../clinicalSmsSend.service.js',()=>({sendClinicalSms:mocks.preview}));
 import { browseConfirmedSmsRecipients, findConfirmedSmsRecipients } from '../clinicalSmsDirectory.service.js';
@@ -50,7 +52,7 @@ it('keeps old short searches empty and supports a one-letter search in browse mo
  expect(await findConfirmedSmsRecipients({...input,query:'a'})).toEqual([]);
  expect(mocks.execute).not.toHaveBeenCalled();
  await browseConfirmedSmsRecipients({...input,query:'a'});
- expect(mocks.execute.mock.calls[0][1]).toEqual([2,'%a%','%a%','%a%']);
+ expect(mocks.execute.mock.calls[0][1]).toEqual([2,'%a%','%a%','%a%',7,7]);
 });
 it('rechecks sending permission, agency and provider line before loading client names',async()=>{
  mocks.settings.mockResolvedValue({sms_outbound_enabled:false});

@@ -51,6 +51,16 @@ it('checks the real clinical SMS route and consent for a preview without sending
  expect(result).toMatchObject({eligible:true,numberId:1,from:'+17195550200',to:'+17195550100'});
  expect(MessageLog.createOutbound).not.toHaveBeenCalled();expect(Vonage.sendSms).not.toHaveBeenCalled();
 });
+it('keeps an unverified inbound peer read-only even when the client has another reachable number', async () => {
+ const request = {userId: 10, clientId: 4, body: 'Synthetic reply', threadKey: 'sms:v2:client:4:+17195550200:+12025550187'};
+ for (const preview of [true, false]) {
+  await expect(sendClinicalSms({...request, preview})).rejects.toMatchObject({
+   status: 409, message: expect.stringContaining('could not be verified for this client')
+  });
+ }
+ expect(MessageLog.createOutbound).not.toHaveBeenCalled();
+ expect(Vonage.sendSms).not.toHaveBeenCalled();
+});
 it.each([[10, 'Michael'], [11, 'Jamie']])('lets assigned provider %s send with their own name', async (userId, name) => {
  await sendClinicalSms({ userId, clientId: 4, body: 'Sounds good, see you at 3pm.' });
  expect(Vonage.sendSms).toHaveBeenCalledWith(expect.objectContaining({ from: '+17195550200', body: `${name}: Sounds good, see you at 3pm.`, senderFirstName: name }));

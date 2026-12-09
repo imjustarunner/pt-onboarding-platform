@@ -4,6 +4,10 @@ import { resolveClientCaregivers } from './communicationRouting.service.js';
 import { isCommunicationStaffActive } from '../utils/communicationReceptionPolicy.js';
 import { userCanSeeContact } from './contactAccess.service.js';
 
+export function canTextAcrossCaseloads(user) {
+  return ['admin', 'super_admin', 'support', 'clinical_practice_assistant'].includes(String(user?.role || '').toLowerCase());
+}
+
 // Look up the current agency membership; request-body roles never authorize a send.
 export async function assertClinicalSmsRecipient({ user, client = null, contact = null }) {
   const agencyId = Number(client?.agency_id || contact?.agency_id);
@@ -11,7 +15,7 @@ export async function assertClinicalSmsRecipient({ user, client = null, contact 
   if (!agencyId || !isCommunicationStaffActive(user)) return deny();
   const [memberships] = await pool.execute('SELECT user_id FROM user_agencies WHERE user_id = ? AND agency_id = ? AND is_active = TRUE LIMIT 1', [user.id, agencyId]);
   if (!memberships.length) return deny();
-  if (['admin', 'super_admin', 'support', 'clinical_practice_assistant'].includes(String(user.role).toLowerCase())) return;
+  if (canTextAcrossCaseloads(user)) return;
   if (!client && contact?.client_id) client = await Client.findById(contact.client_id, { includeSensitive: false });
   if (contact?.client_id && !client) return deny();
   if (client) {

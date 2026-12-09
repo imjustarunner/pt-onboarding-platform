@@ -99,3 +99,17 @@ it('discards an old recipient list when switching organizations during a pending
  expect(wrapper.text()).toContain('Correct Client');
  expect(wrapper.text()).not.toContain('Old Agency Client');
 });
+
+it('keeps Send disabled and gives chart verification guidance for a completed search with no eligible recipient', async () => {
+ vi.useFakeTimers();
+ api.get.mockImplementation(async url=>({data:url.endsWith('sms-lines')
+  ? {lines:[{agencyId:2,numberId:6}]}
+  : {recipients:[],nextCursor:null}}));
+ wrapper=mount(HubSmsComposer,{props:{agencyId:2}});
+ await flushPromises();
+ await wrapper.get('input[type="search"]').setValue('Synthetic family');
+ await vi.advanceTimersByTimeAsync(301);await flushPromises();
+ expect(wrapper.text()).toContain('Check the family contact and texting permissions in the client chart.');
+ expect(wrapper.get('button[type="submit"]').element.disabled).toBe(true);
+ expect(api.post).not.toHaveBeenCalled();
+});
