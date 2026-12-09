@@ -217,12 +217,25 @@
           @finalized="onIntakeDraftEditorFinalized"
         />
 
-        <div v-show="!showIntakeDraftEditor">
+        <section v-if="archivedDraftOpen && !showIntakeDraftEditor" class="na-session-card" aria-label="Archived draft" data-testid="archived-draft">
+          <h2>Archived draft</h2>
+          <p>Review the saved text below. You can reopen this draft if the appointment still needs a note.</p>
+          <p v-if="inputText" class="na-archived-text">{{ inputText }}</p>
+          <template v-for="(value, section) in workspaceAuthoredText.sections" :key="section">
+            <h3>{{ section }}</h3><p class="na-archived-text">{{ value }}</p>
+          </template>
+          <button class="na-btn-outline" type="button" :disabled="archivingDraft || workspaceHydrateDepth || !draftRevision" @click="reopenArchivedDraft">Reopen this draft for editing</button>
+          <router-link :to="orgTo('/my-schedule')" target="_blank" rel="noopener">Open My Schedule in another tab</router-link>
+          <p v-if="archiveMessage" role="alert">{{ archiveMessage }}</p>
+        </section>
+
+        <div v-if="!archivedDraftOpen" v-show="!showIntakeDraftEditor">
 
         <div v-if="draftSaveConflict" class="error" role="alert" data-testid="draft-save-conflict">
           <p>{{ draftSaveConflict }}</p>
           <p v-if="draftConflictReloadError">{{ draftConflictReloadError }}</p>
-          <button type="button" class="na-btn-outline" :disabled="draftConflictReloading || generating" @click="reloadConflictedDraft">{{ draftConflictReloading ? 'Loading saved version…' : 'Reload saved version' }}</button>
+          <router-link v-if="draftEditingBlocked" :to="{path: noteAidPath({organizationSlug: route.params.organizationSlug}), query: {draftId: String(draftId), agencyId: String(noteAidAgencyId || currentAgencyId)}}" target="_blank" rel="noopener">Open saved draft in another tab</router-link>
+          <button v-else type="button" class="na-btn-outline" :disabled="draftConflictReloading || generating" @click="reloadConflictedDraft">{{ draftConflictReloading ? 'Loading saved version…' : 'Reload saved version' }}</button>
         </div>
 
         <div v-if="therapyContext && hasOpenNote" class="na-context-strip">
@@ -4473,7 +4486,7 @@ async function confirmNarrivaService(){
     narrivaServiceReason.value='';approvalError.value='';invalidateNarrivaReview();await autosave();
   }catch(e){
     if (!isCurrentConfirmation()) return;
-    if (isClinicalDraftRevisionError(e)) { draftSaveConflict.value = clinicalDraftConflictMessage; cancelPendingAutosave(); }
+    pauseRejectedDraft(e);
     narrivaServiceError.value=draftSaveConflict.value || e.response?.data?.error?.message || e.message || 'The encounter service was not changed. Your note and selection are preserved.';
   }
   finally{narrivaServiceSaving.value=false;}
@@ -4632,12 +4645,15 @@ const canLaunchConsentSession = computed(() =>
 const draftId = ref(null);
 const draftRevision = ref(null);
 const draftSaveConflict = ref('');
+const draftEditingBlocked = ref(false);
 const draftSourceUnreadable = ref(false);
 const draftConflictReloading = ref(false);
 const draftConflictReloadError = ref('');
 let workspaceDisposed = false;
 watch(draftId, () => {
   draftRevision.value = null;
+  currentDraftArchivedAt.value = null;
+  draftEditingBlocked.value = false;
   draftSaveConflict.value = '';
   draftSourceUnreadable.value = false;
   draftConflictReloadError.value = '';
@@ -4647,8 +4663,21 @@ function rememberDraftRevision(draft) {
     draftRevision.value = draft.draftRevision || null;
   }
 }
+function pauseRejectedDraft(error) {
+  const code = error?.response?.data?.error?.code;
+  const blocked = code === 'CLINICAL_DRAFT_NOT_EDITABLE' || code === 'CLINICAL_WORK_ARCHIVED';
+  if (!blocked && !isClinicalDraftRevisionError(error)) return false;
+  draftEditingBlocked.value = blocked;
+  draftSaveConflict.value = blocked
+    ? [error.response.data.error.message || 'This draft is no longer editable in this tab.',
+      'Keep this tab open for your unsaved work. Open the saved draft in another tab and compare before continuing.'].join(' ')
+    : clinicalDraftConflictMessage;
+  autosaveRequested = false;
+  cancelPendingAutosave();
+  return true;
+}
 async function reloadConflictedDraft() {
-  if (!draftSaveConflict.value || !draftId.value || draftConflictReloading.value || generating.value || autosaveBusy) return;
+  if (!draftSaveConflict.value || draftEditingBlocked.value || !draftId.value || draftConflictReloading.value || generating.value || autosaveBusy) return;
   if (!window.confirm('Reload the saved version and discard these local changes? Copy any changes you want to keep first.')) return;
   const id = draftId.value, activation = workQueueActivateSeq, load = draftLoadSeq;
   const agencyId = noteAidAgencyId.value || currentAgencyId.value;
@@ -4684,7 +4713,8 @@ const viewingChartNoteIsSigned = computed(() => Boolean(
 const viewingChartNoteReviewed = computed(() => Boolean(
   !viewingChartNoteIsSigned.value && viewingChartNote.value?.providerReview
 ));
-const chartNoteReadOnly = computed(() => !!viewingChartNote.value || !!signedNoteViewerId.value);
+const archivedDraftOpen = computed(() => !!draftId.value && !!currentDraftArchivedAt.value && !signedNoteViewerId.value);
+const chartNoteReadOnly = computed(() => !!viewingChartNote.value || !!signedNoteViewerId.value || archivedDraftOpen.value);
 
 function clearSignedNoteViewer() {
   signedNoteViewerId.value = null;
@@ -6629,7 +6659,6 @@ const noteTypeDisplayLabel = computed(() => {
   return selectedAid.value?.label || 'Progress Note';
 });
 
-const isCurrentDraftArchived = computed(() => !!currentDraftArchivedAt.value);
 
 const configReadyForCollapse = computed(() => {
   return !!(String(dateOfService.value || '').trim() && String(initials.value || '').trim());
@@ -7418,11 +7447,7 @@ const autosave = async ({ forApproval = false, forGeneration = false, confirmRes
     if (status === 404 && targetDraftId) {
       dropMissingDraftFromUi(targetDraftId);
     }
-    if (isClinicalDraftRevisionError(e)) {
-      draftSaveConflict.value = clinicalDraftConflictMessage;
-      autosaveRequested = false;
-      cancelPendingAutosave();
-    }
+    pauseRejectedDraft(e);
     approvalError.value = draftSaveConflict.value || e?.response?.data?.error?.message || e?.message || 'Draft could not be saved. Keep this page open and retry.';
     draftSaveFailure.value = approvalError.value;
   } finally {
@@ -8382,7 +8407,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
       if (narrivaPreGenerationRequired.value) narrivaReviewPhase.value = 'pre_generation';
       draftSaveConflict.value = clinicalDraftConflictMessage;
       cancelPendingAutosave();
-      generateError.value = `The session content changed while generating. Your current text and prior note are preserved. ${clinicalDraftConflictMessage}`;
+      generateError.value = `The session content changed while generating. Your current text and prior note are preserved. ${draftSaveConflict.value}`;
       return;
     }
     outputObj.value = res?.data?.outputJson || null;
@@ -8469,9 +8494,8 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     const base = e.response?.data?.error?.message || e.message || 'Failed to generate note';
     const details = e.response?.data?.error?.details;
     generateError.value = details ? `${base} (${details})` : base;
-    if (isClinicalDraftRevisionError(e)) {
-      draftSaveConflict.value = clinicalDraftConflictMessage;
-      generateError.value = clinicalDraftConflictMessage;
+    if (pauseRejectedDraft(e)) {
+      generateError.value = draftSaveConflict.value;
       cancelPendingAutosave();
       autosaveRequested = false;
     }
@@ -10582,8 +10606,8 @@ async function activateWorkQueueItem(item, { navigationApproval = null } = {}) {
   noteWizardStep.value = 1;
   if (!isFinished) sidebarTab.value = DOC_STATUS.STARTED;
 
-  let reuse = findReusableLocalDraft(item);
-  if (!reuse && item.draftId) {
+  let reuse = item.draftId ? null : findReusableLocalDraft(item);
+  if (item.draftId) {
     try {
       const saved = await fetchWorkspaceDraft(item.draftId, item.agencyId);
       if (saved && draftMatchesWorkQueueItem(saved, item)) reuse = saved;
@@ -10617,6 +10641,7 @@ async function activateWorkQueueItem(item, { navigationApproval = null } = {}) {
     });
     if (seq !== workQueueActivateSeq) return;
     activeWorkQueueItemId.value = item.id;
+    if (reuse.archived_at) return;
     const dosIso = dateOfService.value;
     if (!sessionStartTimeLocal.value && item.timeLabel) {
       const hhmm = timeLabelToHhMm(item.timeLabel);
@@ -10732,16 +10757,9 @@ async function onIntakePlanSigned(approval) {
 }
 
 async function ensureWorkQueueDraft(item) {
-  if (!item) return;
-  if (!item.draftId && !hasActualSessionContext.value && (isProgressAid.value || aidKind(selectedAid.value) === 'crisis')) return;
+  if (!item || item.draftId) return; // Explicit links are loaded by activateWorkQueueItem.
+  if (!hasActualSessionContext.value && (isProgressAid.value || aidKind(selectedAid.value) === 'crisis')) return;
   const requestSeq = workQueueActivateSeq;
-  if (item.draftId) {
-    const linked = (recentDrafts.value || []).find((d) => String(d.id) === String(item.draftId));
-    if (linked && draftMatchesWorkQueueItem(linked, item)) {
-      await loadDraftIntoWorkspace(linked, { preserveWorkQueueItemId: true, expectedClientId: item.clientId });
-      return;
-    }
-  }
   if (draftId.value) {
     const current = (recentDrafts.value || []).find((d) => String(d.id) === String(draftId.value));
     if (current && draftMatchesWorkQueueItem(current, item)) return;
@@ -10794,10 +10812,6 @@ async function ensureWorkQueueDraft(item) {
 function findReusableLocalDraft(item) {
   if (!item) return null;
   const list = recentDrafts.value || [];
-  if (item.draftId) {
-    const linked = list.find((d) => String(d.id) === String(item.draftId));
-    if (linked && draftMatchesWorkQueueItem(linked, item)) return linked;
-  }
   const key = sessionDedupeKey({
     officeEventId: item.officeEventId,
     clinicalSessionId: item.clinicalSessionId,
@@ -10806,7 +10820,8 @@ function findReusableLocalDraft(item) {
     service_code: item.serviceCode
   });
   if (!key) return null;
-  return list.find((d) => sessionDedupeKey(d) === key && draftMatchesWorkQueueItem(d, item)) || null;
+  const matches = list.filter(d => sessionDedupeKey(d) === key && draftMatchesWorkQueueItem(d, item));
+  return matches.find(d => !d.archived_at) || matches[0] || null;
 }
 
 function rememberOpenDraftRoute(id) {
@@ -11238,6 +11253,7 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   draftId.value = d.id || null;
   draftSourceUnreadable.value = looksEncryptedEnvelope(d.input_text) || (typeof d.output_json === 'object' ? d.output_json?._enc === true : looksEncryptedEnvelope(d.output_json));
   draftSaveConflict.value = '';
+  draftEditingBlocked.value = false;
   rememberDraftRevision(d);
   props.demoPresentation?.onSelection?.({kind:'draft',id:draftId.value});
   sessionClinicalSessionId.value = Number(d.clinical_session_id || d.clinicalSessionId || 0) || null;
@@ -11616,32 +11632,40 @@ const loadClinicalNoteIntoWorkspace = async (
   }
 };
 
-const archiveCurrentDraft = async () => {
-  if (!draftId.value || archivingDraft.value) return;
-  const aid = Number(noteAidAgencyId.value || currentAgencyId.value || 0);
-  if (!aid) return;
-  const nextArchived = !isCurrentDraftArchived.value;
+async function reopenArchivedDraft() {
+  if (!archivedDraftOpen.value || !draftRevision.value || archivingDraft.value || isWorkspaceHydrating()) return;
+  const id = draftId.value, revision = draftRevision.value, load = draftLoadSeq, activation = workQueueActivateSeq;
+  const agencyId = noteAidAgencyId.value || currentAgencyId.value;
+  const current = () => !workspaceDisposed && id === draftId.value && load === draftLoadSeq
+    && activation === workQueueActivateSeq && agencyId === (noteAidAgencyId.value || currentAgencyId.value);
+  archivingDraft.value = true;
+  archiveMessage.value = '';
   try {
-    archivingDraft.value = true;
-    archiveMessage.value = '';
-    const res = await api.post(
-      `/clinical-notes/drafts/${draftId.value}/archive`,
-      { agencyId: aid, archived: nextArchived },
-      { skipGlobalLoading: true }
-    );
-    currentDraftArchivedAt.value = res?.data?.draft?.archived_at || (nextArchived ? new Date().toISOString() : null);
-    archiveMessage.value = nextArchived
-      ? 'Moved to Completed. Drafts auto-archive after 7 days and are retained up to 7 years.'
-      : 'Restored to In progress.';
-    if (nextArchived) sidebarTab.value = DOC_STATUS.COMPLETED;
-    else sidebarTab.value = DOC_STATUS.STARTED;
-    await loadRecent();
-  } catch (e) {
-    archiveMessage.value = e.response?.data?.error?.message || 'Failed to update archive status';
-  } finally {
-    archivingDraft.value = false;
-  }
-};
+    const { data } = await api.post(`/clinical-notes/drafts/${id}/archive`, { agencyId, archived: false, expectedRevision: revision }, { skipGlobalLoading: true });
+    if (!current()) return;
+    if (String(data?.draft?.id) !== String(id) || data.draft.archived_at || !data.draft.draftRevision) {
+      throw Error('Reopening could not be confirmed. Open the saved draft in another tab to check its status.');
+    }
+    await loadDraftIntoWorkspace(data.draft, { preserveWorkQueueItemId: !!activeWorkQueueItemId.value, expectedClientId: effectiveClientId.value });
+  } catch (error) {
+    if (!current()) return;
+    archiveMessage.value = error?.response?.data?.error?.message || error.message || 'Could not reopen this draft.';
+    if (error?.response?.data?.error?.code === 'CLINICAL_DRAFT_CONFLICT') {
+      try {
+        const latest = await fetchWorkspaceDraft(id, agencyId);
+        if (!current()) return;
+        if (!latest) {
+          archiveMessage.value = 'This draft is no longer available. Open the appointment from My Schedule.';
+          return;
+        }
+        // This preview is read-only. A changed revision must be shown before any further write.
+        await loadDraftIntoWorkspace(latest, { preserveWorkQueueItemId: !!activeWorkQueueItemId.value, expectedClientId: effectiveClientId.value });
+      } catch {
+        if (current()) archiveMessage.value = 'The saved draft could not be checked. Open the appointment from My Schedule.';
+      }
+    }
+  } finally { archivingDraft.value = false; }
+}
 
 const toggleRecent = async () => {
   showRecent.value = !showRecent.value;
@@ -12379,6 +12403,7 @@ watch(() => [effectiveClientId.value, noteAidAgencyId.value || currentAgencyId.v
 </script>
 
 <style scoped>
+.na-archived-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .na-draft-continuity { margin: .5rem 0; font-size: .875rem; color: #334155; }
 .na-draft-continuity p { line-height: 1.5; }
 .na-recovery-offer { padding: .75rem; border: 1px solid #b9cbd9; border-radius: 6px; background: #f4f8fb; }

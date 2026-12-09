@@ -8,7 +8,7 @@ vi.mock('../../config/database.js',()=>({default:{execute:vi.fn()}}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:vi.fn(),getConnection:vi.fn(async()=>connection)}}));
 vi.mock('../../models/User.model.js',()=>({default:{getAgencies:vi.fn(async()=>[{id:450}])}}));
 vi.mock('../../models/Agency.model.js',()=>({default:{findById:vi.fn(async()=>({id:450}))}}));
-vi.mock('../../models/ClinicalNoteDraft.model.js',()=>({default:{create:vi.fn(),findByIdForUser:vi.fn(),updateForUser:vi.fn()}}));
+vi.mock('../../models/ClinicalNoteDraft.model.js',()=>({default:{create:vi.fn(),findByIdForUser:vi.fn(),updateForUser:vi.fn(),setArchivedForUser:vi.fn()}}));
 vi.mock('../../services/staffCareEligibility.service.js',()=>({readStaffCareEligibility:vi.fn(),requireStaffCareEligibility:vi.fn()}));
 vi.mock('../../utils/noteAidClientAgency.js',()=>({coerceNoteAidAgencyForClient:vi.fn(async()=>({agencyId:450})),canRemapDraftAgency:vi.fn(),listClientAgencyMembershipIds:vi.fn()}));
 vi.mock('../../services/noteAidChartAudit.service.js',()=>({logNoteAidChartEvent:vi.fn()}));
@@ -21,7 +21,7 @@ import { maybeDecryptNotePayload } from '../../services/clinicalNoteCrypto.servi
 import { onSavedDraftCopay } from '../../services/familyLedger/copayAttendance.js';
 import clinicalPool from '../../config/clinicalDatabase.js';
 import ClinicalNoteDraft from '../../models/ClinicalNoteDraft.model.js';
-import { patchClinicalNoteDraft, createClinicalNoteDraft } from '../clinicalNoteGenerator.controller.js';
+import { patchClinicalNoteDraft, createClinicalNoteDraft, archiveClinicalNoteDraft } from '../clinicalNoteGenerator.controller.js';
 
 const canonical={id:140,agency_id:450,client_id:2277,provider_user_id:1433,appointment_id:84,service_code:'90837',source_timezone:'America/Denver',scheduled_start_at:'2026-10-19 15:00:00'};
 let row, source;
@@ -176,4 +176,21 @@ it('serializes the exact acknowledged appointment-link revision after the attend
   const res=response(),next=vi.fn();await createClinicalNoteDraft(req,res,next);
   expect(next).not.toHaveBeenCalled();expect(onSavedDraftCopay).toHaveBeenCalledTimes(1);
   expect(res.json.mock.calls[0][0].draft).toMatchObject({clinical_session_id:140,historyCheckpointId:'22',draftRevision:clinicalDraftRevision(linked),input_text:'Fresh acknowledged text'});
+});
+
+it('reopens only the exact archived revision after checking its current encounter and author', async () => {
+  row.archived_at = new Date('2026-11-12T19:00:00Z');
+  ClinicalNoteDraft.setArchivedForUser.mockResolvedValue({...row,archived_at:null});
+  const req=request(), res=response(), next=vi.fn();
+  req.body={agencyId:450,archived:false,expectedRevision:'before-the-archive'};
+  await archiveClinicalNoteDraft(req,res,next);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({status:409}));
+  expect(ClinicalNoteDraft.setArchivedForUser).not.toHaveBeenCalled();
+  req.body.expectedRevision=clinicalDraftRevision(row);
+  next.mockClear();
+  await archiveClinicalNoteDraft(req,res,next);
+  expect(next).not.toHaveBeenCalled();
+  expect(ClinicalNoteDraft.setArchivedForUser).toHaveBeenCalledWith({userId:req.user.id,draftId:285,archived:false,expectedSnapshot:row});
+  expect(connection.commit).toHaveBeenCalled();
+  expect(res.json.mock.calls[0][0].draft.archived_at).toBeNull();
 });

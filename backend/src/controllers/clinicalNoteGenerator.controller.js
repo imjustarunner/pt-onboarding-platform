@@ -1237,9 +1237,7 @@ export const listRecentClinicalNoteDrafts = async (req, res, next) => {
         return k && signedKeys.has(k);
       })
       .map((d) => d.id);
-    if (retireIds.length && !req.auricwellPreview) {
-      await ClinicalNoteDraft.deleteForUser({ userId: req.user.id, draftIds: retireIds });
-    }
+    // Omit drafts represented by signed notes without deleting retained work on a list read.
     const remaining = (drafts || []).filter((d) => !retireIds.includes(d.id));
     const sanitized = remaining.map((d) => sanitizeDraftRow(d));
     if(sanitized.length) {
@@ -1259,6 +1257,7 @@ export const listRecentClinicalNoteDrafts = async (req, res, next) => {
 };
 
 export const archiveClinicalNoteDraft = async (req, res, next) => {
+  let encounterLock;
   try {
     if (!requireNotSchoolStaff(req, res)) return;
     const errors = validationResult(req);
@@ -1282,18 +1281,33 @@ export const archiveClinicalNoteDraft = async (req, res, next) => {
     }
 
     const archived = req.body?.archived === undefined ? true : !!parseBool(req.body.archived);
+    if (!archived) {
+      if (!existing.archived_at || !req.body.expectedRevision || req.body.expectedRevision !== clinicalDraftRevision(existing)) throw clinicalDraftConflict();
+      if (!existing.client_id && (existing.clinical_session_id || existing.office_event_id)) {
+        return res.status(409).json({ error: { message: 'Verify the client for this appointment before reopening the draft.' } });
+      }
+      if (existing.client_id) await requireNarrivaClient(req.user, agencyId, existing.client_id);
+      encounterLock = await lockDraftTextRestore({ agencyId, clientId: existing.client_id, userId: req.user.id,
+        clinicalSessionId: existing.clinical_session_id, officeEventId: existing.office_event_id, draftId }, { reopening: true });
+    }
     const draft = await ClinicalNoteDraft.setArchivedForUser({
       draftId,
       userId: req.user.id,
-      archived
+      archived,
+      expectedSnapshot: archived ? null : existing
     });
+    if (!archived && !draft) throw clinicalDraftConflict();
+    if (encounterLock) await encounterLock.commit();
     if (!draft) return res.status(404).json({ error: { message: 'Draft not found' } });
 
     res.json({
       draft: sanitizeDraftRow(draft)
     });
   } catch (e) {
+    if (encounterLock) await encounterLock.rollback();
     next(e);
+  } finally {
+    encounterLock?.release();
   }
 };
 

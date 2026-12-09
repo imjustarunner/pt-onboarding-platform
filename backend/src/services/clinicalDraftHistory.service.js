@@ -202,7 +202,7 @@ export function restoredDraftOutput(currentOutput, incomingOutput, { allowGuided
 }
 
 /** Same session-then-note lock order as canonical attachment; caller releases after main CAS. */
-export async function lockDraftTextRestore({ agencyId, clientId, clinicalSessionId, officeEventId = null, draftId = null, userId }, { clinicalDatabase = null } = {}) {
+export async function lockDraftTextRestore({ agencyId, clientId, clinicalSessionId, officeEventId = null, draftId = null, userId }, { clinicalDatabase = null, reopening = false } = {}) {
   if (!clientId) return null;
   const clinical = clinicalDatabase || (await import('../config/clinicalDatabase.js')).default;
   const connection = await clinical.getConnection();
@@ -220,8 +220,10 @@ export async function lockDraftTextRestore({ agencyId, clientId, clinicalSession
     }
     const [[signed]] = await connection.execute(`SELECT id FROM clinical_notes WHERE agency_id=? AND client_id=? AND is_deleted=0
       AND (JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.draftId'))=? OR clinical_session_id=?)
-      AND (provider_signed_at IS NOT NULL OR supervisor_cosigned_at IS NOT NULL OR content_review_source='provider_review' OR is_legal_hold=1) LIMIT 1 FOR UPDATE`,
+      ${reopening ? '' : "AND (provider_signed_at IS NOT NULL OR supervisor_cosigned_at IS NOT NULL OR content_review_source='provider_review' OR is_legal_hold=1)"}
+      LIMIT 1 FOR UPDATE`,
       [agencyId, clientId, String(draftId || 0), clinicalSessionId || 0]);
+    if (signed && reopening) throw fail(409, 'This appointment already has a chart note. Open it from My Schedule.', 'CLINICAL_DRAFT_NOT_EDITABLE');
     if (signed) throw fail(409, 'This encounter already has a signed, provider-reviewed, or protected clinical record. Use its amendment workflow.', 'CLINICAL_DRAFT_NOT_EDITABLE');
     return connection;
   } catch (error) {
