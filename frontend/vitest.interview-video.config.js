@@ -11,6 +11,7 @@ export default {
     'src/components/supervision/__tests__/SupervisionLeaveControls.test.js',
     'src/components/supervision/__tests__/SupervisionVideoLobbyPanel.test.js',
     'src/views/__tests__/hire.applicantInterview.test.js',
+    'src/views/__tests__/hire.interview.test.js',
     'src/views/__tests__/InterviewStaffJoin.test.js',
     'src/views/__tests__/MeetingJoinEntry.test.js',
     'src/views/teamMeeting/__tests__/*.test.js',

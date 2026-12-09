@@ -325,7 +325,7 @@
       </div>
 
       <div
-        v-if="automuteNoticeVisible && canSelfUnmute"
+        v-if="automuteNoticeVisible && canSelfUnmute && !(interviewRoom && focusCandidate)"
         class="vsr__automute-modal"
         role="alertdialog"
         aria-modal="true"
@@ -493,6 +493,9 @@
             @click="sendReaction(rx)"
           >{{ rx }}</button>
         </div>
+        <button v-if="focusCandidate && allowTileFocus && !lobbyMode" type="button" class="vsr__ctrl"
+          :aria-pressed="tileFocus === 'remote' && !selectedRemoteStreamId && !screenFocused"
+          @click="focusApplicant">Focus applicant</button>
         <div v-if="allowTileFocus || showLayoutControls || videoFullscreen" class="vsr__layout-wrap">
           <button
             ref="layoutMenuButton"
@@ -916,7 +919,7 @@ const thumbnailKeys = computed(() => {
     ...(showLocalOnStage.value ? ['local'] : [])].filter(key => key !== featured);
 });
 const thumbnailGrid = computed(() => {
-  const maxSide = mini.value ? 64 : 120;
+  const maxSide = mini.value ? 64 : props.focusCandidate && stageSize.value.width < 400 ? 72 : 120;
   const columns = Math.max(1, Math.min(thumbnailKeys.value.length, Math.floor(stageSize.value.width / (maxSide + 6))));
   const side = Math.max(1, Math.min(maxSide, Math.floor((stageSize.value.width - 6 * (columns + 1)) / columns)));
   return { columns, side, rows: Math.ceil(thumbnailKeys.value.length / columns) };
@@ -1732,6 +1735,12 @@ function setVideoFullscreen(on) {
   videoFullscreen.value = !!on;
   emit('update:videoFullscreen', !!on);
   layoutMenuOpen.value = false;
+}
+
+function focusApplicant() {
+  selectedRemoteStreamId.value = '';
+  prioritizeScreen.value = false;
+  setTileFocus('remote');
 }
 
 function applyLayoutOption(opt) {

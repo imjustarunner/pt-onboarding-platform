@@ -193,7 +193,7 @@ describe('VideoSessionRoom connection lifecycle', () => {
   it('features the interview candidate after hosts join first, with every interviewer in a thumbnail', async () => {
     const wrapper = mount(VideoSessionRoom, {
       props: { applicationId: '11111111-1111-4111-8111-111111111111', sessionId: 'interview', token: 'eyJ.test.token',
-        tileFocus: 'remote', focusCandidate: true, preserveVideoAspect: true, playJoinTone: false }
+        tileFocus: 'remote', focusCandidate: true, allowTileFocus: true, preserveVideoAspect: true, playJoinTone: false }
     });
     await flushPromises();
     await vi.dynamicImportSettled();
@@ -217,6 +217,11 @@ describe('VideoSessionRoom connection lifecycle', () => {
     const thumbnailRows = wrapper.videoDOM.findAll('.vsr__tile--pip').map(tile => Number(tile.element.style.gridRow)).sort();
     expect(thumbnailRows).toEqual([1, 2, 3]);
     expect(videoSdk.session.subscribe.mock.calls.every(call => call[2].fitMode === 'contain')).toBe(true);
+    await wrapper.videoDOM.get(`[aria-label="Enlarge host's video"]`).trigger('click');
+    expect(wrapper.videoDOM.find('.vsr__tile--featured').text()).toContain('host');
+    await wrapper.videoDOM.findAll('button').find(b => b.text() === 'Focus applicant').trigger('click');
+    expect(wrapper.videoDOM.find('.vsr__tile--featured').text()).toContain('candidate');
+    expect(videoSdk.session.disconnect).not.toHaveBeenCalled();
     // Candidate keeps the same position when the camera is disabled or re-enabled.
     videoSdk.session._handlers.streamPropertyChanged({stream: {streamId:'candidate'}, changedProperty:'hasVideo', newValue:false});
     await flushPromises();
@@ -224,6 +229,18 @@ describe('VideoSessionRoom connection lifecycle', () => {
     await wrapper.setProps({ tileFocus:'equal', focusCandidate:false });
     expect(wrapper.videoDOM.find('.vsr__stage--grid').exists()).toBe(true);
     expect(wrapper.videoDOM.findAll('.vsr__tile--featured')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it('lets a muted interviewer use the room without dismissing a microphone dialog', async () => {
+    const wrapper = mount(VideoSessionRoom, { props: {
+      autoConnect: false, interviewRoom: true, focusCandidate: true, startMuted: true, allowTileFocus: true
+    } });
+    expect(wrapper.videoDOM.find('.vsr__automute-modal').exists()).toBe(false);
+    expect(wrapper.videoDOM.find('.vsr__muted-banner').exists()).toBe(true);
+    await wrapper.videoDOM.findAll('button').find(b => b.text() === 'Focus applicant').trigger('click');
+    expect(wrapper.emitted('update:tileFocus').at(-1)).toEqual(['remote']);
+    expect(wrapper.vm.publishAudio).toBe(false);
     wrapper.unmount();
   });
 

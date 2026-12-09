@@ -3,12 +3,15 @@
     <Teleport :to="briefTeleportTarget || 'body'" :disabled="!briefTeleportTarget">
     <div class="ilw-brief" :class="{ dark }">
       <h3>{{ candidateName || 'Candidate brief' }}</h3><p class="muted small">{{ candidateRole }} · Interviewers only</p>
+      <p v-if="briefLoading" role="status">Loading candidate information…</p>
+      <p v-else-if="briefError" role="alert">{{ briefError }} <button type="button" class="ilw-btn" @click="loadResumeSummary">Retry candidate information</button></p>
+      <template v-if="interviewId && !briefLoading && !briefError">
       <section class="ilw-highlights" aria-label="Candidate strengths">
         <h4>Strengths</h4>
         <ul v-if="strengthItems.length" class="ilw-resume-list ilw-strengths">
           <li v-for="(strength, index) in strengthItems.slice(0, 3)" :key="index">{{ strength }}</li>
         </ul>
-        <p v-else class="muted small">{{ loading ? 'Loading candidate strengths…' : 'No pre-screen strengths recorded yet.' }}</p>
+        <p v-else class="muted small">No pre-screen strengths recorded yet.</p>
       </section>
       <div class="ilw-brief-nav">
         <button type="button" class="ilw-brief-tab" :class="{ active: briefPage === 0 }" @click="briefPage = 0">
@@ -65,6 +68,7 @@
           <p v-else class="muted small">No gaps flagged in pre-screen yet.</p>
         </div>
       </div>
+      </template>
     </div>
 
     </Teleport>
@@ -81,7 +85,7 @@
         <strong>New internal message{{ unreadChat > 1 ? 's' : '' }} · {{ unreadChat }}</strong><span>Interviewers only</span><button class="ilw-btn" @click="openTeamChat">Open team chat</button>
       </div>
     </Teleport>
-    <p class="ilw-save-status" role="status">{{ saving ? 'Saving…' : saveStatus }} · Interviewers only</p>
+    <p v-if="interviewId" class="ilw-save-status" role="status">{{ saving ? 'Saving…' : saveStatus }} · Interviewers only</p>
     <div class="ilw-tabs">
       <button
         v-for="t in tabs"
@@ -96,7 +100,10 @@
       </button>
     </div>
 
-    <div v-if="loading" class="ilw-empty">Loading interview workspace…</div>
+    <div v-if="loading" class="ilw-empty" role="status">Loading interview workspace…</div>
+    <div v-else-if="loadError" class="ilw-error" role="alert">
+      {{ loadError }} <button type="button" class="ilw-btn" @click="load">Retry interview guide</button>
+    </div>
     <div v-if="error" class="ilw-error" role="alert">{{ error }} <button class="ilw-btn" @click="saveArtifacts">Retry save</button></div>
     <template v-if="!loading && interviewId">
       <InterviewPhotoDocuments v-if="capturePhoto" :interview-id="interviewId" :capture-photo="capturePhoto" />
@@ -206,6 +213,7 @@
         <p class="muted small" style="margin-bottom:8px;">
           Live speech is captured from the video room. Summary, action items, and quoted pay/schedule statements are generated when transcription stops or the scorecard is finalized.
         </p>
+        <p v-if="transcriptError" role="alert">{{ transcriptError }}</p>
         <div v-if="meetingSummary" class="ilw-intel-block">
           <div class="ilw-brief-title">Interview summary & artifacts</div>
           <pre class="ilw-transcript-pre">{{ meetingSummary }}</pre>
@@ -294,7 +302,13 @@ const tabs = [
   { id: 'chat', label: 'Team chat' }
 ];
 const activeTab = ref('flow');
+function showGuide() { activeTab.value = 'flow'; }
 const loading = ref(false);
+const loadError = ref('');
+const briefLoading = ref(false);
+const briefError = ref('');
+// A slow interview service should only affect its own panel, including on retry.
+const panelRead = { skipGlobalLoading: true, timeout: 15000 };
 const saving = ref(false);
 const finalizing = ref(false);
 const endingGuest = ref(false);
@@ -334,6 +348,7 @@ const meetingTranscript = ref('');
 const meetingSummary = ref('');
 const meetingActionItems = ref([]);
 const transcriptLoading = ref(false);
+const transcriptError = ref('');
 let autosaveTimer = null;
 let pollTimer = null;
 let saveChain = Promise.resolve(true);
@@ -365,32 +380,36 @@ const averageDisplay = computed(() => {
 const agencyParam = computed(() => (props.agencyId ? { agencyId: props.agencyId } : {}));
 
 onMounted(async () => {
-  await nextTick();
-  briefTeleportTarget.value = props.briefTarget ? document.querySelector(props.briefTarget) : null;
-  await load();
   pollTimer = setInterval(refreshShared, 5000);
+  await nextTick();
+  if (!pollTimer) return;
+  briefTeleportTarget.value = props.briefTarget ? document.querySelector(props.briefTarget) : null;
+  void load();
 });
-watch(() => props.eventId, load);
+// The meeting view keys this component by event so drafts and pending reads belong to one interview.
 
 onUnmounted(() => {
   if (autosaveTimer) clearTimeout(autosaveTimer);
-  if (pollTimer) clearInterval(pollTimer);
+  clearInterval(pollTimer);
+  pollTimer = null;
   documentRequest++;
   saveArtifacts();
 });
 
 async function load() {
-  if (!props.eventId) return;
+  if (!props.eventId || loading.value) return;
   loading.value = true;
-  error.value = '';
+  loadError.value = '';
   try {
     const r = await api.get(`/hiring/interview-hub/by-schedule-event/${props.eventId}`, {
-      params: agencyParam.value
+      ...panelRead, params: agencyParam.value
     });
+    if (!pollTimer) return;
     const data = r.data?.data || r.data || {};
     salutationPool.value = data.template?.salutation_pool_json || [];
     icebreakerPool.value = data.template?.icebreaker_pool_json || [];
     interviewId.value = data.interview?.id || null;
+    if (!interviewId.value) throw new Error('Missing interview');
     candidateUserId.value = data.interview?.candidate_user_id || data.interview?.candidateUserId || null;
     const flow = data.flow || data.artifact?.flow_state_json || {};
     flowSections.value = Array.isArray(flow.sections) ? flow.sections : normalizeFlow(flow);
@@ -417,29 +436,29 @@ async function load() {
 
     receiveTeamChat(data.artifact?.team_chat_json, true);
     guestAccessEnded.value = !!(data?.interview?.guest_access_ended_at);
-    await loadResumeSummary();
-    await loadMeetingNotes();
     emit('loaded', data);
+    void loadResumeSummary();
+    if (activeTab.value === 'transcript') void loadMeetingNotes();
   } catch (e) {
-    error.value = e.response?.data?.error?.message
+    loadError.value = e.response?.data?.error?.message
       || e.response?.data?.message
-      || 'Interview workspace unavailable for this meeting.';
+      || 'The interview guide could not be loaded. You can retry while staying in the call.';
   } finally {
     loading.value = false;
   }
 }
 
 async function loadMeetingNotes() {
-  if (!props.eventId) return;
+  if (!interviewId.value || transcriptLoading.value) return;
   transcriptLoading.value = true;
+  transcriptError.value = '';
   try {
-    const notesR = await api.get(`/team-meetings/${props.eventId}/notes`, { skipGlobalLoading: true });
+    const notesR = await api.get(`/team-meetings/${props.eventId}/notes`, panelRead);
     meetingTranscript.value = String(notesR.data?.transcript || '').trim();
     meetingSummary.value = String(notesR.data?.summary || '').trim();
     if (interviewId.value) {
       const artR = await api.get(`/hiring/interview-hub/interviews/${interviewId.value}/artifacts`, {
-        params: agencyParam.value,
-        skipGlobalLoading: true
+        ...panelRead, params: agencyParam.value
       });
       const art = artR.data?.data || artR.data || {};
       if (art.transcript_summary && !meetingSummary.value) {
@@ -449,16 +468,18 @@ async function loadMeetingNotes() {
       meetingActionItems.value = Array.isArray(items) ? items : [];
     }
   } catch {
-    meetingTranscript.value = meetingTranscript.value || '';
+    transcriptError.value = 'The latest transcript and summary could not be loaded. Select Refresh to try again.';
   } finally {
     transcriptLoading.value = false;
   }
 }
 
 async function loadResumeSummary() {
-  if (!interviewId.value) return;
+  if (!interviewId.value || briefLoading.value) return;
+  briefLoading.value = true;
+  briefError.value = '';
   try {
-    const response = await api.get(`/hiring/interview-hub/interviews/${interviewId.value}/brief`, {skipGlobalLoading:true});
+    const response = await api.get(`/hiring/interview-hub/interviews/${interviewId.value}/brief`, panelRead);
     const brief = response.data?.data || {};
     candidateName.value = brief.candidateName || '';
     candidateRole.value = brief.role || '';
@@ -470,7 +491,11 @@ async function loadResumeSummary() {
     researchBrief.value = digest.researchBrief;
     strengthItems.value = digest.strengths;
     weaknessItems.value = digest.weaknesses;
-  } catch { documentError.value = 'Candidate materials could not be loaded. Reopen the workspace to retry.'; }
+  } catch {
+    briefError.value = 'Candidate materials could not be loaded.';
+  } finally {
+    briefLoading.value = false;
+  }
 }
 
 function closeDocument() {
@@ -686,6 +711,7 @@ function formatWhen(v) {
     return '';
   }
 }
+defineExpose({ showGuide });
 </script>
 
 <style scoped>

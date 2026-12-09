@@ -92,3 +92,47 @@ it('rates the saved job guide rather than replacing it with current agency crite
  await wrapper.findAll('button').find(b=>b.text()==='Save progress').trigger('click');await flushPromises();
  expect(api.put).toHaveBeenCalledWith('/hiring/interview-hub/interviews/4/artifacts',expect.objectContaining({myRatings:{clinical:4}}),{skipGlobalLoading:true});
 });
+
+it('lets staff show a question and use team chat while candidate materials and transcript are pending', async () => {
+  const previous = api.get.getMockImplementation();
+  let releaseBrief;
+  api.get.mockImplementation(async (url) => {
+    if (url.endsWith('/brief')) return new Promise(resolve => { releaseBrief = resolve; });
+    if (url.endsWith('/notes')) return new Promise(() => {});
+    if (url.includes('by-schedule-event')) return { data: { data: { interview: { id: 4 },
+      flow: { sections: [{key:'standard',label:'Questions',questions:[{key:'a',text:'How do you collaborate?'}]}] }
+    } } };
+    return previous(url);
+  });
+  api.put.mockResolvedValue({data:{question:{id:1,text:'How do you collaborate?'}}});
+  wrapper = mount(InterviewLiveWorkspace, {props:{eventId:9}});
+  await flushPromises();
+  expect(api.get.mock.calls.some(([url]) => url.endsWith('/notes'))).toBe(false);
+  await wrapper.get('[aria-label="Show question: How do you collaborate?"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.ilw-shared-question').text()).toContain('How do you collaborate?');
+  await wrapper.findAll('.ilw-tab').find(b => b.text() === 'Transcript').trigger('click');
+  expect(api.get.mock.calls.some(([url]) => url.endsWith('/notes'))).toBe(true);
+  await wrapper.findAll('.ilw-tab').find(b => b.text() === 'Team chat').trigger('click');
+  expect(wrapper.get('.ilw-chat').isVisible()).toBe(true);
+  releaseBrief({data:{data:{candidateName:'Example Applicant'}}});
+  await flushPromises();
+  expect(wrapper.text()).toContain('Example Applicant');
+});
+
+it('retries a failed guide read in place without submitting a save', async () => {
+  const previous = api.get.getMockImplementation();
+  let attempts = 0;
+  api.get.mockImplementation(async url => {
+    if (url.includes('by-schedule-event') && ++attempts === 1) throw new Error('Request timed out');
+    return previous(url);
+  });
+  wrapper = mount(InterviewLiveWorkspace, {props:{eventId:9}});
+  await flushPromises();
+  expect(wrapper.text()).not.toContain('Progress saved');
+  await wrapper.get('.ilw-error button').trigger('click');
+  await flushPromises();
+  expect(attempts).toBe(2);
+  expect(wrapper.get('.ilw-panel h4').text()).toBe('Interview guide');
+  expect(api.put).not.toHaveBeenCalled();
+});

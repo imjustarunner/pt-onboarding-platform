@@ -212,6 +212,11 @@
         </button>
       </Teleport>
       <MeetingDialInPanel v-if="!videoFullscreen && !showEmployeeLogin && resolvedEventId && canUseMeetingDialIn" meeting-type="team-meeting" :meeting-id="Number(resolvedEventId)" />
+      <nav v-if="isInterviewMeeting && canSeeFullWorkspace && !isInLobby && !videoFullscreen" class="interview-jumps" aria-label="Interview sections">
+        <button type="button" @click="jumpToInterviewSection('video')">Video</button>
+        <button type="button" @click="jumpToInterviewSection('tools')">Interview guide</button>
+        <button type="button" @click="jumpToInterviewSection('brief')">Candidate info</button>
+      </nav>
       <div
         class="join-session-layout"
         :class="{
@@ -222,13 +227,13 @@
           'join-session-layout--video-fs': videoFullscreen
         }"
       >
-        <aside v-if="isInterviewMeeting && canSeeFullWorkspace && !isInLobby && !videoFullscreen" id="interview-candidate-brief" class="interview-candidate-brief" aria-label="Candidate materials">
+        <aside v-if="isInterviewMeeting && canSeeFullWorkspace && !isInLobby && !videoFullscreen" id="interview-candidate-brief" tabindex="-1" class="interview-candidate-brief" aria-label="Candidate materials">
           <div v-if="sharedInterviewQuestion?.text" class="interview-question-preview">
             <p>Applicant’s question view</p>
             <InterviewQuestionCard :question="sharedInterviewQuestion" variant="panel" />
           </div>
         </aside>
-        <div class="join-video" :class="{ 'join-video--lobby': isInLobby && !videoFullscreen }">
+        <div ref="videoColumn" tabindex="-1" class="join-video" :class="{ 'join-video--lobby': isInLobby && !videoFullscreen }">
           <!-- Admission controls stay above the video so flex layout cannot squeeze them away. -->
           <SupervisionVideoLobbyPanel
             v-if="canAdmitParticipants && resolvedEventId && !meetingCompletedAt"
@@ -365,8 +370,8 @@
             >×</button>
           </div>
 
-          <div v-if="isInterviewMeeting" class="join-workspace__body join-workspace__body--stack">
-            <InterviewLiveWorkspace
+          <div v-if="isInterviewMeeting" class="join-workspace__body join-workspace__body--stack" ref="interviewTools" tabindex="-1">
+            <InterviewLiveWorkspace :key="resolvedEventId" ref="interviewWorkspace"
               brief-target="#interview-candidate-brief"
               :capture-photo="captureInterviewerPhoto"
               :event-id="resolvedEventId"
@@ -906,6 +911,19 @@ const addAttendeeError = ref('');
 const tileFocus = ref('equal');
 const videoFullscreen = ref(false);
 const sharedInterviewQuestion = ref(null);
+const videoColumn = ref(null);
+const interviewTools = ref(null);
+const interviewWorkspace = ref(null);
+function jumpToInterviewSection(section) {
+  if (section === 'tools') interviewWorkspace.value?.showGuide();
+  const target = section === 'tools' ? interviewTools.value : section === 'video'
+    ? videoColumn.value : document.getElementById('interview-candidate-brief');
+  if (!target) return;
+  const layout = target.closest('.join-session-layout');
+  target.focus({ preventScroll: true });
+  if (layout) layout.scrollTop += target.getBoundingClientRect().top - layout.getBoundingClientRect().top;
+  target.scrollTop = 0;
+}
 const detailsRequested = ref(false);
 const screenSharing = ref(false);
 let contentRevealPending = false;
@@ -3141,15 +3159,36 @@ onUnmounted(() => {
 <style scoped>
 .join-session-layout--interview { grid-template-columns: minmax(230px, 290px) minmax(0, 1fr) minmax(330px, 410px); }
 .join-session-layout--interview .join-workspace { background: #172332; }
-.join-session-layout--interview .join-video__stage:not(.join-video__stage--collapsed) { flex: 1 1 0; min-height: 320px; }
-.join-session-layout--interview .join-video__stage > :deep(.supervision-video-room) { height: 100%; min-height: 0; }
-.join-session-layout--interview .join-video > :deep(.interview-shared-chat) { position: sticky; bottom: 0; z-index: 4; flex: 0 0 clamp(160px, 23dvh, 220px); height: clamp(160px, 23dvh, 220px); }
+.join-team-meeting-view--interview { overflow: clip; }
+.join-team-meeting-view--interview .join-header { position: relative; }
+.join-team-meeting-view--interview .join-header > .interview-leave {
+  position: absolute; top: 50%; right: 0; transform: translateY(-50%);
+}
+.interview-jumps { display: none; }
+.join-session-layout--interview .join-video__stage:not(.join-video__stage--collapsed) {
+  display: flex; flex-direction: column; flex: 1 0 auto; min-height: 0;
+}
+.join-session-layout--interview .join-video__stage > :deep(.supervision-video-room),
+.join-session-layout--interview .join-video__stage :deep(.vsr:not(.vsr--mini-window):not(.vsr--fullscreen)) {
+  height: auto; flex: 1 0 auto; min-height: 0;
+}
+.join-session-layout--interview .join-video__stage:not(.join-video__stage--collapsed) :deep(.vsr__viewport) { flex: 1 0 auto; }
+.join-session-layout--interview .join-video__stage :deep(.vsr__stage:not(.vsr__stage--strip):not(.vsr__stage--focus-collapsed)) {
+  flex: 1 0 clamp(300px, 42dvh, 580px);
+}
+.join-session-layout--interview .join-video > :deep(.interview-shared-chat) {
+  position: static; flex: 0 0 clamp(160px, 23dvh, 220px); height: clamp(160px, 23dvh, 220px);
+}
 .interview-question-preview { padding: 10px; background: #172332; }
 .interview-question-preview > p { margin: 0 0 8px; color: #cbbdff; font-size: .8rem; }
 .join-session-layout--interview .join-workspace__body > * { flex-shrink: 0; }
 .join-interview-support summary { cursor: pointer; padding: 4px 0; font-weight: 600; }
 .join-interview-support[open] summary { margin-bottom: 12px; }
 .interview-candidate-brief { min-width: 0; overflow: auto; border-radius: 12px; }
+@media (max-width: 1250px) {
+  .interview-jumps { display: flex; flex-wrap: wrap; gap: 6px; }
+  .interview-jumps button { padding: 6px 12px; border: 1px solid #708e83; border-radius: 8px; background: #183c32; color: white; font: inherit; cursor: pointer; }
+}
 @media (min-width: 901px) and (max-width: 1250px) {
   .join-session-layout--interview { grid-template-columns: minmax(0, 1fr) minmax(330px, 390px); grid-template-rows: minmax(500px, 1fr) auto; overflow: auto; }
   .interview-candidate-brief { grid-column: 1; grid-row: 2; max-height: 340px; }
@@ -3157,8 +3196,10 @@ onUnmounted(() => {
 }
 @media (max-width: 900px) {
   .join-session-layout--interview { display: flex; flex-direction: column; overflow: auto; }
-  .join-session-layout--interview .join-video { order: 0; min-height: 560px; height: 75dvh; flex: 0 0 auto; }
-  .interview-candidate-brief { order: 1; max-height: 40vh; flex: 0 0 auto; }
-  .join-session-layout--interview .join-workspace { order: 2; min-height: 60vh; max-height: none; flex: 0 0 auto; }
+  .join-session-layout--interview .join-video { order: 0; min-height: 0; height: auto; flex: 0 0 auto; overflow: visible; }
+  .join-session-layout--interview .join-host-lobby { position: static; }
+  .interview-candidate-brief { order: 2; flex: 0 0 auto; overflow: visible; }
+  .join-session-layout--interview .join-workspace { order: 1; max-height: none; flex: 0 0 auto; overflow: visible; }
+  .join-session-layout--interview .join-workspace__body { overflow: visible; }
 }
 </style>
