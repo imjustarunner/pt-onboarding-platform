@@ -314,12 +314,14 @@ class ClinicalNoteDraft {
     // Generated text must never overwrite a newer autosave or a deleted/archived
     // draft. Compare the original persisted bytes and scope in the same UPDATE.
     const snapshotColumns = CLINICAL_DRAFT_SNAPSHOT_COLUMNS;
+    const reopening = patch.archivedAt === null;
+    if (reopening && !expectedSnapshot?.archived_at) throw clinicalDraftConflict();
     const snapshotWhere = expectedSnapshot ? snapshotColumns.map(column => CLINICAL_DRAFT_BINARY_COLUMNS.has(column) ? `BINARY ${column} <=> BINARY ?` : `${column} <=> ?`).join(' AND ') : '';
     if (expectedSnapshot) values.push(...snapshotColumns.map(column => expectedSnapshot[column] ?? null));
     const sql =
       `UPDATE clinical_note_drafts
        SET ${updates.join(', ')}
-       WHERE id = ? AND user_id = ?${snapshotWhere ? ` AND archived_at IS NULL AND ${snapshotWhere}` : ''}
+       WHERE id = ? AND user_id = ?${snapshotWhere ? ` AND archived_at IS ${reopening ? 'NOT NULL' : 'NULL'} AND ${snapshotWhere}` : ''}
        LIMIT 1`;
 
     if (expectedSnapshot || clinicalDraftHistoryEnabled()) {
@@ -330,7 +332,18 @@ class ClinicalNoteDraft {
       const db = await pool.getConnection();
       try {
         await db.beginTransaction();
-        await assertClinicalWorkActive({ id, archiveResourceType: 'draft' }, { db, currentRead: true });
+        await assertClinicalWorkActive({ ...expectedSnapshot, id, archiveResourceType: 'draft' }, { db, currentRead: true });
+        if (reopening) {
+          const [other] = await db.execute(`SELECT id FROM clinical_note_drafts
+            WHERE id<>? AND user_id=? AND (agency_id <=> ? OR agency_id IS NULL OR ? IS NULL) AND client_id <=> ?
+            AND archived_at IS NULL AND (clinical_session_id=? OR office_event_id=?) LIMIT 1 FOR UPDATE`,
+            [id, uid, expectedSnapshot.agency_id, expectedSnapshot.agency_id, expectedSnapshot.client_id, expectedSnapshot.clinical_session_id, expectedSnapshot.office_event_id]);
+          const [finished] = await db.execute(`SELECT id FROM note_aid_work_queue_items
+            WHERE user_id=? AND draft_id=? AND (status='signed' OR clinical_note_id IS NOT NULL) LIMIT 1 FOR UPDATE`, [uid, id]);
+          if (other.length || finished.length) {
+            throw Object.assign(new Error('This appointment already has another note. Open it from My Schedule.'), { status: 409, code: 'CLINICAL_DRAFT_NOT_EDITABLE' });
+          }
+        }
         const provenance = { actorUserId: uid, eventType: patch.archivedAt === null ? 'reopened' : patch.archivedAt !== undefined ? 'archived' : 'saved', ...history };
         if (clinicalDraftHistoryEnabled()) {
           const [[before]] = await db.execute('SELECT * FROM clinical_note_drafts WHERE id=? AND user_id=? FOR UPDATE', [id, uid]);
@@ -531,25 +544,23 @@ class ClinicalNoteDraft {
     return rows || [];
   }
 
-  static async setArchivedForUser({ draftId, userId, archived }) {
+  static async setArchivedForUser({ draftId, userId, archived, expectedSnapshot = null }) {
     return this.updateForUser({
       draftId,
       userId,
+      expectedSnapshot,
       patch: { archivedAt: archived ? true : null }
     });
   }
 
-  /** Soft-archive active drafts older than N days (does not delete). */
+  /** Soft-archive idle drafts outside the unfinished work queue. */
   static async autoArchiveOlderThanDays({ days = 7 }) {
     const d = Math.max(1, Math.min(365, Number(days) || 7));
-    if (clinicalDraftHistoryEnabled()) return retainedLifecycle('archived_at IS NULL AND created_at < (NOW() - INTERVAL ? DAY)', [d], { automationPrincipal: 'clinical-note-draft-cleanup' });
-    const [result] = await pool.execute(
-      `UPDATE clinical_note_drafts
-       SET archived_at = NOW()
-       WHERE archived_at IS NULL
-         AND created_at < (NOW() - INTERVAL ? DAY)`,
-      [d]
-    );
+    const eligible = `archived_at IS NULL AND COALESCE(updated_at,created_at) < NOW() - INTERVAL ? DAY
+      AND NOT EXISTS (SELECT 1 FROM note_aid_work_queue_items q WHERE q.user_id=clinical_note_drafts.user_id
+        AND q.draft_id=clinical_note_drafts.id AND q.clinical_note_id IS NULL AND q.status IN ('not_started','started','completed'))`;
+    if (clinicalDraftHistoryEnabled()) return retainedLifecycle(eligible, [d], { automationPrincipal: 'clinical-note-draft-cleanup' });
+    const [result] = await pool.execute(`UPDATE clinical_note_drafts SET archived_at=NOW() WHERE ${eligible}`, [d]);
     return Number(result?.affectedRows || 0);
   }
 

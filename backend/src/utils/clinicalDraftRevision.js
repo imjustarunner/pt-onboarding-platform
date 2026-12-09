@@ -29,7 +29,7 @@ export function clinicalDraftConflict() {
 
 export function assertClinicalDraftRevision(row, expectedRevision) {
   if (row?.archived_at) {
-    throw Object.assign(new Error('This draft has been archived. Reopen its current record before editing; your unsaved text has not been applied.'), {
+    throw Object.assign(new Error('This draft has been archived. The latest edits in this tab have not been saved.'), {
       status: 409, code: 'CLINICAL_DRAFT_NOT_EDITABLE'
     });
   }
