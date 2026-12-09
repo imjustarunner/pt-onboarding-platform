@@ -2650,6 +2650,7 @@ export const putMeetingParticipantPreferences = async (req,res,next) => {
   try {
     const event=await ProviderScheduleEvent.findById(Number(req.params.eventId));
     if(!event || !await canAccessTeamMeeting(req,event))return res.status(403).json({error:{message:'Access denied'}});
+    if(isScheduledTraining(event) && !await hasActiveMeetingMembership(event.agency_id,req.user.id))return res.status(403).json({error:{message:'Active training agency membership required.'}});
     const admin=['admin','super_admin','superadmin'].includes(String(req.user.role||'').toLowerCase());
     const trainingOrganizer = isScheduledTraining(event) && Number(event.created_by_user_id)===Number(req.user.id) && canScheduleTraining(req.user);
     if(Number(event.provider_id)!==Number(req.user.id)&&!admin&&!trainingOrganizer)return res.status(403).json({error:{message:'Only the scheduler or an administrator may change participants.'}});

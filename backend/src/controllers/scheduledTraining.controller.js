@@ -40,6 +40,7 @@ export const getTraining = async(req,res,next) => {
 export const updateTrainingPayPolicy = async(req,res,next) => {
   try {
     const {event,canManageSchedule}=await trainingAccess(Number(req.params.eventId),req.user,{visible:true});
+    if (!await hasActiveMeetingMembership(event.agency_id,req.user.id)) throw trainingError(403,'Active training agency membership required.');
     const organizer=canManageSchedule && Number(event.created_by_user_id)===Number(req.user.id);
     if (!organizer && Number(event.provider_id)!==Number(req.user.id)) throw trainingError(403,'Only the organizer or lead trainer may change training pay.');
     const policy=validateTrainingPayPolicy(req.body.trainingPayPolicy);
