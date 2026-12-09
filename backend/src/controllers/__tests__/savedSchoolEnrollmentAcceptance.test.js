@@ -8,7 +8,8 @@ vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
 vi.mock('../../models/UserActivityLog.model.js', () => ({ default: { logActivity: m.audit } }));
 vi.mock('../../models/IntakeSubmissionClient.model.js', () => ({ default: { listBySubmissionId: m.clients } }));
 vi.mock('../../services/packetCompletionNotification.service.js', () => ({ readPacketCompletionDelivery: m.delivery }));
-import { acceptSavedEnrollment, getSubmissionReadiness } from '../unfinishedDigitalForms.controller.js';
+vi.mock('../../services/schoolEnrollmentRecovery.service.js', () => ({ recoverSchoolEnrollment: vi.fn(async args => ({ action: args.action, reason: args.reason, auditId: args.actor.id })) }));
+import { acceptSavedEnrollment, getSubmissionReadiness, recoverSavedSchoolEnrollment } from '../unfinishedDigitalForms.controller.js';
 import { staffEnrollmentAcceptance } from '../../services/staffEnrollmentAcceptanceContext.js';
 let req, res, next, loaded;
 beforeEach(() => {
@@ -71,4 +72,11 @@ it('limits read-only batch checks and does not partially return foreign tenant a
   req.body.submissionIds = [42, 99]; m.load.mockResolvedValueOnce(loaded).mockRejectedValueOnce(Object.assign(new Error('Not found in agency'), { status: 404 }));
   await getSubmissionReadiness(req, res, next); expect(res.json).toHaveBeenCalledTimes(1); // only the earlier validation error
   expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 404 }));
+});
+
+it('uses the authorized staff identity to record a recovery action', async () => {
+  req.body = { agencyId: 2, action: 'follow_up', reason: 'system_interruption', actorId: 999 };
+  await recoverSavedSchoolEnrollment(req, res, next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json).toHaveBeenCalledWith({ action: 'follow_up', reason: 'system_interruption', auditId: 7 });
 });

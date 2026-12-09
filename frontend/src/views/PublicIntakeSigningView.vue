@@ -8656,6 +8656,7 @@ const buildDraftSnapshot = () => ({
   introIndex: Number(introIndex.value || 0),
   currentFlowIndex: Number(currentFlowIndex.value || 0),
   currentFlowStepId: currentFlowStep.value?.id || null,
+  flowProgress: step.value === 2 ? { page: currentFlowIndex.value + 1, total: flowSteps.value.length } : null,
   schoolChildFlowVersion: 1,
   otherGuardian: snapshotOtherGuardian(otherGuardian),
   maxReachedProgressIndex: Number(maxReachedProgressIndex.value || 0),

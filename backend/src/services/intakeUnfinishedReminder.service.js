@@ -56,6 +56,7 @@ export function isEnrollmentReminderSendEligible(submission, { now = Date.now() 
   if (!isEnrollmentDraftEligible(submission)) return false;
   if (String(submission.reminder_consent_status || '') !== 'agreed') return false;
   if (!String(submission.session_token || '').trim()) return false;
+  if (submission.reminder_consent_at && now - +new Date(submission.reminder_consent_at) >= REMINDER_AGREE_TTL_MS) return false;
   if (submission.draft_expires_at && new Date(submission.draft_expires_at).getTime() <= now) return false;
   return true;
 }
@@ -353,6 +354,7 @@ export async function listPendingReminderRows({ limit = 200 } = {}) {
        AND s.reminder_consent_status = 'agreed'
        AND s.reminder_opt_out_at IS NULL
        AND s.reminder_consent_at IS NOT NULL
+       AND s.reminder_consent_at > NOW() - INTERVAL 10 DAY
        AND s.submitted_at IS NULL
        AND s.session_token IS NOT NULL
        AND (s.draft_expires_at IS NULL OR s.draft_expires_at > NOW())

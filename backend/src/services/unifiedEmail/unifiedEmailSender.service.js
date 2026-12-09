@@ -1163,7 +1163,7 @@ export async function sendEmailFromIdentity({
     await assertQueuedTreatmentGoalProgressRecipient({ communicationId: existingCommunicationId, agencyId: identity.agency_id, clientId, userId, to });
   }
   const { enrollmentReminderDeliveryGate } = await import('../enrollmentReminderDelivery.service.js');
-  const enrollmentGate = await enrollmentReminderDeliveryGate({ templateType, intakeSubmissionId, existingCommunicationId, agencyId: identity.agency_id });
+  const enrollmentGate = await enrollmentReminderDeliveryGate({ templateType, intakeSubmissionId, existingCommunicationId, agencyId: identity.agency_id, to, cc, bcc });
   if (!enrollmentGate.allowed) {
     if (existingCommunicationId) await pool.execute("UPDATE user_communications SET delivery_status='skipped',error_message=? WHERE id=?", [enrollmentGate.reason, existingCommunicationId]);
     return { skipped: true, reason: enrollmentGate.reason };
@@ -1333,6 +1333,8 @@ export async function sendEmailFromIdentity({
     clientId,
     source
   });
+  const schoolEnrollmentRecovery = templateType === 'enrollment_unfinished_reminder_recovery';
+  const recoveryPreview = 'Private school enrollment resume link.';
   const isPrivateDocument=Number(privateDocumentDeliveryId)>0 || isPrivateReferral;
   const privateBody=isPrivateReferral?PRIVATE_REFERRAL_EMAIL_BODY:'Secure AuricWell document request. See Sharing activity for the delivery status.';
   const ttForQuality = String(templateType || 'identity_send').trim().toLowerCase();
@@ -1346,8 +1348,8 @@ export async function sendEmailFromIdentity({
       flags: quality.flags,
       to,
       subject,
-      text: isPrivateDocument?privateBody:signedContent.text,
-      html: isPrivateDocument?null:signedContent.html,
+      text: schoolEnrollmentRecovery ? recoveryPreview : isPrivateDocument ? privateBody : signedContent.text,
+      html: schoolEnrollmentRecovery || isPrivateDocument ? null : signedContent.html,
       agencyId: identity?.agency_id || null,
       userId,
       clientId,
@@ -1368,7 +1370,7 @@ export async function sendEmailFromIdentity({
   if (!resolvedUserId && to) {
     resolvedUserId = await resolveRecipientUserIdByEmail(to);
   }
-  const trackingToken = signedContent.html && !isPrivateDocument ? UserCommunication.generateTrackingToken() : null;
+  const trackingToken = signedContent.html && !isPrivateDocument && !schoolEnrollmentRecovery ? UserCommunication.generateTrackingToken() : null;
   const htmlWithPixel = signedContent.html ? injectTrackingPixel(signedContent.html, trackingToken) : signedContent.html;
   const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
   const fallbackMeta = usedFallbackSender
@@ -1388,6 +1390,7 @@ export async function sendEmailFromIdentity({
     userId: resolvedUserId,
     clientId
   });
+  if (schoolEnrollmentRecovery && redirected.redirected) return { skipped: true, reason: 'private_resume_link_recipient_redirected' };
   if (guardianFailureNotice && redirected.redirected) return {skipped:true,reason:'guardian_notice_recipient_redirected'};
   if(isPrivateDocument&&(redirected.redirected||qaDocumentRedirect)){
     const expected=qaDocumentRedirect&&redirected.redirected&&Number(identity.agency_id)===450&&redirected.to===QA_EMAIL_INBOX
@@ -1411,7 +1414,7 @@ export async function sendEmailFromIdentity({
     if (preloggedReceipt || ['session_change','session_cancellation','session_confirmation','session_reminder'].includes(templateType)) {
       await pool.execute(`UPDATE user_communications SET subject=?,body=?,
         metadata=JSON_MERGE_PATCH(COALESCE(metadata,JSON_OBJECT()),CAST(? AS JSON)) WHERE id=? AND agency_id=? AND sent_at IS NULL AND delivered_at IS NULL`,
-      [redirected.subject || subject, (isPrivateDocument?privateBody:templateType==='session_cancellation'?encryptPrivateRequest(htmlWithPixel || signedContent.text || ''):htmlWithPixel || signedContent.text || ''), JSON.stringify({senderIdentityId:identity.id,
+      [redirected.subject || subject, (isPrivateDocument?privateBody:(templateType==='session_cancellation'||schoolEnrollmentRecovery)?encryptPrivateRequest(htmlWithPixel || signedContent.text || ''):htmlWithPixel || signedContent.text || ''), JSON.stringify({senderIdentityId:identity.id,
         fromEmail:identity.from_email,fromDisplayName:effectiveDisplayName,replyTo,source,
         ...(cc ? {cc} : {}),...(schoolSessionScopeKey ? {schoolSessionScopeKey} : {}),
         ...(hasAttachments ? {hadAttachments:true,attachmentCount:attachments.length} : {}),...fallbackMeta,...redirectMeta}), comm.id,identity.agency_id]);
@@ -1529,15 +1532,15 @@ export async function sendEmailFromIdentity({
       templateType: resolvedTemplateType,
       agencyId: identity?.agency_id || null,
       metadata: { source, ...fallbackMeta, ...redirectMeta },
-      bodyPreview: isPrivateDocument?privateBody:(htmlWithPixel || signedContent.text || null)
+      bodyPreview: schoolEnrollmentRecovery ? recoveryPreview : isPrivateDocument ? privateBody : (htmlWithPixel || signedContent.text || null)
     }).catch(() => {});
     return {
       queued: true,
       pendingApproval: true,
       communicationId: comm.id,
       reason: usedFallbackSender ? 'fallback_sender_requires_approval' : 'requires_approval',
-      bodyText: isPrivateDocument?privateBody:signedContent.text,
-      bodyHtml: isPrivateDocument?null:signedContent.html
+      bodyText: schoolEnrollmentRecovery ? recoveryPreview : isPrivateDocument ? privateBody : signedContent.text,
+      bodyHtml: schoolEnrollmentRecovery || isPrivateDocument ? null : signedContent.html
     };
   }
 
@@ -1652,7 +1655,7 @@ export async function sendEmailFromIdentity({
       channel: 'email',
       direction: 'outbound',
       recipient: to,
-      body: html || text || '',
+      body: schoolEnrollmentRecovery ? recoveryPreview : (html || text || ''),
       externalRefId: messageId,
       metadata: { subject, threadId: finalThreadId, ...(cc ? { cc } : {}), ...redirectMeta }
     }).catch(() => {});
@@ -1674,8 +1677,8 @@ export async function sendEmailFromIdentity({
     redirected: !!redirected.redirected,
     testInboxRedirect: redirected.redirected ? { agencyId: Number(identity.agency_id), deliveredTo: extractEmailAddresses(redirected.to) } : null,
     originalTo: redirected.originalTo || null,
-    bodyText: isPrivateDocument?privateBody:signedContent.text,
+    bodyText: schoolEnrollmentRecovery ? recoveryPreview : isPrivateDocument ? privateBody : signedContent.text,
     deliveredTo: deliveryEnvelope.to,
-    bodyHtml: isPrivateDocument?null:signedContent.html
+    bodyHtml: schoolEnrollmentRecovery || isPrivateDocument ? null : signedContent.html
   };
 }

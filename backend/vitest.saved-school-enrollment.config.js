@@ -3,6 +3,10 @@ export default {
   resolve: { alias: { vitest: new URL('../frontend/node_modules/vitest/dist/index.js', import.meta.url).pathname } },
   test: { environment: 'node', restoreMocks: true, maxWorkers: 2, include: [
     'src/services/__tests__/savedSchoolEnrollmentReview.test.js',
+    'src/services/__tests__/schoolEnrollmentRecovery.test.js',
+    'src/services/__tests__/enrollmentReminderDelivery.test.js',
+    'src/services/__tests__/intakeUnfinishedReminder.delivery.test.js',
+    'src/services/__tests__/communicationRecordDelivery.test.js',
     'src/controllers/__tests__/savedSchoolEnrollmentAcceptance.test.js',
     'src/controllers/__tests__/savedSchoolEnrollmentFinalize.test.js',
     'src/models/__tests__/IntakeSubmission.finalization.test.js',

@@ -187,11 +187,60 @@ function buildTimeline(row) {
   if (row.reminder_opt_out_at) events.push({ id: 'reminders_stopped', label: 'Automatic reminders stopped', at: isoOrNull(row.reminder_opt_out_at), status: 'warn' });
   for (const notification of row.notifications || []) events.push({
     id: `communication_${notification.id}`,
-    label: notification.template_type.endsWith('_manual') ? 'Support recovery email' : 'Enrollment reminder email',
+    label: /_(manual|recovery)$/.test(notification.template_type) ? 'Support recovery email' : 'Enrollment reminder email',
     at: isoOrNull(notification.sent_at || notification.created_at),
     status: notification.delivery_status,
   });
   return events.sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0));
+}
+
+const progressLabels = {
+  school_enrollment_review: 'Final enrollment review',
+  insurance_info: 'Insurance', communications: 'Communication choices',
+  enrollment_communications: 'Communication choices', school_roi: 'School release',
+  smart_school_roi: 'School release', smart_disclosure: 'Disclosure',
+  packet_informed_group_consent: 'Informed consent', packet_policy_services: 'Policy and services',
+  packet_hipaa_notice: 'Privacy notice', guardian_waiver: 'Family waivers',
+  child_review: 'Child details', family_roster: 'Family details', questions: 'Questions'
+};
+function stepsArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+  }
+  return [];
+}
+export function describeSavedEnrollmentProgress(data, steps = []) {
+  const saved = data.progressSnapshot || {};
+  const id = String(saved.currentFlowStepId || '');
+  const flowId = id.replace(/__c\d+$/, '');
+  const current = steps.find(step => String(step.id) === flowId);
+  const label = current?.label || current?.title || progressLabels[flowId] || progressLabels[current?.type];
+  const child = id.match(/__c(\d+)$/);
+  const stage = saved.step ?? data.progressStep;
+  const isPacketPage = Number(stage) === 2 || (stage == null && !!id);
+  const stepIndex = saved.currentFlowIndex ?? data.currentFlowIndex;
+  const currentPage = Number(saved.flowProgress?.page ?? (isPacketPage && Number.isInteger(stepIndex) ? stepIndex + 1 : 0));
+  const totalPages = Number(saved.flowProgress?.total || 0);
+  let pageName = isPacketPage && label ? String(label).slice(0, 160) : null;
+  if (pageName && child) pageName += ` (child ${Number(child[1]) + 1})`;
+  const atFinalReview = isPacketPage && flowId === 'school_enrollment_review';
+  const started = !isPacketPage && !stage && !data.guardian?.email && !saved.guardian?.email
+    && !(data.clients?.length || saved.clients?.length);
+  if (!pageName && !isPacketPage && Number(stage) === 1) pageName = 'Parent details and consent';
+  const completed = data.responses?.submission?.completedSchoolChildSteps || saved.intakeResponses?.submission?.completedSchoolChildSteps;
+  const childPageCounts = {};
+  for (const completedId of new Set(Array.isArray(completed) ? completed : [])) {
+    const match = String(completedId).match(/__c(\d+)$/);
+    if (match) childPageCounts[Number(match[1])] = (childPageCounts[Number(match[1])] || 0) + 1;
+  }
+  return {
+    status: atFinalReview ? 'final_review' : started ? 'started' : 'in_progress',
+    pageName,
+    pageNumber: isPacketPage && currentPage > 0 && currentPage <= 500 ? currentPage : null,
+    pageTotal: isPacketPage && currentPage > 0 && totalPages >= currentPage && totalPages <= 500 ? totalPages : null,
+    ...(Object.keys(childPageCounts).length ? { childPageCounts } : {})
+  };
 }
 
 export function mapUnfinishedRow(raw) {
@@ -199,9 +248,11 @@ export function mapUnfinishedRow(raw) {
   let data = raw.intake_data || {};
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = {}; } }
   const saved = data.progressSnapshot || {};
+  const guardian = data.guardian || saved.guardian || {};
+  const parentName = [guardian.firstName, guardian.lastName].filter(Boolean).join(' ').trim();
   const notifications = (raw.notifications || []).map(n => ({
     id: Number(n.id), status: n.delivery_status, sentAt: isoOrNull(n.sent_at),
-    manual: n.template_type.endsWith('_manual')
+    manual: /_(manual|recovery)$/.test(n.template_type)
   }));
   const sentNotifications = notifications.filter(n => ['sent', 'delivered'].includes(n.status) && n.sentAt);
   const lastNotifiedAt = [...sentNotifications.map(n => n.sentAt),
@@ -222,7 +273,13 @@ export function mapUnfinishedRow(raw) {
 
   const flat = {
     id: Number(raw.id) || null,
-    displayName: displayNameFromRow(raw),
+    displayName: parentName || displayNameFromRow(raw),
+    enrollmentProgress: describeSavedEnrollmentProgress(data, raw.progressSteps || stepsArray(raw.intake_steps)),
+    linkedClientId: safeInt(raw.linked_client_id) || null,
+    staffFollowUp: raw.staffFollowUp || null,
+    canEmailResume: raw.scope_type === 'school' && (raw.form_type || 'intake') === 'intake'
+      && Number(raw.link_active) === 1 && !!raw.has_session && !raw.co_guardian_invite_id && !data.portalEnrollment
+      && (data.responses?.submission?.communicationPreferences || data.submission?.communicationPreferences)?.noAutomaticEmail !== true,
     email: raw.signer_email ? String(raw.signer_email).trim().toLowerCase() : null,
     schoolName: raw.school_name ? String(raw.school_name) : null,
     schoolOrganizationId: safeInt(raw.school_organization_id) || null,
@@ -256,10 +313,10 @@ export function mapUnfinishedRow(raw) {
     })
   };
 
-  return {
-    ...flat,
-    timeline: buildTimeline(raw)
-  };
+  const timeline = buildTimeline(raw);
+  if (flat.staffFollowUp) timeline.push({ id: 'staff-follow-up', label: 'Staff recorded follow-up',
+    at: flat.staffFollowUp.recordedAt, status: 'info' });
+  return { ...flat, timeline: timeline.sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0)) };
 }
 
 async function countDeletedLast30Days(agencyId, { scope, schoolOrganizationId }) {
@@ -318,12 +375,14 @@ async function countCompletedLast30Days(agencyId, { scope, schoolOrganizationId 
 }
 
 async function loadUnfinishedRows(agencyId, { scope, schoolOrganizationId }) {
-  const params = [agencyId];
+  const params = [agencyId, agencyId];
   let sql = `
     SELECT
       s.id,
       s.status,
       s.created_at,
+      s.co_guardian_invite_id,
+      chart.id AS linked_client_id,
       s.intake_data,
       (NULLIF(s.session_token,'') IS NOT NULL) AS has_session,
       s.draft_expires_at,
@@ -340,6 +399,9 @@ async function loadUnfinishedRows(agencyId, { scope, schoolOrganizationId }) {
       ${INTAKE_PAYLOAD_ENCRYPTED_COLUMNS_SQL},
       il.scope_type,
       il.form_type,
+      il.is_active AS link_active,
+      il.language_code,
+      il.intake_steps,
       il.title AS link_title,
       il.inherits_office_master,
       il.inherits_school_master,
@@ -362,6 +424,7 @@ async function loadUnfinishedRows(agencyId, { scope, schoolOrganizationId }) {
       ) AS reminder3_event_status
     FROM intake_submissions s
     INNER JOIN intake_links il ON il.id = s.intake_link_id
+    LEFT JOIN clients chart ON chart.id=s.client_id AND chart.agency_id=?
     LEFT JOIN agencies school ON school.id = COALESCE(
       s.school_organization_id,
       CASE WHEN il.scope_type IN ('school','program') THEN il.organization_id ELSE NULL END
@@ -389,9 +452,33 @@ async function loadUnfinishedRows(agencyId, { scope, schoolOrganizationId }) {
         AND template_type LIKE 'enrollment_unfinished_reminder%'
         AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.intakeSubmissionId')) IN (${ids.map(() => '?').join(',')})
       ORDER BY id ASC`, [agencyId, ...ids.map(String)]) : [[]];
-    return decryptIntakeSubmissionRows(rows || []).map(row => ({ ...row,
-      notifications: notifications.filter(n => Number(n.submission_id) === Number(row.id))
-    }));
+    const [activity, masters] = ids.length ? await Promise.all([
+      pool.execute(`SELECT created_at, metadata FROM user_activity_log WHERE agency_id=?
+        AND action_type='school_enrollment_follow_up'
+        AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.submissionId')) IN (${ids.map(() => '?').join(',')})
+        ORDER BY id ASC`, [agencyId, ...ids.map(String)]).then(([values]) => values),
+      pool.execute('SELECT language_code,intake_steps FROM agency_school_intake_masters WHERE agency_id=?', [agencyId])
+        .then(([values]) => values).catch(error => { if (isMissingSchemaError(error)) return []; throw error; })
+    ]) : [[], []];
+    const followUp = new Map();
+    for (const event of activity) {
+      const meta = typeof event.metadata === 'string' ? JSON.parse(event.metadata) : event.metadata;
+      if (meta?.submissionId) followUp.set(Number(meta.submissionId), { reason: meta.reason, recordedAt: isoOrNull(event.created_at) });
+    }
+    const notificationsById = new Map();
+    for (const notification of notifications) {
+      const id = Number(notification.submission_id);
+      if (!notificationsById.has(id)) notificationsById.set(id, []);
+      notificationsById.get(id).push(notification);
+    }
+    const byLanguage = new Map(masters.map(master => [master.language_code, stepsArray(master.intake_steps)]));
+    return decryptIntakeSubmissionRows(rows || []).map(row => {
+      const data = row.intake_data || {};
+      const locale = data.formLocale || data.progressSnapshot?.embeddedSmartSchoolRoi?.locale || row.language_code || 'en';
+      const masterSteps = row.scope_type === 'school' ? byLanguage.get(String(locale).slice(0, 2)) || [] : [];
+      return { ...row, progressSteps: [...masterSteps, ...stepsArray(row.intake_steps)],
+        notifications: notificationsById.get(Number(row.id)) || [], staffFollowUp: followUp.get(Number(row.id)) || null };
+    });
   } catch (e) {
     if (isMissingSchemaError(e)) {
       throw new Error('Unfinished enrollment reporting is unavailable: required database fields are missing.', { cause: e });

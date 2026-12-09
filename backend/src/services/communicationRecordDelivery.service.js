@@ -70,6 +70,9 @@ export async function sendCommunicationRecord(comm,meta,userId,{attachments=null
       ...message, cc: null, senderIdentityId: routing.senderIdentityId, replyToOverride: routing.peopleOperationsEmail
     });
   }
+  if (comm.template_type === 'enrollment_unfinished_reminder_recovery' && !senderIdentityId) {
+    throw Object.assign(new Error('The resume email was not prepared for delivery. Review its history before sending again.'), { status: 409 });
+  }
   if(senderIdentityId)return sendEmailFromIdentity({...message,senderIdentityId,
     fromDisplayNameOverride:meta.fromDisplayName||meta.fromName||null,
     internetMessageIdOverride:meta.internetMessageIdOverride||null,replyToOverride:meta.replyTo||null});

@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ execute: vi.fn() }));
-vi.mock('../../config/database.js', () => ({ default: m }));
+vi.mock('../../config/database.js', () => ({ default: m, onTableWrite: vi.fn() }));
 import { enrollmentReminderDeliveryGate } from '../enrollmentReminderDelivery.service.js';
 const input = { templateType: 'enrollment_unfinished_reminder_24h', intakeSubmissionId: 42, agencyId: 2 };
 const row = { status: 'consented', reminder_consent_status: 'agreed', session_token: 'private' };

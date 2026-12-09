@@ -92,9 +92,10 @@
           <option value="ready">Ready to accept</option>
           <option value="needs_family_action">Needs family action</option>
           <option value="submitted">Already submitted</option>
+          <option value="moving_forward">Staff following up</option>
         </select>
       </label>
-      <p class="meta">Check saved school forms to see which enrollments you can finalize. Families can add missing insurance in their portal.</p>
+      <p class="meta">Review saved progress, finalize eligible forms, or send families back to their saved answers.</p>
       <p v-if="readinessError" role="alert" class="error-banner">{{ readinessError }}</p>
     </section>
     <div class="table-wrap">
@@ -107,14 +108,14 @@
             <th @click="sortBy('email')">Email</th>
             <th @click="sortBy('schoolName')">School</th>
             <th @click="sortBy('scope')">Scope</th>
-            <th @click="sortBy('lastSavedAt')">Last saved</th>
+            <th @click="sortBy('lastSavedAt')">Saved progress</th>
             <th @click="sortBy('lastNotifiedAt')">Last notified</th>
             <th @click="sortBy('draftExpiresAt')">Expires</th>
             <th @click="sortBy('reminderConsentStatus')">Consent</th>
             <th @click="sortBy('reminder1SentAt')">R1 (24h)</th>
             <th @click="sortBy('reminder2SentAt')">R2 (72h)</th>
             <th @click="sortBy('reminder3SentAt')">R3 (7d)</th>
-            <th @click="sortBy('currentStage')">Stage</th>
+            <th @click="sortBy('currentStage')">Reminder status</th>
             <th v-if="canAccept">Submission readiness</th>
           </tr>
         </thead>
@@ -133,7 +134,11 @@
                 {{ row.scope === 'school' ? 'School' : 'Office' }}
               </span>
             </td>
-            <td>{{ formatWhen(row.lastSavedAt) }}</td>
+            <td>
+              <strong>{{ progressLabel(row) }}</strong>
+              <small class="child-names">{{ formatWhen(row.lastSavedAt) }}</small>
+              <span v-if="row.staffFollowUp" class="pill pill-ok">Staff following up</span>
+            </td>
             <td>{{ row.lastNotifiedAt ? formatWhen(row.lastNotifiedAt) : 'No sent email recorded' }}</td>
             <td>{{ formatWhen(row.draftExpiresAt) }}</td>
             <td>
@@ -202,16 +207,55 @@
             <dd>{{ formatWhen(selected.draftExpiresAt) }}</dd>
           </div>
           <div>
-            <dt>Stage</dt>
-            <dd>{{ stageLabel(selected.currentStage) }}</dd>
+            <dt>Saved progress</dt>
+            <dd>{{ progressLabel(selected) }}</dd>
           </div>
           <div>
             <dt>Packet</dt>
             <dd>{{ selected.linkTitle || selected.formType || 'Enrollment packet' }}</dd>
           </div>
         </dl>
-        <p class="follow-up">{{ followUp(selected) }}</p>
-        <p class="meta">Resume link: {{ selected.resumeAvailable ? 'Available' : 'Unavailable — support review needed' }}. Saved answers are retained.</p>
+        <ul v-if="selected.enrollmentProgress?.childPageCounts" class="child-progress">
+          <li v-for="(count, index) in selected.enrollmentProgress.childPageCounts" :key="index">
+            {{ selected.childNames?.[index] || `Child ${Number(index) + 1}` }} · {{ count }} child {{ count === 1 ? 'page' : 'pages' }} completed
+          </li>
+        </ul>
+        <p class="follow-up"><strong>Reminder status:</strong> {{ stageLabel(selected.currentStage) }}. {{ followUp(selected) }}</p>
+        <router-link v-if="selected.linkedClientId" class="intake-button intake-link" :to="linkedClientTo(selected.linkedClientId)">Open linked client record</router-link>
+        <section v-if="canAccept && selected.scope === 'school' && selectedReview?.status !== 'submitted'" class="acceptance-review intake-panel" aria-label="Enrollment recovery">
+          <h3>Help this family continue</h3>
+          <p v-if="selected.staffFollowUp" role="status">
+            Staff following up · {{ recoveryReasonLabel(selected.staffFollowUp.reason) }} · {{ formatWhen(selected.staffFollowUp.recordedAt) }}
+          </p>
+          <label class="recovery-field">
+            Reason for follow-up
+            <select v-model="recoveryReason" class="toolbar-select" :disabled="recoveryBusy">
+              <option value="">Choose a reason</option>
+              <option value="system_interruption">Family reported a system interruption</option>
+              <option value="family_requested">Family requested a resume link</option>
+              <option value="staff_follow_up">Staff reviewed and will follow up</option>
+            </select>
+          </label>
+          <label v-if="selected.canEmailResume && selected.email" class="review-check">
+            <input v-model="confirmResumeAddress" type="checkbox" :disabled="recoveryBusy || resumeEmailRecorded" />
+            I verified {{ selected.email }} can receive this family’s private link.
+          </label>
+          <div class="recovery-actions">
+            <button type="button" class="intake-button" :disabled="!recoveryReason || recoveryBusy || accepting" @click="recoverEnrollment('follow_up')">
+              Mark moving forward
+            </button>
+            <button v-if="selected.canEmailResume && selected.email" type="button" class="intake-button intake-button--primary"
+              :disabled="!recoveryReason || !confirmResumeAddress || recoveryBusy || accepting || resumeEmailRecorded" @click="recoverEnrollment('email_resume')">
+              Email resume link
+            </button>
+          </div>
+          <p v-if="selected.canEmailResume && selected.email && !selected.resumeAvailable" class="meta">Sending renews access to this saved form for 72 hours.</p>
+          <p v-else-if="!selected.email" class="meta">There’s no saved parent email. Record follow-up and verify a contact method.</p>
+          <p v-else-if="!selected.canEmailResume" class="meta">This form needs its original family workflow or a different contact method.</p>
+          <p v-if="recoveryNotice" role="status">{{ recoveryNotice }}</p>
+          <p v-if="recoveryError" role="alert" class="error-banner">{{ recoveryError }}</p>
+        </section>
+        <p class="meta">Resume link: {{ selected.resumeAvailable ? 'Available' : 'Expired or unavailable' }}. Saved answers are retained.</p>
         <section v-if="canAccept && selected.scope === 'school'" class="acceptance-review intake-panel" aria-label="Submission review">
           <h3>Submission review · Reference {{ selected.id }}</h3>
           <p v-if="detailLoading" role="status">Checking saved answers and agreements…</p>
@@ -221,9 +265,12 @@
             <p>Parent: {{ selectedReview.parentName || 'Missing' }} · Confirmation address: {{ selectedReview.email || 'Missing' }}</p>
             <p>Children: {{ selectedReview.childNames.join(', ') || 'Missing' }}</p>
             <p>Last saved page: {{ selectedReview.lastSavedStepLabel || 'Not recorded' }}</p>
-            <ul class="review-problems" v-if="selectedReview.status !== 'submitted' && selectedReview.problems.length">
-              <li v-for="problem in selectedReview.problems" :key="problem">{{ problem }}</li>
-            </ul>
+            <details v-if="selectedReview.status !== 'submitted' && selectedReview.problems.length">
+              <summary>{{ selectedReview.problems.length }} items to review before finalizing</summary>
+              <ul class="review-problems">
+                <li v-for="problem in selectedReview.problems" :key="problem">{{ problem }}</li>
+              </ul>
+            </details>
             <p v-if="selectedReview.insuranceFollowUp" class="meta">The family can add or update coverage under Insurance &amp; payment methods in their portal.</p>
             <p v-if="selectedReview.communicationsFollowUp" class="meta">The family can set optional contact preferences in the portal.</p>
             <p v-if="!selectedReview.automaticEmailAllowed" class="meta">The family disabled automatic email. Acceptance will respect that choice and will not send a confirmation email.</p>
@@ -270,7 +317,7 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../../store/auth';
 import { useAgencyStore } from '../../store/agency';
-import { fetchUnfinishedDigitalFormsSnapshot, checkSavedEnrollmentReadiness, acceptSavedEnrollment } from '../../services/unfinishedDigitalFormsApi.js';
+import { fetchUnfinishedDigitalFormsSnapshot, checkSavedEnrollmentReadiness, acceptSavedEnrollment, recoverSavedSchoolEnrollment } from '../../services/unfinishedDigitalFormsApi.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -302,6 +349,12 @@ const search = ref('');
 const sortKey = ref('startedAt');
 const sortDir = ref('desc');
 const selected = ref(null);
+const recoveryReason = ref('');
+const confirmResumeAddress = ref(false);
+const recoveryBusy = ref(false);
+const resumeEmailRecorded = ref(false);
+const recoveryNotice = ref('');
+const recoveryError = ref('');
 const canAccept = computed(() => ['super_admin', 'admin', 'support', 'clinical_practice_assistant'].includes(String(authStore.user?.role || '').toLowerCase()));
 const reviews = ref({});
 const schoolRows = computed(() => rows.value.filter(row => row.scope === 'school'));
@@ -363,7 +416,9 @@ const backLabel = computed(() => (
 const visibleRows = computed(() => {
   const q = String(search.value || '').trim().toLowerCase();
   let list = rows.value;
-  if (canAccept.value && readinessFilter.value !== 'all') list = list.filter(row => reviews.value[row.id]?.status === readinessFilter.value);
+  if (canAccept.value && readinessFilter.value !== 'all') {
+    list = list.filter(row => readinessFilter.value === 'moving_forward' ? !!row.staffFollowUp : reviews.value[row.id]?.status === readinessFilter.value);
+  }
   if (q) {
     list = list.filter((row) => {
       const hay = [row.displayName, row.email, row.schoolName, row.scope, row.linkTitle, ...(row.childNames || [])]
@@ -512,10 +567,66 @@ function followUp(row) {
 
 function openDetails(row) {
   selected.value = row;
+  recoveryReason.value = ''; confirmResumeAddress.value = false; resumeEmailRecorded.value = false;
+  recoveryNotice.value = ''; recoveryError.value = '';
   reviewedForAcceptance.value = false;
   acceptanceError.value = ''; acceptanceUncertain.value = false;
   clearTimeout(receiptTimer);
   if (canAccept.value && row.scope === 'school') refreshSelectedReview();
+}
+function progressLabel(row) {
+  const progress = row.enrollmentProgress;
+  if (!progress) return 'Progress unavailable';
+  if (progress.pageName && progress.pageNumber && progress.pageTotal) return `${progress.pageName} · Page ${progress.pageNumber} of ${progress.pageTotal}`;
+  return progress.pageName || (progress.pageNumber ? `Packet page ${progress.pageNumber}`
+    : progress.status === 'started' ? 'Started' : 'In progress');
+}
+function linkedClientTo(id) {
+  const slug = route.params.organizationSlug;
+  return `${slug ? `/${slug}` : ''}/admin/clients/${id}`;
+}
+function recoveryReasonLabel(reason) {
+  return ({ system_interruption: 'System interruption', family_requested: 'Family requested a resume link', staff_follow_up: 'Staff reviewed' })[reason] || 'Staff follow-up';
+}
+function resumeDeliveryLabel(status) {
+  return ({ sent: 'The email service accepted the resume email.', delivered: 'The email service reports delivery.',
+    pending: 'The resume email is pending. Check notification history before sending again.',
+    skipped: 'The sender held this resume email. Check notification history.',
+    failed: 'The resume email could not be sent.',
+    redirected: 'The email was routed to a test inbox.' })[status] || 'Check notification history for the resume email status.';
+}
+async function recoverEnrollment(action) {
+  if (!selected.value || recoveryBusy.value || !recoveryReason.value) return;
+  const id = selected.value.id, agency = agencyId.value;
+  const reason = recoveryReason.value, recipient = selected.value.email;
+  if (action === 'email_resume' && (!confirmResumeAddress.value || resumeEmailRecorded.value)) return;
+  recoveryBusy.value = true;
+  recoveryError.value = ''; recoveryNotice.value = '';
+  try {
+    const result = await recoverSavedSchoolEnrollment(agency, id, action, reason, recipient);
+    if (agencyId.value !== agency || selected.value?.id !== id) return;
+    if (result.recordedAt) {
+      const followUp = { reason: result.reason, recordedAt: result.recordedAt };
+      selected.value.staffFollowUp = followUp;
+      const row = rows.value.find(item => item.id === id);
+      if (row) row.staffFollowUp = followUp;
+    }
+    if (result.expiresAt) {
+      selected.value.draftExpiresAt = result.expiresAt;
+      selected.value.resumeAvailable = true;
+    }
+    if (action === 'email_resume') {
+      resumeEmailRecorded.value = ['pending', 'sent', 'delivered', 'redirected'].includes(result.deliveryStatus);
+      recoveryNotice.value = resumeDeliveryLabel(result.deliveryStatus);
+      if (canAccept.value) await refreshSelectedReview();
+    } else {
+      recoveryNotice.value = 'Staff follow-up recorded. The saved enrollment is available for continued review.';
+    }
+  } catch (error) {
+    if (agencyId.value === agency && selected.value?.id === id) {
+      recoveryError.value = error?.response?.data?.error?.message || 'The recovery action could not be confirmed. Refresh before trying again.';
+    }
+  } finally { recoveryBusy.value = false; }
 }
 function readinessLabel(review) {
   return ({ ready: 'Ready to accept', needs_family_action: 'Needs family action', submitted: 'Already submitted' })[review?.status] || 'Not checked';
@@ -677,9 +788,12 @@ onMounted(async () => {
 .acceptance-toolbar, .acceptance-review { padding: 16px; margin: 12px 0; }
 .acceptance-toolbar, .readiness-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
 .acceptance-toolbar > p { flex-basis: 100%; margin: 0; }
-.review-problems { padding-inline-start: 1.25rem; margin-block: 10px; }
+.review-problems, .child-progress { padding-inline-start: 1.25rem; margin-block: 10px; }
 .review-problems li + li { margin-top: 4px; }
 .review-check { display: block; margin: 16px 0; }
+.recovery-field { display: grid; gap: 6px; margin-block: 12px; }
+.recovery-field select { width: 100%; }
+.recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .acceptance-review .intake-button { margin: 8px 8px 0 0; }
 
 .udf-page {

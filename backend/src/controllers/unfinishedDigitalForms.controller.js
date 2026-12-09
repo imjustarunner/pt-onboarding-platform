@@ -8,6 +8,7 @@ import { areAllIntakePacketsReady } from '../utils/multiChildIntake.js';
 import { getUnfinishedDigitalFormsSnapshot } from '../services/unfinishedDigitalForms.service.js';
 import { safeInt } from '../services/schoolCoverageMetrics.service.js';
 import pool from '../config/database.js';
+import { recoverSchoolEnrollment } from '../services/schoolEnrollmentRecovery.service.js';
 
 function canViewReports(role) {
   const r = String(role || '').toLowerCase();
@@ -123,5 +124,17 @@ export const acceptSavedEnrollment = async (req, res, next) => {
     // URLs. Return only the staff receipt projection, never that raw response.
     const current = await loadReview(agencyId, submissionId);
     return res.json({ accepted: true, submissionId, review: await completionSummary(agencyId, current) });
+  } catch (error) { next(error); }
+};
+
+export const recoverSavedSchoolEnrollment = async (req, res, next) => {
+  try {
+    const agencyId = await reviewAccess(req);
+    const submissionId = positiveId(req.params.submissionId);
+    if (!submissionId) return res.status(400).json({ error: { message: 'A valid school enrollment reference is required.' } });
+    const { action, reason, recipient } = req.body || {};
+    const result = await recoverSchoolEnrollment({ agencyId, submissionId, action, reason, recipient,
+      actor: { id: req.user.id, ip: req.ip, userAgent: req.get('user-agent') } });
+    return res.set('Cache-Control', 'no-store').json(result);
   } catch (error) { next(error); }
 };

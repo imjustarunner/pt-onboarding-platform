@@ -22,3 +22,8 @@ export async function acceptSavedEnrollment(agencyId, submissionId, revision) {
   const { data } = await api.post(`/unfinished-digital-forms/${submissionId}/accept`, { agencyId, revision, reviewed: true }, quiet);
   return data;
 }
+
+export async function recoverSavedSchoolEnrollment(agencyId, submissionId, action, reason, recipient) {
+  const { data } = await api.post(`/unfinished-digital-forms/${submissionId}/recovery`, { agencyId, action, reason, recipient }, quiet);
+  return data;
+}

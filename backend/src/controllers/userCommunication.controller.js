@@ -982,6 +982,10 @@ export const cancelCommunication = async (req, res, next) => {
 };
 
 async function applyCommunicationDraftUpdates(comm, body = {}) {
+  if (comm.template_type === 'enrollment_unfinished_reminder_recovery'
+    && ['subject', 'body', 'recipient_address', 'client_id', 'linkUrl'].some(key => body[key] !== undefined)) {
+    throw Object.assign(new Error('Send a new resume link from the saved enrollment to update its recipient or content.'), { status: 409 });
+  }
   const updates = [];
   const values = [];
   const meta = parseMetadata(comm.metadata);
