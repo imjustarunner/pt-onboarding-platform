@@ -52,8 +52,22 @@ export async function getPaymentTask(input){
   const [clients]=await pool.query("SELECT id AS clientId, COALESCE(NULLIF(full_name,''),initials) AS clientName FROM clients WHERE id IN (?)",[ids]);
   return {id:task.id,agencyId:task.agency_id,agency:agency[0],clientIds:ids,clients,title:task.title,status:task.status,requireCard:!!task.require_card,expiresAt:task.expires_at,waiver:decryptFamilyBilling(task.waiver_encrypted,`billing-task:${task.agency_id}:${input.userId}`)};
 }
-export async function listPaymentTasks({userId,agencyId,staff=false}){
-  const [rows]=await pool.execute(`SELECT id,agency_id AS agencyId,guardian_user_id AS guardianUserId,title,status,expires_at AS expiresAt,completed_at AS completedAt,client_ids_json,waiver_encrypted FROM family_billing_tasks WHERE agency_id=?${staff?'':' AND guardian_user_id=?'} ORDER BY id DESC LIMIT 100`,staff?[agencyId]:[agencyId,userId]);
+export async function listPaymentTasks({userId,agencyId,staff=false,clientId=null}){
+  const filters = ['agency_id=?'];
+  const values = [agencyId];
+  if (!staff) {
+    filters.push('guardian_user_id=?');
+    values.push(userId);
+  }
+  if (clientId != null) {
+    // Older task rows can contain numeric IDs encoded as strings.
+    filters.push('(JSON_CONTAINS(client_ids_json, ?) OR JSON_CONTAINS(client_ids_json, ?))');
+    values.push(JSON.stringify(Number(clientId)), JSON.stringify(String(clientId)));
+  }
+  const [rows] = await pool.execute(
+    `SELECT id,agency_id AS agencyId,guardian_user_id AS guardianUserId,title,status,expires_at AS expiresAt,completed_at AS completedAt,client_ids_json,waiver_encrypted
+     FROM family_billing_tasks WHERE ${filters.join(' AND ')} ORDER BY id DESC LIMIT 100`, values
+  );
   for(const row of rows){row.clientIds=parseJson(row.client_ids_json,[]);row.serviceTerms=(decryptFamilyBilling(row.waiver_encrypted,`billing-task:${row.agencyId}:${row.guardianUserId}`).serviceTerms||[]).map(({insuranceFingerprint,evidence,...term})=>term);delete row.client_ids_json;delete row.waiver_encrypted;}
   if(staff)return rows;
   const allowed=[];for(const row of rows){try{await ownedTask({userId,agencyId,taskId:row.id});allowed.push(row);}catch(e){if(![403,404,410].includes(e.status))throw e;}}return allowed;

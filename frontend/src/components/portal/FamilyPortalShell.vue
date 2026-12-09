@@ -1,13 +1,14 @@
 <template>
-  <div class="family-portal" :style="theme">
+  <div class="family-portal" :class="{'family-mobile':familyNavigation}" :style="theme">
     <a class="portal-skip" href="#family-portal-content">{{ ft("Skip to content") }}</a>
     <header ref="stickyHeader" class="portal-sticky-header">
       <div class="portal-brand-row">
-        <button ref="menuTrigger" class="portal-menu" type="button" :aria-expanded="menuOpen" aria-controls="family-portal-nav" @click="menuOpen = !menuOpen"><span aria-hidden="true">☰</span><span>{{ menuOpen ? ft('Close') : ft('Menu') }}</span></button>
+        <button v-if="!familyNavigation || !isPhone" ref="menuTrigger" class="portal-menu" type="button" :aria-expanded="menuOpen" aria-controls="family-portal-nav" @click="menuOpen = !menuOpen"><span aria-hidden="true">☰</span><span>{{ menuOpen ? ft('Close') : ft('Menu') }}</span></button>
         <div class="portal-brand" :class="{ 'portal-brand--symbol': logoIsSymbol }">
           <img v-if="logoUrl && !logoFailed" :src="logoUrl" :alt="logoIsSymbol ? '' : `${brandName} logo`" @error="logoFailed = true" />
           <div><strong>{{ brandName || ft('Your portal') }}</strong><small v-if="brandSubtitle">{{ brandSubtitle }}</small></div>
         </div>
+        <slot name="header-tools" />
         <span v-if="testEnvironment" class="portal-test-badge" role="status">{{ ft("QA test environment") }}</span>
         <div v-if="agencyName" class="portal-agency-mark"><img v-if="agencyLogo" :src="agencyLogo" alt=""/><span>{{ agencyName }}</span></div>
       </div>
@@ -42,22 +43,38 @@
       <slot />
       <slot name="footer" />
     </main>
+    <nav v-if="familyNavigation && isPhone" class="family-bottom-nav" :aria-label="ft('Family navigation')">
+      <button v-for="tab in phoneTabs" :key="tab.key" type="button" :aria-current="active === tab.key ? 'page' : undefined" @click="navigate(tab.key)">
+        <PortalIcon :name="tab.icon" />{{ ft(tab.label) }}
+      </button>
+      <button ref="moreTrigger" type="button" :aria-expanded="menuOpen" aria-controls="family-portal-nav" @click="menuOpen=true">
+        <PortalIcon name="more" />{{ ft('More') }}
+      </button>
+    </nav>
   </div>
 </template>
 <script setup>
 import { useFamilyLocale } from '../../composables/useFamilyLocale';
 const { ft, locale: familyLocale } = useFamilyLocale();
-import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { computed, inject, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import PortalIcon from './PortalIcon.vue';
 import { portalTheme } from '../../utils/familyPortalTheme';
-const props = defineProps({ agencyName: String, agencyLogo: String, brandName: String, brandSubtitle: String, logoUrl: String, logoIsSymbol: Boolean, learning: Boolean, testEnvironment: Boolean, primaryColor: String, title: String, subtitle: String, eyebrow: String, userName: String, navigation: { type: Array, default: () => [] }, active: String, supportKey: { type: String, default: 'messages' }, accountKey: { type: String, default: 'account' } });
+const props = defineProps({ agencyName: String, agencyLogo: String, brandName: String, brandSubtitle: String, logoUrl: String, logoIsSymbol: Boolean, learning: Boolean, testEnvironment: Boolean, primaryColor: String, title: String, subtitle: String, eyebrow: String, userName: String, familyNavigation: Boolean, navigation: { type: Array, default: () => [] }, active: String, supportKey: { type: String, default: 'messages' }, accountKey: { type: String, default: 'account' } });
+const moreTrigger = ref(null);
+const phoneTabs = computed(() => [
+  {key:'family',label:'Home',icon:'dashboard'},
+  {key:'appointments',label:'Visits',icon:'sessions'},
+  {key:'family_messages',label:'Messages',icon:'messages'}
+].filter(tab => props.navigation.some(item => item.key === tab.key)));
 const emit = defineEmits(['navigate']);
 const menuOpen = ref(false), logoFailed = ref(false),isPhone=ref(typeof window!=='undefined' && window.innerWidth<=760),menuTrigger=ref(null),menuPanel=ref(null);
+const contentLocked = inject('familyPortalContentLocked', ref(false));
+watch(contentLocked, locked => { if (locked) menuOpen.value = false; }, {flush:'sync'});
 let previousOverflow=null;
 function resizePortal(){isPhone.value=window.innerWidth<=760;if(!isPhone.value)menuOpen.value=false;}
 function unlockBody(){if(previousOverflow!==null){document.body.style.overflow=previousOverflow;previousOverflow=null;}}
 function menuKey(event){if(!isPhone.value)return;if(event.key==='Escape'){event.preventDefault();menuOpen.value=false;return;}if(event.key!=='Tab')return;const nodes=[...menuPanel.value.querySelectorAll('button:not([disabled]),a[href],input,select,summary,[tabindex="0"]')].filter(node=>{const closed=node.closest('details:not([open])');if(closed&&node!==closed.querySelector('summary'))return false;for(let parent=node;parent&&parent!==menuPanel.value;parent=parent.parentElement){if(parent.hidden||getComputedStyle(parent).display==='none')return false;}return true;});const first=nodes[0],last=nodes.at(-1);if(event.shiftKey && document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey && document.activeElement===last){event.preventDefault();first?.focus();}}
-watch([menuOpen,isPhone],async([open,phone],[wasOpen,wasPhone])=>{if(open&&phone){if(previousOverflow===null)previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';await nextTick();menuPanel.value?.querySelector('button')?.focus();}else{unlockBody();if(wasOpen&&wasPhone){await nextTick();menuTrigger.value?.focus({preventScroll:true});}}});
+watch([menuOpen,isPhone],async([open,phone],[wasOpen,wasPhone])=>{if(open&&phone){if(previousOverflow===null)previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';await nextTick();menuPanel.value?.querySelector('button')?.focus();}else{unlockBody();if(wasOpen&&wasPhone&&!contentLocked.value){await nextTick();(moreTrigger.value || menuTrigger.value)?.focus({preventScroll:true});}}});
 onMounted(()=>window.addEventListener('resize',resizePortal));onBeforeUnmount(()=>{window.removeEventListener('resize',resizePortal);unlockBody();});
 const headerHeight=ref(150),stickyHeader=ref(null);let headerObserver;
 const theme = computed(() => ({...portalTheme(props.primaryColor),'--family-header-height':`${headerHeight.value}px`}));
@@ -88,5 +105,17 @@ watch(() => props.logoUrl, () => { logoFailed.value = false; });
 </style>
 
 <style scoped>
+.family-bottom-nav{position:fixed;bottom:0;inset-inline:0;display:flex;z-index:100;background:#fff;border-top:1px solid #d5e0ec;padding:3px 6px calc(3px + env(safe-area-inset-bottom,0px))}
+.family-bottom-nav button{flex:1;display:grid;justify-items:center;align-content:center;gap:2px;min-height:52px;border:0;border-radius:7px;background:transparent;color:#40546b;font:600 13px system-ui}
+.family-bottom-nav button[aria-current=page]{color:var(--portal-accent);background:var(--portal-tint)}
+.family-bottom-nav svg{width:21px;height:21px}
+@media(max-width:760px){
+  .family-mobile{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}
+  .family-mobile .portal-main{padding:12px 14px 24px}
+  .family-mobile .portal-sticky-header{padding:7px 14px}
+  .family-mobile .portal-topbar{margin-bottom:10px}
+  .family-mobile .portal-context{position:sticky;top:var(--family-header-height);z-index:105;padding:4px 14px 6px}
+}
+@media(max-height:520px){.family-mobile .portal-context{position:static}}
 .portal-support{margin-top:16px;padding:10px}.portal-support-art,.portal-support h2,.portal-support p{display:none}.portal-support button{padding:10px 12px}.portal-nav-wrap nav button{padding-top:10px;padding-bottom:10px}
 </style>

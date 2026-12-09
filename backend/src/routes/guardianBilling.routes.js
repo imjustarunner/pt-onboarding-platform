@@ -9,7 +9,7 @@ import {
   listGuardianPaymentCards,
   removeGuardianPaymentCard,
   listGuardianInsurance,
-  getBillingOverview, acceptBillingResponsibility, assignBillingCard, revokeBillingRecurring, saveBillingInsurance, createPortalCardSetup, completePortalCardSetup,
+  getBillingProfiles, getBillingOverview, acceptBillingResponsibility, assignBillingCard, revokeBillingRecurring, saveBillingInsurance, createPortalCardSetup, completePortalCardSetup,
   getDependentsSummary
 } from '../controllers/guardianBilling.controller.js';
 
@@ -28,6 +28,7 @@ router.post('/insurance/read-card',rateLimit({windowMs:60000,max:12}),multer({st
     res.json({fields:fields||{},needsReview:true,readable:!!fields&&Object.values(fields).some(Boolean)});
   }catch(error){next(error);}
 });
+router.get('/profiles', getBillingProfiles);
 router.get('/overview', getBillingOverview);
 router.post('/clients/:clientId/responsibility', acceptBillingResponsibility);
 router.post('/clients/:clientId/payment-method', assignBillingCard);

@@ -1,11 +1,15 @@
 import pool from '../config/database.js';
 import GuardianPaymentCard from '../models/GuardianPaymentCard.model.js';
-import { getFamilyBillingSummary, acceptPayer, assignCard, revokeRecurring, saveFamilyInsurance } from '../services/familyBilling.service.js';
+import { getFamilyBillingProfiles, getFamilyBillingSummary, acceptPayer, assignCard, revokeRecurring, saveFamilyInsurance } from '../services/familyBilling.service.js';
 import { positiveId, billingError, linkAllowsBillingView } from '../services/familyBillingPolicy.service.js';
 import { createFamilyCardSetup, completeFamilyCardSetup } from '../services/familyCardSetup.service.js';
 
 const context = req => ({ userId: positiveId(req.user?.id), agencyId: positiveId(req.query?.agencyId || req.body?.agencyId), ip: req.ip, userAgent: req.get('user-agent') });
 const run = fn => async (req, res, next) => { try { res.set('Cache-Control', 'no-store'); await fn(req, res); } catch (e) { next(e); } };
+export const getBillingProfiles = run(async (req, res) => {
+  const {userId, agencyId} = context(req);
+  res.json({profiles: await getFamilyBillingProfiles(userId, agencyId)});
+});
 export const getBillingOverview = run(async (req, res) => { const c = context(req); res.json(await getFamilyBillingSummary(c.userId, c.agencyId)); });
 export const listGuardianPaymentCards = run(async (req, res) => { const c = context(req); const data = await getFamilyBillingSummary(c.userId, c.agencyId); res.json({ cards: data.cards }); });
 export const listGuardianInsurance = run(async (req, res) => { const c = context(req); const data = await getFamilyBillingSummary(c.userId, c.agencyId); res.json({ profiles: data.profiles }); });
