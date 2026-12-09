@@ -1,4 +1,5 @@
 import express from 'express';
+import { legacyGuardianHttpDestination } from './src/utils/legacyGuardianHttpRedirect.js';
 import { OFFICE_SITES, officeSiteForHost, officeHtml } from './src/utils/officeSite.js';
 import { pages as auricwellPages } from './src/auricwell/website/render.mjs';
 import { fileURLToPath } from 'url';
@@ -18,6 +19,11 @@ const __dirname = dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 8080;
+app.use((req, res, next) => {
+  const destination = legacyGuardianHttpDestination(req.hostname, req.originalUrl);
+  if (destination) return res.set('Cache-Control', 'no-store').redirect(302, destination);
+  next();
+});
 // Match the production Nginx repair for links created by older OAuth returns.
 app.use((req,res,next)=>{
   if(req.hostname==='app.itsco.health' && /^\/app(?:\/|$)/.test(req.path))return res.redirect(302,`https://app.itsco.health/auricwell${req.originalUrl}`);
