@@ -376,3 +376,17 @@ it('synchronizes the server inactivity deadline with the parent after activity a
  await wrapper.get('[aria-label="Extend session by 10 minutes"]').trigger('click');await flushPromises();
  expect(state.expiresAt).toBe(deadline);expect(wrapper.emitted('session-expiry').at(-1)).toEqual([deadline]);
 });
+
+it('reserves Today for the calendar and opens the weekly snapshot on its own mobile view', async () => {
+  const state = await mobileWorkspace();
+  await state.navigateTo('calendar', {fromRoute:true});
+  await flushPromises();
+  expect(wrapper.findComponent({name:'MobileCalendar'}).isVisible()).toBe(true);
+  expect(wrapper.findComponent({name:'StaffSessionSnapshot'}).exists()).toBe(false);
+  await state.navigateTo('snapshot', {fromRoute:true});
+  await flushPromises();
+  expect(wrapper.findComponent({name:'StaffSessionSnapshot'}).isVisible()).toBe(true);
+  expect(wrapper.findComponent({name:'MobileCalendar'}).isVisible()).toBe(false);
+  await wrapper.setProps({privacyHidden:true});
+  expect(wrapper.findComponent({name:'StaffSessionSnapshot'}).exists()).toBe(false);
+});

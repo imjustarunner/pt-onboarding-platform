@@ -93,7 +93,7 @@ async function openNotificationEmail(item){
 }
 async function deviceRequest(method,path,data={}) {
   if(native)return MobileDevice.request({method,path,data,sessionToken:access.value?.sessionToken || ''});
-  return (await mobileApi.request({method,url:path,data,headers:access.value?{'X-Quick-View-Session':access.value.sessionToken}:{}})).data;
+  return (await mobileApi.request({method,url:path,data,...(path==='/session'||path==='/resume'?{timeout:30000}:{}),headers:access.value?{'X-Quick-View-Session':access.value.sessionToken}:{}})).data;
 }
 function applySession(result) {
   // A background renewal must not uncover private content or the app snapshot.
@@ -294,7 +294,8 @@ async function switchWorkspace(agencyId,query=null) {
   if(busy.value || !Number.isSafeInteger(Number(agencyId)) || Number(agencyId)<=0)return;
   const current=generation,token=access.value?.sessionToken;busy.value=true;error.value='';
   try {
-    const result=await deviceRequest('POST','/workspace',{agencyId:Number(agencyId)});
+    // This endpoint uses the unlocked short session on both web and iOS.
+    const {data:result}=await mobileApi.request({method:'POST',url:'/workspace',data:{agencyId:Number(agencyId)},headers:{'X-Quick-View-Session':token}});
     if(current!==generation || access.value?.sessionToken!==token)return;
     if(result.profile?.surface==='family'){applySession(result);accountOpen.value=false;await router.replace({path:`/mobile/family/${encodeURIComponent(result.profile.workspace.portal_url || 'family')}/guardian`,query:familySessionCommentQuery(route.query)});return;}
     // Move away from the previous tenant's resource before mounting its replacement.
