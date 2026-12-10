@@ -729,7 +729,10 @@ export function extractPhoneToken(raw) {
 }
 
 export function extractEmailToken(raw) {
-  const m = String(raw || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  const repaired = String(raw || '')
+    .replace(/\s*@\s*/g, '@')
+    .replace(/@([A-Za-z0-9-]+)\s*\.\s*([A-Za-z]{2,})/g, '@$1.$2');
+  const m = repaired.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
   return m ? m[0].toLowerCase() : null;
 }
 
@@ -943,7 +946,7 @@ export function extractAllPacketWrittenResponses(rawText, pages = [], locale = '
     }
   ];
 
-  const stopRe = /^(?:por\s+favor\s+(?:explique|enumere|indique|seleccione)|please\s+(?:explain|list|select|check\s+all)|how\s+long\s+has\s+this|what\s+do\s+you\s+hope|has\s+anything\s+been\s+helpful|¿?cuanto\s+tiempo|¿?que\s+espera|¿?algo\s+le\s+ha|historial\s+de|history\s+of|autorizacion|consent\s+to\s+release|consentimiento|firme\s+aqui|sign\s+here|reconocimiento|acknowledg|resumen\s+de|page\s+\d|pagina\s+\d)/;
+  const stopRe = /^(?:por\s+favor\s+(?:explique|enumere|indique|seleccione)|please\s+(?:explain|list|select|check\s+all)|how\s+long\s+has\s+this|what\s+do\s+you\s+hope|has\s+anything\s+been\s+helpful|¿?cuanto\s+tiempo|¿?que\s+espera|¿?algo\s+le\s+ha|historial\s+de|history\s+of|autorizacion|consent\s+to\s+release|consentimiento|firme\s+aqui|sign\s+here|reconocimiento|acknowledg|resumen\s+de|page\s+\d|pagina\s+\d|version\s+\d|itsco\b)/;
 
   const seenKeys = new Set();
 

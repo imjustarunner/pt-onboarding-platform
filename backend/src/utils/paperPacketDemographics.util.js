@@ -650,7 +650,21 @@ export function extractPaperPacketDemographics(
       foldPaperText(primaryNameParsed.fullName) !== foldPaperText(consentNameParsed.fullName));
 
   const primaryPhone = extractPhoneToken(rawCollected.contactPhone) || inlineGuardianPhone;
-  const primaryEmail = extractEmailToken(rawCollected.email) || inlineGuardianEmail;
+  const fallbackGuardianEmail = (() => {
+    const scopeText = `${guardianText || ''}\n${spatial?.guardianText || ''}\n${rawText || ''}`;
+    const repaired = scopeText
+      .replace(/\s*@\s*/g, '@')
+      .replace(/@([A-Za-z0-9-]+)\s*\.\s*([A-Za-z]{2,})/g, '@$1.$2');
+    const matches = repaired.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [];
+    for (const candidate of matches) {
+      const lower = candidate.toLowerCase();
+      if (/@(?:itsco\.health|auricwell\.com|plottwisthq\.com|nextlevelup\.)/i.test(lower)) continue;
+      if (/^(?:privacy|support|info|admin|noreply)@/i.test(lower)) continue;
+      return lower;
+    }
+    return null;
+  })();
+  const primaryEmail = extractEmailToken(rawCollected.email) || inlineGuardianEmail || fallbackGuardianEmail;
   const rawRel = cleanShortText(consentRelationshipRaw, 100);
   const normalizedRel = rawRel ? (extractRelationshipHint(rawRel) || englishPaperValue('guardianRelationship', rawRel)) : null;
 

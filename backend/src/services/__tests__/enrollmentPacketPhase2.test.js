@@ -1,5 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../demographicsImport.service.js', () => ({
+  decryptDemographicsPayload: (value) => value,
+  encryptDemographicsPayload: (value) => value
+}));
 import { extractPaperPacketDemographics } from '../../utils/paperPacketDemographics.util.js';
+import {
+  extractEmailToken,
+  extractAllPacketWrittenResponses
+} from '../../utils/enrollmentPacketTemplates.js';
+import { paperReadingForStaff } from '../paperPacketReading.service.js';
+import { paperProcessingContext } from '../paperPacketProcessing.service.js';
 import {
   scorePaperPsc17,
   normalizePaperClinicalData,
@@ -147,5 +158,77 @@ describe('Enrollment Packet Overhaul Phase 2', () => {
       classification: 'supporting_document',
       actorId: 7
     }, db2)).rejects.toThrow(/already been processed/i);
+  });
+
+  it('repairs OCR-spaced guardian emails, extracts legacy page 2 written answers cleanly, and exposes englishResponses', async () => {
+    expect(extractEmailToken('guardian.sample @example .org')).toBe('guardian.sample@example.org');
+
+    const demo = extractPaperPacketDemographics([
+      'ITSCO "In The School Counselors" INTAKE PACKET',
+      'info@itsco.health',
+      "Dependent's Name: Jordan Sample",
+      'Your Name: Taylor Sample',
+      'Contact Phone Number: 719-555-0199',
+      'taylor.sample @example .org'
+    ].join('\n'));
+    expect(demo.guardians[0]?.email).toBe('taylor.sample@example.org');
+
+    const page2Text = [
+      'How long has this been a concern?',
+      'about 4 months',
+      'What do you hope to gain from counseling?',
+      'Build healthy coping skills',
+      'Has anything been helpful in the past?',
+      'Being active with family',
+      'Please list any necessary medical information, including food allergens.',
+      'Tree nut allergy',
+      'Version 1.13',
+      'ITSCO',
+      'PAGE 2'
+    ].join('\n');
+    const extracted = extractAllPacketWrittenResponses(page2Text, [{ page: 2, text: page2Text }], 'en');
+    const byKey = Object.fromEntries(extracted.responses.map((r) => [r.key, r.sourceText]));
+    expect(byKey.concernDuration).toBe('about 4 months');
+    expect(byKey.counselingGoals).toBe('Build healthy coping skills');
+    expect(byKey.helpfulInPast).toBe('Being active with family');
+    expect(byKey.medicalInformation).toBe('Tree nut allergy');
+
+    const staffView = paperReadingForStaff({
+      paper_packet_demo_candidate_enc: {
+        documentId: 99,
+        responses: extracted.responses
+      }
+    });
+    expect(staffView.englishResponses).toMatchObject({
+      concernDuration: 'about 4 months',
+      counselingGoals: 'Build healthy coping skills',
+      helpfulInPast: 'Being active with family',
+      medicalInformation: 'Tree nut allergy'
+    });
+
+    const ctx = await paperProcessingContext(10, {
+      clients: {
+        findById: async () => ({
+          id: 10,
+          agency_id: 2,
+          organization_id: 5,
+          source: 'SCHOOL_UPLOAD',
+          onboarding_docs_json: JSON.stringify({ paperPacketSource: { documentId: 99, classification: 'enrollment_packet' } })
+        })
+      },
+      guardians: { listForClient: async () => [] },
+      agencies: { findById: async () => ({ id: 5, name: 'Pine Ridge Elementary' }) },
+      vision: async () => null,
+      documents: {
+        findSchoolPaperPacketsForClient: async () => [
+          { id: 99, client_id: 10, agency_id: 2, school_organization_id: 5, document_type: 'paper_enrollment_packet', original_name: 'legacy.pdf', mime_type: 'application/pdf', scan_status: 'clean', created_at: '2026-12-08T15:00:00Z' }
+        ]
+      },
+      contacts: { findById: async () => null },
+      versions: async () => [],
+      database: { execute: async () => [[]] }
+    });
+    expect(ctx.documents).toHaveLength(1);
+    expect(ctx.documents[0].submittedDate).toBe('2026-12-08');
   });
 });

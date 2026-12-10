@@ -98,8 +98,8 @@ export async function paperProcessingContext(clientId, overrides = {}) {
   return { packetReading:paperReadingForStaff(client),client: Object.fromEntries(fields.map(key => [key, client[key] ?? null])), schoolName: school?.name || '',
     session: history.session || null,
     exceptionCodes: EXCEPTION_CODES,
-    documents: (documents || []).filter(doc => (doc.referral_draft_id || doc.source_referral_draft_id) && !doc.removed_at
-      && Number(doc.client_id) === Number(client.id) && Number(doc.agency_id) === Number(client.agency_id) && Number(doc.school_organization_id) === Number(client.organization_id))
+    documents: (documents || []).filter(doc => (doc.referral_draft_id || doc.source_referral_draft_id || doc.document_type === 'paper_enrollment_packet') && !doc.removed_at
+      && Number(doc.client_id) === Number(client.id) && Number(doc.agency_id) === Number(client.agency_id) && (!doc.school_organization_id || Number(doc.school_organization_id) === Number(client.organization_id)))
       .map(doc => ({ id:doc.id, original_name:doc.original_name, mime_type:doc.mime_type, scan_status:doc.scan_status, submittedDate: sourceDate(doc) })),
     contacts: contacts.map(contact=>({id:contact.id,agencyContactId:contact.agency_contact_id,fullName:contact.contact_full_name,email:contact.contact_email,phone:contact.contact_phone,relationshipTitle:contact.relationship_type})),
     state: publicState(paperProcessingState(client)), workingDraft:readWorkingDraft(client,deps), guardians: guardians.map(g => ({ guardian_user_id:g.guardian_user_id,

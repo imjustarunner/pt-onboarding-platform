@@ -160,6 +160,12 @@ export function paperReadingForStaff(client) {
     },
     clinicalFlags: candidate.clinicalFlags || null,
     optionalDenials: candidate.optionalDenials || null,
+    englishResponses: Object.fromEntries(
+      (candidate.responses || [])
+        .filter((response) => response?.key)
+        .map((response) => [response.key, review?.answers?.[response.key] || response.englishText || response.sourceText || ''])
+        .filter(([, val]) => Boolean(String(val || '').trim()))
+    ),
     responses: (candidate.responses || []).map((response) => ({
       ...response,
       englishText: review?.answers?.[response.key] ?? response.englishText ?? ''
