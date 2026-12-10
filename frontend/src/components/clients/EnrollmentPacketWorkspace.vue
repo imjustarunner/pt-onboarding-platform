@@ -558,7 +558,7 @@
           </div>
 
           <!-- Legacy / Pre-versioned Packet Handling -->
-          <div v-if="isLegacyPacket || !consents.versionLabel" class="epw-banner epw-banner--warn" data-testid="legacy-packet-banner">
+          <div v-if="isLegacyPacket || !consents.versionLabel || showLegacyAttestation" class="epw-banner epw-banner--warn" data-testid="legacy-packet-banner">
             <div>
               <strong>Pre-versioned / legacy printed packet detected.</strong>
               No printed Version X.Y code matched this school's current printable version. You may either verify this legacy packet below or move it to Follow-up to obtain a current packet.
@@ -814,6 +814,7 @@ const STEPS = [
 const loading = ref(true);
 const busy = ref(false);
 const rereading = ref(false);
+const showLegacyAttestation = ref(false);
 const errorMessage = ref('');
 const statusMessage = ref('');
 const pdfError = ref('');
@@ -1538,11 +1539,11 @@ async function saveConsentsStep() {
           reminderEmail: reminders.reminderEmail || guardian1.email || ''
         },
         evidenceReview: {
-          documentId: activeDocId.value,
-          evaluationId: context.value?.vision?.id,
+          documentId: Number(context.value?.packetRead?.documentId || activeDocId.value || 0) || null,
+          evaluationId: Number(context.value?.packetRead?.id || context.value?.vision?.id || 0) || null,
           versionLabel: consents.versionLabel,
           locale: consents.locale,
-          legacyPreVersioned: isLegacyPacket.value || !consents.versionLabel,
+          legacyPreVersioned: isLegacyPacket.value || !consents.versionLabel || consents.legacyAttestation,
           legacyAttestation: consents.legacyAttestation,
           sourceViewed: consents.sourceViewed,
           denyReviewed: consents.denyReviewed,
@@ -1565,7 +1566,11 @@ async function saveConsentsStep() {
     saveStatusLabel.value = 'Saved';
     activeStep.value = 'review';
   } catch (err) {
-    errorMessage.value = err?.response?.data?.error?.message || 'Could not save consent verification.';
+    const msg = err?.response?.data?.error?.message || 'Could not save consent verification.';
+    if (/printed packet version could not be matched/i.test(msg)) {
+      showLegacyAttestation.value = true;
+    }
+    errorMessage.value = msg;
     saveStatusLabel.value = 'Save failed';
   } finally {
     busy.value = false;
