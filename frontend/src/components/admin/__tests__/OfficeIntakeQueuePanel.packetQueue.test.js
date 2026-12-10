@@ -92,6 +92,13 @@ describe('OfficeIntakeQueuePanel — Enrollment Packet Queue & Inline Workspace'
     expect(wrapper.text()).toContain('Maya Carter');
     expect(wrapper.text()).not.toContain('Chloe Morales');
     expect(wrapper.text()).not.toContain('Caleb Foster');
+    expect(wrapper.find('[data-testid="process-packet-btn-501"]').exists()).toBe(true);
+
+    // Processed packets awaiting insurance never show a "Process Packet" button
+    await wrapper.find('[data-testid="packet-tab-awaiting_insurance"]').trigger('click');
+    expect(wrapper.text()).toContain('Chloe Morales');
+    expect(wrapper.find('[data-testid="process-packet-btn-503"]').exists()).toBe(false);
+    await wrapper.find('[data-testid="packet-tab-ready_to_process"]').trigger('click');
 
     // Clicking Open Next Packet opens Packet 501 inline (same page, no new tab!) with nextPacketClientId = 502
     await wrapper.find('[data-testid="open-next-packet-btn"]').trigger('click');

@@ -150,13 +150,113 @@
     <div class="oiq-layout" :class="{ 'oiq-layout--split': !!selected }" v-if="filtered.length || loading">
       <!-- List column -->
       <div class="oiq-list" ref="listEl">
+        <div v-if="!selected" class="oiq-table-wrap">
+          <table class="oiq-table">
+            <thead>
+              <tr>
+                <th>Client</th>
+                <th>Affiliation</th>
+                <th>Client Status</th>
+                <th>Submitted</th>
+                <th>Insurance</th>
+                <th>Needs</th>
+                <th class="oiq-th-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="c in filtered"
+                :key="c.id"
+                class="oiq-tr"
+                @click="select(c)"
+              >
+                <td class="oiq-td-client">
+                  <div class="oiq-td-client-inner">
+                    <div class="oiq-card-initials oiq-avatar-sm" :style="initialsStyle(c)">{{ getAvatarLetters(c) }}</div>
+                    <div class="oiq-td-client-meta">
+                      <div class="oiq-td-client-name-row">
+                        <strong class="oiq-card-name">{{ getClientLabel(c) }}</strong>
+                        <span v-if="intakeAge(c) != null" class="oiq-inline-age">Age {{ intakeAge(c) }}</span>
+                        <span v-if="c.createdViaDevFill" class="oiq-pill oiq-pill--dev-fill">Dev Fill</span>
+                        <span v-if="c.enrollmentReopenedSource === 'email_reply'" class="oiq-pill oiq-pill--reply">Replied</span>
+                        <span v-if="needsClinicalReview(c)" class="oiq-pill oiq-pill--clinical-hold">Clinical review</span>
+                      </div>
+                      <div class="oiq-td-client-sub">
+                        <span>{{ enrollmentSourceLabel(c.source) }}</span>
+                        <template v-if="c.contactPhone"> · {{ c.contactPhone }}</template>
+                      </div>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <span class="oiq-affil-pill">
+                    {{ c.organizationName || enrollmentCareSetting(c) }}
+                  </span>
+                </td>
+                <td>
+                  <span class="oiq-status-pill" :class="clientStatusPillClass(c)">
+                    {{ c.clientStatusLabel || formatRawStatus(c.status) || 'In Process' }}
+                  </span>
+                </td>
+                <td class="oiq-td-date">
+                  {{ formatDate(c.submissionDate || c.createdAt) }}
+                </td>
+                <td class="oiq-td-ins">
+                  {{ c.insuranceLabel || c.intakePreferences?.insuranceOrPayment || '—' }}
+                </td>
+                <td class="oiq-td-needs">
+                  <template v-if="isPacketUnprocessed(c)">
+                    <span class="oiq-needs-badge oiq-needs-badge--packet">
+                      {{ c.paperPacket.queueStatus === 'in_progress' ? 'Resume paper packet' : 'Process paper packet' }}
+                    </span>
+                    <span v-if="c.paperPacket?.exceptionCount" class="oiq-pill oiq-pill--clinical-hold">
+                      {{ c.paperPacket.exceptionCount }} exception{{ c.paperPacket.exceptionCount === 1 ? '' : 's' }}
+                    </span>
+                  </template>
+                  <template v-else-if="c.paperPacket?.queueStatus === 'awaiting_insurance'">
+                    <span class="oiq-needs-badge oiq-needs-badge--insurance">Awaiting insurance</span>
+                  </template>
+                  <template v-else-if="c.paperPacket?.queueStatus === 'needs_followup'">
+                    <span class="oiq-needs-badge oiq-needs-badge--followup">Needs follow-up</span>
+                  </template>
+                  <template v-else>
+                    <span class="oiq-needs-badge oiq-needs-badge--provider">Needs provider</span>
+                  </template>
+                  <div v-if="c.paperPacket?.lockedByUserId" class="oiq-td-lock-note">
+                    In use by {{ c.paperPacket.lockedByName || `Staff #${c.paperPacket.lockedByUserId}` }}
+                  </div>
+                </td>
+                <td class="oiq-td-actions" @click.stop>
+                  <button
+                    v-if="isPacketUnprocessed(c)"
+                    type="button"
+                    class="oiq-action-btn oiq-action-btn--primary"
+                    :data-testid="`process-packet-btn-${c.id}`"
+                    @click="openPacketWorkspace(c.id)"
+                  >
+                    {{ c.paperPacket.queueStatus === 'in_progress' ? 'Resume Packet' : 'Process Packet' }}
+                  </button>
+                  <button
+                    v-else
+                    type="button"
+                    class="oiq-action-btn oiq-action-btn--soft"
+                    @click="select(c)"
+                  >
+                    Review
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <template v-else>
         <div
           v-for="c in filtered"
           :key="c.id"
-          class="oiq-card"
+          class="oiq-card oiq-card--compact"
           :class="{
-            'oiq-card--active': selectedId === c.id,
-            'oiq-card--compact': selected
+            'oiq-card--active': selectedId === c.id
           }"
           @click="select(c)"
         >
@@ -164,86 +264,15 @@
           <span v-if="c.enrollmentReopenedSource === 'email_reply'" class="oiq-pill oiq-pill--reply">Replied to final follow-up</span>
           <div class="oiq-card-top">
             <div class="oiq-card-initials" :style="initialsStyle(c)">{{ getAvatarLetters(c) }}</div>
-
-            <template v-if="selected">
-              <strong class="oiq-card-name oiq-card-name--compact">{{ getClientLabel(c) }}</strong>
-              <span
-                v-if="c.createdViaDevFill"
-                class="oiq-pill oiq-pill--dev-fill"
-                title="Created via Dev Fill (test enrollment)"
-              >Dev Fill</span>
-            </template>
-
-            <template v-else>
-              <div class="oiq-card-info">
-                <div class="oiq-card-row-main">
-                  <strong class="oiq-card-name">{{ getClientLabel(c) }}</strong>
-                  <span
-                    v-if="c.createdViaDevFill"
-                    class="oiq-pill oiq-pill--dev-fill"
-                    title="Created via Dev Fill (test enrollment)"
-                  >Dev Fill</span>
-                  <span class="oiq-pill oiq-pill--type">{{ clientTypeLabel(c.clientType) }}</span>
-                  <span class="oiq-pill oiq-pill--pathway">{{ enrollmentSourceLabel(c.source) }}</span><span class="oiq-pill oiq-pill--type">{{ enrollmentCareSetting(c) }}<template v-if="scopedAgencyIds.length > 1 && c.agencyName"> · {{ c.agencyName }}</template><template v-if="c.organizationName"> · {{ c.organizationName }}</template></span>
-                  <span
-                    v-if="needsClinicalReview(c)"
-                    class="oiq-pill oiq-pill--clinical-hold"
-                    title="Safety or relationship flags require clinical review before routine matching"
-                  >Clinical review</span>
-                  <span v-if="intakeAge(c) != null" class="oiq-inline-age">Age {{ intakeAge(c) }}</span>
-                </div>
-                <div class="oiq-card-row-details">
-                  <span
-                    v-if="c.paperPacket?.hasPacket"
-                    class="oiq-pill"
-                    :class="packetStatusPillClass(c.paperPacket.queueStatus)"
-                  >
-                    {{ packetStatusLabel(c.paperPacket.queueStatus) }}
-                  </span>
-                  <span
-                    v-if="c.paperPacket?.exceptionCount"
-                    class="oiq-pill oiq-pill--clinical-hold"
-                  >
-                    {{ c.paperPacket.exceptionCount }} exception{{ c.paperPacket.exceptionCount === 1 ? '' : 's' }}
-                  </span>
-                  <span
-                    v-if="c.paperPacket?.lockedByUserId"
-                    class="oiq-detail-chip"
-                  >
-                    In use by {{ c.paperPacket.lockedByName || `Staff #${c.paperPacket.lockedByUserId}` }}
-                  </span>
-                  <button
-                    v-if="c.paperPacket?.hasPacket && c.paperPacket.queueStatus !== 'processed'"
-                    type="button"
-                    class="oiq-inline-packet-btn"
-                    :data-testid="`process-packet-btn-${c.id}`"
-                    @click.stop="openPacketWorkspace(c.id)"
-                  >
-                    {{ c.paperPacket.queueStatus === 'in_progress' ? 'Resume Processing' : 'Process Packet' }}
-                  </button>
-                  <span
-                    v-if="c.intakePreferences?.presentingConcern || c.adaptiveMeta?.concerns?.length"
-                    class="oiq-detail-chip"
-                  >
-                    {{ c.intakePreferences?.presentingConcern || c.adaptiveMeta?.concerns?.slice(0, 3).join(', ') }}
-                  </span>
-                  <span v-if="c.contactPhone" class="oiq-detail-chip">{{ c.contactPhone }}</span>
-                  <span v-if="c.adaptiveMeta?.respondent?.email" class="oiq-detail-chip">{{ c.adaptiveMeta.respondent.email }}</span>
-                  <span v-if="c.intakePreferences?.preferredModality" class="oiq-detail-chip">
-                    {{ labelModality(c.intakePreferences.preferredModality) }}
-                  </span>
-                  <span v-if="c.intakePreferences?.insuranceOrPayment" class="oiq-detail-chip">
-                    {{ c.intakePreferences.insuranceOrPayment }}
-                  </span>
-                </div>
-              </div>
-              <div class="oiq-card-date">
-                <div>{{ formatDate(c.createdAt) }}</div>
-                <div class="oiq-card-date-label">submitted</div>
-              </div>
-            </template>
+            <strong class="oiq-card-name oiq-card-name--compact">{{ getClientLabel(c) }}</strong>
+            <span
+              v-if="c.createdViaDevFill"
+              class="oiq-pill oiq-pill--dev-fill"
+              title="Created via Dev Fill (test enrollment)"
+            >Dev Fill</span>
           </div>
         </div>
+        </template>
       </div>
 
       <!-- Detail panel -->
@@ -269,13 +298,21 @@
           </div>
           <div class="oiq-detail-header-actions">
             <button
-              v-if="selected.paperPacket?.hasPacket"
+              v-if="isPacketUnprocessed(selected)"
               type="button"
               class="oiq-btn oiq-btn--primary"
               data-testid="detail-process-packet-btn"
               @click="openPacketWorkspace(selected.id)"
             >
               {{ selected.paperPacket.queueStatus === 'in_progress' ? 'Resume Packet' : 'Process Packet' }}
+            </button>
+            <button
+              v-else-if="selected.paperPacket?.hasPacket"
+              type="button"
+              class="oiq-btn oiq-btn--secondary"
+              @click="openPacketWorkspace(selected.id)"
+            >
+              View Processed Packet
             </button>
             <a
               :href="clientProfilePath(selected)"
@@ -776,6 +813,34 @@ const nextReadyPacketClientId = computed(() => {
   const readyFirst = candidates.find((c) => c.paperPacket.queueStatus === 'ready_to_process') || candidates[0];
   return readyFirst ? Number(readyFirst.id) : null;
 });
+
+function isPacketUnprocessed(c) {
+  if (!c?.paperPacket?.hasPacket) return false;
+  if (c.paperPacket.processedAt) return false;
+  return !['processed', 'awaiting_insurance'].includes(c.paperPacket.queueStatus);
+}
+
+function formatRawStatus(status) {
+  const s = String(status || '').trim();
+  if (!s) return '';
+  return s
+    .toLowerCase()
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+function clientStatusPillClass(c) {
+  const key = String(c?.clientStatusKey || c?.clientStatusLabel || c?.status || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (key === 'waitlist') return 'oiq-status-pill--amber';
+  if (key === 'ready_to_schedule' || key === 'current' || key === 'being_seen') return 'oiq-status-pill--green';
+  if (key === 'in_process' || key === 'packet' || key === 'pending_review') return 'oiq-status-pill--rose';
+  return 'oiq-status-pill--neutral';
+}
 
 function packetStatusLabel(status) {
   const map = {
@@ -1667,4 +1732,36 @@ a.oiq-detail-value {
 .oiq-pill--packet-insurance{background:#e0e7ff;color:#3730a3}
 .oiq-inline-packet-btn{border:1px solid #2563eb;background:#eff6ff;color:#1d4ed8;border-radius:6px;padding:2px 8px;font-size:11.5px;font-weight:700;cursor:pointer}
 .oiq-inline-packet-btn:hover{background:#dbeafe}
+.oiq-table-wrap{width:100%;overflow-x:auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 1px 3px rgba(15,23,42,.04)}
+.oiq-table{width:100%;border-collapse:collapse;font-size:13.5px}
+.oiq-table thead th{text-align:left;padding:11px 14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#64748b;background:#f8fafc;border-bottom:1px solid #e2e8f0;white-space:nowrap}
+.oiq-table tbody td{padding:12px 14px;border-bottom:1px solid #f1f5f9;vertical-align:middle;color:#1e293b}
+.oiq-tr{cursor:pointer;transition:background .12s ease}
+.oiq-tr:hover{background:#f8fafc}
+.oiq-tr:last-child td{border-bottom:none}
+.oiq-td-client-inner{display:flex;align-items:center;gap:10px}
+.oiq-avatar-sm{width:34px;height:34px;font-size:12px;flex-shrink:0}
+.oiq-td-client-meta{min-width:0}
+.oiq-td-client-name-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.oiq-td-client-sub{font-size:12px;color:#64748b;margin-top:2px}
+.oiq-affil-pill{display:inline-block;padding:4px 10px;border-radius:999px;background:#fef9c3;color:#854d0e;font-size:12px;font-weight:600;border:1px solid #fde68a}
+.oiq-status-pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.oiq-status-pill--rose{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}
+.oiq-status-pill--amber{background:#fffbeb;color:#b45309;border:1px solid #fde68a}
+.oiq-status-pill--green{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}
+.oiq-status-pill--neutral{background:#f1f5f9;color:#334155;border:1px solid #cbd5e1}
+.oiq-td-date,.oiq-td-ins{white-space:nowrap;color:#475569;font-size:13px}
+.oiq-td-needs{white-space:nowrap}
+.oiq-needs-badge{display:inline-block;padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;line-height:1.25}
+.oiq-needs-badge--packet{background:#fce7f3;color:#9d174d;border:1px solid #fbcfe8}
+.oiq-needs-badge--insurance{background:#e0e7ff;color:#3730a3;border:1px solid #c7d2fe}
+.oiq-needs-badge--followup{background:#fef3c7;color:#92400e;border:1px solid #fde68a}
+.oiq-needs-badge--provider{background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe}
+.oiq-td-lock-note{font-size:11px;color:#64748b;margin-top:4px}
+.oiq-th-actions,.oiq-td-actions{text-align:right;white-space:nowrap}
+.oiq-action-btn{padding:6px 12px;border-radius:8px;font-size:12.5px;font-weight:700;cursor:pointer;border:1px solid transparent}
+.oiq-action-btn--primary{background:#173e75;color:#fff;border-color:#173e75}
+.oiq-action-btn--primary:hover{background:#12315d}
+.oiq-action-btn--soft{background:#f1f5f9;color:#1e293b;border-color:#cbd5e1}
+.oiq-action-btn--soft:hover{background:#e2e8f0}
 </style>
