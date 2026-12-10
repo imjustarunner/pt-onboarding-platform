@@ -187,7 +187,7 @@ describe('EnrollmentPacketWorkspace', () => {
       },
       schoolName: 'Pine Ridge Elementary',
       documents: [{ id: 902, original_name: 'legacy-v113.pdf', submittedDate: '2026-12-08' }],
-      vision: { id: 89, phi_document_id: 902, status: 'needs_review' },
+      packetRead: { id: 89, documentId: 902, status: 'needs_review' },
       state: { documentId: 902, completedSteps: ['demographics'] },
       session: { locked_by_user_id: 101, queue_status: 'in_progress' },
       guardians: [],
@@ -243,5 +243,22 @@ describe('EnrollmentPacketWorkspace', () => {
     await wrapper.find('[data-testid="step-tab-consents"]').trigger('click');
     const reminderEmailInput = wrapper.find('[data-testid="reminders-location-panel"] input[type="email"]');
     expect(reminderEmailInput.element.value).toBe('taylor.sample@example.org');
+
+    // Saving Step 4 must send packetRead.id as evidenceReview.evaluationId (not undefined vision.id)
+    const saveConsentsBtn = wrapper.findAll('button').find((b) => b.text().includes('Save Consents'));
+    await saveConsentsBtn.trigger('click');
+    await flushPromises();
+    expect(apiMocks.put).toHaveBeenCalledWith(
+      '/clients/502/paper-packet-processing',
+      expect.objectContaining({
+        step: 'consents',
+        data: expect.objectContaining({
+          evidenceReview: expect.objectContaining({
+            documentId: 902,
+            evaluationId: 89
+          })
+        })
+      })
+    );
   });
 });
