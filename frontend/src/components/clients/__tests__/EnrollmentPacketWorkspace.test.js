@@ -269,18 +269,19 @@ describe('EnrollmentPacketWorkspace', () => {
     expect(wrapper.find('[data-testid="additional-written-responses"]').text()).toContain('Healthy coping skills');
     expect(wrapper.find('[data-testid="additional-written-responses"]').text()).toContain('Tree nut allergy');
 
-    // Step 3 must load insurance categories from /client-settings/insurance-types and mount ClientInsuranceEditor when selected
+    // Step 4 (dedicated Insurance tab) must load insurance categories and mount ClientInsuranceEditor when selected
+    await wrapper.find('[data-testid="step-tab-insurance"]').trigger('click');
     const insSelect = wrapper.find('[data-testid="insurance-category-select"]');
     expect(insSelect.text()).toContain('Medicaid');
     await insSelect.setValue('5');
     await flushPromises();
     expect(wrapper.find('[data-testid="insurance-editor-panel"]').exists()).toBe(true);
-    const saveRefBtn = wrapper.findAll('button').find((b) => b.text().includes('Save Referral'));
-    await saveRefBtn.trigger('click');
+    const saveInsBtn = wrapper.findAll('button').find((b) => b.text().includes('Save Insurance'));
+    await saveInsBtn.trigger('click');
     await flushPromises();
     expect(saveInsuranceMock).toHaveBeenCalledWith({ paperEntry: true });
 
-    // Step 4 must have guardian email synced as actual input value (not just gray placeholder)
+    // Step 5 (Consents & ROI) must have guardian email synced as actual input value (not just gray placeholder)
     await wrapper.find('[data-testid="step-tab-consents"]').trigger('click');
     const reminderEmailInput = wrapper.find('[data-testid="reminders-location-panel"] input[type="email"]');
     expect(reminderEmailInput.element.value).toBe('taylor.sample@example.org');

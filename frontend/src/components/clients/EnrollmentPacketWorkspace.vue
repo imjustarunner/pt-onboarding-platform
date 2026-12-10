@@ -371,10 +371,10 @@
           </div>
         </section>
 
-        <!-- STEP 3: REFERRAL, INSURANCE & ADDITIONAL HANDWRITTEN INFORMATION -->
+        <!-- STEP 3: REFERRAL & CLINICAL NOTES -->
         <section v-if="activeStep === 'referral'" class="epw-card" data-testid="step-referral">
           <div class="epw-card-head">
-            <h3>3. Referral, Insurance &amp; Packet Notes</h3>
+            <h3>3. Referral &amp; Packet Notes</h3>
             <span class="epw-muted">Persists School Year &amp; Referral Date directly — no separate Overview edit required</span>
           </div>
 
@@ -393,7 +393,7 @@
             </label>
           </div>
 
-          <div class="epw-grid-3">
+          <div class="epw-grid-2">
             <label class="epw-field">
               <span>Referral source</span>
               <input v-model="referral.referralSource" type="text" class="epw-input" placeholder="School counselor / parent packet" />
@@ -402,34 +402,7 @@
               <span>Packet receipt date</span>
               <input v-model="referral.packetReceiptDate" type="date" class="epw-input" />
             </label>
-            <label class="epw-field">
-              <span>Insurance category</span>
-              <select v-model="insuranceTypeId" class="epw-input" data-testid="insurance-category-select">
-                <option value="">Select…</option>
-                <option v-for="t in insuranceTypes" :key="t.id" :value="String(t.id)">{{ t.label }}</option>
-              </select>
-            </label>
           </div>
-
-          <div v-if="insuranceTypeId && !isSelfPay && context?.client?.agency_id" class="epw-subpanel" data-testid="insurance-editor-panel">
-            <div class="epw-subpanel-head">
-              <strong>Insurance Policy Details &amp; Auto-Verification</strong>
-              <span class="epw-muted">Same policy entry &amp; eligibility check flow as Bring Up to Date</span>
-            </div>
-            <ClientInsuranceEditor
-              ref="insuranceEditorRef"
-              :client-id="clientId"
-              :agency-id="context.client.agency_id"
-              :paper-document-id="activeDocId"
-              account-support
-              start-open
-              paper-entry
-              :show-related-reviews="false"
-            />
-          </div>
-          <p v-else-if="insuranceTypeId && isSelfPay" class="epw-muted" data-testid="self-pay-note">
-            Self-pay is recorded for billing follow-up. Do not enter a payment-card number from the paper packet.
-          </p>
 
           <label class="epw-field">
             <span>Referral reasons / summary</span>
@@ -565,8 +538,52 @@
           <div v-if="errorMessage" class="epw-banner epw-banner--error" role="alert">{{ errorMessage }}</div>
           <div class="epw-step-footer">
             <button type="button" class="epw-btn epw-btn--ghost" @click="goToStep('guardians')">← Back</button>
-            <button type="button" class="epw-btn epw-btn--primary" :disabled="busy" @click="saveReferralAndInsuranceStep">
-              Save Referral &amp; Insurance →
+            <button type="button" class="epw-btn epw-btn--primary" :disabled="busy" @click="saveReferralStep">
+              Save Referral &amp; Continue to Insurance →
+            </button>
+          </div>
+        </section>
+
+        <!-- STEP 4: INSURANCE & COVERAGE -->
+        <section v-if="activeStep === 'insurance'" class="epw-card" data-testid="step-insurance">
+          <div class="epw-card-head">
+            <h3>4. Insurance &amp; Coverage</h3>
+            <span class="epw-muted">Enter policy details &amp; optional lookup — same flow as Bring Up to Date</span>
+          </div>
+
+          <label class="epw-field">
+            <span>Insurance / payment category *</span>
+            <select v-model="insuranceTypeId" class="epw-input" data-testid="insurance-category-select">
+              <option value="">Select…</option>
+              <option v-for="t in insuranceTypes" :key="t.id" :value="String(t.id)">{{ t.label }}</option>
+            </select>
+          </label>
+
+          <div v-if="insuranceTypeId && !isSelfPay && context?.client?.agency_id" class="epw-subpanel" data-testid="insurance-editor-panel">
+            <div class="epw-subpanel-head">
+              <strong>Insurance Policy Details &amp; Verification</strong>
+              <span class="epw-muted">Optional Stedi lookup appears below if enabled for this agency</span>
+            </div>
+            <ClientInsuranceEditor
+              ref="insuranceEditorRef"
+              :client-id="clientId"
+              :agency-id="context.client.agency_id"
+              :paper-document-id="activeDocId"
+              account-support
+              start-open
+              paper-entry
+              :show-related-reviews="false"
+            />
+          </div>
+          <p v-else-if="insuranceTypeId && isSelfPay" class="epw-muted" data-testid="self-pay-note">
+            Self-pay is recorded for billing follow-up. Do not enter a payment-card number from the paper packet.
+          </p>
+
+          <div v-if="errorMessage" class="epw-banner epw-banner--error" role="alert">{{ errorMessage }}</div>
+          <div class="epw-step-footer">
+            <button type="button" class="epw-btn epw-btn--ghost" @click="goToStep('referral')">← Back</button>
+            <button type="button" class="epw-btn epw-btn--primary" :disabled="busy" @click="saveInsuranceStep">
+              Save Insurance &amp; Continue to Consents →
             </button>
           </div>
         </section>
@@ -574,7 +591,7 @@
         <!-- STEP 4: DOCUMENTS & CONSENT -->
         <section v-if="activeStep === 'consents'" class="epw-card" data-testid="step-consents">
           <div class="epw-card-head">
-            <h3>4. Documents, Signatures &amp; School ROI</h3>
+            <h3>5. Documents, Signatures &amp; School ROI</h3>
             <span class="epw-muted">Apparent marks are suggestions only; verify wet signatures against the PDF</span>
           </div>
 
@@ -710,7 +727,7 @@
 
           <div v-if="errorMessage" class="epw-banner epw-banner--error" role="alert">{{ errorMessage }}</div>
           <div class="epw-step-footer">
-            <button type="button" class="epw-btn epw-btn--ghost" @click="goToStep('referral')">← Back</button>
+            <button type="button" class="epw-btn epw-btn--ghost" @click="goToStep('insurance')">← Back</button>
             <button type="button" class="epw-btn epw-btn--primary" :disabled="busy" @click="saveConsentsStep">
               Save Consents &amp; Review →
             </button>
@@ -720,7 +737,7 @@
         <!-- STEP 5: FINAL REVIEW & HANDOFF -->
         <section v-if="activeStep === 'review'" class="epw-card" data-testid="step-review">
           <div class="epw-card-head">
-            <h3>5. Final Review &amp; Handoff</h3>
+            <h3>6. Final Review &amp; Handoff</h3>
             <span class="epw-muted">Confirm administrative accuracy before moving client to In Process</span>
           </div>
 
@@ -824,8 +841,9 @@ const STEPS = [
   { key: 'demographics', num: 1, label: 'Demographics' },
   { key: 'guardians', num: 2, label: 'Guardians' },
   { key: 'referral', num: 3, label: 'Referral & Notes' },
-  { key: 'consents', num: 4, label: 'Consents & ROI' },
-  { key: 'review', num: 5, label: 'Review & Handoff' }
+  { key: 'insurance', num: 4, label: 'Insurance' },
+  { key: 'consents', num: 5, label: 'Consents & ROI' },
+  { key: 'review', num: 6, label: 'Review & Handoff' }
 ];
 
 const loading = ref(true);
@@ -1510,7 +1528,7 @@ async function saveGuardiansStep() {
   }
 }
 
-async function saveReferralAndInsuranceStep() {
+async function saveReferralStep() {
   busy.value = true;
   errorMessage.value = '';
   saveStatusLabel.value = 'Saving…';
@@ -1532,25 +1550,41 @@ async function saveReferralAndInsuranceStep() {
       }
     });
     state.value = rSchool.data?.state || state.value;
-    if (insuranceTypeId.value) {
-      if (!isSelfPay.value && insuranceEditorRef.value?.save) {
-        const savedInsurance = await insuranceEditorRef.value.save({ paperEntry: true });
-        if (!savedInsurance) {
-          throw new Error('Save the available insurance details below before continuing. Missing information stays with billing for follow-up.');
-        }
-      }
-      const rIns = await api.put(`/clients/${props.clientId}/paper-packet-processing`, {
-        step: 'insurance',
-        data: { insuranceTypeId: Number(insuranceTypeId.value), reviewed: true }
-      });
-      state.value = rIns.data?.state || state.value;
+    saveStatusLabel.value = 'Saved';
+    activeStep.value = 'insurance';
+  } catch (err) {
+    errorMessage.value = err?.response?.data?.error?.message || 'Could not save referral step.';
+    saveStatusLabel.value = 'Save failed';
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function saveInsuranceStep() {
+  busy.value = true;
+  errorMessage.value = '';
+  saveStatusLabel.value = 'Saving…';
+  try {
+    if (!insuranceTypeId.value) {
+      throw new Error('Select an insurance or payment category before continuing.');
     }
+    if (!isSelfPay.value && insuranceEditorRef.value?.save) {
+      const savedInsurance = await insuranceEditorRef.value.save({ paperEntry: true });
+      if (!savedInsurance) {
+        throw new Error('Save the available insurance details below before continuing. Missing information stays with billing for follow-up.');
+      }
+    }
+    const rIns = await api.put(`/clients/${props.clientId}/paper-packet-processing`, {
+      step: 'insurance',
+      data: { insuranceTypeId: Number(insuranceTypeId.value), reviewed: true }
+    });
+    state.value = rIns.data?.state || state.value;
     saveStatusLabel.value = 'Saved';
     syncReminderContactDefaults();
     activeStep.value = 'consents';
     jumpToPage(consents.roiPage || 3);
   } catch (err) {
-    errorMessage.value = err?.response?.data?.error?.message || 'Could not save referral or insurance step.';
+    errorMessage.value = err?.response?.data?.error?.message || err?.message || 'Could not save insurance step.';
     saveStatusLabel.value = 'Save failed';
   } finally {
     busy.value = false;
