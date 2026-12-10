@@ -160,6 +160,7 @@
         </div>
       </div>
 
+      <AuricwellPayStubServices :services="period.breakdown?.__auricwellServices" />
       <h3 class="card-title" style="margin-top: 12px;">Service Codes</h3>
       <div class="muted" v-if="!breakdown || !Object.keys(breakdown).length">No breakdown available.</div>
       <div v-else class="codes">
@@ -263,6 +264,7 @@
 </template>
 
 <script setup>
+import AuricwellPayStubServices from '../payroll/AuricwellPayStubServices.vue';
 import PayrollAdjustmentDetails from '../payroll/PayrollAdjustmentDetails.vue';
 import { computed } from 'vue';
 import { isPayrollServiceCodeKey } from '../../utils/payrollBreakdownDisplay.js';

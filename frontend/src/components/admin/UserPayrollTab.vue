@@ -77,6 +77,7 @@
             </div>
           </div>
 
+      <AuricwellPayStubServices :services="openPeriod.breakdown?.__auricwellServices" />
           <h4 class="breakdown-title" style="margin-top: 12px;">Service Codes</h4>
           <div class="table-wrap" v-if="openPeriodServiceLines.length">
             <table class="table">
@@ -827,6 +828,7 @@
 </template>
 
 <script setup>
+import AuricwellPayStubServices from '../payroll/AuricwellPayStubServices.vue';
 import CollectedRevenueRates from '../payroll/CollectedRevenueRates.vue';
 import RecurringPayments from '../payroll/RecurringPayments.vue';
 import { computed, onMounted, ref, watch } from 'vue';

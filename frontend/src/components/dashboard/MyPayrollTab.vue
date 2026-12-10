@@ -264,6 +264,7 @@
           </div>
         </div>
 
+      <AuricwellPayStubServices :services="expanded.breakdown?.__auricwellServices" />
         <h3 class="card-title" style="margin-top: 12px;">Service Codes</h3>
         <div class="muted" v-if="!expanded.breakdown || !Object.keys(expanded.breakdown).length">No breakdown available.</div>
         <div v-else class="codes-wrap">
@@ -2475,6 +2476,7 @@
 </template>
 
 <script setup>
+import AuricwellPayStubServices from '../payroll/AuricwellPayStubServices.vue';
 import MyBonusNotices from '../payroll/MyBonusNotices.vue';
 import {canDiscoverAccountability} from '../../utils/accountabilityDiscovery';
 import PayrollAdjustmentDetails from '../payroll/PayrollAdjustmentDetails.vue';

@@ -36,6 +36,7 @@
       </div>
     </div>
 
+    <AuricwellSessionReview v-if="selectedPeriodId" :key="selectedPeriodId" :period-id="selectedPeriodId" />
     <div v-if="pageError" class="pw-error">{{ pageError }}</div>
     <div v-if="loading" class="pw-loading">Loading wizard…</div>
 
@@ -588,6 +589,7 @@ import PayrollReportEmail from '../../components/payroll/PayrollReportEmail.vue'
 import PayrollWizardEmpty from '../../components/payroll/PayrollWizardEmpty.vue';
 import { payrollRawStepModes, payrollWizardBlocker, payrollReviewBlocker } from '../../utils/payrollWizardFlow';
 import { useRoute, useRouter } from 'vue-router';
+import AuricwellSessionReview from '../../components/payroll/AuricwellSessionReview.vue';
 import api from '../../services/api';
 import { useAgencyStore } from '../../store/agency';
 import { useOrganizationStore } from '../../store/organization';

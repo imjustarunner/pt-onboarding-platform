@@ -37,6 +37,7 @@
       </div>
     </div>
 
+    <AuricwellSessionReview v-if="selectedPeriodId" :key="selectedPeriodId" :period-id="selectedPeriodId" />
     <div class="pr-metrics" v-if="agencyId">
       <div class="pr-metric-card">
         <div class="pr-metric-icon" aria-hidden="true">
@@ -6574,6 +6575,7 @@ import MeetingClaimDetails from '../../components/payroll/MeetingClaimDetails.vu
 import ChildcareClaimDetails from '../../components/payroll/ChildcareClaimDetails.vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import AuricwellSessionReview from '../../components/payroll/AuricwellSessionReview.vue';
 import api from '../../services/api';
 import { isPayrollServiceCodeKey } from '../../utils/payrollBreakdownDisplay.js';
 import { useAgencyStore } from '../../store/agency';

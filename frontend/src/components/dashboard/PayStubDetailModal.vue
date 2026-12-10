@@ -178,6 +178,7 @@
             </div>
           </section>
 
+      <AuricwellPayStubServices :services="period.breakdown?.__auricwellServices" />
           <!-- Additional Pay / Overrides -->
           <section
             v-if="period.breakdown?.__adjustments && hasAdjustments"
@@ -239,6 +240,7 @@
 </template>
 
 <script setup>
+import AuricwellPayStubServices from '../payroll/AuricwellPayStubServices.vue';
 import PayrollAdjustmentDetails from '../payroll/PayrollAdjustmentDetails.vue';
 import { computed } from 'vue';
 import {

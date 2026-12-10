@@ -35,6 +35,8 @@ import {
   listPayrollPeriods,
   getUnpaidDraftsReport,
   getPayrollPeriod,
+  getAuricwellServiceReport,
+  reviewAuricwellSessions,
   getPayrollActualHoursReview,
   savePayrollActualHoursReview,
   getPayrollPeriodRawAudit,
@@ -301,6 +303,9 @@ router.put('/periods/:id/supervision-conflicts/resolution', putPayrollSupervisio
 router.get('/periods/:id/reports/holiday-hours', getPayrollReportHolidayHours);
 router.get('/periods/:id/raw.csv', downloadPayrollRawCsv);
 router.get('/periods/:id/export.csv', downloadPayrollExportCsv);
+router.get('/periods/:id/auricwell-service-report', authenticate, getAuricwellServiceReport);
+router.get('/periods/:id/auricwell-sessions', authenticate, reviewAuricwellSessions);
+router.post('/periods/:id/auricwell-sessions', authenticate, reviewAuricwellSessions);
 router.get('/periods/:id/staging', getPayrollStaging);
 router.get('/periods/:id/runs', listPayrollPeriodRuns);
 router.post('/periods/:id/runs/snapshot', snapshotPayrollPeriodRun);
