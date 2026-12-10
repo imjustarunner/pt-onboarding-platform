@@ -36,7 +36,7 @@ import { getAppointmentBilling, getPlannedBillingServices } from '../controllers
 import { payerSetupRequests } from '../controllers/payerSetupRequest.controller.js';
 import { listSupervisedPayerPolicies, saveSupervisedPayerPolicy, supervisedProviderReadiness } from '../controllers/supervisedBilling.controller.js';
 import { runClaimAiReview, resolveClaimAiFinding } from '../controllers/claimMdWorkflow.controller.js';
-import { getBillingWorkspace, getBillingWorkspaceTransactions, getBillingDashboardSummary } from '../controllers/claimMdWorkspace.controller.js';
+import { downloadBillingWorklist, getBillingWorkspace, getBillingWorkspaceTransactions, getBillingDashboardSummary } from '../controllers/claimMdWorkspace.controller.js';
 import { updateClaimModifiers } from '../controllers/bulkClaimModifiers.controller.js';
 import { submitReadyClaimSet } from '../controllers/bulkClaimSubmit.controller.js';
 import { getInsuranceVerificationWorkspace } from '../controllers/insuranceVerificationWorkspace.controller.js';
@@ -143,6 +143,7 @@ router.get('/payer-setup-requests', ...claimsGate, requireMedicalBillingFinancia
 router.post('/payer-setup-requests', ...claimsGate, requireMedicalBillingFinancialAccess, payerSetupRequests);
 router.delete('/payer-setup-requests/:requestId', ...claimsGate, requireMedicalBillingFinancialAccess, payerSetupRequests);
 router.get('/workspace', getBillingWorkspace);
+router.get('/workspace/worklist.csv', downloadBillingWorklist);
 router.get('/workspace/dashboard-summary', getBillingDashboardSummary);
 router.get('/workspace/transactions', getBillingWorkspaceTransactions);
 router.get('/workspace/insurance-verification', getInsuranceVerificationWorkspace);

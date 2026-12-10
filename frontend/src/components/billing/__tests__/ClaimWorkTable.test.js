@@ -17,3 +17,11 @@ describe('unified claim work table',()=>{
  it('emits organization sorting and saves only column preferences',async()=>{const w=mount(ClaimWorkTable,{props:{items:[note],organizations,multipleOrganizations:true,preferenceKey:'billing-columns:test'}});await w.findAll('th button').find(b=>b.text().startsWith('Organization')).trigger('click');expect(w.emitted('sort')).toEqual([['organization']]);const units=w.findAll('.column-picker label').find(l=>l.text()==='Units');await units.find('input').setValue(true);expect(w.findAll('th').map(th=>th.text())).toContain('Units ↕');expect(localStorage.getItem('billing-columns:test')).not.toContain('DEMO');expect(JSON.parse(localStorage.getItem('billing-columns:test'))).toContain('units');w.unmount();});
  it('formats date-only service dates without a timezone shift and distinguishes claim frequencies',()=>{expect(billingDate('2026-11-03')).toBe('Nov 3, 2026');expect(submissionTypeLabel({claim_frequency_code:7})).toBe('Replacement / corrected');expect(submissionTypeLabel({claim_frequency_code:8})).toBe('Void / cancellation');expect(submissionTypeLabel({resubmission_type:'original_retry'})).toContain('rejection');});
 });
+
+it('switches to coded clients and can omit the patient column from both display and download',async()=>{
+ const w=mount(ClaimWorkTable,{props:{items:[{...note,client_initials:'TeEx'}],organizations,clientDisplay:'initials'}});
+ expect(w.text()).toContain('TeEx');expect(w.text()).not.toContain(note.client_name);
+ await w.setProps({clientDisplay:'chart'});expect(w.text()).toContain('Chart #101');expect(w.text()).not.toContain('TeEx');
+ await w.setProps({clientDisplay:'hidden'});expect(w.find('a.patient-link').exists()).toBe(false);
+ expect(w.vm.exportColumns()).not.toContain('client_name');w.unmount();
+});
