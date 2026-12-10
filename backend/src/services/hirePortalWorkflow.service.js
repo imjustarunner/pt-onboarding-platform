@@ -1,3 +1,4 @@
+import { hireGroupSetupKey } from './hireGroupSetupAttempt.service.js';
 import { loadHireFingerprintingGuide } from './hireFingerprintingGuide.service.js';
 import { PREHIRE_OVERRIDE_PREFIX,applyPrehireStepOverrides } from '../utils/hirePrehireStepOverrides.js';
 import { ONBOARDING_ACTION_PREFIX, applyOnboardingStepActions } from '../utils/hireOnboardingStepActions.js';
@@ -33,9 +34,10 @@ export async function portalPacket(userId, agencyId, db = pool) {
     workflow: packet.workflow ? composeWorkflow(packet.workflow) : composeWorkflow(settings.portal_workflow, jsonObject(job?.prehire_config_json).workflow) };
 }
 
-export async function portalStepSubmissions(userId, { completionOnly = false, handbookMetadata = false } = {}) {
+export async function portalStepSubmissions(userId, { completionOnly = false, handbookMetadata = false, setupAgencyId = null } = {}) {
   const valueColumn = !completionOnly ? 'encrypted_value,' : `CASE WHEN step_key LIKE '${PREHIRE_OVERRIDE_PREFIX}%'${handbookMetadata ? ` OR step_key = 'handbook' OR step_key LIKE '${ONBOARDING_ACTION_PREFIX}%'` : ''} THEN encrypted_value END AS encrypted_value,`;
-  const [rows] = await pool.execute(`SELECT phase, step_key, ${valueColumn} completed_at FROM hire_portal_submissions WHERE user_id = ?`, [userId]);
+  const [rows] = await pool.execute(`SELECT phase, step_key, ${valueColumn} completed_at FROM hire_portal_submissions WHERE user_id = ?
+    AND (step_key NOT LIKE 'group-email-setup-%' OR step_key = ?)`, [userId, setupAgencyId ? hireGroupSetupKey(setupAgencyId) : '']);
   return Object.fromEntries(rows.map((r) => [`${r.phase}:${r.step_key}`, { value: !completionOnly || r.step_key.startsWith(PREHIRE_OVERRIDE_PREFIX) || (handbookMetadata && r.encrypted_value && (r.step_key === 'handbook' || r.step_key.startsWith(ONBOARDING_ACTION_PREFIX))) ? JSON.parse(decryptGuardianIntake(jsonObject(r.encrypted_value))) : {}, completedAt: r.completed_at }]));
 }
 
@@ -85,6 +87,11 @@ export async function savePortalStep({ userId, agencyId, phase, key, value, comp
       }
     }
     if(usernameEmail) {
+      const [[attempt]] = await db.execute(
+        "SELECT step_key FROM hire_portal_submissions WHERE user_id=? AND phase='pre_hire' AND step_key=?",
+        [userId, hireGroupSetupKey(agencyId)]
+      );
+      if (attempt) throw Object.assign(new Error('A Group setup is attached to this address. Refresh your checklist to continue.'), { status: 409 });
       if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(usernameEmail))throw Object.assign(new Error('Enter a valid work username.'),{status:400});
       if(user.work_email && user.work_email.toLowerCase()!==usernameEmail)throw Object.assign(new Error('The work username is already set. Contact People Operations to change it.'),{status:409});
       const [[other]]=await db.execute('SELECT id FROM users WHERE id<>? AND (LOWER(work_email)=? OR LOWER(email)=?) LIMIT 1',[userId,usernameEmail,usernameEmail]);
@@ -202,7 +209,7 @@ export async function onboardingContactForAgency(agencyId) {
 export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks, extras, backgroundCheck, hireAccountMode, journey, progressOnly = false, staffChecklist = false, previewPacket = null }) {
   const packet = previewPacket || await portalPacket(user.id, agencyId);
   const config = packet.workflow || {};
-  const submissions = previewPacket ? {} : await portalStepSubmissions(user.id, { completionOnly: progressOnly, handbookMetadata: user.status === 'ONBOARDING' });
+  const submissions = previewPacket ? {} : await portalStepSubmissions(user.id, { completionOnly: progressOnly, handbookMetadata: user.status === 'ONBOARDING', setupAgencyId: agencyId });
   const stored = (phase, key) => submissions[`${phase}:${key}`];
   const prehireClosed = !!journey.prehireCompletedAt || ['PREHIRE_REVIEW', 'ONBOARDING'].includes(user.status);
   const onboardingClosed = !!journey.onboardingCompletedAt;
@@ -215,7 +222,10 @@ export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks,
   add('pre_hire', { key: 'job-description', kind: 'job-description', title: 'Your job description', complete: !!extras.jdAcknowledged });
   for (const task of contract) add('pre_hire', { key: `task-${task.id}`, kind: 'task', title: task.title, task, complete: task.status === 'completed' });
   if (!contract.length) add('pre_hire', { key: 'agreement', kind: 'unavailable', title: 'Employment agreement', complete: false, instructions: 'People Operations needs to prepare your employment agreement.' });
-  const usernameComplete=!!user.work_email;
+  const attempt = stored('pre_hire', hireGroupSetupKey(agencyId));
+  const groupEmailSetup = attempt ? { pending: !attempt.completedAt, email: attempt.value?.email } : null;
+  const usernameComplete = !!user.work_email && !groupEmailSetup?.pending
+    && (hireAccountMode !== 'group_password' || [true, 1, '1'].includes(user.login_is_group_email));
   add('pre_hire', { key: 'work-email', kind: 'work-email', title: 'Choose your work username', complete: usernameComplete });
   // Retain the setup step for hires already in onboarding without a username;
   // new hires choose it before People Operations starts that phase.
@@ -333,7 +343,7 @@ export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks,
   const [[supervisor]] = await pool.execute(`SELECT u.id, u.first_name, u.last_name, u.profile_photo_path FROM supervisor_assignments sa JOIN users u ON u.id = sa.supervisor_id
     WHERE sa.supervisee_id = ? AND sa.agency_id = ? ORDER BY sa.is_primary DESC, sa.id ASC LIMIT 1`, [user.id, agencyId]);
   const onboardingContact = await onboardingContactForAgency(agencyId);
-  return { onboardingContact, config, assignedOffice: user.work_location || '', steps, progress: { pre_hire: summarizeSteps(steps.pre_hire), onboarding: summarizeSteps(steps.onboarding) },
+  return { onboardingContact, config, groupEmailSetup, assignedOffice: user.work_location || '', steps, progress: { pre_hire: summarizeSteps(steps.pre_hire), onboarding: summarizeSteps(steps.onboarding) },
     profile, agreementCredential,
     homeAddress: { street: user.home_street_address, line2: user.home_address_line2, city: user.home_city, state: user.home_state, postalCode: user.home_postal_code },
     profileFields: PREEMPLOYMENT_FIELDS, headshot: stored('pre_hire', 'headshot')?.value ? { uploaded: true, version: stored('pre_hire', 'headshot').completedAt } : null,
@@ -345,7 +355,7 @@ export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks,
 export { validatePreemployment };
 
 /** Enforce the same persisted checklist used by the portal, not a client flag. */
-export async function assertOnboardingPasswordReady(userId, agencyId) {
+export async function assertOnboardingPasswordReady(userId, agencyId, hireAccountMode = 'group_password') {
   const User = (await import('../models/User.model.js')).default;
   const { getJourney, journeyTasks } = await import('./hireJourney.service.js');
   const user = await User.findById(userId);
@@ -354,8 +364,8 @@ export async function assertOnboardingPasswordReady(userId, agencyId) {
   const tasks = await journeyTasks(userId, user?.status);
   const workflow = await buildPortalWorkflow({ user, agencyId,
     tasks: tasks.filter(t => t.phase === 'onboarding'), prehireTasks: tasks.filter(t => t.phase === 'pre_hire'),
-    extras: {}, backgroundCheck: {}, hireAccountMode: 'group_password', journey });
-  if (!onboardingPasswordReady(user, workflow, journey)) throw Object.assign(
+    extras: {}, backgroundCheck: {}, hireAccountMode, journey });
+  if (workflow.groupEmailSetup?.pending || !onboardingPasswordReady(user, workflow, journey)) throw Object.assign(
     new Error('Complete every required onboarding step before setting your password.'),
     { code: 'ONBOARDING_INCOMPLETE', status: 409 }
   );

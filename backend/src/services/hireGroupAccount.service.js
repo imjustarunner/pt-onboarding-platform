@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { hireAccountModeForUser } from '../utils/hireAccountMode.js';
 /**
  * Hire account mode: Google Group work email + app password (SSO override).
@@ -17,6 +18,7 @@ import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import GoogleWorkspaceDirectoryService from './googleWorkspaceDirectory.service.js';
 import { ensurePersonalMailboxForAddress } from './personalMailbox.service.js';
+import { readGroupSetupAttempt, beginGroupSetupAttempt, finishGroupSetupAttempt } from './hireGroupSetupAttempt.service.js';
 import { ensureHireGroupSender } from './hireGroupEmail.service.js';
 import {suggestAppHireEmails,checkAppHireEmail} from './hireAppAccount.service.js';
 
@@ -190,13 +192,13 @@ export async function suggestHireWorkEmails({ user, agency, limit = 8 } = {}) {
   return {
     domain,
     format,
-    hireAccountMode: 'group_password',
+    hireAccountMode: hireAccountModeForUser(agency, user),
     suggestions,
     directoryConfigured
   };
 }
 
-export async function checkHireWorkEmailAvailability({ email, userId = null, agency = null } = {}) {
+export async function checkHireWorkEmailAvailability({ email, userId = null, agency = null, checkDirectory = true } = {}) {
   if(hireAccountModeForUser(agency)==='app_only')return checkAppHireEmail({email,userId,agency});
   const normalized = normalizeEmail(email);
   const flags = parseJsonObject(agency?.feature_flags, {});
@@ -215,7 +217,7 @@ export async function checkHireWorkEmailAvailability({ email, userId = null, age
   if (await isAppEmailTaken(normalized, userId)) {
     return { available: false, reason: 'taken_in_app', email: normalized };
   }
-  if (GoogleWorkspaceDirectoryService.isConfigured()) {
+  if (checkDirectory && GoogleWorkspaceDirectoryService.isConfigured()) {
     try {
       const free = await GoogleWorkspaceDirectoryService.isDirectoryEmailAvailable(normalized);
       if (!free) {
@@ -253,41 +255,6 @@ const HIRE_GROUP_ACCESS_SETTINGS = {
   messageModerationLevel: 'MODERATE_NONE',
   spamModerationLevel: 'MODERATE'
 };
-
-async function ensureHireGroupRole({ groupEmail, memberEmail, role, delivery }) {
-  try {
-    await GoogleWorkspaceDirectoryService.addGroupMember({
-      groupEmail,
-      memberEmail,
-      role
-    });
-  } catch (e) {
-    const msg = String(e?.message || e?.response?.data?.error?.message || e);
-    if (!/already|Member already exists|duplicate|409/i.test(msg)) {
-      console.warn(`[hireGroupAccount] add ${role} ${memberEmail}:`, msg);
-    }
-  }
-  try {
-    await GoogleWorkspaceDirectoryService.setGroupMemberDeliverySettings({
-      groupEmail,
-      memberEmail,
-      deliverySettings: delivery
-    });
-  } catch (e) {
-    console.warn(`[hireGroupAccount] delivery ${memberEmail}:`, e?.message || e);
-    if (delivery === 'DISABLED') {
-      try {
-        await GoogleWorkspaceDirectoryService.setGroupMemberDeliverySettings({
-          groupEmail,
-          memberEmail,
-          deliverySettings: 'NONE'
-        });
-      } catch (e2) {
-        console.warn(`[hireGroupAccount] delivery fallback ${memberEmail}:`, e2?.message || e2);
-      }
-    }
-  }
-}
 
 /**
  * Delete the hire Google Group for a user when they are terminated / inactive / archived.
@@ -333,55 +300,56 @@ export async function removeHireGoogleGroupForUser(userOrId) {
   return { ok: true, results };
 }
 
-async function persistGroupUsernameFields({ userId, email, personalEmail }) {
-  await pool.execute('UPDATE users SET personal_email = ? WHERE id = ?', [personalEmail, userId]);
-  await User.setWorkEmail(userId, email);
+export async function bindHireGroupLogin({ user, email, personalEmail, resuming = false }, database = pool) {
+  const db = await database.getConnection();
+  // Coordinate with both the reservation form and the app-only username writer.
+  const lock = 'hire-username:' + createHash('sha256').update(email).digest('hex').slice(0, 40);
+  let locked = false;
   try {
-    await pool.execute(
-      `UPDATE users
-       SET email = ?,
-           username = ?,
-           sso_password_override = 0,
-           login_is_group_email = 1
-       WHERE id = ?`,
-      [email, email, userId]
+    const [[result]] = await db.execute('SELECT GET_LOCK(?,5) AS acquired', [lock]);
+    locked = !!result?.acquired;
+    if (!locked) throw Object.assign(new Error('This address is being selected. Please retry.'), { status: 409 });
+    await db.beginTransaction();
+    const [[other]] = await db.execute(
+      `SELECT id FROM users WHERE id<>? AND (LOWER(TRIM(email))=? OR LOWER(TRIM(work_email))=?
+       OR LOWER(TRIM(username))=? OR LOWER(TRIM(personal_email))=?) LIMIT 1`,
+      [user.id, email, email, email, email]
     );
-  } catch (e) {
-    if (e?.code === 'ER_BAD_FIELD_ERROR') {
-      try {
-        await pool.execute(
-          `UPDATE users SET email = ?, username = ?, login_is_group_email = 1 WHERE id = ?`,
-          [email, email, userId]
-        );
-      } catch (e2) {
-        if (e2?.code === 'ER_BAD_FIELD_ERROR') {
-          await pool.execute(`UPDATE users SET email = ? WHERE id = ?`, [email, userId]);
-        } else {
-          throw e2;
-        }
-      }
-    } else {
-      throw e;
+    const [[alias]] = await db.execute('SELECT user_id FROM user_login_emails WHERE email IN (?,?) AND user_id<>? LIMIT 1', [email, personalEmail, user.id]);
+    if (other || alias) throw groupReviewRequired();
+    // The identity update and recovery alias commit together. A replay never
+    // changes a prepared password or reclassifies a newly edited account.
+    if (!resuming) {
+      await db.execute(
+        `UPDATE users SET personal_email=?, work_email=?, email=?, username=?, login_is_group_email=1
+         WHERE id=? AND status IN ('PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW','ONBOARDING')
+           AND LOWER(TRIM(COALESCE(work_email,'')))=? AND LOWER(TRIM(email))=?
+           AND COALESCE(sso_password_override,0)=0 AND LOWER(TRIM(COALESCE(NULLIF(personal_email,''),email)))=?`,
+        [personalEmail, email, email, email, user.id, normalizeEmail(user.work_email), normalizeEmail(user.email), personalEmail]
+      );
     }
-  }
-
-  try {
-    await pool.execute(
-      `INSERT IGNORE INTO user_login_emails (user_id, email, is_primary, source)
-       VALUES (?, ?, 0, 'hire_group_personal')`,
-      [userId, personalEmail]
-    );
-  } catch {
-    try {
-      await pool.execute(`INSERT IGNORE INTO user_login_emails (user_id, email) VALUES (?, ?)`, [
-        userId,
-        personalEmail
-      ]);
-    } catch {
-      /* ignore */
-    }
+    const [[bound]] = await db.execute(`SELECT id FROM users WHERE id=? AND LOWER(TRIM(work_email))=?
+      AND LOWER(TRIM(email))=? AND LOWER(TRIM(username))=? AND LOWER(TRIM(personal_email))=? AND login_is_group_email=1
+      AND status IN ('PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW','ONBOARDING') FOR UPDATE`,
+      [user.id, email, email, email, personalEmail]);
+    if (!bound) throw groupReviewRequired();
+    await db.execute('INSERT INTO user_login_emails (user_id, email) VALUES (?, ?) ON DUPLICATE KEY UPDATE email=email', [user.id, personalEmail]);
+    const [[recovery]] = await db.execute('SELECT user_id FROM user_login_emails WHERE email=? FOR UPDATE', [personalEmail]);
+    if (Number(recovery?.user_id) !== Number(user.id)) throw groupReviewRequired();
+    await db.commit();
+  } catch (error) {
+    await db.rollback();
+    throw error;
+  } finally {
+    try { if (locked) await db.execute('SELECT RELEASE_LOCK(?)', [lock]); }
+    finally { db.release(); }
   }
 }
+
+const groupReviewRequired = () => Object.assign(
+  new Error('This address is already in use or its ownership could not be verified. Ask People Operations to review the existing account.'),
+  { status: 409, code: 'HIRE_GROUP_REVIEW_REQUIRED' }
+);
 
 /**
  * Pre-hire: create Google Group work username and verified sender (no app password yet).
@@ -414,19 +382,21 @@ export async function provisionHireGroupUsername({
     const err = new Error('Work username is already set.');err.code='USERNAME_ALREADY_SET';err.details={workEmail:user.work_email};throw err;
   }
 
-  const availability = resuming ? { available: true, email: existingEmail } : await checkHireWorkEmailAvailability({
-    email: workEmail,
-    userId: user.id,
-    agency
-  });
-  if (!availability.available) {
-    const err = new Error(`Work email is not available (${availability.reason || 'unavailable'})`);
-    err.code = 'EMAIL_UNAVAILABLE';
-    err.details = availability;
-    throw err;
+  const flags = parseJsonObject(agency.feature_flags);
+  const domain = resolveWorkspaceDomain(flags.workspaceEmailDomain || agency.workspace_email_domain);
+  const email = normalizeEmail(workEmail);
+  if (!domain || email.split('@')[1] !== domain) {
+    throw Object.assign(new Error('The address must use the hiring organization’s configured work domain.'), { status: 400 });
   }
-
-  const email = availability.email;
+  let attempt = await readGroupSetupAttempt(user.id, agency.id);
+  if (attempt && attempt.email !== email) throw groupReviewRequired();
+  if (!resuming) {
+    const availability = await checkHireWorkEmailAvailability({ email, userId: user.id, agency, checkDirectory: !attempt });
+    if (!availability.available) {
+      if (availability.reason === 'taken_in_directory') throw groupReviewRequired();
+      throw Object.assign(new Error('Work email is not available (' + availability.reason + ')'), { code: 'EMAIL_UNAVAILABLE', details: availability });
+    }
+  }
   const personalEmail = normalizeEmail(user.personal_email || user.email);
   if (!personalEmail || !personalEmail.includes('@') || personalEmail === email) {
     const err = new Error(
@@ -445,68 +415,45 @@ export async function provisionHireGroupUsername({
     throw new Error('Google Workspace Directory is not configured for group provisioning');
   }
 
-  let group = null;
-  if (resuming) {
-    group = await GoogleWorkspaceDirectoryService.getGroup({ groupEmail: email });
-    if (!group) throw Object.assign(new Error('The saved work email group is missing. Restore it before retrying setup.'), { code: 'HIRE_GROUP_EMAIL_REQUIRED', status: 409 });
-  } else try {
-    group = await GoogleWorkspaceDirectoryService.createGroup({
-      email,
-      name: name.slice(0, 73),
-      description: `Hire mailbox for ${name} — PlotTwistHQ group_password path. External senders may email the address; personal email stays in-app only (not a group member).`,
-      whoCanPostMessage: 'ANYONE_CAN_POST',
-      whoCanViewGroup: 'ALL_MEMBERS_CAN_VIEW',
-      allowExternalMembers: false,
-      whoCanJoin: 'INVITED_CAN_JOIN',
-      isArchived: true,
-      messageModerationLevel: 'MODERATE_NONE',
-      spamModerationLevel: 'MODERATE'
-    });
-  } catch (e) {
-    const status = e?.code || e?.response?.status || null;
-    if (status === 409) {
-      group = await GoogleWorkspaceDirectoryService.getGroup({ groupEmail: email });
-      if (!group) throw e;
-    } else {
-      throw e;
+  const lookup = () => GoogleWorkspaceDirectoryService.getGroup({ groupEmail: email, strictNotFound: true });
+  let group;
+  if (resuming && !attempt) {
+    // Group logins issued before setup receipts have a retained app binding.
+    group = await lookup();
+    if (!group || normalizeEmail(group.email) !== email) throw groupReviewRequired();
+  } else {
+    attempt = await beginGroupSetupAttempt(user.id, agency.id, email);
+    const marker = '[PlotLine hire ' + attempt.id + ']';
+    group = await lookup();
+    if (!group) {
+      if (resuming || attempt.complete) throw groupReviewRequired();
+      try {
+        group = await GoogleWorkspaceDirectoryService.createGroup({
+          email, name: name.slice(0, 73), description: marker + ' Hire mailbox for ' + name.slice(0, 73),
+          ...HIRE_GROUP_ACCESS_SETTINGS
+        });
+      } catch (error) {
+        if (Number(error?.response?.status || error?.code) !== 409) throw error;
+        group = await lookup();
+      }
+    }
+    if (!group?.id || normalizeEmail(group.email) !== email || !String(group.description || '').startsWith(marker + ' ')) {
+      throw groupReviewRequired();
     }
   }
 
-  try {
-    await GoogleWorkspaceDirectoryService.applyGroupAccessSettings({
-      groupEmail: email,
-      ...HIRE_GROUP_ACCESS_SETTINGS
-    });
-  } catch (settingsErr) {
-    console.warn(
-      '[hireGroupAccount] applyGroupAccessSettings failed (posting may be restricted):',
-      settingsErr?.message || settingsErr
-    );
-  }
-
-  // Owner michael@ gets no mail; manager ai@ receives delivery for inbound / send-as.
-  // Do not add the hire's personal email — app mail to personal goes through the app.
-  await ensureHireGroupRole({
-    groupEmail: email,
-    memberEmail: HIRE_GROUP_OWNER_EMAIL,
-    role: 'OWNER',
-    delivery: 'NONE'
-  });
-  await ensureHireGroupRole({
-    groupEmail: email,
-    memberEmail: HIRE_GROUP_MANAGER_EMAIL,
-    role: 'MANAGER',
-    delivery: 'ALL_MAIL'
-  });
-
-  // Persist ownership before external sender registration so a temporary Gmail
-  // failure can resume the same address without creating a second group. Do not
-  // reset a password already prepared on an idempotent retry.
-  if (!resuming) await persistGroupUsernameFields({ userId: user.id, email, personalEmail });
+  await GoogleWorkspaceDirectoryService.applyGroupAccessSettings({ groupEmail: email, ...HIRE_GROUP_ACCESS_SETTINGS });
+  // addGroupMember verifies both the role and the delivery policy for these
+  // application accounts. Propagate errors so the employee can resume setup.
+  await GoogleWorkspaceDirectoryService.addGroupMember({ groupEmail: email, memberEmail: HIRE_GROUP_OWNER_EMAIL, role: 'OWNER' });
+  await GoogleWorkspaceDirectoryService.addGroupMember({ groupEmail: email, memberEmail: HIRE_GROUP_MANAGER_EMAIL, role: 'MANAGER' });
+  await bindHireGroupLogin({ user, email, personalEmail, resuming });
   const personalInbox = await ensurePersonalMailboxForAddress({
     agencyId: agency.id, userId: user.id, fromEmail: email, displayName: name
   });
+  if (!personalInbox?.id) throw Object.assign(new Error('Your app inbox is still being set up. Retry email setup.'), { status: 503 });
   const sending = await ensureHireGroupSender({ email, displayName: name });
+  if (attempt) await finishGroupSetupAttempt(user.id, agency.id);
   if(reservedRecovery)await pool.execute('INSERT INTO user_activity_log(action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)',
     ['hire_reserved_group_provisioned',staffGroupReservation.actorUserId,agency.id,JSON.stringify({candidateUserId:user.id,email,loginActivated:false,agencyDefaultChanged:false})]);
 
@@ -535,8 +482,8 @@ export async function finalizeHireGroupPassword({ user, agency = null, password 
     throw new Error('Agency is not configured for group_password hire accounts');
   }
 
-  const workEmail = normalizeEmail(user.work_email || user.email);
-  if (!workEmail || !workEmail.includes('@')) {
+  const workEmail = normalizeEmail(user.work_email);
+  if (![true, 1, '1'].includes(user.login_is_group_email) || !workEmail.includes('@')) {
     const err = new Error('Work username must be chosen during pre-hire before setting a password.');
     err.code = 'USERNAME_REQUIRED';
     throw err;

@@ -258,7 +258,23 @@
             </section>
 
 </fieldset></template>
-        <template #work-email><div v-if="candidate.workEmail" class="portal-link-card"><h3>Your work username</h3><p>{{ candidate.workEmail }}</p><p>Your username is saved. Contact People Operations if it needs to change.</p></div><template v-else>            <section
+        <template #work-email>
+          <div v-if="portalData.workflow?.groupEmailSetup?.pending" class="portal-link-card">
+            <h3>Finish work email setup</h3>
+            <p>{{ portalData.workflow.groupEmailSetup.email }}</p>
+            <p>Your address is saved. Setup must finish before you can use it for your employee account.</p>
+            <button v-if="hireAccountMode === 'group_password' && !portalData.journey?.onboardingCompletedAt"
+              type="button" class="btn-primary" :disabled="provisioningAccount" @click="provisionAccount">
+              {{ provisioningAccount ? 'Setting up…' : 'Retry email setup' }}
+            </button>
+            <p v-else>Contact People Operations to finish setting up this address.</p>
+            <p v-if="accountError" class="cred-warn" role="alert">{{ accountError }}</p>
+          </div>
+          <div v-else-if="candidate.workEmail && hireAccountMode === 'group_password' && candidate.usernameChosen === false" class="portal-link-card">
+            <h3>Your work address is reserved</h3><p>{{ candidate.workEmail }}</p>
+            <p>People Operations needs to verify the existing address before it can be used for sign-in.</p>
+          </div>
+          <div v-else-if="candidate.workEmail" class="portal-link-card"><h3>Your work username</h3><p>{{ candidate.workEmail }}</p><p>Your username is saved. Contact People Operations if it needs to change.</p></div><template v-else>            <section
               class="portal-account-setup"
               aria-label="Choose work username"
             >
@@ -1084,8 +1100,8 @@ const loadAccountSuggestions = async () => {
     if (accountSuggestions.value[0]?.email) {
       accountForm.value.workEmail = accountSuggestions.value[0].email;
     }
-  } catch {
-    /* ignore */
+  } catch (error) {
+    accountError.value = error?.response?.data?.error?.message || 'Work addresses could not be loaded. Refresh or contact People Operations.';
   }
 };
 
@@ -1114,7 +1130,7 @@ const provisionAccount = async () => {
   accountError.value = '';
   provisioningAccount.value = true;
   try {
-    const workEmail = accountForm.value.workEmail
+    const workEmail = portalData.value?.workflow?.groupEmailSetup?.email || accountForm.value.workEmail
       || `${accountForm.value.localPart}@${accountDomain.value}`;
     if (hireAccountMode.value === 'group_password') {
       await portalApi.post(`/prehire-portal/${token.value}/account/provision`, { workEmail });
@@ -1124,7 +1140,8 @@ const provisionAccount = async () => {
     await reloadPortal();
     activeSection.value = 'tasks';
   } catch (e) {
-    accountError.value = e?.response?.data?.error?.message || 'Could not save username';
+    if (hireAccountMode.value === 'group_password') await reloadPortal();
+    accountError.value = e?.response?.data?.error?.message || 'Could not finish work email setup. Please try again.';
   } finally {
     provisioningAccount.value = false;
   }
@@ -1706,7 +1723,7 @@ const loadPortal = async () => {
     if (!bgForm.value.legalName) {
       bgForm.value.legalName = `${res.data?.candidate?.firstName || ''} ${res.data?.candidate?.lastName || ''}`.trim();
     }
-    if (!props.previewData && (!res.data?.candidate?.workEmail || res.data?.hireAccountMode === 'group_password')) {
+    if (!props.previewData && !res.data?.candidate?.workEmail && !res.data?.workflow?.groupEmailSetup?.pending) {
       await loadAccountSuggestions();
     }
   } catch (e) {

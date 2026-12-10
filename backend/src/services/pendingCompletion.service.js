@@ -1,3 +1,4 @@
+import { hireAccountModeForUser } from '../utils/hireAccountMode.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import Notification from '../models/Notification.model.js';
@@ -69,7 +70,9 @@ async function ensureUniqueWorkEmail({ user, format, domain }) {
 async function provisionWorkspaceAccount({ user, agency }) {
   const featureFlags = parseJsonObject(agency?.feature_flags, {});
   // Group+password hire path: never create a Workspace user (Group was created in portal).
-  if (String(featureFlags.hireAccountMode || '').trim().toLowerCase() === 'group_password') {
+  const mode = hireAccountModeForUser(agency, user);
+  if (mode === 'app_only') return { skipped: true, reason: 'hire_account_mode_app_only' };
+  if (mode === 'group_password') {
     return { skipped: true, reason: 'hire_account_mode_group_password' };
   }
   if (user?.sso_password_override === 1 || user?.sso_password_override === true || user?.sso_password_override === '1') {

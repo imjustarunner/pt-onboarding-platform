@@ -43,6 +43,10 @@ describe('staff activation boundary', () => {
 describe('password preparation', () => {
   const user = { ...hire, sso_password_override: 0, password_hash: null };
   const agency = { id: 2, feature_flags: { hireAccountMode: 'group_password' } };
+  it('requires a bound Group before setting a password on a reserved username', async () => {
+    await expect(finalizeHireGroupPassword({ user: { ...user, login_is_group_email: 0 }, agency, password: 'Synthetic only' })).rejects.toMatchObject({ code: 'USERNAME_REQUIRED' });
+    expect(mocks.changePassword).not.toHaveBeenCalled();
+  });
   it('rejects unfinished onboarding before any password or login flag mutation', async () => {
     mocks.assertReady.mockRejectedValue(Object.assign(new Error('Complete every required onboarding step'), { code: 'ONBOARDING_INCOMPLETE' }));
     await expect(finalizeHireGroupPassword({ user, agency, password: 'A synthetic password' })).rejects.toMatchObject({ code: 'ONBOARDING_INCOMPLETE' });

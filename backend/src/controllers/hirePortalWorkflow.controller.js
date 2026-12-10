@@ -14,7 +14,7 @@ import { getPublishedHandbook } from '../services/workplaceHandbook.service.js';
 
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 async function context(req) {
-  const state = await portalStateForUser(req.portalUser.id);
+  const state = await portalStateForUser(req.portalUser.id, { agencyId: req.hireAgencyId });
   const phase = state.candidate.status === 'ONBOARDING' ? 'onboarding' : 'pre_hire';
   const key = String(req.params.stepKey || '');
   const step = state.workflow.steps[phase].find((s) => s.key === key);

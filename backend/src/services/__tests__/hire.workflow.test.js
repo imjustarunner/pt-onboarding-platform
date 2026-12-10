@@ -215,7 +215,8 @@ describe('final onboarding password step', () => {
 it('checks saved onboarding tasks and acknowledgements before password preparation', async () => {
   const { getStaffCommunicationChoices } = await import('../staffCommunicationChoices.service.js');
   getStaffCommunicationChoices.mockResolvedValueOnce({needsReview:false}).mockResolvedValueOnce({needsReview:false});
-  mocks.findUser.mockResolvedValue({ id: 1, status: 'ONBOARDING', role: 'staff', work_email: 'taylor@example.org' });
+  const groupHire = { id: 1, status: 'ONBOARDING', role: 'staff', work_email: 'taylor@example.org', login_is_group_email: 1 };
+  mocks.findUser.mockResolvedValue(groupHire);
   mocks.getJourney.mockResolvedValue({ prehireCompletedAt: '2026-09-01' });
   mocks.journeyTasks.mockResolvedValue([{ id: 9, phase: 'onboarding', isRequired: true, status: 'pending' }]);
   mocks.execute.mockImplementation(async sql => sql.includes('FROM hire_portal_submissions')
@@ -223,6 +224,9 @@ it('checks saved onboarding tasks and acknowledgements before password preparati
   await expect(assertOnboardingPasswordReady(1, 2)).rejects.toMatchObject({ code: 'ONBOARDING_INCOMPLETE' });
   mocks.journeyTasks.mockResolvedValue([{ id: 9, phase: 'onboarding', isRequired: true, status: 'completed' }]);
   await expect(assertOnboardingPasswordReady(1, 2)).resolves.toBeUndefined();
+  mocks.findUser.mockResolvedValue({ ...groupHire, login_is_group_email: 0 });
+  await expect(assertOnboardingPasswordReady(1, 2)).rejects.toMatchObject({ code: 'ONBOARDING_INCOMPLETE' });
+  mocks.findUser.mockResolvedValue(groupHire);
   mocks.execute.mockResolvedValue([[]]);
   await expect(assertOnboardingPasswordReady(1, 2)).rejects.toMatchObject({ code: 'ONBOARDING_INCOMPLETE' });
 });

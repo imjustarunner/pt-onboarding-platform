@@ -121,7 +121,7 @@ export async function finalizeAppHirePassword({user,agency,password}) {
  const strength=await validatePasswordStrength(password,{accountId:workEmail});
  if(!strength.valid)throw fail(strength.message,400,'INVALID_PASSWORD');
  const {assertOnboardingPasswordReady}=await import('./hirePortalWorkflow.service.js');
- await assertOnboardingPasswordReady(user.id,agency.id);
+ await assertOnboardingPasswordReady(user.id,agency.id,'app_only');
  const hash=await bcrypt.hash(password,10),db=await pool.getConnection();
  const locks=[...new Set([workEmail,personalEmail].map(email=>`hire-username:${createHash('sha256').update(email).digest('hex').slice(0,40)}`))].sort();
  const heldLocks=[];
@@ -138,7 +138,7 @@ export async function finalizeAppHirePassword({user,agency,password}) {
   const [[journey]]=await db.execute('SELECT onboarding_completed_at FROM hire_journeys WHERE user_id=? AND agency_id=?',[user.id,agency.id]);
   if(current?.status!=='ONBOARDING'||!journey||journey.onboarding_completed_at||emailFor(current.work_email)!==workEmail||emailFor(current.personal_email||current.email)!==personalEmail)throw fail('Onboarding or the selected username changed. Refresh before setting a password.');
   if(current.password_hash)throw fail('A password is already prepared. Use the normal recovery process if a correction is needed.',409,'PASSWORD_ALREADY_SET');
-  await assertOnboardingPasswordReady(user.id,agency.id);
+  await assertOnboardingPasswordReady(user.id,agency.id,'app_only');
   if(!(await checkAppHireEmail({email:workEmail,userId:user.id,agency:currentAgency,database:db})).available)throw fail('That app username is no longer available.',409,'EMAIL_UNAVAILABLE');
   const [[personalOwner]]=await db.execute(`SELECT id FROM users WHERE id<>? AND (LOWER(TRIM(email))=? OR LOWER(TRIM(work_email))=? OR LOWER(TRIM(username))=? OR LOWER(TRIM(personal_email))=?) LIMIT 1`,[user.id,personalEmail,personalEmail,personalEmail,personalEmail]);
   const [[personalAlias]]=await db.execute('SELECT user_id FROM user_login_emails WHERE LOWER(email)=? LIMIT 1',[personalEmail]);

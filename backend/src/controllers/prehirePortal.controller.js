@@ -1,3 +1,4 @@
+import { findHirePortalAgency } from '../services/hirePortalAgency.service.js';
 import {readContractHandbookReference,portalContractHandbookAgency} from '../services/contractHandbookReferences.service.js';
 import { hireAccountModeForUser, hireModeRequiresPortalPassword } from '../utils/hireAccountMode.js';
 import { loadPortalPrehireExtras, resolveJobDescriptionIdForCandidate } from '../services/hirePortalExtras.service.js';
@@ -127,21 +128,7 @@ async function loadSupportTeam(req, agencyId) {
   }
 }
 
-export async function findHirePortalAgency(userId, agencyId = null) {
-  const [[agency]] = await pool.execute(
-    `SELECT a.id, a.name, a.official_name, a.logo_url, a.logo_path, a.color_palette, a.theme_settings,
-            a.phone_number, a.portal_url, a.slug, a.custom_domain, a.organization_type, a.feature_flags,
-            a.street_address, a.city, a.state, a.postal_code
-     FROM agencies a
-     JOIN user_agencies ua ON ua.agency_id = a.id
-     LEFT JOIN hire_portal_packets hp ON hp.user_id = ua.user_id AND hp.agency_id = a.id
-     WHERE ua.user_id = ? AND (? IS NULL OR a.id = ?)
-     ORDER BY (hp.user_id IS NOT NULL) DESC, a.id
-     LIMIT 1`,
-    [userId, agencyId, agencyId]
-  );
-  return agency || null;
-}
+export { findHirePortalAgency };
 
 // ─── GET /api/prehire-portal/:token ─────────────────────────────────────────
 // Returns portal state: candidate info, org info, tasks, overall progress.
@@ -196,47 +183,18 @@ export const getPortal = async (req, res, next) => {
     })();
     const hireAccountMode = hireAccountModeForUser({feature_flags:featureFlags},user);
     // Choose the work username in pre-hire; set the password during onboarding account setup.
-    const usernameChosen = Boolean(user.work_email && String(user.work_email).includes('@'));
+    const hasWorkAddress = Boolean(user.work_email && String(user.work_email).includes('@'));
     const passwordFinalized = Boolean((hireAccountMode!=='app_only'||user.password_hash)&&(
       user.sso_password_override === 1
       || user.sso_password_override === true
       || user.sso_password_override === '1'
     ));
-    const accountSetupComplete = usernameChosen;
 
     const allTasks = await journeyTasks(userId, user.status);
     const currentPhase = user.status === 'ONBOARDING' ? 'onboarding' : 'pre_hire';
     const tasks = allTasks.filter((t) => t.phase === currentPhase);
     const journey = await getJourney(userId) || {};
 
-    const totalTasks = tasks.length;
-    const completedTasks = tasks.filter(t => t.status === 'completed').length;
-    // Progress % is based on required tasks only when any are marked required; falls back to all tasks
-    const requiredTasks = tasks.filter(t => t.isRequired);
-    const completedRequired = requiredTasks.filter(t => t.status === 'completed').length;
-    const allDone = totalTasks > 0 && completedTasks === totalTasks;
-    const requiredComplete = requiredTasks.length > 0
-      ? completedRequired === requiredTasks.length
-      : (totalTasks === 0 || allDone);
-
-    const status = String(user.status || '').toUpperCase();
-    let portalPhase = 'pre_hire';
-    if (status === 'PREHIRE_REVIEW') portalPhase = 'review';
-    else if (status === 'ONBOARDING') {
-      portalPhase = (
-        hireModeRequiresPortalPassword(hireAccountMode)
-        && usernameChosen
-        && !passwordFinalized
-        && requiredComplete
-        && tasks.length > 0
-      )
-        ? 'finalize_login'
-        : 'onboarding';
-    } else if (status === 'PENDING_SETUP' || status === 'PREHIRE_OPEN') {
-      portalPhase = hireModeRequiresPortalPassword(hireAccountMode) && !usernameChosen
-        ? 'account_setup'
-        : 'pre_hire';
-    }
     const token = String(req.params.token || '');
     const portalPath = token ? `/pre-hire/${token}` : null;
     const portalLink = hirePortalUrl(token);
@@ -260,8 +218,15 @@ export const getPortal = async (req, res, next) => {
     })();
     const workflow = await buildPortalWorkflow({ user, agencyId: agencyRaw.id, tasks,
       prehireTasks: allTasks.filter((t) => t.phase === 'pre_hire'), extras, backgroundCheck, hireAccountMode, journey });
+    const usernameChosen = hasWorkAddress && !workflow.groupEmailSetup?.pending
+      && (hireAccountMode !== 'group_password' || [true, 1, '1'].includes(user.login_is_group_email));
+    const accountSetupComplete = usernameChosen;
+    const status = String(user.status || '').toUpperCase();
     const canFinalizeLogin = hireModeRequiresPortalPassword(hireAccountMode) && usernameChosen && !passwordFinalized && onboardingPasswordReady(user, workflow, journey);
+    let portalPhase = 'pre_hire';
+    if (status === 'PREHIRE_REVIEW') portalPhase = 'review';
     if (status === 'ONBOARDING') portalPhase = journey?.onboardingCompletedAt ? 'onboarding_review' : canFinalizeLogin ? 'finalize_login' : 'onboarding';
+    if (['PENDING_SETUP', 'PREHIRE_OPEN'].includes(status) && hireModeRequiresPortalPassword(hireAccountMode) && !usernameChosen) portalPhase = 'account_setup';
 
     res.json(handbookResponseForReader({
       candidate: {
@@ -679,7 +644,8 @@ export async function portalStateForUser(userId, { agencyId = null } = {}) {
 
 export const portalComplete = async (req, res, next) => {
   try {
-    const state = await portalStateForUser(req.portalUser.id);
+    const state = await portalStateForUser(req.portalUser.id, { agencyId: req.hireAgencyId });
+    if (state.workflow.groupEmailSetup?.pending) return res.status(409).json({ error: { message: 'Finish work email setup before submitting.' } });
     if (state.candidate.status === 'ONBOARDING') {
       if (!state.journey?.onboardingCompletedAt && !state.progress.allDone) return res.status(400).json({ error: { code: 'TASKS_INCOMPLETE', message: 'Complete all required onboarding steps before submitting.' } });
       if (hireModeRequiresPortalPassword(state.hireAccountMode) && !state.candidate.passwordFinalized) {
@@ -689,7 +655,7 @@ export const portalComplete = async (req, res, next) => {
       return res.json({ ok: true, journey, advancedTo: 'ONBOARDING', message: state.progress.awaitingSupervisor ? 'Your part is complete and submitted. Awaiting supervisor signature before final approval. Recorded time was submitted to payroll.' : 'Onboarding submitted. People Operations will review and activate your account. Recorded time was submitted to payroll.' });
     }
     const {completePrehireForReview}=await import('../services/hirePrehireCompletion.service.js');
-    res.json(await completePrehireForReview({userId:req.portalUser.id}));
+    res.json(await completePrehireForReview({userId:req.portalUser.id, agencyId:state.agency.id}));
   } catch (e) { next(e); }
 };
 
@@ -1123,12 +1089,9 @@ export const getPortalAccountSuggestions = async (req, res, next) => {
   try {
     const user = await User.findById(req.portalUser.id);
     if (!user) return res.status(404).json({ error: { message: 'User not found.' } });
-    const agency = await loadPortalAgency(user.id);
+    const agency = await findHirePortalAgency(user.id, req.hireAgencyId, { accountSetup: true });
     if (!agency) return res.status(400).json({ error: { message: 'No organization found.' } });
-    const {
-      isGroupPasswordHireMode,
-      suggestHireWorkEmails
-    } = await import('../services/hireGroupAccount.service.js');
+    const { suggestHireWorkEmails } = await import('../services/hireGroupAccount.service.js');
     if (!['PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW','ONBOARDING'].includes(user.status)) return res.json({ enabled: false, suggestions: [] });
     const result = await suggestHireWorkEmails({ user, agency });
     res.json({ enabled: true, ...result });
@@ -1138,7 +1101,7 @@ export const getPortalAccountSuggestions = async (req, res, next) => {
 export const checkPortalAccountEmail = async (req, res, next) => {
   try {
     const email = req.body?.email || req.query?.email;
-    const agency = await loadPortalAgency(req.portalUser.id);
+    const agency = await findHirePortalAgency(req.portalUser.id, req.hireAgencyId, { accountSetup: true });
     if (!agency) return res.status(400).json({ error: { message: 'No organization found.' } });
     const { checkHireWorkEmailAvailability } = await import('../services/hireGroupAccount.service.js');
     const result = await checkHireWorkEmailAvailability({
@@ -1157,7 +1120,7 @@ export const provisionPortalAccount = async (req, res, next) => {
     if (!user) return res.status(404).json({ error: { message: 'User not found.' } });
     if (!['PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW','ONBOARDING'].includes(user.status)) return res.status(403).json({error:{message:'Work username selection is available during pre-hire and onboarding only.'}});
     if((await getJourney(user.id))?.onboardingCompletedAt)return res.status(409).json({error:{message:'Onboarding is submitted. Contact People Operations to correct the work username.'}});
-    const agency = await loadPortalAgency(user.id);
+    const agency = await findHirePortalAgency(user.id, req.hireAgencyId, { accountSetup: true });
     if (!agency) return res.status(400).json({ error: { message: 'No organization found.' } });
     if(hireAccountModeForUser(agency,user)==='app_only')return res.status(400).json({error:{message:'Save this app username through the work-username form. No external account is provisioned.'}});
     const { provisionHireGroupUsername } = await import('../services/hireGroupAccount.service.js');
@@ -1203,7 +1166,7 @@ export const setPortalAccountPassword = async (req, res, next) => {
 
     const user = await User.findById(req.portalUser.id);
     if (!user) return res.status(404).json({ error: { message: 'User not found.' } });
-    const agency = await loadPortalAgency(user.id);
+    const agency = await findHirePortalAgency(user.id, req.hireAgencyId, { accountSetup: true });
     if (!agency) return res.status(400).json({ error: { message: 'No organization found.' } });
 
     const {

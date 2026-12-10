@@ -202,3 +202,25 @@ it.each(['Colorado pregnancy accommodation notice', 'Colorado FAMLI program noti
     refreshed.unmount();
   }
 );
+
+it('reopens an interrupted group selection and retries the retained address', async () => {
+  const address = 'chosen@tenant.test';
+  state.candidate.workEmail = address;
+  state.workflow.groupEmailSetup = { pending: true, email: address };
+  api.post.mockImplementationOnce(async () => {
+    state = { ...state, candidate: { ...state.candidate, usernameChosen: true },
+      workflow: { ...state.workflow, groupEmailSetup: { pending: false, email: address } } };
+  });
+  const wrapper = shallowMount(Portal, { global: { stubs: {
+    HirePortalWorkspace: { template: '<div><slot name="work-email" /></div>' }
+  } } });
+  await flushPromises();
+  expect(wrapper.text()).toContain('Finish work email setup');
+  expect(api.get.mock.calls.some(([url]) => url.includes('/suggestions'))).toBe(false);
+  await wrapper.get('button.btn-primary').trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/prehire-portal/fixture/account/provision', { workEmail: address });
+  expect(wrapper.text()).toContain('Your username is saved');
+  expect(wrapper.text()).not.toContain('Retry email setup');
+  wrapper.unmount();
+});

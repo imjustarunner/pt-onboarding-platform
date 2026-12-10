@@ -29,7 +29,7 @@ beforeEach(()=>{
   if(sql.includes('GET_LOCK'))return [[{acquired:1}]];
   if(sql.includes('RELEASE_LOCK'))return [[{released:1}]];
   if(sql.startsWith('SELECT * FROM users'))return [[current]];
-  if(sql.includes('FROM agencies a LEFT JOIN hire_journeys'))return [hasHiringHistory?[{...organization,hire_onboarding_completed_at:journey?.onboarding_completed_at}]:[]];
+  if(sql.includes('FROM hire_journeys j') && sql.includes('JOIN agencies a ON a.id=j.agency_id'))return [hasHiringHistory?[{...organization,hire_onboarding_completed_at:journey?.onboarding_completed_at}]:[]];
   if(sql.includes('FROM agencies a JOIN user_agencies')||sql.startsWith('SELECT id,slug,is_active,is_archived,feature_flags FROM agencies'))return [[organization]];
   if(sql.startsWith('SELECT onboarding_completed_at'))return [journey?[journey]:[]];
   if(sql.startsWith('SELECT id FROM users WHERE id<>')){const owner=args[1]===current.personal_email?recoveryCollision:collision;return [owner?[{id:owner}]:[]];}
@@ -153,7 +153,7 @@ describe('normal app-only password preparation and activation',()=>{
   current.status=status;current.password_hash='prepared';current.sso_password_override=1;
   await expect(assertAppHireStaffAccess(current)).rejects.toMatchObject({code:'HIRE_ACTIVATION_REQUIRED'});
   await expect(assertAppHireActivationReady(current)).rejects.toMatchObject({code:'APP_HIRE_NOT_READY'});
-  expect(m.execute.mock.calls.some(([sql])=>sql.includes('COALESCE(j.agency_id,jd.agency_id)'))).toBe(true);
+  expect(m.execute.mock.calls.some(([sql])=>sql.includes('JOIN agencies a ON a.id=j.agency_id') && sql.includes('NOT EXISTS (SELECT 1 FROM hire_journeys j2'))).toBe(true);
  });
  it('allows ordinary restoration only for a previously approved, completed app hire',async()=>{
   current.status='INACTIVE_EMPLOYEE';current.completed_at='2026-11-12';current.password_hash='prepared';current.sso_password_override=1;journey.onboarding_completed_at='2026-11-12';
