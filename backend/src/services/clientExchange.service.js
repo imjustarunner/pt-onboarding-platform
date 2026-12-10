@@ -618,11 +618,13 @@ export async function listPendingOfficeClients({ agencyId, includeSchool = false
     const [r] = await pool.execute(
       `SELECT c.id, c.initials, c.full_name, c.identifier_code, c.client_type, c.status,
               c.contact_phone, c.submission_date, c.last_activity_at, c.source, c.intake_preferences_json,
-              cs.label AS client_status_label,
+              cs.label AS client_status_label, cs.status_key AS client_status_key,
+              it.label AS insurance_type_label,
               c.adaptive_intake_meta_json, c.created_at, c.date_of_birth,
               c.created_via_dev_fill, c.enrollment_reopened_at, c.enrollment_reopened_source, c.is_demo, c.email, c.agency_id, c.organization_id, org.name AS organization_name, org.organization_type, a.name AS agency_name, ${demoEnrollmentGuardian}
        FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id LEFT JOIN agencies a ON a.id=c.agency_id
        LEFT JOIN client_statuses cs ON cs.id=c.client_status_id
+       LEFT JOIN insurance_types it ON it.id=c.insurance_type_id
        ${baseWhere}`,
       [aid, ...clientTypes]
     );
@@ -653,6 +655,8 @@ export async function listPendingOfficeClients({ agencyId, includeSchool = false
     clientType: row.client_type,
     status: row.status,
     clientStatusLabel: row.client_status_label || null,
+    clientStatusKey: row.client_status_key || null,
+    insuranceLabel: row.insurance_type_label || null,
     lastActivityAt: row.last_activity_at || null,
     contactPhone: row.contact_phone,
     submissionDate: row.submission_date,
@@ -688,7 +692,17 @@ export async function listPendingOfficeClients({ agencyId, includeSchool = false
       console.warn('[clientExchange] Packet status enrichment unavailable', { agencyId: aid, code: error?.code || 'unavailable' });
     }
   }
-  return clients;
+  return clients.filter((c) => {
+    const statusKey = String(c.clientStatusKey || c.clientStatusLabel || c.status || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, '_');
+    const isCurrentLike = statusKey === 'current' || statusKey === 'being_seen';
+    if (!isCurrentLike) return true;
+    // Keep Current clients only if they still have an open packet/insurance action item
+    const q = c.paperPacket?.queueStatus;
+    return Boolean(c.paperPacket?.hasPacket && q && q !== 'processed');
+  });
 }
 
 /**

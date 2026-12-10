@@ -56,16 +56,22 @@ export async function sessionsTableExists(db = pool) {
 }
 
 export function deriveQueueStatusFromClientRow(row, session = null) {
-  if (session?.queue_status && QUEUE_STATUSES.includes(session.queue_status)) {
-    return session.queue_status;
-  }
   const docs = parseJson(row?.onboarding_docs_json, {});
   const pp = docs?.paperProcessing || {};
-  if (pp.processedAt) {
-    if (pp.insuranceHandoff?.status === 'created' || pp.insuranceHandoff?.status === 'updated' || pp.insuranceReview?.followUpRequired) {
+  const isProcessed = Boolean(pp.processedAt || session?.completed_at || session?.queue_status === 'processed' || session?.queue_status === 'awaiting_insurance');
+  if (isProcessed) {
+    if (
+      session?.queue_status === 'awaiting_insurance' ||
+      pp.insuranceHandoff?.status === 'created' ||
+      pp.insuranceHandoff?.status === 'updated' ||
+      pp.insuranceReview?.followUpRequired
+    ) {
       return 'awaiting_insurance';
     }
     return 'processed';
+  }
+  if (session?.queue_status && QUEUE_STATUSES.includes(session.queue_status)) {
+    return session.queue_status;
   }
   if (pp.followUpStatus === 'needs_followup' || (Array.isArray(pp.exceptions) && pp.exceptions.some((e) => !e.resolvedAt))) {
     return 'needs_followup';
