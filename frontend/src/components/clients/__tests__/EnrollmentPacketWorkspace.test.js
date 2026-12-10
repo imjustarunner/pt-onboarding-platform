@@ -14,7 +14,20 @@ vi.mock('../../../store/auth', () => ({
   useAuthStore: () => ({ user: { id: 101, role: 'support', first_name: 'Alex', last_name: 'Morgan' } })
 }));
 const saveInsuranceMock = vi.hoisted(() => vi.fn().mockResolvedValue({ saved: true, followUpRequired: false }));
+const roiEditorMocks = vi.hoisted(() => ({
+  saveAllDirty: vi.fn().mockResolvedValue(true),
+  getPendingChanges: vi.fn().mockReturnValue([{ schoolStaffUserId: 301, nextState: 'roi' }]),
+  reload: vi.fn().mockResolvedValue(undefined)
+}));
 
+vi.mock('../ClientOnboardingRoiStaffPanel.vue', () => ({
+  default: {
+    name: 'ClientOnboardingRoiStaffPanel',
+    props: ['clientId', 'stepDone', 'reviewOnly', 'deferChanges'],
+    template: '<div class="smart-roi-panel-stub">Smart ROI Staff Stub</div>',
+    methods: roiEditorMocks
+  }
+}));
 vi.mock('../../billing/ClientInsuranceEditor.vue', () => ({
   default: {
     name: 'ClientInsuranceEditor',
@@ -272,15 +285,18 @@ describe('EnrollmentPacketWorkspace', () => {
     const reminderEmailInput = wrapper.find('[data-testid="reminders-location-panel"] input[type="email"]');
     expect(reminderEmailInput.element.value).toBe('taylor.sample@example.org');
 
-    // Saving Step 4 must send packetRead.id as evidenceReview.evaluationId (not undefined vision.id)
+    // Saving Step 4 must render Smart ROI staff panel and send packetRead.id + staffChanges
+    expect(wrapper.find('[data-testid="smart-roi-panel"]').exists()).toBe(true);
     const saveConsentsBtn = wrapper.findAll('button').find((b) => b.text().includes('Save Consents'));
     await saveConsentsBtn.trigger('click');
     await flushPromises();
+    expect(roiEditorMocks.saveAllDirty).toHaveBeenCalled();
     expect(apiMocks.put).toHaveBeenCalledWith(
       '/clients/502/paper-packet-processing',
       expect.objectContaining({
         step: 'consents',
         data: expect.objectContaining({
+          staffChanges: [{ schoolStaffUserId: 301, nextState: 'roi' }],
           evidenceReview: expect.objectContaining({
             documentId: 902,
             evaluationId: 89
