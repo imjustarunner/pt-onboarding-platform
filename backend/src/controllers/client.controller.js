@@ -3435,6 +3435,31 @@ export const updateClient = async (req, res, next) => {
         req.body.terminated_at = new Date();
         req.body.terminated_by_user_id = userId;
       }
+      const isWaitlist = newKey === 'waitlist' || newLabel.includes('waitlist');
+      const alreadyWaitlist = Number(currentClient.client_status_id) === requestedStatusId;
+      if (isWaitlist && !alreadyWaitlist) {
+        const wlReason = String(req.body.waitlist_reason || req.body.waitlistReason || '').trim();
+        if (!wlReason) {
+          return res.status(400).json({
+            error: { message: 'A waitlist reason is required when moving a client to Waitlist status.' }
+          });
+        }
+        const trimmedWlReason = wlReason.slice(0, 2000);
+        req.body._resolvedWaitlistReason = trimmedWlReason;
+        let intakeBag = {};
+        try {
+          intakeBag = typeof currentClient.agency_intake_json === 'string'
+            ? JSON.parse(currentClient.agency_intake_json || '{}')
+            : (currentClient.agency_intake_json || {});
+        } catch {
+          intakeBag = {};
+        }
+        req.body.agency_intake_json = JSON.stringify({
+          ...intakeBag,
+          waitlisted: true,
+          waitlistReason: trimmedWlReason
+        });
+      }
     }
 
     // A later staff status decision supersedes reopening from older outreach.
@@ -3668,9 +3693,12 @@ export const updateClient = async (req, res, next) => {
         const oldStatusId = currentClient.client_status_id ? parseInt(currentClient.client_status_id, 10) : null;
         const newStatusId = parseInt(updatedClient.client_status_id || 0, 10);
         if (oldStatusId !== newStatusId) {
+          const resolvedWaitlistReason = String(req.body._resolvedWaitlistReason || req.body.waitlist_reason || req.body.waitlistReason || '').trim() || null;
           const termNote = (newKey === 'terminated' || newLabel.includes('terminated'))
             ? (String(req.body.termination_reason || updatedClient.termination_reason || '').trim() || 'Terminated')
-            : null;
+            : ((newKey === 'waitlist' || newLabel.includes('waitlist')) && resolvedWaitlistReason)
+              ? `Waitlisted: ${resolvedWaitlistReason.slice(0, 500)}`
+              : null;
           const statusChange=await ClientStatusHistory.create({
             client_id: parseInt(id, 10),
             changed_by_user_id: userId,
@@ -3680,7 +3708,7 @@ export const updateClient = async (req, res, next) => {
             note: termNote
           }).catch(() => {});
           const {queueSchoolClientStatusEmails}=await import('../services/schoolClientStatusEmail.service.js');
-          await queueSchoolClientStatusEmails(pool,{clientId:parseInt(id,10),actorUserId:userId,statusChangeId:statusChange?.id || null});
+          await queueSchoolClientStatusEmails(pool,{clientId:parseInt(id,10),actorUserId:userId,statusChangeId:statusChange?.id || null,waitlistReason:resolvedWaitlistReason});
         }
 
         if (!oldWasCurrent && newIsCurrent && newProviderId) {

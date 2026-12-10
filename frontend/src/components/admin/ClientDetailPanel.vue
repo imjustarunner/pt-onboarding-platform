@@ -672,6 +672,16 @@
                           style="width: 100%; margin-top: 4px;"
                         />
                       </div>
+                      <div v-if="isWaitlistStatusSelected" class="termination-reason-field" style="margin-top: 10px;">
+                        <label class="required">Waitlist reason (required)</label>
+                        <textarea
+                          v-model="overviewForm.waitlist_reason"
+                          rows="3"
+                          placeholder="Explain why this client is being waitlisted (included in school waitlist notifications)…"
+                          class="inline-input"
+                          style="width: 100%; margin-top: 4px;"
+                        />
+                      </div>
                     </template>
                     <template v-else>
                       <span
@@ -3415,6 +3425,7 @@ const overviewForm = ref({
   organization_id: '',
   client_status_id: '',
   termination_reason: '',
+  waitlist_reason: '',
   submission_date: '',
   insurance_type_id: '',
   doc_date: '',
@@ -5287,6 +5298,13 @@ const terminatedStatusId = computed(() => {
 const isTerminatedStatusSelected = computed(() =>
   editingOverview.value && !!terminatedStatusId.value && overviewForm.value.client_status_id === terminatedStatusId.value
 );
+const waitlistStatusId = computed(() => {
+  const s = (overviewClientStatuses.value || []).find((x) => String(x?.status_key || x?.statusKey || '').toLowerCase() === 'waitlist' || String(x?.label || '').toLowerCase().includes('waitlist'));
+  return s ? String(s.id) : '';
+});
+const isWaitlistStatusSelected = computed(() =>
+  editingOverview.value && !!waitlistStatusId.value && overviewForm.value.client_status_id === waitlistStatusId.value && overviewForm.value.client_status_id !== overviewStatusIdAtEditStart.value
+);
 
 // Client identifier code (6-digit, permanent)
 const clientCodeIsValid = computed(() => /^\d{6}$/.test(String(props.client?.identifier_code || '').trim()));
@@ -5637,6 +5655,13 @@ const saveOverview = async () => {
       return;
     }
   }
+  if (isWaitlistStatusSelected.value) {
+    const reason = String(overviewForm.value.waitlist_reason || '').trim();
+    if (!reason) {
+      alert('A waitlist reason is required when moving a client to Waitlist status.');
+      return;
+    }
+  }
   try {
     savingOverview.value = true;
     const payload = {
@@ -5665,6 +5690,9 @@ const saveOverview = async () => {
     };
     if (isTerminatedStatusSelected.value) {
       payload.termination_reason = String(overviewForm.value.termination_reason || '').trim();
+    }
+    if (isWaitlistStatusSelected.value) {
+      payload.waitlist_reason = String(overviewForm.value.waitlist_reason || '').trim();
     }
     const statusChanged = String(overviewForm.value.client_status_id || '')
       !== String(overviewStatusIdAtEditStart.value || '');
