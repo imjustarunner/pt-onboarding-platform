@@ -401,7 +401,9 @@ export function extractPaperPacketDemographics(
       if (label.key === 'dateOfBirth') {
         if (overwrite || !rawCollected.dateOfBirth) {
           rawCollected.dateOfBirth = val;
-          rawCollected.dateOfBirthLocale = /^fecha\b/.test(foldPaperText(line)) ? 'es' : result.sourceLocale;
+          rawCollected.dateOfBirthLocale = /^fecha\b/.test(foldPaperText(line))
+          ? 'es'
+          : (/\bdate\s+of\s+birth\b/.test(foldPaperText(line)) ? 'en' : result.sourceLocale);
         }
       } else if (Object.hasOwn(rawCollected, label.key)) {
         if (overwrite || !rawCollected[label.key]) {
