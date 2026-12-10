@@ -1,0 +1,341 @@
+// Run against a disposable local MySQL socket. All employees, encounters and amounts are synthetic.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import mysql from 'mysql2/promise';
+process.env.SKIP_DB_CONNECT = '1';
+const {
+  payrollServiceReport,
+  payrollSourceReview,
+  saveSourceDecision,
+  postWithSourceReview,
+  sourceReceipts,
+  appendNativeUnits,
+  assertReviewed,
+  serviceNoteStatus,
+} = await import('../src/services/auricwellPayrollReview.service.js');
+const socketPath = process.env.BILLING_TEST_MYSQL_SOCKET;
+assert(
+  socketPath?.startsWith('/private/tmp/') || socketPath?.startsWith('/tmp/'),
+  'Provide a disposable local fixture socket.',
+);
+const admin = await mysql.createConnection({ socketPath, user: 'root' });
+const schema = 'aw_pay_test_' + randomUUID().replaceAll('-', '');
+await admin.query('CREATE DATABASE ' + schema);
+const db = mysql.createPool({
+  socketPath,
+  user: 'root',
+  database: schema,
+  timezone: '+00:00',
+  multipleStatements: true,
+});
+db.on('connection', (connection) => connection.query('SET TIMESTAMP=1799366400'));
+const deps = { db, clinical: db };
+const main = { id: 50, agency_id: 2, period_start: '2026-11-21', period_end: '2026-12-04', status: 'staged' };
+const next = { ...main, id: 51, period_start: '2026-12-05', period_end: '2026-12-18' };
+const nlu = { ...main, id: 60, agency_id: 6 };
+const read = (p) => payrollSourceReview(p, deps);
+const save = (p, r, action, fields = {}) =>
+  saveSourceDecision(
+    p,
+    {
+      sessionId: r.sessionId,
+      evidence: r.evidence,
+      lastRevision: r.lastRevision,
+      disposition: action,
+      confirmDistinct: true,
+      ...fields,
+    },
+    700,
+    deps,
+  );
+async function runFixture(p, review) {
+  assertReviewed(review);
+  for (const [uid, hash] of sourceReceipts(review))
+    await db.execute('REPLACE INTO payroll_summaries VALUES(?,?,?,?,?)', [
+      p.id,
+      p.agency_id,
+      uid,
+      20,
+      JSON.stringify({ __auricwellReview: hash }),
+    ]);
+  await db.execute("UPDATE payroll_periods SET status='ran' WHERE id=?", [p.id]);
+}
+try {
+  await db.query(`CREATE TABLE agencies(id INT PRIMARY KEY,slug VARCHAR(40));
+    CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,initials VARCHAR(32),is_demo INT DEFAULT 0);
+    CREATE TABLE clinical_claims(id INT PRIMARY KEY,clinical_session_id INT,agency_id INT,client_id INT,is_deleted INT);
+    CREATE TABLE clinical_claim_sessions(agency_id INT,clinical_session_id INT,clinical_claim_id INT);
+    CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(40),last_name VARCHAR(40));
+    CREATE TABLE user_agencies(agency_id INT,user_id INT);
+    CREATE TABLE payroll_periods(id INT PRIMARY KEY,agency_id INT,period_start DATE,period_end DATE,status VARCHAR(16),ran_at DATETIME,posted_at DATETIME,finalized_at DATETIME,ran_by_user_id INT,posted_by_user_id INT,finalized_by_user_id INT);
+    CREATE TABLE payroll_imports(id INT PRIMARY KEY,agency_id INT,payroll_period_id INT,created_at DATETIME);
+    CREATE TABLE payroll_period_runs(id INT PRIMARY KEY, payroll_import_id INT,payroll_period_id INT,agency_id INT,ran_at DATETIME);
+    CREATE TABLE payroll_summaries(payroll_period_id INT,agency_id INT,user_id INT,finalized_units DECIMAL(10,2),breakdown JSON,PRIMARY KEY(payroll_period_id,user_id));
+    CREATE TABLE payroll_import_rows(id INT PRIMARY KEY,agency_id INT,payroll_period_id INT,payroll_import_id INT,user_id INT,service_date DATE,service_code VARCHAR(32),unit_count INT,note_status VARCHAR(16),draft_payable INT,source_row_number INT);
+    CREATE TABLE billing_client_profile_observations(agency_id INT,payroll_import_id INT,source_row_number INT,client_id INT,match_status VARCHAR(16));
+    CREATE TABLE payroll_stage_carryovers(agency_id INT,payroll_period_id INT,user_id INT,service_code VARCHAR(32),carryover_finalized_units INT,computed_at DATETIME);
+    CREATE TABLE payroll_manual_pay_lines(agency_id INT,payroll_period_id INT,user_id INT,amount DECIMAL(10,2),created_at DATETIME);
+    CREATE TABLE payroll_staging_overrides(agency_id INT,payroll_period_id INT,user_id INT,service_code VARCHAR(32),finalized_units INT,updated_at DATETIME);
+    CREATE TABLE clinical_sessions(id INT PRIMARY KEY,agency_id INT,client_id INT,appointment_id INT,office_event_id INT,billing_encounter_id INT,encounter_status VARCHAR(32),provider_user_id INT,scheduled_start_at DATETIME,source_timezone VARCHAR(40),effective_service_code VARCHAR(20),service_code VARCHAR(20),billed_units DECIMAL(10,2),metadata_json JSON);
+    CREATE TABLE clinical_note_revision_heads(clinical_note_id INT,agency_id INT,effective_revision_id INT,pending_revision_id INT);
+    CREATE TABLE clinical_note_revisions(id INT,agency_id INT,requires_supervisor_cosign INT,snapshot_json JSON);
+    CREATE TABLE clinical_note_revision_approvals(agency_id INT,revision_id INT,approved_at DATETIME);
+    CREATE TABLE clinical_notes(id INT PRIMARY KEY,agency_id INT,client_id INT,clinical_session_id INT,provider_signed_at DATETIME,supervisor_cosigned_at DATETIME,provider_signed_by_user_id INT,covering_rendered_by_user_id INT,created_by_user_id INT,note_type VARCHAR(32),metadata_json JSON,note_payload TEXT,is_deleted INT DEFAULT 0);
+    CREATE TABLE clinical_note_drafts(id INT PRIMARY KEY,agency_id INT,user_id INT,client_id INT,clinical_session_id INT,office_event_id INT,service_code VARCHAR(32),date_of_service DATE,archived_at DATETIME,input_text TEXT,output_json TEXT);
+    CREATE TABLE appointments(id INT,agency_id INT,status VARCHAR(32));
+    CREATE TABLE clinical_work_archives(id INT,restored_at DATETIME,archived_at DATETIME);
+    CREATE TABLE clinical_work_archive_resources(archive_id INT,resource_type VARCHAR(32),resource_id INT);`);
+  await db.query(
+    await readFile(
+      new URL('../../database/migrations/1954_auricwell_payroll_session_reviews.sql', import.meta.url),
+      'utf8',
+    ),
+  );
+  await db.query(`INSERT INTO agencies VALUES(2,'itsco'),(6,'nlu'),(8,'unrelated');
+    INSERT INTO users VALUES(90,'Synthetic','Provider');
+    INSERT INTO user_agencies VALUES(2,90),(6,90);
+    INSERT INTO payroll_periods(id,agency_id,period_start,period_end,status) VALUES(50,2,'2026-11-21','2026-12-04','staged'),(51,2,'2026-12-05','2026-12-18','staged'),(60,6,'2026-11-21','2026-12-04','staged');
+    INSERT INTO payroll_imports VALUES(30,2,50,NOW());
+    INSERT INTO payroll_import_rows VALUES(303,2,50,30,90,'2026-12-02','90834',1,'FINALIZED',0,10);
+    INSERT INTO billing_client_profile_observations VALUES(2,30,10,203,'matched');`);
+  for (const [id, aid, date, status] of [
+    [1, 2, '2026-11-30', 'scheduled'],
+    [2, 2, '2026-12-01', 'completed'],
+    [3, 2, '2026-12-02', 'completed'],
+    [4, 2, '2026-12-03', 'scheduled'],
+    [5, 2, '2026-11-29', 'completed'],
+    [6, 2, '2026-12-03', 'no_show'],
+    [7, 6, '2026-12-02', 'scheduled'],
+    [8, 2, '2026-12-03', 'scheduled'],
+    [9, 2, '2026-12-04', 'scheduled'],
+  ]) {
+    await db.execute(
+      'INSERT INTO clinical_sessions(id,agency_id,client_id,encounter_status,provider_user_id,scheduled_start_at,source_timezone,service_code) VALUES(?,?,?,?,?,?,?,?)',
+      [id, aid, 200 + id, status, 90, date + ' 18:00:00', 'America/Denver', '90834'],
+    );
+    if (id !== 8)
+      await db.execute(
+        'INSERT INTO clinical_note_drafts(id,agency_id,user_id,client_id,clinical_session_id,service_code,date_of_service,input_text) VALUES(?,?,?,?,?,?,?,?)',
+        [100 + id, aid, 90, 200 + id, id, '90834', date, 'Synthetic saved draft'],
+      );
+  }
+  await db.query(
+    "INSERT INTO clinical_work_archives VALUES(1,NULL,NOW()); INSERT INTO clinical_work_archive_resources VALUES(1,'clinical_session',9); UPDATE clinical_note_drafts SET archived_at=NOW() WHERE id=109;",
+  );
+  for (const id of [2, 3, 5, 6])
+    await db.execute(
+      "INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id,provider_signed_at,provider_signed_by_user_id,note_type,metadata_json) VALUES(?,2,?,?,NOW(),90,'PROGRESS_NOTE',JSON_OBJECT('requiresSupervisorCosign',false))",
+      [id, 200 + id, id],
+    );
+  await db.query(`ALTER TABLE payroll_import_rows ADD patient_first_name VARCHAR(120), ADD patient_first_name_ciphertext_b64 TEXT,
+      ADD patient_first_name_iv_b64 VARCHAR(255),ADD patient_first_name_auth_tag_b64 VARCHAR(255);
+    INSERT INTO clients(id,agency_id,initials) SELECT client_id,agency_id,IF(id=1,'QuZa',NULL) FROM clinical_sessions;
+    INSERT INTO clinical_claims VALUES(70,1,2,201,0),(71,1,2,201,0),(72,8,2,208,0),(73,2,2,202,1);
+    INSERT INTO clinical_claim_sessions VALUES(2,1,70)`);
+  const insertImport =
+    'INSERT INTO payroll_import_rows(id,agency_id,payroll_period_id,payroll_import_id,user_id,service_date,service_code,unit_count,note_status,draft_payable,source_row_number)';
+  await db.query(
+    insertImport +
+      " VALUES(305,2,50,30,90,'2026-11-30','90837',1,'FINALIZED',0,15),(306,2,50,30,90,'2026-12-03','90837',1,'NO_NOTE',0,16)",
+  );
+  await db.query(
+    "UPDATE payroll_import_rows SET patient_first_name='QuZa' WHERE id=305; UPDATE clinical_sessions SET service_code='90837' WHERE id=1",
+  );
+  const autoItem = () => read(main).then((v) => v.items.find((s) => s.sessionId === 1));
+  const auto = await autoItem();
+  assert.equal(auto.automaticMatch, true);
+  assert.equal(auto.importRowId, 305);
+  const staged = [{ userId: 90, serviceCode: '90837', finalizedUnits: 1 }];
+  appendNativeUnits(staged, { items: [auto], periodId: 50 }, new Map());
+  assert.equal(staged[0].finalizedUnits, 1);
+  assert.equal(staged[0].auricwellPaidUnits, undefined);
+  await assert.rejects(save(main, auto, 'pay', { units: 1 }), /skips this draft/);
+  const report = await payrollServiceReport(main, deps);
+  assert.equal(report.details.filter((s) => s.sessionId === 1 && s.hasClaim).length, 1);
+  assert.equal(report.details.find((s) => s.sessionId === 8).noteStatus, 'No note');
+  assert.equal(report.details.find((s) => s.sessionId === 2).hasClaim, false);
+  assert.equal(report.billingRows.length, 3);
+  assert.equal(report.billingRows.find((r) => r.rowId === 305).verifyExternalClaim, true);
+  assert.equal(report.billingRows.find((r) => r.rowId === 306).payable, false);
+  assert.deepEqual(report.billingRows.find((r) => r.rowId === 305).sessionIds, [1]);
+  await db.query("INSERT INTO clients(id,agency_id,initials) VALUES(1001,2,'QuZa')");
+  assert.equal((await autoItem()).automaticMatch, false);
+  await db.query(
+    "DELETE FROM clients WHERE id=1001; UPDATE clinical_sessions SET client_id=201,scheduled_start_at='2026-11-30 18:10:00',service_code='90837' WHERE id=4;UPDATE clinical_note_drafts SET client_id=201,date_of_service='2026-11-30' WHERE clinical_session_id=4",
+  );
+  assert.equal((await autoItem()).automaticMatch, false);
+  await db.query(
+    "UPDATE clinical_sessions SET client_id=204,scheduled_start_at='2026-12-03 18:00:00',service_code='90834' WHERE id=4;UPDATE clinical_note_drafts SET client_id=204,date_of_service='2026-12-03' WHERE clinical_session_id=4",
+  );
+  await db.query("UPDATE payroll_import_rows SET note_status='NO_NOTE' WHERE id=305");
+  assert.equal((await autoItem()).automaticMatch, false);
+  await db.query("UPDATE payroll_import_rows SET note_status='FINALIZED' WHERE id=305");
+  await runFixture({ ...main, id: 50 }, { enabled: true, items: [auto], exceptions: [] });
+  await db.query(
+    "UPDATE payroll_periods SET status='staged' WHERE id=50; DELETE FROM payroll_summaries WHERE payroll_period_id=50; DELETE FROM payroll_import_rows WHERE id IN(305,306); UPDATE clinical_sessions SET service_code='90834' WHERE id=1",
+  );
+  const { computeLineAmount } = await import('../src/services/paySystem.service.js');
+  const example = computeLineAmount({
+    rateProfile: { hcodeRate: 30, indirectRate: 18, autoIndirectMinutesPerHour: 10 },
+    status: {},
+    serviceCode: 'H0031',
+    quantity: 120,
+    rule: {
+      category: 'direct',
+      pay_divisor: 60,
+      duration_minutes: 1,
+      credit_value: 1 / 60,
+      pay_system_bucket: 'hcode',
+    },
+  });
+  assert.equal(example.amount, 60);
+  assert.equal(example.autoIndirectHours * 60, 20);
+  console.log(
+    'PASS unique coded TherapyNotes 90837 skips the AuricWell draft; collisions, note needed and repeat visits stay separate; service report and hourly example',
+  );
+  assert.equal(serviceNoteStatus({ cosign_required: 1 }, true), 'Signed – cosign pending');
+  assert.equal(serviceNoteStatus({}, true), 'Signed – cosign unverified');
+  assert.equal(serviceNoteStatus({ cosign_required: 1, supervisor_cosigned_at: '2026-12-04' }, true), 'Finalized');
+  const a = await read(main),
+    b = await read(nlu);
+  assert.deepEqual(
+    a.items.map((s) => [s.sessionId, s.clinicalStatus]),
+    [
+      [1, 'Draft'],
+      [2, 'Finalized'],
+      [3, 'Finalized'],
+      [4, 'Draft'],
+    ],
+  );
+  assert.deepEqual(
+    b.items.map((s) => s.sessionId),
+    [7],
+  );
+  assert.equal(b.hasImport, false);
+  assert.equal((await read({ ...main, agency_id: 8 })).enabled, false);
+  assert.equal((await read({ ...main, period_end: '2026-11-29' })).enabled, false);
+  console.log('PASS employer scope, inclusive cutover, signatures, archives, no-show and empty appointments');
+  const find = (r, id) => r.items.find((s) => s.sessionId === id);
+  await save(main, find(a, 1), 'pay', { units: 1, actualMinutes: 45 });
+  await assert.rejects(save(main, find(a, 1), 'defer'), /changed/);
+  await save(main, find(a, 2), 'pay', { units: 1 });
+  await assert.rejects(save(main, find(a, 3), 'pay', { units: 1 }), /matches the same chart/);
+  await save(main, find(a, 3), 'import', { importRowId: 303 });
+  await save(main, find(a, 4), 'defer');
+  const reviewed = await read(main);
+  assertReviewed(reviewed);
+  const rows = [{ userId: 90, serviceCode: '90834', finalizedUnits: 1 }],
+    dated = new Map([['90:90834', [{ serviceDate: '2026-12-02', units: 1 }]]]);
+  appendNativeUnits(rows, reviewed, dated);
+  assert.equal(rows[0].finalizedUnits, 3);
+  assert.equal(rows[0].auricwellPaidUnits, 2);
+  assert.equal(rows[0].auricwellImportedUnits, 1);
+  assert.equal(rows[0].auricwellDeferredCount, 1);
+  assert.equal(dated.get('90:90834')[1].actualMinutes, 45);
+  console.log(
+    'PASS draft payable, draft deferred, signed payable, one matched import, dated units and stale edit',
+  );
+  await save(nlu, find(b, 7), 'pay', { units: 1 });
+  await runFixture(nlu, await read(nlu));
+  await assert.rejects(postWithSourceReview(nlu, 700, deps), /billing report/);
+  await db.query(
+    "INSERT INTO payroll_imports VALUES(31,6,60,NOW()); INSERT INTO payroll_import_rows(id,agency_id,payroll_period_id,payroll_import_id,user_id,service_date,service_code,unit_count,note_status,draft_payable,source_row_number) VALUES(304,6,60,31,90,'2026-12-02','90834',1,'FINALIZED',0,3);",
+  );
+  assert.equal(find(await read(nlu), 7).decision, null);
+  await assert.rejects(postWithSourceReview(nlu, 700, deps), /Complete/);
+  console.log('PASS missing Next Level Up import, later overlapping report invalidates prior decision');
+  await db.query(
+    "UPDATE clinical_sessions SET service_code='H0031',billed_units=1 WHERE id=7; UPDATE payroll_import_rows SET service_code='H0031',unit_count=30 WHERE id=304",
+  );
+  const timed = find(await read(nlu), 7);
+  await assert.rejects(save(nlu, timed, 'pay', { units: 1 }), /actual work minutes/);
+  await assert.rejects(save(nlu, timed, 'import', { importRowId: 304, actualMinutes: 43 }), /minutes differ/);
+  await db.query('UPDATE payroll_import_rows SET unit_count=43 WHERE id=304');
+  await save(nlu, find(await read(nlu), 7), 'import', { importRowId: 304, actualMinutes: 43 });
+  assert.equal(find(await read(nlu), 7).units, 43);
+  await db.query(
+    "UPDATE clinical_sessions SET service_code='H0032' WHERE id=7; DELETE FROM payroll_import_rows WHERE id=304; INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id,provider_signed_at,provider_signed_by_user_id,note_type,metadata_json) VALUES(17,6,207,7,NOW(),90,'PROGRESS',JSON_OBJECT('durationMinutes',43))",
+  );
+  const timedSigned = find(await read(nlu), 7);
+  assert.equal(timedSigned.documentedMinutes, 43);
+  await assert.rejects(save(nlu, timedSigned, 'pay', { actualMinutes: 30 }), /documented/);
+  await save(nlu, timedSigned, 'pay', { units: 1, actualMinutes: 43 });
+  const minuteRows = [];
+  appendNativeUnits(minuteRows, await read(nlu), new Map());
+  assert.equal(minuteRows[0].finalizedUnits, 43);
+  console.log('PASS H0031 import and signed H0032 use 43 real minutes; missing or conflicting minutes block');
+
+  await runFixture(main, reviewed);
+  await db.query('UPDATE payroll_summaries SET breakdown=JSON_OBJECT() WHERE payroll_period_id=50');
+  await assert.rejects(postWithSourceReview(main, 700, deps), /changed/);
+  await runFixture(main, await read(main));
+  const outcomes = await Promise.all([
+    postWithSourceReview(main, 700, deps),
+    postWithSourceReview(main, 700, deps),
+  ]);
+  assert.equal(outcomes.filter((v) => v.affectedRows === 1).length, 1);
+  const [[total]] = await db.query(
+    'SELECT COUNT(*) n FROM payroll_session_allocations WHERE payroll_period_id=50',
+  );
+  assert.equal(total.n, 3);
+  console.log('PASS stale summary and concurrent posting with exactly one allocation per service');
+  assert.equal((await read(next)).items.length, 0);
+  for (const id of [1, 4])
+    await db.execute(
+      "INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id,provider_signed_at,provider_signed_by_user_id,note_type,metadata_json) VALUES(?,2,?,?,NOW(),90,'PROGRESS_NOTE',JSON_OBJECT('requiresSupervisorCosign',false))",
+      [id + 100, 200 + id, id],
+    );
+  assert.deepEqual(
+    (await read(next)).items.map((s) => [s.sessionId, s.clinicalStatus]),
+    [[4, 'Finalized']],
+  );
+  await db.query(
+    "INSERT INTO payroll_imports VALUES(40,2,51,NOW()); INSERT INTO payroll_import_rows(id,agency_id,payroll_period_id,payroll_import_id,user_id,service_date,service_code,unit_count,note_status,draft_payable,source_row_number) VALUES(450,2,51,40,90,'2026-11-30','90834',1,'FINALIZED',0,1);",
+  );
+  const late = find(await read(next), 1);
+  assert.equal(late.previouslyPaid, true);
+  await assert.rejects(save(next, late, 'pay', { units: 1 }), /already allocated/);
+  console.log(
+    'PASS paid draft signed later earns no second allocation; held draft returns on signature; late import conflict',
+  );
+  const december30 = { ...nlu, id: 61, period_start: '2026-12-19', period_end: '2027-01-01' };
+  await db.query(`INSERT INTO payroll_periods(id,agency_id,period_start,period_end,status) VALUES(61,6,'2026-12-19','2027-01-01','staged');
+    INSERT INTO payroll_imports VALUES(61,6,61,NOW());
+    INSERT INTO payroll_import_rows(id,agency_id,payroll_period_id,payroll_import_id,user_id,service_date,service_code,unit_count,note_status,draft_payable,source_row_number,patient_first_name)
+      VALUES (610,6,61,61,90,'2026-12-30','90837',1,'FINALIZED',0,1,'QuZa');
+    INSERT INTO clients(id,agency_id,initials) VALUES(216,6,'QuZa');
+    INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,scheduled_start_at,source_timezone,service_code) VALUES(16,6,216,90,'2026-12-30 18:00:00','America/Denver','90837');
+    INSERT INTO clinical_note_drafts(id,agency_id,client_id,user_id,clinical_session_id,service_code,date_of_service,input_text) VALUES(116,6,216,90,16,'90837','2026-12-30','Synthetic')`);
+  const exampleMatch = await read(december30);
+  assert.equal(exampleMatch.items.length, 1);
+  assert.equal(exampleMatch.items[0].automaticMatch, true);
+  await runFixture(december30, exampleMatch);
+  await postWithSourceReview(december30, 700, deps);
+  const [[receipt]] = await db.execute(
+    'SELECT review_id,disposition,import_row_id,match_evidence,payroll_units FROM payroll_session_allocations WHERE agency_id=6 AND payroll_period_id=61',
+  );
+  assert.equal(receipt.review_id, null);
+  assert.equal(receipt.import_row_id, 610);
+  assert.equal(receipt.disposition, 'import');
+  assert.equal(receipt.match_evidence.length, 64);
+  assert.equal(Number(receipt.payroll_units), 1);
+  const [[draft]] = await db.execute('SELECT archived_at,input_text FROM clinical_note_drafts WHERE id=116');
+  assert.equal(draft.archived_at, null);
+  assert.equal(draft.input_text, 'Synthetic');
+  await db.query('DROP TABLE clinical_claim_sessions');
+  const primaryOnly = await payrollServiceReport(main, deps);
+  assert.equal(primaryOnly.groupLinksAvailable, false);
+  assert.equal(primaryOnly.details.find((r) => r.sessionId === 2).hasClaim, null);
+  assert.equal(primaryOnly.details.find((r) => r.sessionId === 1).hasClaim, true);
+  console.log(
+    'PASS December 30 finalized TherapyNotes + AuricWell draft: one source on posting, preserved draft and automatic receipt',
+  );
+} finally {
+  await db.end();
+  await admin.query('DROP DATABASE ' + schema);
+  await admin.end();
+  const { default: mainPool } = await import('../src/config/database.js');
+  const { default: clinicalPool } = await import('../src/config/clinicalDatabase.js');
+  await Promise.all([mainPool.end(), clinicalPool.end()]);
+}

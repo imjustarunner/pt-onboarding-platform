@@ -22,7 +22,8 @@ class PayrollSummary {
     subtotalAmount,
     adjustmentsAmount = 0,
     totalAmount,
-    breakdown
+    breakdown,
+    requireOpenPeriod = false
   }) {
     if (breakdown && typeof breakdown === 'object') {
       const review = await PayrollActualHoursReview.latest({ agencyId, payrollPeriodId, userId });
@@ -37,7 +38,16 @@ class PayrollSummary {
       if (annotated.sick_leave_summary) breakdown.__sickLeaveHours = annotated.sick_leave_summary;
       else delete breakdown.__sickLeaveHours;
     }
-    await pool.execute(
+    const connection = requireOpenPeriod ? await pool.getConnection() : null;
+    try {
+      if (connection) {
+        await connection.beginTransaction();
+        const [[period]] = await connection.execute('SELECT status,posted_at,finalized_at FROM payroll_periods WHERE id=? AND agency_id=? FOR UPDATE', [payrollPeriodId,agencyId]);
+        if (!period || period.posted_at || period.finalized_at || ['posted','finalized'].includes(period.status)) {
+          throw Object.assign(new Error('The payroll period closed during recalculation.'),{status:409});
+        }
+      }
+      await (connection || pool).execute(
       `INSERT INTO payroll_summaries
        (payroll_period_id, agency_id, user_id,
         no_note_units, draft_units, finalized_units,
@@ -87,6 +97,13 @@ class PayrollSummary {
         breakdown ? JSON.stringify(breakdown) : null
       ]
     );
+      if (connection) await connection.commit();
+    } catch (error) {
+      if (connection) await connection.rollback();
+      throw error;
+    } finally {
+      connection?.release();
+    }
   }
 
   static async listForPeriod(payrollPeriodId) {

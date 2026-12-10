@@ -43,6 +43,7 @@ import config from '../config/config.js';
 import { callGeminiText } from '../services/geminiText.service.js';
 import User from '../models/User.model.js';
 import Agency from '../models/Agency.model.js';
+import { payrollServiceReport, payrollSourceReview, saveSourceDecision, assertReviewed, appendNativeUnits, sourceReceipts, sourceStubLines, assertSourceExportReady, postWithSourceReview } from '../services/auricwellPayrollReview.service.js';
 import SupervisorAssignment from '../models/SupervisorAssignment.model.js';
 import PayrollPeriod from '../models/PayrollPeriod.model.js';
 import PayrollRate from '../models/PayrollRate.model.js';
@@ -4700,6 +4701,7 @@ export const downloadPayrollExportCsv = async (req, res, next) => {
     const period = await PayrollPeriod.findById(payrollPeriodId);
     if (!period) return res.status(404).json({ error: { message: 'Pay period not found' } });
     if (!(await requirePayrollAccess(req, res, period.agency_id))) return;
+    await assertSourceExportReady(period);
 
     const st = String(period.status || '').toLowerCase();
     if (!(st === 'ran' || st === 'posted' || st === 'finalized')) {
@@ -6045,7 +6047,7 @@ async function getEffectiveStagingAggregates(payrollPeriodId, { agencyId = null,
   return merged;
 }
 
-export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId, periodStart, periodEnd }) {
+export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId, periodStart, periodEnd, requireSourceReview = false }) {
   const recomputePeriod=await PayrollPeriod.findById(payrollPeriodId);
   if(!recomputePeriod || Number(recomputePeriod.agency_id)!==Number(agencyId) || isEffectivelyPostedOrFinalized(recomputePeriod)) {
     throw Object.assign(new Error('Only open payroll periods can be recalculated.'),{status:409});
@@ -6054,6 +6056,9 @@ export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId,
   periodEnd=ymdFromDbDate(recomputePeriod.period_end);
   await materializeRecurring({agencyId,payrollPeriodId});
   const rows = await getEffectiveStagingAggregates(payrollPeriodId, { agencyId, periodStart, periodEnd });
+  const sourceReview=await payrollSourceReview(recomputePeriod);
+  if(requireSourceReview) assertReviewed(sourceReview);
+  const receipts=sourceReceipts(sourceReview);
   const noteworthyDatedRates=await isNoteworthyPractice(agencyId);
   await hydrateCarryoverDates({stagingRows:rows,agencyId});
   // Percent-of-client-paid pay policy (agency default + feature flag). Best-effort:
@@ -6117,7 +6122,14 @@ export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId,
     unpaidNotesCountsByUserId.clear();
   }
 
+  appendNativeUnits(rows,sourceReview,datedUnitsByUserCode);
   const byUser = new Map();
+  // Recalculate former app-only providers as well, including transitions to zero.
+  if(sourceReview.enabled) {
+    const [previous]=await pool.execute("SELECT user_id FROM payroll_summaries WHERE agency_id=? AND payroll_period_id=? AND JSON_CONTAINS_PATH(breakdown,'one','$.__auricwellReview')",[agencyId,payrollPeriodId]);
+    for(const p of previous) byUser.set(Number(p.user_id),[]);
+    for(const uid of receipts.keys()) if(uid) byUser.set(uid,[]);
+  }
   for (const r of rows) {
     if (!byUser.has(r.userId)) byUser.set(r.userId, []);
     byUser.get(r.userId).push(r);
@@ -6528,6 +6540,9 @@ export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId,
       });
 
       if (isFlatAddon || isProBono || explicitUnpaid) { pctPay.usesPercentPay = false; pctPay.basis = null; }
+      if(row.auricwellPaidUnits && pctPay.usesPercentPay) {
+        throw Object.assign(new Error(`Reconcile the billed or collected amount for employee ${userId}, service ${code}. Link the verified billing row in AuricWell session review before running percentage pay.`),{status:409});
+      }
       const billedPay = pctPay.basis === 'billed'
         ? await billedPayForStagingRow({ row, payrollPeriodId, agencyId, rates: ratesByCode.get(codeKey) || [] }) : null;
 
@@ -7216,7 +7231,9 @@ export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId,
       lateAdditionNotesTotal: Number(lateAdditionNotesTotal.toFixed(2))
     };
 
-    breakdown.__unpaidNotesCounts = unpaidNotesCountsByUserId.get(Number(userId)) || { noNoteNotes: 0, draftNotes: 0, totalNotes: 0 };
+    const importCounts = unpaidNotesCountsByUserId.get(Number(userId)) || { noNoteNotes: 0, draftNotes: 0, totalNotes: 0 };
+    const heldSessions = userRows.reduce((sum,row)=>sum+Number(row.auricwellDeferredCount||0),0);
+    breakdown.__unpaidNotesCounts = { ...importCounts, draftNotes:importCounts.draftNotes+heldSessions, totalNotes:importCounts.totalNotes+heldSessions };
 
     // Informational only: outstanding unpaid from the immediately prior pay period (not paid this period).
     const priorUnpaid = priorUnpaidByUserId.get(Number(userId)) || null;
@@ -7390,6 +7407,10 @@ export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId,
       throw paySysErr;
     }
 
+    if(receipts.has(Number(userId))) {
+      breakdown.__auricwellReview=receipts.get(Number(userId));
+      breakdown.__auricwellServices=sourceStubLines(sourceReview.items.filter(s=>s.userId===Number(userId)),payrollPeriodId,breakdown);
+    }
     if (breakdown.__paySystem?.status?.compensationPolicyVersion && Number(breakdown.__paySystem.status.currentTierLevel) >= 3) {
       await pool.execute(`UPDATE payroll_user_compensation_levels SET probation_ended_on=?
         WHERE agency_id=? AND user_id=? AND (probation_ended_on IS NULL OR probation_ended_on>?)`, [periodEnd,agencyId,userId,periodEnd]);
@@ -7412,7 +7433,8 @@ export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId,
       subtotalAmount: basePay,
       adjustmentsAmount,
       totalAmount,
-      breakdown
+      breakdown,
+      requireOpenPeriod:sourceReview.enabled
     });
   }
 }
@@ -9238,6 +9260,27 @@ export const listPayrollAgencyUsers = async (req, res, next) => {
   } catch (e) {
     next(e);
   }
+};
+
+export const getAuricwellServiceReport = async (req, res, next) => {
+  try {
+    const period = await PayrollPeriod.findById(Number(req.params.id));
+    if (!period) return res.status(404).json({ error: { message: 'Pay period not found' } });
+    if (!(await requirePayrollAccess(req,res,period.agency_id))) return;
+    res.set('Cache-Control','no-store');
+    return res.json(await payrollServiceReport(period));
+  } catch (error) { next(error); }
+};
+
+export const reviewAuricwellSessions = async (req, res, next) => {
+  try {
+    const p = await PayrollPeriod.findById(Number(req.params.id));
+    if (!p) return res.status(404).json({ error: { message: 'Pay period not found' } });
+    if (!(await requirePayrollAccess(req,res,p.agency_id))) return;
+    res.set('Cache-Control','no-store');
+    if (req.method === 'POST') await saveSourceDecision(p,req.body,req.user.id);
+    return res.json(await payrollSourceReview(p));
+  } catch (error) { next(error); }
 };
 
 export const getPayrollStaging = async (req, res, next) => {
@@ -14052,6 +14095,7 @@ export const submitPayrollPeriod = async (req, res, next) => {
     }
 
     await recomputeSummariesFromStaging({
+      requireSourceReview:true,
       payrollPeriodId,
       agencyId: period.agency_id,
       periodStart: period.period_start,
@@ -14063,7 +14107,7 @@ export const submitPayrollPeriod = async (req, res, next) => {
        SET status = 'ran',
            ran_at = CURRENT_TIMESTAMP,
            ran_by_user_id = ?
-       WHERE id = ?`,
+       WHERE id = ? AND status NOT IN ('posted','finalized') AND posted_at IS NULL AND finalized_at IS NULL`,
       [req.user.id, payrollPeriodId]
     );
     res.json(await PayrollPeriod.findById(payrollPeriodId));
@@ -14334,6 +14378,7 @@ export const runPayrollPeriod = async (req, res, next) => {
 
     // Recompute into payroll_summaries (private until posted).
     await recomputeSummariesFromStaging({
+      requireSourceReview:true,
       payrollPeriodId,
       agencyId: period.agency_id,
       periodStart: period.period_start,
@@ -14473,7 +14518,7 @@ export const runPayrollPeriod = async (req, res, next) => {
        SET status = 'ran',
            ran_at = CURRENT_TIMESTAMP,
            ran_by_user_id = ?
-       WHERE id = ?`,
+       WHERE id = ? AND status NOT IN ('posted','finalized') AND posted_at IS NULL AND finalized_at IS NULL`,
       [req.user.id, payrollPeriodId]
     );
 
@@ -14598,14 +14643,7 @@ export const postPayrollPeriod = async (req, res, next) => {
     // Work is recorded through services and approved time claims. A separate manual
     // hours attestation is an optional correction record, not a posting prerequisite.
 
-    const [postResult] = await pool.execute(
-      `UPDATE payroll_periods
-       SET status = 'posted',
-           posted_at = CURRENT_TIMESTAMP,
-           posted_by_user_id = ?
-       WHERE id = ? AND status = 'ran'`,
-      [req.user.id, payrollPeriodId]
-    );
+    const postResult = await postWithSourceReview(period,req.user.id);
     // A concurrent post request may have won the transition already.
     if (!Number(postResult?.affectedRows)) return res.json(await PayrollPeriod.findById(payrollPeriodId));
 
@@ -14779,6 +14817,7 @@ export const unpostPayrollPeriod = async (req, res, next) => {
     const agencyId = Number(period.agency_id);
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    await conn.execute('SELECT id FROM agencies WHERE id=? FOR UPDATE',[agencyId]);
 
     const safeExec = async (sql, params) => {
       try {
@@ -14885,6 +14924,9 @@ export const unpostPayrollPeriod = async (req, res, next) => {
       // ignore
     }
 
+    if ((await payrollSourceReview(period,{db:conn})).enabled) {
+      await conn.execute('DELETE FROM payroll_session_allocations WHERE agency_id=? AND payroll_period_id=?',[agencyId,payrollPeriodId]);
+    }
     // Revert posted/finalized flags. Keep run results intact.
     await safeExec(
       `UPDATE payroll_periods
@@ -23433,6 +23475,7 @@ export const requestAdpExport = async (req, res, next) => {
     const period = await PayrollPeriod.findById(payrollPeriodId);
     if (!period) return res.status(404).json({ error: { message: 'Pay period not found' } });
     if (!(await requirePayrollAccess(req, res, period.agency_id))) return;
+    await assertSourceExportReady(period);
 
     // Create a job record; attempt export if configured, otherwise mark failed with a clear message.
     const job = await PayrollAdpExportJob.create({

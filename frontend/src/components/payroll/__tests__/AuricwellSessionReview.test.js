@@ -1,0 +1,126 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { expect, it, vi } from 'vitest';
+import api from '../../../services/api';
+import Review from '../AuricwellSessionReview.vue';
+vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+const draft = {
+  sessionId: 11,
+  clinicalStatus: 'Draft',
+  providerName: 'Synthetic reviewer',
+  userId: 45,
+  clientId: 5,
+  serviceDate: '2026-12-02',
+  serviceCode: '90834',
+  problems: [],
+  otherPay: [],
+  siblings: [],
+  candidates: [],
+  lastRevision: 0,
+  evidence: 'version',
+  documentedUnits: 4,
+};
+it('keeps a missing report visible, never prefills billable units as pay units, and saves an unpaid draft', async () => {
+  const review = { enabled: true, items: [draft], exceptions: [], hasImport: false };
+  api.get.mockResolvedValue({ data: review });
+  api.post.mockResolvedValue({ data: { ...review, items: [{ ...draft, decision: 'defer', lastRevision: 1 }] } });
+  const w = mount(Review, { props: { periodId: 51 } });
+  await flushPromises();
+  expect(w.text()).toContain('Waiting for this employer');
+  await w.get('form select').setValue('pay');
+  expect(w.get('input[type=number]').element.value).toBe('');
+  await w.get('form select').setValue('defer');
+  await w.get('form').trigger('submit');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith(
+    '/payroll/periods/51/auricwell-sessions',
+    expect.objectContaining({ sessionId: 11, disposition: 'defer', lastRevision: 0, evidence: 'version' }),
+  );
+  expect(w.text()).toContain('1 of 1 sessions reviewed');
+  w.unmount();
+});
+it('displays previously posted allocations read-only', async () => {
+  api.get.mockResolvedValue({
+    data: { enabled: true, locked: true, items: [{ ...draft, decision: 'pay' }], exceptions: [] },
+  });
+  const w = mount(Review, { props: { periodId: 52 } });
+  await flushPromises();
+  expect(w.text()).toContain('Posted AuricWell allocations');
+  expect(w.find('form').exists()).toBe(false);
+  w.unmount();
+});
+
+it('uses documented minutes for H0032 even when the billing unit count is one', async () => {
+  const timed = { ...draft, minuteBased: true, serviceCode: 'H0032', documentedUnits: 1, documentedMinutes: 43 };
+  api.get.mockResolvedValue({ data: { enabled: true, items: [timed], exceptions: [], hasImport: true } });
+  const w = mount(Review, { props: { periodId: 53 } });
+  await flushPromises();
+  await w.get('form select').setValue('pay');
+  expect(w.text()).toContain('43 payroll minutes');
+  expect(w.text()).not.toContain('Verified payroll units');
+  await w.get('input[type=checkbox]').setValue(true);
+  await w.get('form').trigger('submit');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith(
+    '/payroll/periods/53/auricwell-sessions',
+    expect.objectContaining({ sessionId: 11, actualMinutes: 43, disposition: 'pay' }),
+  );
+  w.unmount();
+});
+it('shows the reason for an automatic skip and blocks a second payroll election', async () => {
+  api.get.mockResolvedValue({
+    data: {
+      enabled: true,
+      items: [{ ...draft, automaticMatch: true, decision: 'import' }],
+      exceptions: [],
+      hasImport: true,
+    },
+  });
+  const w = mount(Review, { props: { periodId: 54 } });
+  await flushPromises();
+  expect(w.text()).toContain('Skipped in AuricWell payroll');
+  expect(w.find('form').exists()).toBe(false);
+  w.unmount();
+});
+it('opens a coded service report with all three status counts and filters claim-linked services', async () => {
+  api.get
+    .mockResolvedValueOnce({ data: { enabled: true, items: [], exceptions: [], hasImport: true } })
+    .mockResolvedValueOnce({
+      data: {
+        enabled: true,
+        hasImport: true,
+        start: '2026-11-30',
+        end: '2026-12-04',
+        billingRows: [],
+        exceptions: [],
+        details: [
+          { ...draft, sessionId: 1, provider: 'Provider A', noteStatus: 'Draft', hasClaim: true },
+          { ...draft, sessionId: 2, provider: 'Provider A', noteStatus: 'Finalized', hasClaim: false },
+        ],
+      },
+    });
+  const w = mount(Review, { props: { periodId: 55 } });
+  await flushPromises();
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'View service report')
+    .trigger('click');
+  await flushPromises();
+  const cells = () =>
+    w
+      .findAll('table')[0]
+      .findAll('tbody tr')
+      .map((row) =>
+        row
+          .findAll('td')
+          .slice(-2)
+          .map((td) => td.text()),
+      );
+  expect(cells()).toEqual([
+    ['No note', '0'],
+    ['Draft', '1'],
+    ['Finalized', '0'],
+  ]);
+  await w.get('input[type=checkbox]').setValue(false);
+  expect(cells().at(-1)).toEqual(['Finalized', '1']);
+  w.unmount();
+});
