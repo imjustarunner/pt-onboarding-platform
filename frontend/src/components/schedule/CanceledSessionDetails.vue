@@ -5,7 +5,9 @@ import { buildNoteAidQuery, noteAidPath } from '../../utils/noteAidLaunch.js';
 import { reportViewerDateTime } from '../../utils/reportDateTime.js';
 import api from '../../services/api';
 import AppointmentCommunicationsPanel from './AppointmentCommunicationsPanel.vue';
-const props = defineProps({appointmentId:{type:Number,required:true}});
+import AppointmentReinstatement from './AppointmentReinstatement.vue';
+const props = defineProps({appointmentId:{type:Number,required:true},canBookReplacement:Boolean});
+const emit = defineEmits(['reinstated','busy','book-replacement']);
 const route = useRoute();
 const prefix = computed(() => route?.params?.organizationSlug ? '/' + encodeURIComponent(route.params.organizationSlug) : '');
 const summary=ref(null),error=ref('');let generation=0;
@@ -23,6 +25,8 @@ watch(()=>props.appointmentId,async(id)=>{const run=++generation;summary.value=n
       </li>
     </ul>
     <details><summary>Recipients, delivery results, and receipt confirmations</summary><AppointmentCommunicationsPanel :appointment-id="appointmentId" /></details>
+    <AppointmentReinstatement :appointment-id="appointmentId" :can-book-replacement="canBookReplacement"
+      @reinstated="emit('reinstated', $event)" @busy="emit('busy', $event)" @book-replacement="emit('book-replacement', $event)" />
   </section>
 </template>
 <style scoped>.canceled-session-details{margin:10px 0;overflow-wrap:anywhere;font-size:13px}summary{cursor:pointer;font-weight:600}.cancellation-links{list-style:none;padding:0}.cancellation-links li{display:flex;flex-wrap:wrap;gap:12px}</style>

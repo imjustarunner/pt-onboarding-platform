@@ -1,4 +1,5 @@
 import { resolveAppointmentPresentation } from './appointmentPresentation.service.js';
+import pool from '../config/database.js';
 import Appointment from '../models/Appointment.model.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { ensureAppointmentClinicalLink } from './appointmentClinicalLink.service.js';
@@ -15,11 +16,20 @@ export async function assertAppointmentCanMove(appointment) {
     throw Object.assign(new Error('The tutoring session has recorded attendance. Its booked time and location are read-only.'),{status:409,code:'APPOINTMENT_SCHEDULE_LOCKED'});
   }
   const [notes] = await clinicalPool.execute(
-    `SELECT n.id FROM clinical_notes n JOIN clinical_sessions s ON s.id = n.clinical_session_id
-     WHERE (s.appointment_id = ? OR s.id = ?) AND n.is_deleted = 0 AND n.provider_signed_at IS NOT NULL LIMIT 1`,
+    `SELECT n.id,n.note_type FROM clinical_notes n JOIN clinical_sessions s ON s.id = n.clinical_session_id
+     WHERE (s.appointment_id = ? OR s.id = ?) AND n.is_deleted = 0 AND n.provider_signed_at IS NOT NULL
+     ORDER BY CASE WHEN n.note_type IN ('APPOINTMENT_CHANGE','APPOINTMENT_WAIVER') THEN 1 ELSE 0 END,n.id LIMIT 1`,
     [appointment.id, appointment.clinicalSessionId || null]
   );
-  if (notes.length) throw Object.assign(new Error('This appointment has a signed note. Create a new appointment to preserve the signed record.'), { status: 409 });
+  if (notes.length) {
+    if (['APPOINTMENT_CHANGE','APPOINTMENT_WAIVER'].includes(notes[0].note_type)) {
+      const [[reinstated]] = await pool.execute(
+        `SELECT id FROM appointment_reinstatements WHERE appointment_id=? AND agency_id=? AND follow_up_state='complete'
+         ORDER BY id DESC LIMIT 1`, [appointment.id,appointment.agencyId]);
+      if (reinstated) return;
+    }
+    throw Object.assign(new Error('This appointment has a signed note. Create a new appointment to preserve the signed record.'), { status: 409 });
+  }
 }
 
 export async function assertProviderEventCanMove(providerScheduleEventId, startAt, endAt) {

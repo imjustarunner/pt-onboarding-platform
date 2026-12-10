@@ -46,6 +46,11 @@ export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId
     }
     const zone = a.sourceTimezone || 'America/Denver';
     const when = `${appointmentTimeLabel(a.startAt, zone)} (${zone})`;
+    if (payload.eventType === 'reinstated') {
+      const text = `Your appointment is back on the schedule for ${when}. Review the current details in your secure portal.`;
+      return { subject: 'Your appointment has been reinstated', text, html: `<p>${escapeNoticeHtml(text)}</p>`,
+        sms: `An appointment is back on your schedule. Review the details in your secure portal: ${portalUrl}` };
+    }
     const moved = payload.eventType === 'moved' && !payload.initialBooking;
     const replacement = !!payload.facts?.replacementForAppointmentId;
     const updated = payload.eventType === 'updated' && !payload.initialBooking;
@@ -97,7 +102,7 @@ export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId
   const remindersHtml = textReminderUrl ? `<p style="margin-top:24px"><a href="${escapeNoticeHtml(textReminderUrl)}" style="display:inline-block;padding:10px 15px;border:1px solid #163b65;border-radius:8px;color:#163b65;text-decoration:none;font-weight:bold">Set up text reminders</a></p>` : '';
   const reviewHtml = appointmentPortalActionHtml({label:portalLabel,url:portalHref},{tutoring,primary:!tutoring&&!visibleEntries.some(entry=>entry.actionHtml)});
   return {
-    subject: sections.length === 1 ? sections[0].subject : batchAppointmentNoticeKind(entries) === 'appointment_scheduled' ? 'Your appointments are scheduled' : 'Your appointment schedule has been updated',
+    subject: sections.length === 1 ? sections[0].subject : batchAppointmentNoticeKind(entries) === 'appointment_scheduled' ? 'Your appointments are scheduled' : batchAppointmentNoticeKind(entries) === 'appointment_reinstated' ? 'Your appointments have been reinstated' : 'Your appointment schedule has been updated',
     text: `${linkedSections.map(s => s.text).join('\n\n')}\n\n${scheduleLabel}: ${portalHref}\n\n${footer}${remindersText}`,
     html: `${linkedSections.map(s => s.html).join('<hr>')}${reviewHtml}${footer ? `<p>${footer}</p>` : ''}${remindersHtml}`,
     sms: sections.length === 1 && batchAppointmentNoticeKind(entries) === 'appointment_scheduled'

@@ -938,7 +938,10 @@ async function applyAppointmentChange(
     });
   }
   await cancelPendingReminders(appointmentId);
-  const officeReservation = await releaseAppointmentCalendar(appointment, actorUserId, {officeDisposition: eventType === 'void' ? 'keep' : facts.officeReservationDisposition || null});
+  const officeReservation = await releaseAppointmentCalendar(appointment, actorUserId, {
+    officeDisposition: eventType === 'void' ? 'keep' : facts.officeReservationDisposition || null,
+    ...(facts.cancellationRevision ? { cancellationRevision: facts.cancellationRevision } : {})
+  });
 
   if (preview.consequence.reasonCode === 'school_attendance' && clientId && preview.isMissed && !preview.providerCaused) {
     await recordSchoolSessionAttendance({ appointment, clientId,

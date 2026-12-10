@@ -148,11 +148,15 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
           const [existing] = await db.execute("SELECT id FROM appointment_schedule_notices WHERE appointment_id=? AND client_id=? AND event_type='created' LIMIT 1", [a.id, clientId]);
           if (existing.length) return;
         }
+        if (eventType === 'reinstated' && facts.reinstatementOperationKey) {
+          const [existing] = await db.execute("SELECT payload_json FROM appointment_schedule_notices WHERE appointment_id=? AND client_id=? AND event_type='reinstated'", [a.id, clientId]);
+          if (existing.some(row => decode(row.payload_json).facts?.reinstatementOperationKey === facts.reinstatementOperationKey)) return;
+        }
         // Signed cancellation retries cannot create another invitation or notice.
         if (['canceled','rescheduled','no_show'].includes(eventType)) {
           const [existing] = await db.execute("SELECT id,status,payload_json FROM appointment_schedule_notices WHERE appointment_id=? AND client_id=? AND event_type IN ('canceled','rescheduled','no_show')", [a.id, clientId]);
           const revision=eventType==='rescheduled'&&before?.startAt?JSON.stringify([before.startAt,before.endAt,a.startAt,a.endAt]):null;
-          const same= facts.guardianCancellationOperationId ? existing.find(row=>decode(row.payload_json).facts?.guardianCancellationOperationId===facts.guardianCancellationOperationId) : revision ? existing.find(row=>decode(row.payload_json).changeRevision===revision) : existing[0];
+          const same= facts.guardianCancellationOperationId ? existing.find(row=>decode(row.payload_json).facts?.guardianCancellationOperationId===facts.guardianCancellationOperationId) : facts.cancellationRevision ? existing.find(row=>decode(row.payload_json).facts?.cancellationRevision===facts.cancellationRevision) : revision ? existing.find(row=>decode(row.payload_json).changeRevision===revision) : existing[0];
           if (same) {
             const row = same;
             // Only the signed deferred-email review can release an explicitly held notice.
@@ -262,6 +266,11 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
         }
         const portalUrl = await d.portal(a.agencyId,row.client_id,a.id,a);
         let cancellation;
+        if (active(a) && payload.eventType === 'canceled') {
+          await db.execute("UPDATE appointment_schedule_notices SET status='superseded' WHERE id=? AND status='pending'", [row.id]);
+          await audit(row,'superseded','The appointment is active again. The cancellation notice was not sent.');
+          continue;
+        }
         if (canceled(a)) {
           if (!['canceled','rescheduled','no_show'].includes(payload.eventType)
               || (a.status === 'no_show' && (payload.eventType !== 'no_show' || payload.facts.reviewedAttendanceOutcome !== true))) {

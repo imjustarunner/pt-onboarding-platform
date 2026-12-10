@@ -1801,7 +1801,8 @@
 
     <p v-if="summary?.outcomeHistoryComplete===false" role="alert">Some past attendance could not be loaded. Refresh the schedule or contact Support for the complete history.</p>
     <CanceledCalendarItemDialog v-if="canceledCalendarItem" :item="canceledCalendarItem" :provider-id="Number(userId)"
-      @close="canceledCalendarItem = null" @archived="onCanceledCalendarItemArchived" @details="openOriginalCalendarDetails" />
+      @close="canceledCalendarItem = null" @archived="onCanceledCalendarItemArchived" @details="openOriginalCalendarDetails"
+      :can-book-replacement="canBookFromGrid" @reinstated="onAppointmentReinstated" @book-replacement="bookReinstatementReplacement" />
     <AppointmentOutcomeDetails v-if="outcomeDetailsId" :appointment-id="outcomeDetailsId" :can-book="canBookFromGrid" @makeup="bookOutcomeMakeup" @close="outcomeDetailsId=0" @changed="load({forceRefresh:true})" />
     <Teleport :to="fullscreenActive && fullscreenRoot ? fullscreenRoot : 'body'">
     <div v-if="showRequestModal" class="modal-backdrop modal-backdrop--request" data-schedule-ui="v2" @click.self="requestCloseModal">
@@ -5694,7 +5695,8 @@
               <p v-if="item.isCancelled && item.meetingSettings?.cancellationReason" class="muted">
                 {{ item.meetingSettings.cancellationReason }}
               </p>
-              <CanceledSessionDetails v-if="item.isCancelled && item.appointmentId" :appointment-id="Number(item.appointmentId)" />
+              <CanceledSessionDetails v-if="item.isCancelled && item.appointmentId" :appointment-id="Number(item.appointmentId)"
+                :can-book-replacement="canBookFromGrid" @reinstated="onAppointmentReinstated" @book-replacement="bookReinstatementReplacement" />
               <button v-if="item.calendarCancellation?.canArchive" type="button" class="btn btn-secondary btn-sm" @click="requestCloseStackDetailsModal(); openCalendarCancellation(item)">Delete from calendar</button>
               <div
                 v-if="isEditableScheduleStackItem(item) && scheduleEventEditId !== Number(item.eventId || 0)"
@@ -6110,7 +6112,10 @@
     <DayCancellationDialog v-if="routedDayCancellation && !routedDayCancellation.error && !routedDayCancellationClosed" :date="routedDayCancellation.date" :review-token="route.query.reviewToken" :provider-id="routedDayCancellation.providerId" :agency-id="routedDayCancellation.agencyId" @close="closeRoutedDayCancellation" @saved="onBulkScheduleSaved" />
     <AppointmentChangeWizard
       :change="appointmentChange"
+      :can-book-replacement="canBookFromGrid"
       @completed="onAppointmentChangeCompleted"
+      @reinstated="onAppointmentReinstated"
+      @book-replacement="bookReinstatementReplacement"
     />
 
     <div v-if="schoolAssignmentReview" class="modal-backdrop modal-backdrop--request" @click.self="schoolAssignmentReview=null">
@@ -8276,7 +8281,7 @@ const openQuickOfficeRoomRequest = async () => {
  * Dashboard overview "Book" / "Book virtual" deep-link:
  * open today's slot action modal on the personal schedule (existing booking flow).
  */
-const openQuickBook = async ({ virtual = false, makeup = null } = {}) => {
+const openQuickBook = async ({ virtual = false, makeup = null, replacement = false } = {}) => {
   if (!canBookFromGrid.value) {
     officeReminderToast.value = 'Open a time on the schedule to book.';
     setTimeout(() => { officeReminderToast.value = ''; }, 5000);
@@ -8306,8 +8311,8 @@ const openQuickBook = async ({ virtual = false, makeup = null } = {}) => {
   await openSlotActionModal({
     ...slot,
     preserveSelectionRange: false,
-    initialRequestType: makeup ? 'individual_session' : initialRequestType,
-    initialModality: makeup ? (virtual ? 'TELEHEALTH' : 'IN_PERSON') : (virtual || !hasOffice ? 'TELEHEALTH' : ''),
+    initialRequestType: makeup || replacement ? 'individual_session' : initialRequestType,
+    initialModality: makeup || replacement ? (virtual ? 'TELEHEALTH' : 'IN_PERSON') : (virtual || !hasOffice ? 'TELEHEALTH' : ''),
     actionSource: virtual ? 'overview_book_virtual' : 'overview_book'
   });
 
@@ -18062,6 +18067,49 @@ function onAppointmentChangeCompleted(result) {
   flashScheduleToast(result?.preview?.waiverRequested
     ? 'The signed session note is saved and the waiver request is in the review queue. No insurance claim was created.'
     : 'Appointment change saved. The signed, nonbillable note is attached to this session. No insurance claim was created.', 7000);
+}
+
+function onAppointmentReinstated(result) {
+  const rows = result?.appointments || [];
+  if (!rows.length) return;
+  canceledCalendarItem.value = null;
+  requestCloseStackDetailsModal();
+  if (showRequestModal.value) closeModal();
+  invalidateScheduleSummaryCacheForUser(props.userId);
+  void load({ forceRefresh: true });
+  const message = rows.length === 1 ? 'Appointment reinstated.' : `${rows.length} appointments reinstated.`;
+  const followUp = rows.some(row => row.followUpState === 'review')
+    ? 'Some reminders or clinical links need Support review.'
+    : rows.some(row => row.followUpState === 'pending') ? 'Clinical links and reminders are being refreshed.'
+      : rows.some(row => row.correctionRequested) ? 'The correction was queued. Check communications for delivery.' : '';
+  flashScheduleToast([message, followUp].filter(Boolean).join(' '), 8500);
+}
+
+async function bookReinstatementReplacement(appointmentId) {
+  if (!canBookFromGrid.value) return;
+  try {
+    const { data } = await api.get(`/appointments/${Number(appointmentId)}`, { skipGlobalLoading: true });
+    const original = data.appointment || data;
+    if (Number(original.id) !== Number(appointmentId) || Number(original.providerUserId) !== Number(props.userId)) {
+      flashScheduleToast('Open the original provider’s schedule to book the replacement.');
+      return;
+    }
+    canceledCalendarItem.value = null;
+    requestCloseStackDetailsModal();
+    if (showRequestModal.value) closeModal();
+    await nextTick();
+    await openQuickBook({ virtual: original.modality !== 'IN_PERSON', replacement: true });
+    const clients = (original.participants || []).filter(participant => Number(participant.clientId)>0);
+    if (showRequestModal.value && Number(editorAgencyId.value) === Number(original.agencyId) && clients.length === 1
+        && Number(bookingTargetUserId.value || props.userId) === Number(original.providerUserId)) {
+      await loadVirtualSessionClients();
+      const clientId = Number(clients[0].clientId);
+      if (virtualSessionClients.value.some(client => Number(client.id) === clientId)) virtualSessionSelectedClientIds.value = [clientId];
+    }
+    flashScheduleToast('Choose a time for the replacement. The original cancellation stays in history.', 6500);
+  } catch (error) {
+    flashScheduleToast(error.response?.data?.error?.message || 'Could not open a replacement booking. Choose a time in the schedule.');
+  }
 }
 
 /**

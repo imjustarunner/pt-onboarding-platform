@@ -182,6 +182,22 @@ router.post('/:id/change/replacement-options/office-request', requestReplacement
 router.put('/:id/change/draft', saveAppointmentChangeDraftHandler);
 router.post('/:id/change/preview', previewAppointmentChangeHandler);
 router.post('/:id/change/complete', completeAppointmentChangeHandler);
+for (const [method,path,action] of [
+  ['get','reinstatement','preview'], ['post','reinstatement/preview','preview'], ['post','reinstatement','complete']
+]) {
+  router[method](`/:id/${path}`, async (req,res,next) => {
+    try {
+      const id = Number(req.params.id);
+      const appointment = await appointmentStaffTools.authorizeEdit(req.user,id);
+      await assertAppointmentChangeAccess(req,appointment);
+      const { appointmentReinstatement } = await import('../services/appointmentReinstatement.service.js');
+      res.set('Cache-Control','private, no-store').json(await appointmentReinstatement[action](req.user,id,req.body || {}));
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: { message: error.message, code: error.code } });
+      next(error);
+    }
+  });
+}
 router.get('/:id/no-show-review',async(req,res,next)=>{try{const appointment=await Appointment.findById(Number(req.params.id));if(!appointment)return res.status(404).json({error:{message:'Appointment not found'}});await assertAppointmentChangeAccess(req,appointment);const {getAppointmentNoShowReview,listAppointmentNoShowHistory}=await import('../services/appointmentNoShowReview.service.js');res.json({review:await getAppointmentNoShowReview(appointment.id),history:await listAppointmentNoShowHistory(appointment.id)});}catch(error){next(error);}});
 router.post('/:id/no-show-review/undo',async(req,res,next)=>{try{const appointment=await Appointment.findById(Number(req.params.id));if(!appointment)return res.status(404).json({error:{message:'Appointment not found'}});await assertAppointmentChangeAccess(req,appointment);const {undoAppointmentNoShow}=await import('../services/appointmentNoShowReview.service.js');res.json(await undoAppointmentNoShow(appointment.id,req.user.id,req.body.reason));}catch(error){next(error);}});
 

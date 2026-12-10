@@ -2,7 +2,7 @@ import pool from '../config/database.js';
 import { appointmentServiceKind } from '../utils/guardianCancellationScope.js';
 
 /** Ending one service must not end a client's other agencies, providers or services. */
-export async function assertClientServiceSchedulingActive({ agencyId, providerUserId, clientId, businessType, source, providerScheduleEventId,officeEventId,officeBookingPlanId }, db = pool) {
+export async function assertClientServiceSchedulingActive({ agencyId, providerUserId, clientId, businessType, source, providerScheduleEventId,officeEventId,officeBookingPlanId,ignoreCancellationOperationId = null }, db = pool) {
   if (!clientId || !providerUserId) return;
   const kind = appointmentServiceKind({ businessType });
   const [[ended]] = await db.execute(`SELECT id FROM client_service_enrollments WHERE client_id=? AND agency_id=?
@@ -19,9 +19,10 @@ export async function assertClientServiceSchedulingActive({ agencyId, providerUs
   }
   const [[stopped]] = await db.execute(`SELECT id FROM guardian_service_cancellations WHERE client_id=? AND agency_id=?
     AND provider_user_id=? AND service_kind=? AND scope IN ('future','end_services') AND status IN ('queued','processing','completed','failed')
+    AND JSON_EXTRACT(review_json,'$.reinstatement') IS NULL AND (? IS NULL OR id<>?)
     AND ((series_kind='source' AND series_key=?) OR (series_kind='provider' AND series_key=?) OR (scope='future' AND series_kind='office_plan' AND series_key=?)
       OR JSON_CONTAINS(review_json,JSON_OBJECT('kind','source','key',?),'$.stoppedSeries')
       OR JSON_CONTAINS(review_json,JSON_OBJECT('kind','provider','key',?),'$.stoppedSeries')) LIMIT 1`,
-  [clientId, agencyId, providerUserId, kind, source || '', recurrence,officeBookingPlanId?String(officeBookingPlanId):null,source||'',recurrence]);
+  [clientId, agencyId, providerUserId, kind, ignoreCancellationOperationId, ignoreCancellationOperationId, source || '', recurrence,officeBookingPlanId?String(officeBookingPlanId):null,source||'',recurrence]);
   if (stopped?.id) throw Object.assign(new Error('This recurring series was canceled. Start a new series only after confirming the client wants to resume.'), { status:409, code:'CLIENT_SERIES_ENDED' });
 }
