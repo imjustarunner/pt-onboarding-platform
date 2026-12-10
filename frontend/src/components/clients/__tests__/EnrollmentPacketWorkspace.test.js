@@ -13,6 +13,16 @@ vi.mock('../../../services/api', () => ({ default: apiMocks }));
 vi.mock('../../../store/auth', () => ({
   useAuthStore: () => ({ user: { id: 101, role: 'support', first_name: 'Alex', last_name: 'Morgan' } })
 }));
+const saveInsuranceMock = vi.hoisted(() => vi.fn().mockResolvedValue({ saved: true, followUpRequired: false }));
+
+vi.mock('../../billing/ClientInsuranceEditor.vue', () => ({
+  default: {
+    name: 'ClientInsuranceEditor',
+    props: ['clientId', 'agencyId', 'paperDocumentId', 'accountSupport', 'assignmentReview', 'startOpen', 'paperEntry', 'showRelatedReviews'],
+    template: '<div class="client-insurance-editor-stub">Insurance Editor Stub</div>',
+    methods: { save: saveInsuranceMock }
+  }
+}));
 vi.mock('../../documents/PDFPreview.vue', () => ({
   default: {
     name: 'PDFPreview',
@@ -192,7 +202,6 @@ describe('EnrollmentPacketWorkspace', () => {
       session: { locked_by_user_id: 101, queue_status: 'in_progress' },
       guardians: [],
       schoolStaff: [],
-      insuranceTypes: [{ id: 5, label: 'Medicaid' }],
       reviewDefaults: { locale: 'en', versionLabel: 'Version 1.13' },
       packetReading: {
         responses: [
@@ -206,6 +215,14 @@ describe('EnrollmentPacketWorkspace', () => {
 
     apiMocks.get.mockImplementation((url) => {
       if (url.includes('/duplicates')) return Promise.resolve({ data: { candidates: [] } });
+      if (url.includes('/client-settings/insurance-types')) {
+        return Promise.resolve({
+          data: [
+            { id: 5, label: 'Medicaid', insurance_key: 'medicaid', is_active: true },
+            { id: 6, label: 'Self-Pay', insurance_key: 'self_pay', is_active: true }
+          ]
+        });
+      }
       return Promise.resolve({ data: legacyCtx });
     });
     apiMocks.post.mockImplementation((url) => {
@@ -238,6 +255,17 @@ describe('EnrollmentPacketWorkspace', () => {
     expect(wrapper.find('[data-testid="additional-written-responses"]').text()).toContain('about 4 months');
     expect(wrapper.find('[data-testid="additional-written-responses"]').text()).toContain('Healthy coping skills');
     expect(wrapper.find('[data-testid="additional-written-responses"]').text()).toContain('Tree nut allergy');
+
+    // Step 3 must load insurance categories from /client-settings/insurance-types and mount ClientInsuranceEditor when selected
+    const insSelect = wrapper.find('[data-testid="insurance-category-select"]');
+    expect(insSelect.text()).toContain('Medicaid');
+    await insSelect.setValue('5');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="insurance-editor-panel"]').exists()).toBe(true);
+    const saveRefBtn = wrapper.findAll('button').find((b) => b.text().includes('Save Referral'));
+    await saveRefBtn.trigger('click');
+    await flushPromises();
+    expect(saveInsuranceMock).toHaveBeenCalledWith({ paperEntry: true });
 
     // Step 4 must have guardian email synced as actual input value (not just gray placeholder)
     await wrapper.find('[data-testid="step-tab-consents"]').trigger('click');

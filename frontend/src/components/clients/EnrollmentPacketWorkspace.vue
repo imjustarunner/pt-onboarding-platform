@@ -404,12 +404,33 @@
             </label>
             <label class="epw-field">
               <span>Insurance category</span>
-              <select v-model="insuranceTypeId" class="epw-input">
+              <select v-model="insuranceTypeId" class="epw-input" data-testid="insurance-category-select">
                 <option value="">Select…</option>
                 <option v-for="t in insuranceTypes" :key="t.id" :value="String(t.id)">{{ t.label }}</option>
               </select>
             </label>
           </div>
+
+          <div v-if="insuranceTypeId && !isSelfPay && context?.client?.agency_id" class="epw-subpanel" data-testid="insurance-editor-panel">
+            <div class="epw-subpanel-head">
+              <strong>Insurance Policy Details &amp; Auto-Verification</strong>
+              <span class="epw-muted">Same policy entry &amp; eligibility check flow as Bring Up to Date</span>
+            </div>
+            <ClientInsuranceEditor
+              ref="insuranceEditorRef"
+              :client-id="clientId"
+              :agency-id="context.client.agency_id"
+              :paper-document-id="activeDocId"
+              account-support
+              assignment-review
+              start-open
+              paper-entry
+              :show-related-reviews="false"
+            />
+          </div>
+          <p v-else-if="insuranceTypeId && isSelfPay" class="epw-muted" data-testid="self-pay-note">
+            Self-pay is recorded for billing follow-up. Do not enter a payment-card number from the paper packet.
+          </p>
 
           <label class="epw-field">
             <span>Referral reasons / summary</span>
@@ -790,6 +811,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import api from '../../services/api';
 import { useAuthStore } from '../../store/auth';
 import PDFPreview from '../documents/PDFPreview.vue';
+import ClientInsuranceEditor from '../billing/ClientInsuranceEditor.vue';
 
 const props = defineProps({
   clientId: { type: [Number, String], required: true },
@@ -968,6 +990,11 @@ const psc17Summary = computed(() => {
 
 const insuranceTypeId = ref('');
 const insuranceTypes = ref([]);
+const insuranceEditorRef = ref(null);
+const isSelfPay = computed(() => {
+  const selected = insuranceTypes.value.find((t) => Number(t.id) === Number(insuranceTypeId.value));
+  return /self[\s_-]*pay/i.test(selected?.insurance_key || selected?.label || '');
+});
 const staffRoster = ref([]);
 const staffSelections = reactive({});
 
@@ -1304,6 +1331,18 @@ async function loadWorkspace() {
   try {
     const res = await api.get(`/clients/${props.clientId}/paper-packet-processing`);
     hydrateFromContext(res.data || {});
+    if (!insuranceTypes.value.length && res.data?.client?.agency_id) {
+      try {
+        const typesRes = await api.get('/client-settings/insurance-types', {
+          params: { agencyId: res.data.client.agency_id },
+          skipGlobalLoading: true
+        });
+        const list = Array.isArray(typesRes.data) ? typesRes.data : [];
+        insuranceTypes.value = list.filter((t) => t.is_active === true || Number(t.is_active) === 1 || t.is_active === undefined);
+      } catch {
+        // non-fatal; keep existing list
+      }
+    }
     saveStatusLabel.value = 'Ready';
     if (activeDocId.value) {
       await claimPacket(false);
@@ -1498,6 +1537,12 @@ async function saveReferralAndInsuranceStep() {
     });
     state.value = rSchool.data?.state || state.value;
     if (insuranceTypeId.value) {
+      if (!isSelfPay.value && insuranceEditorRef.value?.save) {
+        const savedInsurance = await insuranceEditorRef.value.save({ paperEntry: true });
+        if (!savedInsurance) {
+          throw new Error('Save the available insurance details below before continuing. Missing information stays with billing for follow-up.');
+        }
+      }
       const rIns = await api.put(`/clients/${props.clientId}/paper-packet-processing`, {
         step: 'insurance',
         data: { insuranceTypeId: Number(insuranceTypeId.value), reviewed: true }
