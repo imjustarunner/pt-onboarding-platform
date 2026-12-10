@@ -1,8 +1,9 @@
+import { worklistCsv } from './billingWorklistCsv.service.js';
 import { parseTransactionFilters, transactionMatches, transactionFilterOptions, includesDemoBilling, syntheticBillingRow } from './billingTransactionFilters.js';
 import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import { attachClaimReferences } from './clinicalClaimReferences.service.js';
 import { clinicalApprovalFields, clinicalApprovalJoins } from './billingClinicalApproval.service.js';
-import { loadBillingWorkItems, filterBillingWorkItems, enrichBillingWorkNames, billingWorkStage, claimQueueFilters, matchesClaimQueue, attachBillingClaimIssues, billingDashboardBucket } from './billingWorkItems.service.js';
+import { loadBillingWorkItems, filterBillingWorkItems, worklistClientLabel, enrichBillingWorkNames, billingWorkStage, claimQueueFilters, matchesClaimQueue, attachBillingClaimIssues, billingDashboardBucket } from './billingWorkItems.service.js';
 import { collapseClaimAttempts } from './claimFamily.service.js';
 import { productBillingContext } from './productBillingContext.service.js';
 import { visibleClinicalWork, filterClinicalWorkArchiveStatus } from './clinicalWorkArchiveRead.service.js';
@@ -49,10 +50,29 @@ export async function billingWorkspaceAgencies(user, deps = dependencies) {
   return organizations;
 }
 
-export async function billingWorkspace(user, query = {}, deps = dependencies) {
-  const organizations = await billingWorkspaceAgencies(user, deps);
+function requestedBillingAgency(organizations, query) {
   const requested = query.agencyId == null || query.agencyId === '' ? null : Number(query.agencyId);
   if (requested !== null && (!Number.isSafeInteger(requested) || !organizations.some(a => a.id === requested))) throw denied();
+  return requested;
+}
+
+export async function billingWorklistExport(user,query={},deps=dependencies) {
+  const organizations=await billingWorkspaceAgencies(user,deps);
+  const requested=requestedBillingAgency(organizations,query);
+  const scope=organizations.filter(org=>requested===null || org.id===requested);
+  if(!scope.length) throw denied();
+  const ids=scope.map(org=>org.id);
+  const work=await (deps.loadWorkItems || loadBillingWorkItems)(ids,deps);
+  if(work.draftsAvailable===false || work.appointmentsAvailable===false) throw Object.assign(new Error('Some worklist sources are unavailable. Refresh before exporting all rows.'),{status:503});
+  const scoped=work.items.filter(row=>ids.includes(Number(row.agency_id)));
+  await attachBillingClaimIssues(scoped,ids,deps.main);
+  const rows=filterBillingWorkItems(scoped,query,scope);
+  return worklistCsv(rows,scope,query);
+}
+
+export async function billingWorkspace(user, query = {}, deps = dependencies) {
+  const organizations = await billingWorkspaceAgencies(user, deps);
+  const requested=requestedBillingAgency(organizations,query);
   const batchSelection = query.batchSelection === 'true';
   if (batchSelection && !requested) throw denied();
   const scope = requested ? organizations.filter(a => a.id === requested) : organizations;
@@ -108,9 +128,11 @@ export async function billingWorkspace(user, query = {}, deps = dependencies) {
   }
   if (!result.capabilities.claims) return result;
   const scopeIds = new Set(scope.map(a => a.id));
-  const filtered = filterBillingWorkItems(workItems.filter(row => scopeIds.has(row.agency_id)), query, organizations);
+  const scoped=workItems.filter(row=>scopeIds.has(row.agency_id) && row.client_id && row.client_link_verified!==false && (!query.clientId || Number(row.client_id)===Number(query.clientId)));
+  result.worklistProviders=[...new Map(scoped.filter(r=>Number(r.provider_user_id)>0).map(r=>[Number(r.provider_user_id),{id:Number(r.provider_user_id),name:r.provider_name || `Provider #${r.provider_user_id}`}])).values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id-b.id);
+  const filtered = filterBillingWorkItems(scoped, query, organizations);
   result.total = filtered.length;
-  result.claims = filtered.slice((result.page - 1) * result.pageSize, result.page * result.pageSize);
+  result.claims = filtered.slice((result.page - 1) * result.pageSize, result.page * result.pageSize).map(row=>query.clientDisplay && query.clientDisplay!=='name' ? {...row,client_name:worklistClientLabel(row,query.clientDisplay)} : row);
   result.stageCounts = workItems.filter(row => scopeIds.has(row.agency_id) && (!query.clientId || Number(row.client_id) === Number(query.clientId))).reduce((counts,row) => { counts[row.stage] = (counts[row.stage] || 0) + 1; return counts; }, {});
   for(const filter of claimQueueFilters)result.stageCounts[filter]=workItems.filter(row=>scopeIds.has(row.agency_id)&&(!query.clientId||Number(row.client_id)===Number(query.clientId))&&matchesClaimQueue(row,filter)).length;
   return result;

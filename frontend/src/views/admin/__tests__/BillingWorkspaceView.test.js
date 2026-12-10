@@ -307,3 +307,46 @@ it('adds the U9 preset to selected service lines through the billing correction 
   expect(api.post.mock.calls.some(([url])=>url.endsWith('bulk-submit'))).toBe(false);
   wrapper.unmount();
 });
+
+it('downloads a filtered provider and date range across pages and can include all statuses',async()=>{
+ const payload={...data(),worklistProviders:[{id:8,name:'Synthetic Provider'}]};
+ const csv=new Blob(['example'],{type:'text/csv'});
+ api.get.mockImplementation(async(path)=>({data:path.endsWith('worklist.csv')?csv:payload}));
+ const original=URL.createObjectURL, revoke=URL.revokeObjectURL;URL.createObjectURL=vi.fn(()=> 'blob:local-synthetic');URL.revokeObjectURL=vi.fn();
+ vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+ const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+ const w=mount(BillingWorkspaceView);
+ try{
+  await flushPromises();
+  await w.get('[data-testid=worklist-provider]').setValue('8');
+  await w.get('[data-testid=worklist-from]').setValue('2026-11-30');
+  await w.get('[data-testid=worklist-to]').setValue('2026-12-04');
+  await w.get('[data-testid=worklist-display]').setValue('initials');
+  await button(w,'Sort by provider').trigger('click');
+  await button(w,'Pending review').trigger('click');await flushPromises();
+  await w.get('[data-testid=worklist-export]').trigger('click');await flushPromises();
+  const downloads=()=>api.get.mock.calls.filter(([path])=>path.endsWith('worklist.csv'));
+  expect(downloads()[0][1]).toMatchObject({responseType:'blob',params:{providerId:'8',serviceFrom:'2026-11-30',serviceTo:'2026-12-04',clientDisplay:'initials',sortBy:'provider_name',direction:'asc',status:'pending_review'}});
+  expect(downloads()[0][1].params.page).toBeUndefined();expect(click).toHaveBeenCalledTimes(1);
+  await w.findAll('select').find(s=>s.findAll('option').some(o=>o.text()==='All statuses')).setValue('all');
+  await w.get('[data-testid=worklist-export]').trigger('click');await flushPromises();expect(downloads()[1][1].params.status).toBe('all');
+  await w.get('[data-testid=worklist-from]').setValue('2026-12-08');expect(w.get('[data-testid=worklist-export]').element.disabled).toBe(true);
+ }finally{w.unmount();vi.runOnlyPendingTimers();vi.useRealTimers();click.mockRestore();URL.createObjectURL=original;URL.revokeObjectURL=revoke;}
+});
+
+it('drops an in-flight export when the user switches billing practices', async () => {
+  let finish;
+  api.get.mockImplementation((path) => path.endsWith('worklist.csv')
+    ? new Promise(resolve => { finish=resolve; }) : Promise.resolve({data:data()}));
+  const w=mount(BillingWorkspaceView);
+  const create=URL.createObjectURL;
+  URL.createObjectURL=vi.fn();
+  try {
+    await flushPromises();
+    await w.get('[data-testid=worklist-export]').trigger('click');
+    expect(finish).toBeTypeOf('function');
+    await w.get('[data-testid=organization-scope]').setValue('3');
+    finish({data:new Blob(['obsolete CSV'])});await flushPromises();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  } finally {w.unmount();URL.createObjectURL=create;}
+});

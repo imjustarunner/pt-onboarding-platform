@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { billingWorkspace, billingWorkspaceTransactions } from '../claimMdWorkspace.service.js';
+import { billingWorkspace, billingWorklistExport, billingWorkspaceTransactions } from '../claimMdWorkspace.service.js';
 
 const agency = id => ({ id, organization_type: 'agency', name: `Company ${id}`, feature_flags: { medicalBillingEnabled: true } });
 function fixture() {
@@ -160,4 +160,40 @@ describe('sortable billing transaction history',()=>{
   for(const [db,run] of [[deps.clinical,clinical],[deps.main,main]])db.execute.mockImplementation(async(...args)=>{const [rows]=await run(...args);return [rows.map(row=>row.posted_at?{...row,posted_at:new Date(`${row.posted_at}T12:00:00Z`)}:row)];});
   expect((await billingWorkspaceTransactions(user,{sortBy:'posted_at',direction:'desc'},deps)).transactions.map(row=>row.id)).toEqual(['refund:9','payment:9','payer:8']);
  });
+});
+
+
+describe('billing worklist download',()=>{
+  const rows=Array.from({length:73},(_,i)=>({agency_id:1,source:i===70?'draft':'claim',claimId:i===70?null:i+1,
+    key:'ref:'+String(i+1).padStart(3,'0'),client_id:10,client_name:'Synthetic Private Name',client_initials:'TeEx',
+    date_of_service:i===72?'2026-12-05':i===71?'2026-11-30':'2026-12-04',service_code:'90837',
+    provider_user_id:i===69?8:7,provider_name:i===69?'Other':'Synthetic Provider',stage:i===70?'draft':'pending_review',
+    clinical_note_id:i+1,provider_signed_at:i===70?null:'2026-12-04',stageLabel:i===70?'Draft':'Pending review'}));
+  function setup(){
+    const d=fixture();d.loadWorkItems.mockResolvedValue({items:[...rows,{...rows[0],key:'forbidden',agency_id:2},{...rows[0],key:'demo',is_demo_client:1},{...rows[0],key:'archived',administrativeArchive:{id:12}}],
+      draftsAvailable:true,appointmentsAvailable:true});return d;
+  }
+  const query={agencyId:1,providerId:7,serviceFrom:'2026-11-30',serviceTo:'2026-12-04',clientDisplay:'initials',status:'all',sortBy:'provider_name',direction:'asc'};
+  it('exports every filtered page in list order and keeps demographics, unauthorized organizations, demos and archives out',async()=>{
+    const d=setup(),a=await billingWorkspace(user,query,d),b=await billingWorkspace(user,{...query,page:2},d),c=await billingWorkspace(user,{...query,page:3},d);
+    expect(a.worklistProviders.map(p=>p.id).sort()).toEqual([7,8]);expect(a.total).toBe(71);expect(a.claims[0].client_name).toBe('TeEx');
+    const csv=await billingWorklistExport(user,{...query,page:3,columns:'date_of_service,client_name,provider_name,service_code,stage'},d);
+    const lines=csv.trimEnd().split('\r\n');expect(lines).toHaveLength(72);
+    expect(lines.slice(1).map(l=>l.split(',')[1])).toEqual([...a.claims,...b.claims,...c.claims].map(r=>'"'+r.key+'"'));
+    expect(csv).toContain('Client initials');expect(csv).toContain('TeEx');expect(csv).not.toMatch(/Synthetic Private Name|forbidden|archived|Other|demo/);
+    expect(csv).toContain('"Draft"');expect(csv).toContain('"Pending clinical review"');
+    expect((await billingWorklistExport(user,{...query,recordKind:'claim'},d)).trimEnd().split('\r\n')).toHaveLength(71);
+    expect((await billingWorkspace(user,{...query,recordKind:'service'},d)).total).toBe(1);
+    const oneStatus=await billingWorklistExport(user,{...query,status:'draft'},d);expect(oneStatus.trimEnd().split('\r\n')).toHaveLength(2);
+  });
+  it('preserves privacy choices and handles an empty scope or bad date without broadening the download',async()=>{
+    const d=setup();
+    const chart=await billingWorklistExport(user,{...query,clientDisplay:'name'},d);expect(chart).toContain('Chart #10');expect(chart).not.toContain('Synthetic Private Name');
+    const hidden=await billingWorklistExport(user,{...query,clientDisplay:'hidden'},d);expect(hidden).not.toMatch(/TeEx|Chart #10|Synthetic Private Name/);
+    const noColumn=await billingWorklistExport(user,{...query,columns:'provider_name'},d);expect(noColumn).not.toContain('TeEx');
+    expect((await billingWorklistExport(user,{...query,providerId:99},d)).trimEnd().split('\r\n')).toHaveLength(1);
+    await expect(billingWorklistExport(user,{...query,serviceFrom:'2026-12-05'},d)).rejects.toMatchObject({status:400});
+    const restricted=setup();await expect(billingWorklistExport(user,{agencyId:2},restricted)).rejects.toMatchObject({status:403});expect(restricted.loadWorkItems).not.toHaveBeenCalled();
+    const down=setup();down.loadWorkItems.mockRejectedValueOnce(new Error('Worklist unavailable'));await expect(billingWorklistExport(user,query,down)).rejects.toThrow('Worklist unavailable');
+  });
 });

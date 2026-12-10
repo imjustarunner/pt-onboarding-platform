@@ -1,7 +1,7 @@
 import { isInitialClaimForBatch, isUnsentClaimForBatch } from './claimBatchPolicy.js';
 import { decryptFamilyBilling } from './familyBillingEncryption.service.js';
 import { utcDateToZonedYmd, utcMysqlToIso } from '../utils/zonedWallTime.util.js';
-import { syntheticBillingRow, includesDemoBilling } from './billingTransactionFilters.js';
+import { syntheticBillingRow, includesDemoBilling, parseTransactionFilters } from './billingTransactionFilters.js';
 import { attachClaimReferences } from './clinicalClaimReferences.service.js';
 import { collapseClaimAttempts } from './claimFamily.service.js';
 import { attachClinicalWorkArchives, filterClinicalWorkArchiveStatus } from './clinicalWorkArchiveRead.service.js';
@@ -15,7 +15,7 @@ const missing = error => ['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'].includes(err
 const labels = { note_needed: 'Note Needed', draft: 'Draft', pending_review: 'Pending Review', revisions_needed: 'Revisions Needed', ready_to_submit: 'Final checks required', submitted: 'Submitted', processing: 'Processing', paid: 'Paid', denied: 'Denied', rejected:'Rejected', on_hold: 'On hold', closed: 'Closed' };
 const marks = values => values.map(() => '?').join(',');
 const stageAliases = { ready: 'ready_to_submit', in_progress: 'processing' };
-const submissionType = row => !row.claimId ? 'Not submitted' : ['replacement','corrected'].includes(row.resubmission_type) ? 'Replacement / corrected' : row.resubmission_type==='void' ? 'Void / cancellation' : ['resubmit','original_retry'].includes(row.resubmission_type) ? 'Resubmission after rejection' : Number(row.payer_sequence || 1)===2 ? 'Secondary claim' : 'Original claim';
+export const billingWorkSubmissionType = row => !row.claimId ? 'Not submitted' : ['replacement','corrected'].includes(row.resubmission_type) ? 'Replacement / corrected' : row.resubmission_type==='void' ? 'Void / cancellation' : ['resubmit','original_retry'].includes(row.resubmission_type) ? 'Resubmission after rejection' : Number(row.payer_sequence || 1)===2 ? 'Secondary claim' : 'Original claim';
 export const claimQueueFilters=['pending_submission','pending_initial_submission','pending_resubmission','open','information_required','needs_review','needs_help','submitted_or_processing','awaiting_signatures'];
 export function billingDashboardBucket(row) {
   if (!Number(row.claimId) || ['paid','void','voided','closed','adjusted'].includes(row.claim_lifecycle)) return null;
@@ -197,6 +197,8 @@ export async function enrichBillingWorkNames(items, agencyIds, deps) {
   for (const row of items) {
     const client = clients.get(`${row.agency_id}:${row.client_id}`);
     row.client_link_verified = !!client;
+    const initials = String(client?.initials || '').trim();
+    row.client_initials = initials && initials.toLowerCase() !== String(client?.full_name || '').trim().toLowerCase() ? initials : null;
     row.client_name = client?.full_name || client?.initials || (row.client_id ? `Client #${row.client_id}` : 'Client not linked');
     row.is_demo_client = Number(client?.is_demo) === 1;
     row.service_location_name = locations.get(`${row.agency_id}:${row.service_location_id}`) || null;
@@ -208,21 +210,37 @@ export async function enrichBillingWorkNames(items, agencyIds, deps) {
   }
 }
 
+export function worklistClientLabel(row, display = 'name') {
+  const chart = row.client_id ? `Chart #${row.client_id}` : '';
+  if (display === 'hidden') return '';
+  if (display === 'chart') return chart;
+  if (display === 'initials') return row.client_initials || chart;
+  if (display !== 'name') throw Object.assign(new Error('Choose a valid client display.'), {status:400});
+  return row.client_name || chart;
+}
+
 export function filterBillingWorkItems(items, query = {}, organizations = []) {
   items = filterClinicalWorkArchiveStatus(items, query.archiveStatus || 'active');
   const status = stageAliases[query.status] || query.status || 'all';
   if (status !== 'all' && status !== 'attention' && !labels[status] && !claimQueueFilters.includes(status)) throw Object.assign(new Error('Invalid claim queue filter.'), { status: 400 });
   if (query.clientId != null && query.clientId !== '' && !id(query.clientId)) throw Object.assign(new Error('Invalid client filter.'), { status: 400 });
+  const recordKind=query.recordKind || 'all';
+  if(!['all','claim','service'].includes(recordKind)) throw Object.assign(new Error('Choose a valid work item type.'),{status:400});
+  const {clinicianId,serviceFrom,serviceTo}=parseTransactionFilters({clinicianId:query.providerId,serviceFrom:query.serviceFrom,serviceTo:query.serviceTo});
   const org = new Map(organizations.map(a => [Number(a.id), a.name]));
   const search = String(query.search || '').trim().slice(0, 100).toLowerCase();
   let rows = items.filter(row => id(row.client_id) && row.client_link_verified !== false && (includesDemoBilling(query) || !syntheticBillingRow(row)) && (!query.clientId || Number(row.client_id) === Number(query.clientId)) &&
+    (recordKind==='all' || (recordKind==='claim' ? Boolean(id(row.claimId)) : !id(row.claimId))) &&
+    (!clinicianId || Number(row.provider_user_id)===clinicianId) &&
+    (!serviceFrom || (row.date_of_service && row.date_of_service>=serviceFrom)) &&
+    (!serviceTo || (row.date_of_service && row.date_of_service<=serviceTo)) &&
     matchesClaimQueue(row,status) &&
-    (!search || [row.key,row.claim_reference,row.claim_number,row.claimId,row.client_id,row.clinical_note_id,row.draft_id,row.clinical_session_id,row.appointment_id,row.client_name,row.provider_name,row.billing_provider_name,row.supervisor_name,row.payer_name,row.service_code,org.get(row.agency_id),...(row.claim_aliases||[]),...(row.diagnosis_codes || [])].some(value => String(value || '').toLowerCase().includes(search))));
+    (!search || [row.key,row.claim_reference,row.claim_number,row.claimId,row.client_id,row.clinical_note_id,row.draft_id,row.clinical_session_id,row.appointment_id,worklistClientLabel(row,query.clientDisplay),row.client_initials,row.provider_name,row.billing_provider_name,row.supervisor_name,row.payer_name,row.service_code,org.get(row.agency_id),...(row.claim_aliases||[]),...(row.diagnosis_codes || [])].some(value => String(value || '').toLowerCase().includes(search))));
   const allowed = ['organization','date_of_service','claimmd_submitted_at','client_name','service_code','provider_name','billing_provider_name','supervisor_name','payer_name','amount_cents','place_of_service','diagnosis_codes','units','stage','submission_type'];
   const sort = query.sortBy || 'date_of_service', direction = query.direction === 'asc' ? 1 : -1;
   if (!allowed.includes(sort)) throw Object.assign(new Error('Invalid claim sort column.'), { status: 400 });
   rows.sort((a,b) => {
-    const value = row => sort === 'organization' ? org.get(row.agency_id) : sort === 'submission_type' ? submissionType(row) : row[sort];
+    const value = row => sort === 'client_name' ? worklistClientLabel(row,query.clientDisplay) : sort === 'organization' ? org.get(row.agency_id) : sort === 'submission_type' ? billingWorkSubmissionType(row) : row[sort];
     const av = value(a), bv = value(b);
     if (av == null && bv != null) return 1; if (bv == null && av != null) return -1;
     const comparison = ['amount_cents','units'].includes(sort) ? Number(av || 0)-Number(bv || 0) : String(av || '').localeCompare(String(bv || ''), undefined, { numeric: true, sensitivity: 'base' });
