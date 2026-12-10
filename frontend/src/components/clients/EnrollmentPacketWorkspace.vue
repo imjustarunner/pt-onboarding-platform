@@ -809,6 +809,22 @@
           :highlight-region="highlightRegion"
           @preview-error="pdfError = 'Unable to render source PDF preview.'"
         />
+        <div v-else-if="activeDocId && activeDocScanStatus !== 'clean'" class="epw-empty-pdf" data-testid="blocked-packet-notice">
+          <p>
+            <strong>Security file check required ({{ activeDocScanStatus }})</strong>
+          </p>
+          <p class="epw-muted">
+            This packet has not passed its security scan yet (common for larger packets uploaded before the scanner upgrade), so the workspace preview is paused until it rescans clean.
+          </p>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:12px;">
+            <button type="button" class="epw-btn epw-btn--primary" :disabled="rereading" @click="rereadPacket">
+              {{ rereading ? 'Scanning…' : 'Run Security Scan & Read Packet' }}
+            </button>
+            <button type="button" class="epw-btn epw-btn--ghost" :disabled="loading" @click="loadWorkspace">
+              Refresh
+            </button>
+          </div>
+        </div>
         <div v-else class="epw-empty-pdf">
           {{ pdfError || 'No clean source packet PDF is attached to this client yet.' }}
         </div>
@@ -1046,8 +1062,17 @@ const activeDocId = computed(() =>
   Number(state.value?.documentId || context.value?.documents?.[0]?.id || 0) || null
 );
 
+const activeDoc = computed(() => {
+  const docs = Array.isArray(context.value?.documents) ? context.value.documents : [];
+  return docs.find((d) => Number(d.id) === Number(activeDocId.value)) || docs[0] || null;
+});
+
+const activeDocScanStatus = computed(() =>
+  String(activeDoc.value?.scan_status || 'clean').toLowerCase()
+);
+
 const pdfUrl = computed(() => {
-  if (!activeDocId.value) return '';
+  if (!activeDocId.value || activeDocScanStatus.value !== 'clean') return '';
   const base = String(api.defaults?.baseURL || '/api').replace(/\/$/, '');
   return `${base}/clients/${props.clientId}/paper-packet-processing/documents/${activeDocId.value}/view`;
 });
@@ -1731,11 +1756,11 @@ async function rereadPacket() {
   rereading.value = true;
   errorMessage.value = '';
   try {
-    await api.post(`/clients/${props.clientId}/paper-packet-processing/documents/${activeDocId.value}/check`, {
+    const checkRes = await api.post(`/clients/${props.clientId}/paper-packet-processing/documents/${activeDocId.value}/check`, {
       reread: true
     });
     await loadWorkspace();
-    statusMessage.value = 'Packet re-read complete. Previously saved values were preserved.';
+    statusMessage.value = checkRes?.data?.message || 'Packet re-read complete. Previously saved values were preserved.';
   } catch (err) {
     errorMessage.value = err?.response?.data?.error?.message || 'Unable to re-read packet.';
   } finally {
