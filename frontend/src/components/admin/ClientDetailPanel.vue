@@ -2783,8 +2783,9 @@
     <section v-if="canLaunchAdminRecordUpdate && !showPanel('bring-up-to-date')" class="detail-section" aria-label="Chart records update">
       <ClientRecordsUpdateLauncher :client-id="client.id" :agency-id="client.agency_id" :account-access="canEditAccount" preserve-lifecycle @started="onRecordsUpdateStarted" />
     </section>
+        </template>
 
-    <template v-if="!props.fullPage" #footer>
+    <template v-if="!props.fullPage && !paperPacketChartLocked" #footer>
       <footer class="cdp-footer">
         <div class="cdp-footer-left">
 
@@ -2816,7 +2817,6 @@
       </footer>
     </template>
 
-        </template>
     <template #modals>
       <ClientAlertDialog :client-id="client?.id" />
       <ClientTerminationDialog v-if="terminateModalOpen" :client-id="Number(client.id)" :client-name="client.full_name || client.initials || 'Client'" :agency-id="Number(client.agency_id)" :mode="closureMode" @close="closeTerminateModal" @saved="closeTerminateModal(); emit('updated',{keepOpen:true})" />
