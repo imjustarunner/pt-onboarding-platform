@@ -60,6 +60,10 @@
             <p>{{ change.seriesOperation.value.officeReservationDisposition === 'keep' ? 'Your office reservations are being kept for reuse.' : 'The corresponding office time is being released for other bookings.' }} Other client series and other office bookings stay unchanged.</p>
             <p>{{ isLearning ? 'Each canceled visit keeps its own signed attendance record. Any fee follows the reviewed policy.' : 'Each canceled visit keeps its own signed, nonbillable note and history. No insurance claim is created.' }} You can return to the calendar while this finishes.</p>
             <p v-if="change.seriesOperation.value.error" role="alert">{{ change.seriesOperation.value.error }}</p>
+            <AppointmentReinstatement v-if="change.seriesOperation.value.status === 'completed'"
+              :appointment-id="change.appointmentId.value" immediate default-scope="series"
+              :can-book-replacement="canBookReplacement"
+              @reinstated="onReinstated" @busy="reinstatementBusy=$event" @book-replacement="onBookReplacement" />
             <div v-if="change.seriesOperation.value.status === 'failed'" class="acw-chips"><button type="button" class="acw-btn" :disabled="change.saving.value" @click="change.retrySeriesOperation()">Resume the saved request</button><button type="button" class="acw-btn" @click="change.reviewRemainingSeries()">Review remaining visits</button></div>
           </section>
           <section v-else-if="change.step.value === 1" class="acw-panel">
@@ -439,6 +443,9 @@
               </div>
               <p class="muted">{{ isLearning ? 'This note records the tutoring attendance decision. Any fee follows the reviewed missed-session policy.' : 'This note is attached to the session and is nonbillable. Signing does not create an insurance claim.' }}</p>
               <div class="acw-narrative">{{ change.localNarrative.value || 'Complete prior steps to generate the note.' }}</div>
+              <AppointmentReinstatement v-if="change.workflow.value?.status === 'completed' && change.facts.eventType === 'canceled'"
+                :appointment-id="change.appointmentId.value" immediate :can-book-replacement="canBookReplacement"
+                @reinstated="onReinstated" @busy="reinstatementBusy=$event" @book-replacement="onBookReplacement" />
               <div v-if="change.preview.value?.seriesChange" class="acw-client-notice" data-series-cancellation-review>
                 <h4 class="acw-h4">{{ change.preview.value.seriesChange.count }} visits in this series</h4>
                 <p>{{ change.facts.officeReservationDisposition==='keep' ? 'Keep the office reservations.' : 'Release the associated office time for other bookings.' }} Review the cancellation note for each date below.</p>
@@ -544,6 +551,7 @@ const cancellationClassification = value => ({advance_cancel:'Advance cancellati
 const money = cents => cents == null ? 'Not set' : new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'}).format(Number(cents) / 100);
 import { computed, ref, watch } from 'vue';
 import AppointmentReschedulePanel from './AppointmentReschedulePanel.vue';
+import AppointmentReinstatement from './AppointmentReinstatement.vue';
 const rescheduleBusy = ref(false);
 import AppointmentNoShowStatus from './AppointmentNoShowStatus.vue';
 import ReplacementOpeningBuilder from './ReplacementOpeningBuilder.vue';
@@ -557,10 +565,12 @@ import {
 } from '../../utils/appointmentChangeNarrative.js';
 
 const props = defineProps({
-  change: { type: Object, required: true }
+  change: { type: Object, required: true },
+  canBookReplacement: Boolean
 });
 
-const emit = defineEmits(['closed', 'completed']);
+const emit = defineEmits(['closed', 'completed', 'reinstated', 'book-replacement']);
+const reinstatementBusy = ref(false);
 const visibleCancelReasons = computed(() => CANCEL_REASONS.filter(reason =>
   (!isLearning.value || reason.id !== 'authorization')
   && (reason.id !== 'no_reason_provided' || props.change.facts.eventType === 'canceled')
@@ -682,9 +692,20 @@ async function onCommentsChange() {
 
 function selectEvent(id){props.change.facts.eventType=id;if(props.change.canContinueFromStep(1))props.change.goNext();}
 function onClose() {
-  if (rescheduleBusy.value) return;
+  if (rescheduleBusy.value || reinstatementBusy.value) return;
   props.change.closeWizard();
   emit('closed');
+}
+
+function onReinstated(result) {
+  reinstatementBusy.value = false;
+  emit('reinstated', result);
+  onClose();
+}
+
+function onBookReplacement(appointmentId) {
+  onClose();
+  emit('book-replacement', appointmentId);
 }
 
 async function onSaveDraft() {

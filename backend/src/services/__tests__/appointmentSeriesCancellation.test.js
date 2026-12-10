@@ -15,6 +15,8 @@ beforeEach(()=>{
   complete:vi.fn(async(id,facts)=>{appointments.get(id).status='canceled_by_provider';workflows.set(id,{status:'completed',facts});return {ok:true};}),
   workflow:vi.fn(async id=>workflows.get(id)),officeCheck:vi.fn(),officeReservation:vi.fn(async()=>({id:40})),documentation:vi.fn(),validate:vi.fn(),requestAccess:vi.fn()};
  d.execute.mockImplementation(async(sql,args=[])=>{
+  if(sql.includes('SELECT e.id,e.recurrence_stopped'))return [[]];
+  if(sql.includes('SELECT session_context_json FROM office_booking_plans'))return [[{session_context_json:{agencyId:2,clientId:31}}]];
   if(sql.includes('p.recurrence_series_id AS recurrenceSeriesId')&&sql.includes('WHERE a.id=?'))return[[{officeBookingPlanId:30}]];
   if(sql.startsWith('SELECT DISTINCT a.id'))return[rows.filter(row=>appointments.get(row.id)?.status==='scheduled'||row.id===90)];
   if(sql.startsWith('SELECT * FROM guardian_service_cancellations'))return[[...(operation&&(!sql.includes('lease_token')||operation.lease_token===args[0])&&(!sql.includes('actor_user_id=?')||Number(operation.actor_user_id)===Number(args[2]||args[1]))?[operation]:[])]];

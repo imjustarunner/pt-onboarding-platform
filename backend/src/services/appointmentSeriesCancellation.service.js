@@ -163,17 +163,43 @@ export function createAppointmentSeriesCancellation(overrides={}) {
       const conn=await d.db.getConnection();
       try {
         await conn.beginTransaction();
+        // Record the recurrence controls this operation changes. A later
+        // reinstatement can restore them only after comparing their ownership.
+        const events = [], plans = [];
+        const planIds = [...new Set(p.items.map(item => item.officeBookingPlanId).filter(Boolean))];
+        const seriesIds = [...new Set(p.items.map(item => item.recurrenceSeriesId).filter(Boolean))];
+        for (const seriesId of seriesIds) {
+          const [previous] = await conn.execute(
+            `SELECT e.id,e.recurrence_stopped FROM provider_schedule_events e JOIN appointments a ON a.provider_schedule_event_id=e.id
+             WHERE e.agency_id=? AND e.provider_id=? AND e.recurrence_series_id=?
+             AND EXISTS(SELECT 1 FROM appointment_participants p WHERE p.appointment_id=a.id AND p.client_id=?)
+             AND (SELECT COUNT(*) FROM appointment_participants p WHERE p.appointment_id=a.id AND p.client_id IS NOT NULL)=1
+             ORDER BY e.id FOR UPDATE`, [anchor.agencyId,anchor.providerUserId,seriesId,p.clientId]);
+          events.push(...previous.map(event => ({id:Number(event.id),seriesId,stopped:Number(event.recurrence_stopped)})));
+        }
+        const stopDate = utcDateToZonedYmd(parseUtcDate(anchor.startAt),anchor.sourceTimezone || 'America/Denver');
+        for (const planId of planIds) {
+          const [[previous]] = await conn.execute(
+            `SELECT session_context_json FROM office_booking_plans WHERE id=?
+              AND JSON_UNQUOTE(JSON_EXTRACT(session_context_json,'$.clientId'))=?
+              AND JSON_UNQUOTE(JSON_EXTRACT(session_context_json,'$.agencyId'))=? FOR UPDATE`,
+            [planId,String(p.clientId),String(anchor.agencyId)]);
+          if (!previous) continue;
+          const before = parse(previous.session_context_json) || {};
+          plans.push({ id:planId, stoppedAt:[stopDate,before.clientUnscheduleFromDate].filter(Boolean).sort()[0],
+            before:{clientUnscheduleFromDate:before.clientUnscheduleFromDate,officeReservationDisposition:before.officeReservationDisposition} });
+        }
+        review.recurrenceBefore = { events, plans };
         await conn.execute(`INSERT INTO guardian_service_cancellations
           (id,agency_id,client_id,provider_user_id,actor_user_id,appointment_id,scope,service_kind,series_kind,series_key,request_hash,payload_encrypted,review_json,confirmed_at)
           VALUES (?,?,?,?,?,?,'future',?,?,?,?,?,?,?)`,[row.id,anchor.agencyId,p.clientId,anchor.providerUserId,user.id,id,appointmentServiceKind(anchor),p.identity.kind,p.identity.key,requestHash,
           d.encrypt(p.facts,context(row)),JSON.stringify(review),p.decisionTime.toISOString().slice(0,23).replace('T',' ')]);
-        for(const planId of new Set(p.items.map(a=>a.officeBookingPlanId).filter(Boolean))) {
-          const date=utcDateToZonedYmd(parseUtcDate(anchor.startAt),anchor.sourceTimezone||'America/Denver');
+        for(const planId of planIds) {
           await conn.execute(`UPDATE office_booking_plans SET session_context_json=JSON_SET(session_context_json,'$.clientUnscheduleFromDate',LEAST(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(session_context_json,'$.clientUnscheduleFromDate')),?),?),'$.officeReservationDisposition',?)
             WHERE id=? AND JSON_UNQUOTE(JSON_EXTRACT(session_context_json,'$.clientId'))=? AND JSON_UNQUOTE(JSON_EXTRACT(session_context_json,'$.agencyId'))=?`,
-          [date,date,p.facts.officeReservationDisposition,planId,String(p.clientId),String(anchor.agencyId)]);
+          [stopDate,stopDate,p.facts.officeReservationDisposition,planId,String(p.clientId),String(anchor.agencyId)]);
         }
-        for(const seriesId of new Set(p.items.map(a=>a.recurrenceSeriesId).filter(Boolean)))await conn.execute(`UPDATE provider_schedule_events e JOIN appointments a ON a.provider_schedule_event_id=e.id
+        for(const seriesId of seriesIds)await conn.execute(`UPDATE provider_schedule_events e JOIN appointments a ON a.provider_schedule_event_id=e.id
           SET e.recurrence_stopped=1 WHERE e.agency_id=? AND e.provider_id=? AND e.recurrence_series_id=?
           AND EXISTS(SELECT 1 FROM appointment_participants p WHERE p.appointment_id=a.id AND p.client_id=?)
           AND (SELECT COUNT(*) FROM appointment_participants p WHERE p.appointment_id=a.id AND p.client_id IS NOT NULL)=1`,[anchor.agencyId,anchor.providerUserId,seriesId,p.clientId]);

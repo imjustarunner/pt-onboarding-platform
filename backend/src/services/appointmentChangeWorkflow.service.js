@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { captureCancellationClinicalState } from './appointmentReinstatementClinical.service.js';
 import {seriesSummaryDocumentation} from './appointmentSeriesSummaryNote.service.js';
 import pool from '../config/database.js';
 import Appointment from '../models/Appointment.model.js';
@@ -84,7 +86,10 @@ export async function runSignedAppointmentChange(appointmentId, facts, actor, { 
       }
       await ensureAppointmentClinicalLink(appointmentId, actor.actorUserId);
       const preview = await previewChange(appointmentId, facts, actor);
-      await assertAppointmentChangeDocumentation(await Appointment.findById(appointmentId));
+      const linkedAppointment = await Appointment.findById(appointmentId);
+      await assertAppointmentChangeDocumentation(linkedAppointment);
+      if (facts.eventType === 'canceled') facts = { ...facts, cancellationRevision: randomUUID(),
+        reinstatementClinicalBefore: await captureCancellationClinicalState(linkedAppointment) };
       const {suppressAppointmentAttendanceCopays}=await import('./familyLedger/copayAttendance.js');
       await suppressAppointmentAttendanceCopays(await Appointment.findById(appointmentId),actor.actorUserId,{checkOnly:true});
       // A queued staff request carries its server-recorded confirmation time, never a client-supplied date.
@@ -120,7 +125,7 @@ export async function runSignedAppointmentChange(appointmentId, facts, actor, { 
     }
     const summary=await seriesSummaryDocumentation(linked,workflow.facts,actor,conn);
     const notes = summary?.reference ? [] : await attachAppointmentChangeNotes({ appointment: linked, narrative: summary?.narrative ? `${result.narrative}\n\n${summary.narrative}` : result.narrative,
-      seriesCancellationOperationId:summary?.operationId || null,
+      seriesCancellationOperationId:summary?.operationId || null, cancellationRevision: workflow.facts.cancellationRevision || null,
       eventType: workflow.facts.eventType, actorUserId: workflow.signed_by_user_id, signedAt: workflow.signed_at, declarationId: result.noShowReview?.id || null });
     const {completeAppointmentAttendanceDocumentation}=await import('./familyLedger/copayAttendance.js');
     if(workflow.facts.noShowReviewActive!==true)await completeAppointmentAttendanceDocumentation(linked,summary?.attendanceNotes || notes);
