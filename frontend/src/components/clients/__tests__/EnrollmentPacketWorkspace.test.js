@@ -173,4 +173,75 @@ describe('EnrollmentPacketWorkspace', () => {
     await wrapper.find('[data-testid="sms-optin-signed-checkbox"]').setValue(true);
     expect(wrapper.find('[data-testid="reminders-location-panel"]').text()).toContain('not required to confirm appointments');
   });
+
+  it('saves Step 2 via guardianUser.id or /contacts (never /affiliations), auto-fills dates & responses[] in Step 3, and syncs reminder email to Step 4', async () => {
+    const legacyCtx = {
+      client: {
+        id: 502,
+        agency_id: 1,
+        organization_id: 10,
+        full_name: 'Jordan Sample',
+        date_of_birth: '2016-05-12',
+        gender: 'Female',
+        grade: '5th'
+      },
+      schoolName: 'Pine Ridge Elementary',
+      documents: [{ id: 902, original_name: 'legacy-v113.pdf', submittedDate: '2026-12-08' }],
+      vision: { id: 89, phi_document_id: 902, status: 'needs_review' },
+      state: { documentId: 902, completedSteps: ['demographics'] },
+      session: { locked_by_user_id: 101, queue_status: 'in_progress' },
+      guardians: [],
+      schoolStaff: [],
+      insuranceTypes: [{ id: 5, label: 'Medicaid' }],
+      reviewDefaults: { locale: 'en', versionLabel: 'Version 1.13' },
+      packetReading: {
+        responses: [
+          { key: 'concernDuration', label: 'How long has this been a concern?', englishText: 'about 4 months' },
+          { key: 'counselingGoals', label: 'What do you hope to gain from counseling?', englishText: 'Healthy coping skills' },
+          { key: 'helpfulInPast', label: 'Has anything been helpful in the past?', englishText: 'Being active with family' },
+          { key: 'medicalInformation', label: 'Medical information and food allergies', englishText: 'Tree nut allergy' }
+        ]
+      }
+    };
+
+    apiMocks.get.mockImplementation((url) => {
+      if (url.includes('/duplicates')) return Promise.resolve({ data: { candidates: [] } });
+      return Promise.resolve({ data: legacyCtx });
+    });
+    apiMocks.post.mockImplementation((url) => {
+      if (url.includes('/claim')) return Promise.resolve({ data: { claimed: true, session: { locked_by_user_id: 101 } } });
+      if (url.endsWith('/guardians')) return Promise.resolve({ data: { guardianUser: { id: 777 } } });
+      if (url.endsWith('/contacts')) return Promise.resolve({ data: { affiliation: { id: 888 } } });
+      return Promise.resolve({ data: { ok: true } });
+    });
+
+    const wrapper = mount(EnrollmentPacketWorkspace, { props: { clientId: 502 } });
+    await flushPromises();
+
+    // Go to Step 2, enter parent info + email, and save
+    await wrapper.find('[data-testid="step-tab-guardians"]').trigger('click');
+    const gEmail = wrapper.find('input[type="email"]');
+    await gEmail.setValue('taylor.sample@example.org');
+    const saveG1Btn = wrapper.findAll('button').find((b) => b.text().includes('Save Guardians'));
+    await saveG1Btn.trigger('click');
+    await flushPromises();
+
+    // Must use guardianUser.id from /guardians and NEVER call /affiliations
+    expect(apiMocks.post).toHaveBeenCalledWith('/clients/502/guardians', expect.objectContaining({ email: 'taylor.sample@example.org' }));
+    expect(apiMocks.post).not.toHaveBeenCalledWith('/clients/502/affiliations', expect.anything());
+
+    // Step 3 must auto-populate Referral Date & Packet Receipt Date from documents[0].submittedDate
+    const dateInputs = wrapper.findAll('input[type="date"]');
+    expect(dateInputs.some((i) => i.element.value === '2026-12-08')).toBe(true);
+
+    // Step 3 must pre-fill Page 2 written answers from reading.responses[]
+    expect(wrapper.find('[data-testid="additional-written-responses"]').text()).toContain('about 4 months');
+    expect(wrapper.find('[data-testid="additional-written-responses"]').text()).toContain('Healthy coping skills');
+    expect(wrapper.find('[data-testid="additional-written-responses"]').text()).toContain('Tree nut allergy');
+
+    // Step 4 must have guardian email synced as actual input value (not just gray placeholder)
+    await wrapper.find('[data-testid="step-tab-consents"]').trigger('click');
+    const reminderEmailInput = wrapper.find('[data-testid="reminders-location-panel"] input[type="email"]');
+    expect(reminderEmailInput.element.value).toBe('taylor.sample@example.org');
+  });
 });

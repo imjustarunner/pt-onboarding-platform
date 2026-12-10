@@ -1024,7 +1024,9 @@ const templateBadge = computed(() => {
 });
 
 const receiptDateLabel = computed(() => {
-  const raw = context.value?.documents?.[0]?.uploaded_at || context.value?.documents?.[0]?.created_at || '';
+  const doc = context.value?.documents?.[0] || {};
+  const c = context.value?.client || {};
+  const raw = doc.submittedDate || doc.uploaded_at || doc.created_at || c.submission_date || c.referral_date || '';
   return raw ? String(raw).slice(0, 10) : '';
 });
 
@@ -1050,10 +1052,20 @@ const custodyHints = computed(() => {
   return out;
 });
 
+function readingResponseMap(reading = null) {
+  const map = { ...(reading?.englishResponses || {}) };
+  for (const r of (Array.isArray(reading?.responses) ? reading.responses : [])) {
+    if (!r?.key) continue;
+    const text = String(r.englishText || r.sourceText || '').trim();
+    if (text && !map[r.key]) map[r.key] = text;
+  }
+  return map;
+}
+
 const additionalResponses = computed(() => {
   const list = [];
   const flags = packetReading.value?.clinicalFlags || {};
-  const english = packetReading.value?.englishResponses || {};
+  const english = readingResponseMap(packetReading.value);
   if (flags.historyOfAbuseOrNeglect) {
     list.push({ label: 'History of abuse / neglect screen', value: flags.historyOfAbuseOrNeglect, page: 1, clinicalReview: flags.historyOfAbuseOrNeglect === 'yes' });
   }
@@ -1140,9 +1152,21 @@ function jumpToPage(pageNum) {
   }
 }
 
+function syncReminderContactDefaults() {
+  if (!reminders.reminderPhone && guardian1.phone) {
+    reminders.reminderPhone = guardian1.phone;
+  }
+  if (!reminders.reminderEmail && guardian1.email) {
+    reminders.reminderEmail = guardian1.email;
+  }
+}
+
 function goToStep(stepKey) {
+  if (stepKey === 'consents') {
+    syncReminderContactDefaults();
+    jumpToPage(consents.roiPage || 3);
+  }
   activeStep.value = stepKey;
-  if (stepKey === 'consents') jumpToPage(consents.roiPage || 3);
   if (stepKey === 'demographics') jumpToPage(1);
 }
 
@@ -1183,13 +1207,13 @@ function hydrateFromContext(data) {
   guardian1.firstName = eg1.first_name || eg1.firstName || xg1.firstName || xg1.first_name || '';
   guardian1.lastName = eg1.last_name || eg1.lastName || xg1.lastName || xg1.last_name || '';
   guardian1.relationshipTitle = eg1.relationship_title || eg1.relationshipTitle || xg1.relationship || 'Parent/Guardian';
-  guardian1.phone = eg1.phone || xg1.phone || '';
+  guardian1.phone = eg1.phone || eg1.phone_number || xg1.phone || '';
   guardian1.email = eg1.email || xg1.email || '';
 
   const eg2 = existingGuardians[1] || {};
   const xg2 = extractedGuardians[1] || {};
   const hasG2 = Boolean(
-    eg2.first_name || eg2.firstName || eg2.last_name || eg2.lastName || eg2.phone || eg2.email
+    eg2.first_name || eg2.firstName || eg2.last_name || eg2.lastName || eg2.phone || eg2.phone_number || eg2.email
     || xg2.firstName || xg2.lastName || xg2.phone || xg2.email
   );
   if (hasG2) {
@@ -1199,20 +1223,22 @@ function hydrateFromContext(data) {
     guardian2.firstName = eg2.first_name || eg2.firstName || xg2.firstName || xg2.first_name || '';
     guardian2.lastName = eg2.last_name || eg2.lastName || xg2.lastName || xg2.last_name || '';
     guardian2.relationshipTitle = eg2.relationship_title || eg2.relationshipTitle || xg2.relationship || 'Parent/Guardian';
-    guardian2.phone = eg2.phone || xg2.phone || '';
+    guardian2.phone = eg2.phone || eg2.phone_number || xg2.phone || '';
     guardian2.email = eg2.email || xg2.email || '';
   } else {
     secondNotListed.value = true;
   }
 
   // Referral & overview fields
+  const doc0 = (Array.isArray(data.documents) ? data.documents[0] : null) || {};
+  const autoDocDate = String(doc0.submittedDate || doc0.uploaded_at || doc0.created_at || c.submission_date || '').slice(0, 10);
   referral.schoolYear = c.school_year || state.value.referral?.schoolYear || defaultSchoolYear();
   referral.referralDate = (c.referral_date ? String(c.referral_date).slice(0, 10) : '')
     || state.value.referral?.referralDate
-    || receiptDateLabel.value
+    || autoDocDate
     || '';
   referral.referralSource = state.value.referral?.referralSource || 'School Paper Packet';
-  referral.packetReceiptDate = state.value.referral?.packetReceiptDate || receiptDateLabel.value || '';
+  referral.packetReceiptDate = state.value.referral?.packetReceiptDate || autoDocDate || '';
   referral.referralReasons = state.value.referral?.referralReasons || '';
   referral.sharedCustody = state.value.sharedCustody || (secondNotListed.value ? 'no' : 'yes');
   referral.clinicalReviewRequired = Boolean(
@@ -1227,7 +1253,7 @@ function hydrateFromContext(data) {
     psc17[item.key] = savedPsc[item.key] ?? '';
   }
   const savedIntake = savedClinical.clinicalIntake || {};
-  const ocrEnglish = reading.englishResponses || {};
+  const ocrEnglish = readingResponseMap(reading);
   clinicalIntake.physicalAbuse = savedIntake.physicalAbuse || '';
   clinicalIntake.neglect = savedIntake.neglect || '';
   clinicalIntake.emotionalAbuse = savedIntake.emotionalAbuse || '';
@@ -1372,27 +1398,46 @@ async function ensureGuardianLinked(form, allowPortalAccount = true) {
   }
   const fullName = [form.firstName, form.lastName].filter(Boolean).join(' ').trim();
   if (allowPortalAccount && form.email) {
+    const existingGuardians = Array.isArray(context.value?.guardians) ? context.value.guardians : [];
+    const matched = existingGuardians.find(
+      (g) => String(g.email || '').trim().toLowerCase() === String(form.email || '').trim().toLowerCase()
+    );
+    if (matched?.guardian_user_id) {
+      form.guardianUserId = Number(matched.guardian_user_id);
+      return { guardianUserId: Number(matched.guardian_user_id) };
+    }
     const created = await api.post(`/clients/${props.clientId}/guardians`, {
       firstName: form.firstName,
       lastName: form.lastName,
       email: form.email,
       phone: form.phone,
+      relationshipType: 'guardian',
       relationshipTitle: form.relationshipTitle || 'Parent/Guardian',
+      accessEnabled: false,
       deferPortalAccess: true,
+      sendInvitation: false,
       sendInvite: false
     });
-    const uid = Number(created.data?.guardian?.guardian_user_id || created.data?.guardianUserId || created.data?.user?.id || 0);
+    const uid = Number(
+      created.data?.guardianUser?.id
+      || created.data?.guardian?.guardian_user_id
+      || created.data?.guardianUserId
+      || created.data?.user?.id
+      || 0
+    );
     if (uid) {
       form.guardianUserId = uid;
       return { guardianUserId: uid };
     }
   }
-  const contactRes = await api.post(`/clients/${props.clientId}/affiliations`, {
+  const contactRes = await api.post(`/clients/${props.clientId}/contacts`, {
     fullName: fullName || 'Parent / Guardian',
-    relationshipType: 'parent_guardian',
-    relationshipTitle: form.relationshipTitle || 'Parent/Guardian',
+    relationshipType: form.relationshipTitle || 'Parent/Guardian',
     phone: form.phone || null,
-    email: form.email || null
+    email: form.email || null,
+    emailRemindersEnabled: false,
+    smsRemindersEnabled: false,
+    importContext: 'ehr_transition'
   });
   const aid = Number(contactRes.data?.affiliation?.id || contactRes.data?.id || 0);
   if (aid) form.affiliationId = aid;
@@ -1418,6 +1463,7 @@ async function saveGuardiansStep() {
       data: g2Payload
     });
     state.value = r2.data?.state || state.value;
+    syncReminderContactDefaults();
     saveStatusLabel.value = 'Saved';
     activeStep.value = 'referral';
   } catch (err) {
@@ -1458,6 +1504,7 @@ async function saveReferralAndInsuranceStep() {
       state.value = rIns.data?.state || state.value;
     }
     saveStatusLabel.value = 'Saved';
+    syncReminderContactDefaults();
     activeStep.value = 'consents';
     jumpToPage(consents.roiPage || 3);
   } catch (err) {
