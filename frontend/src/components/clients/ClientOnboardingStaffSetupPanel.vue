@@ -114,9 +114,42 @@
         >
           {{ savingAssignment ? 'Saving…' : (isSchool ? 'Save provider & day' : 'Save provider') }}
         </button>
+        <button
+          v-if="canEdit"
+          type="button"
+          class="btn btn-secondary btn-sm"
+          :disabled="savingAssignment || savingWaitlist"
+          @click="showWaitlistBox = !showWaitlistBox"
+        >
+          {{ showWaitlistBox ? 'Cancel waitlist' : 'Move to Waitlist' }}
+        </button>
         <span v-if="saveMsg" class="save-msg">{{ saveMsg }}</span>
         <span v-else-if="saveError" class="error small">{{ saveError }}</span>
         <span v-else-if="!canEdit" class="muted tiny">Staff readiness already marked complete — edit from the client record if needed.</span>
+      </div>
+
+      <div v-if="canEdit && showWaitlistBox" class="staff-waitlist-box" style="margin-top: 12px; padding: 12px; border: 1px solid #f59e0b; border-radius: 8px; background: #fffbeb;">
+        <label for="ob-waitlist-reason" style="display: block; font-weight: 600; margin-bottom: 6px;">Waitlist reason (required)</label>
+        <textarea
+          id="ob-waitlist-reason"
+          v-model="draftWaitlistReason"
+          rows="2"
+          maxlength="2000"
+          :disabled="savingWaitlist"
+          placeholder="Explain why this client is being waitlisted (included in school waitlist notifications)."
+          style="width: 100%; box-sizing: border-box;"
+        />
+        <div style="display: flex; gap: 8px; align-items: center; margin-top: 8px;">
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            :disabled="savingWaitlist || !draftWaitlistReason.trim()"
+            @click="submitWaitlist"
+          >
+            {{ savingWaitlist ? 'Waitlisting…' : 'Confirm Waitlist' }}
+          </button>
+          <span v-if="waitlistError" class="error small">{{ waitlistError }}</span>
+        </div>
       </div>
       </div>
     </template>
@@ -141,7 +174,36 @@ const loadError = ref('');
 const savingAssignment = ref(false);
 const draftClientAlert = ref('');
 const savingInsurance = ref(false);
+const showWaitlistBox = ref(false);
+const draftWaitlistReason = ref('');
+const savingWaitlist = ref(false);
+const waitlistError = ref('');
 const saveMsg = ref('');
+
+async function submitWaitlist() {
+  const reason = String(draftWaitlistReason.value || '').trim();
+  if (!reason) {
+    waitlistError.value = 'Please enter a waitlist reason.';
+    return;
+  }
+  savingWaitlist.value = true;
+  waitlistError.value = '';
+  saveError.value = '';
+  try {
+    await api.put(`/clients/${props.clientId}/agency-intake`, {
+      waitlisted: true,
+      waitlistReason: reason
+    });
+    showWaitlistBox.value = false;
+    draftWaitlistReason.value = '';
+    saveMsg.value = 'Client moved to Waitlist.';
+    emit('updated');
+  } catch (err) {
+    waitlistError.value = err?.response?.data?.error?.message || 'Could not move client to Waitlist.';
+  } finally {
+    savingWaitlist.value = false;
+  }
+}
 const saveError = ref('');
 
 const providerOptions = ref([]);

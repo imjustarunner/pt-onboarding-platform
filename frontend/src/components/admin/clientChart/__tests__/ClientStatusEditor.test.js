@@ -60,3 +60,22 @@ it('offers office and school lifecycle choices for their own care setting',async
  const school=mount(Editor,{props:{client:{...client,client_status_id:1,client_type:'school',organization_type:'school'}},global:{stubs:{Teleport:true}}});
  await flushPromises();expect(school.findAll('option').map(o=>o.element.value)).toEqual(['','1','3','4','5']);school.unmount();
 });
+
+it('requires a waitlist reason when moving a client to Waitlist and sends waitlist_reason',async()=>{
+ m.get.mockResolvedValue({data:[
+  {id:1,label:'Packet',status_key:'packet'},
+  {id:4,label:'Waitlist',status_key:'waitlist'}
+ ]});
+ m.put.mockResolvedValue({data:{...client,client_status_id:4,status:'WAITLIST'}});
+ const w=mount(Editor,{props:{client},global:{stubs:{Teleport:true}}});
+ await flushPromises();
+ await w.get('select').setValue('4');
+ expect(w.find('textarea').exists()).toBe(true);
+ expect(w.get('button[type=submit]').element.disabled).toBe(true);
+ await w.get('textarea').setValue('No school provider availability on Mondays');
+ expect(w.get('button[type=submit]').element.disabled).toBe(false);
+ await w.get('form').trigger('submit');
+ await flushPromises();
+ expect(m.put).toHaveBeenCalledWith('/clients/7',expect.objectContaining({client_status_id:4,waitlist_reason:'No school provider availability on Mondays'}),expect.objectContaining({headers:{'X-Agency-Id':'2'}}));
+ w.unmount();
+});
