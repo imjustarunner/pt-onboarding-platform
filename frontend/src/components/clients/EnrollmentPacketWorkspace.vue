@@ -422,7 +422,6 @@
               :agency-id="context.client.agency_id"
               :paper-document-id="activeDocId"
               account-support
-              assignment-review
               start-open
               paper-entry
               :show-related-reviews="false"
@@ -563,6 +562,7 @@
             </div>
           </div>
 
+          <div v-if="errorMessage" class="epw-banner epw-banner--error" role="alert">{{ errorMessage }}</div>
           <div class="epw-step-footer">
             <button type="button" class="epw-btn epw-btn--ghost" @click="goToStep('guardians')">← Back</button>
             <button type="button" class="epw-btn epw-btn--primary" :disabled="busy" @click="saveReferralAndInsuranceStep">
@@ -653,26 +653,19 @@
             </label>
           </div>
 
-          <!-- School Staff ROI Table -->
-          <div v-if="staffRoster.length" class="epw-subpanel">
+          <!-- School Staff Smart ROI Panel -->
+          <div class="epw-subpanel" data-testid="smart-roi-panel">
             <div class="epw-subpanel-head">
-              <strong>School Staff Release Permissions</strong>
-              <span class="epw-muted">{{ staffRoster.length }} staff member{{ staffRoster.length === 1 ? '' : 's' }}</span>
+              <strong>School Staff Release Permissions (Smart ROI)</strong>
+              <span class="epw-muted">Check off authorized school staff and any DENY selections from the ROI page</span>
             </div>
-            <div class="epw-staff-list">
-              <div v-for="member in staffRoster" :key="member.school_staff_user_id" class="epw-staff-row">
-                <div>
-                  <strong>{{ [member.first_name, member.last_name].filter(Boolean).join(' ') || member.email }}</strong>
-                  <div class="epw-muted">{{ member.email }}</div>
-                </div>
-                <select v-model="staffSelections[member.school_staff_user_id]" class="epw-input epw-input--compact">
-                  <option value="roi">ROI Active</option>
-                  <option value="roi_docs">ROI + Documents</option>
-                  <option value="limited">Limited</option>
-                  <option value="packet">Denied / Packet Only</option>
-                </select>
-              </div>
-            </div>
+            <ClientOnboardingRoiStaffPanel
+              ref="roiEditorRef"
+              :client-id="clientId"
+              :step-done="Boolean(state.processedAt)"
+              :review-only="true"
+              defer-changes
+            />
           </div>
 
           <!-- School Location Notice & Appointment Reminders (Text / Email Opt-In) -->
@@ -715,6 +708,7 @@
             </label>
           </div>
 
+          <div v-if="errorMessage" class="epw-banner epw-banner--error" role="alert">{{ errorMessage }}</div>
           <div class="epw-step-footer">
             <button type="button" class="epw-btn epw-btn--ghost" @click="goToStep('referral')">← Back</button>
             <button type="button" class="epw-btn epw-btn--primary" :disabled="busy" @click="saveConsentsStep">
@@ -812,6 +806,7 @@ import api from '../../services/api';
 import { useAuthStore } from '../../store/auth';
 import PDFPreview from '../documents/PDFPreview.vue';
 import ClientInsuranceEditor from '../billing/ClientInsuranceEditor.vue';
+import ClientOnboardingRoiStaffPanel from './ClientOnboardingRoiStaffPanel.vue';
 
 const props = defineProps({
   clientId: { type: [Number, String], required: true },
@@ -991,6 +986,7 @@ const psc17Summary = computed(() => {
 const insuranceTypeId = ref('');
 const insuranceTypes = ref([]);
 const insuranceEditorRef = ref(null);
+const roiEditorRef = ref(null);
 const isSelfPay = computed(() => {
   const selected = insuranceTypes.value.find((t) => Number(t.id) === Number(insuranceTypeId.value));
   return /self[\s_-]*pay/i.test(selected?.insurance_key || selected?.label || '');
@@ -1566,10 +1562,18 @@ async function saveConsentsStep() {
   errorMessage.value = '';
   saveStatusLabel.value = 'Saving…';
   try {
-    const staffChanges = staffRoster.value.map((member) => ({
-      schoolStaffUserId: Number(member.school_staff_user_id),
-      nextState: staffSelections[member.school_staff_user_id] || 'roi'
-    }));
+    if (roiEditorRef.value?.saveAllDirty) {
+      const roiOk = await roiEditorRef.value.saveAllDirty();
+      if (!roiOk) {
+        throw new Error('Save the school staff ROI selections before continuing.');
+      }
+    }
+    const staffChanges = roiEditorRef.value?.getPendingChanges
+      ? (roiEditorRef.value.getPendingChanges() || [])
+      : staffRoster.value.map((member) => ({
+          schoolStaffUserId: Number(member.school_staff_user_id),
+          nextState: staffSelections[member.school_staff_user_id] || 'roi'
+        }));
     const res = await api.put(`/clients/${props.clientId}/paper-packet-processing`, {
       step: 'consents',
       data: {
@@ -1608,6 +1612,7 @@ async function saveConsentsStep() {
       }
     });
     state.value = res.data?.state || state.value;
+    await roiEditorRef.value?.reload?.({ quiet: true });
     saveStatusLabel.value = 'Saved';
     activeStep.value = 'review';
   } catch (err) {
