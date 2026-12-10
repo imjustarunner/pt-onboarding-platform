@@ -7,7 +7,7 @@
     <template v-if="report?.enabled">
       <p>
         {{ report.start }} through {{ report.end }} · {{ report.details.length }} AuricWell services ·
-        {{ report.billingRows.length }} dated billing import lines
+        {{ report.billingRows.length }} billing import lines in scope or missing a date
       </p>
       <p v-if="report.groupLinksAvailable === false">
         Grouped claim links are unavailable. The claims filter shows confirmed links only.
@@ -53,7 +53,7 @@
             </thead>
             <tbody>
               <tr v-for="r in rows" :key="r.sessionId">
-                <td>{{ r.serviceDate }}</td>
+                <td>{{ r.serviceDate || 'Missing date' }}</td>
                 <td>#{{ r.clientId }}</td>
                 <td>{{ r.provider || 'Unverified' }}</td>
                 <td>{{ r.serviceCode }}</td>
@@ -83,7 +83,7 @@
             <tbody>
               <tr v-for="r in report.billingRows" :key="r.rowId">
                 <td>{{ r.sourceRow || r.rowId }}</td>
-                <td>{{ r.serviceDate }}</td>
+                <td>{{ r.serviceDate || 'Missing date' }}</td>
                 <td>{{ r.clientId || 'Unverified' }}</td>
                 <td>{{ r.provider || 'Unverified' }}</td>
                 <td>{{ r.serviceCode }}</td>

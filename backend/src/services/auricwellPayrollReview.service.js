@@ -274,7 +274,11 @@ export function reconcileNative({
         serviceDate: day(paid.service_date),
       });
     const inPeriod = source.serviceDate >= start;
-    const candidates = (importsByDate.get(paid ? day(paid.service_date) : source.serviceDate) || [])
+    const datedRows = importsByDate.get(source.serviceDate) || [];
+    const undatedRows = (importsByDate.get('') || []).filter(
+      (r) => eligibleImport(r) && code(r.service_code) === source.serviceCode,
+    );
+    const candidates = [...datedRows, ...undatedRows]
       .filter(
         (r) =>
           (!source.clientId || !r.client_id || Number(r.client_id) === source.clientId) &&
@@ -286,6 +290,7 @@ export function reconcileNative({
       .map((r) => ({
         id: Number(r.id),
         periodId: Number(r.payroll_period_id),
+        serviceDate: day(r.service_date),
         code: code(r.service_code),
         units: Number(r.unit_count),
         payable: eligibleImport(r),
@@ -344,6 +349,7 @@ export function reconcileNative({
       source.clinicalStatus === 'Draft' &&
       !source.problems.length &&
       match?.status === 'FINALIZED' &&
+      match.serviceDate === source.serviceDate &&
       match.periodStatus === 'current' &&
       match.userId === source.userId &&
       source.clientId &&
@@ -384,7 +390,7 @@ export async function usesAuricwellSessionPayroll(period, db = pool) {
   return ['itsco', ...nluAgencySlugs].includes(agency?.slug);
 }
 
-async function loadImportRows(aid, start, end, db) {
+async function loadImportRows(aid, start, end, db, selectedImport) {
   const [imports] = await db.execute(
     `SELECT p.id,p.source_row_number,p.payroll_period_id,p.user_id,p.patient_first_name,p.patient_first_name_ciphertext_b64,p.patient_first_name_iv_b64,p.patient_first_name_auth_tag_b64,DATE_FORMAT(p.service_date,'%Y-%m-%d') service_date,
     p.service_code,p.unit_count,p.note_status,p.draft_payable,pp.status period_status,p.payroll_import_id,
@@ -396,12 +402,12 @@ async function loadImportRows(aid, start, end, db) {
     EXISTS(SELECT 1 FROM billing_client_profile_observations b WHERE b.agency_id=p.agency_id AND b.payroll_import_id=p.payroll_import_id AND b.source_row_number=p.source_row_number AND b.match_status IN ('conflict','ambiguous','invalid')) identity_conflict
     FROM payroll_import_rows p JOIN payroll_periods pp ON pp.id=p.payroll_period_id AND pp.agency_id=p.agency_id
     LEFT JOIN payroll_summaries ps ON ps.payroll_period_id=p.payroll_period_id AND ps.agency_id=p.agency_id AND ps.user_id=p.user_id
-    WHERE p.agency_id=? AND p.service_date BETWEEN ? AND ?
+    WHERE p.agency_id=? AND (p.service_date BETWEEN ? AND ? OR (p.service_date IS NULL AND p.payroll_import_id=?))
     AND (p.payroll_import_id=(SELECT i.id FROM payroll_imports i WHERE i.agency_id=p.agency_id AND i.payroll_period_id=p.payroll_period_id ORDER BY i.created_at DESC,i.id DESC LIMIT 1)
       OR p.payroll_import_id=(SELECT h.payroll_import_id FROM payroll_period_runs h WHERE h.payroll_period_id=pp.id AND h.agency_id=pp.agency_id
         AND h.ran_at<=COALESCE(pp.posted_at,pp.finalized_at) ORDER BY h.ran_at DESC,h.id DESC LIMIT 1))
     ORDER BY p.id`,
-    [aid, start, end],
+    [aid, start, end, selectedImport || null],
   );
   // Compare the coded identifier to an existing, unique chart alias within the employer.
   // Plain given names, ambiguous identities and missing identifiers remain manual review.
@@ -449,7 +455,7 @@ export async function payrollSourceReview(period, { db = pool, clinical = clinic
     'SELECT id FROM payroll_imports WHERE agency_id=? AND payroll_period_id=? ORDER BY created_at DESC,id DESC LIMIT 1',
     [aid, pid],
   );
-  const imports = await loadImportRows(aid, payrollCutover, end, db);
+  const imports = await loadImportRows(aid, payrollCutover, end, db, imp?.id);
   const [reviews] = await db.execute(
     'SELECT * FROM payroll_session_reviews WHERE agency_id=? AND payroll_period_id=? ORDER BY id',
     [aid, pid],
@@ -522,7 +528,6 @@ export async function payrollServiceReport(period, { db = pool, clinical = clini
   const services = [...native.services, ...native.noNote].filter(
     (s) => s.serviceDate >= start && s.serviceDate <= end,
   );
-  const imports = await loadImportRows(agency, start, end, db);
   const [[latest]] = await db.execute(
     'SELECT id FROM payroll_imports WHERE agency_id=? AND payroll_period_id=? ORDER BY created_at DESC,id DESC LIMIT 1',
     [agency, period.id],
@@ -534,6 +539,7 @@ export async function payrollServiceReport(period, { db = pool, clinical = clini
       )
     : [[null]];
   const reportImportId = locked(period) ? posted?.id : latest?.id;
+  const imports = await loadImportRows(agency, start, end, db, reportImportId);
   const reportRows = imports.filter(
     (r) =>
       reportImportId &&
@@ -606,8 +612,9 @@ export async function payrollServiceReport(period, { db = pool, clinical = clini
         visits.length === 1 &&
         visits[0].hasClaim &&
         visits[0].noteStatus === 'Draft',
-      comparison:
-        !r.client_id || !r.user_id
+      comparison: !day(r.service_date)
+        ? 'Missing service date'
+        : !r.client_id || !r.user_id
           ? 'Identity needs review'
           : importGroups.get(importKey(r)).length > 1
             ? 'Multiple billing rows for this visit'
@@ -640,6 +647,10 @@ export function validateDecision(item, input) {
   if (item.automaticMatch)
     fail('AuricWell payroll skips this draft because the finalized TherapyNotes row covers this visit.');
   const action = input.disposition;
+  if (item.candidates.some((r) => r.payable && !r.serviceDate) && (action !== 'defer' || item.previouslyPaid))
+    fail(
+      'A possible payable billing row has no service date. Verify its date in Raw Import before assigning a payment source.',
+    );
   if (item.previouslyPaid) {
     if (action !== 'distinct' || input.confirmDistinct !== true)
       fail(
@@ -731,6 +742,7 @@ export function assertSingleSource(items) {
     const exact = s.candidates.filter(
       (r) =>
         r.payable &&
+        r.serviceDate === s.serviceDate &&
         (r.periodStatus === 'current' || r.verifiedSummaryUnits !== null) &&
         s.clientId &&
         r.clientId === s.clientId &&
