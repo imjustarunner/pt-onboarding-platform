@@ -227,6 +227,48 @@ export async function afterLegacyProviderFieldsChanged(
 /**
  * Central hook after scoped CPA upsert/delete — keep legacy columns aligned.
  */
+async function promoteAssignedSchoolClientToReadyToSchedule(connection, { clientId, userId = null }) {
+  try {
+    const [[row]] = await connection.execute(
+      `SELECT c.id, c.agency_id, c.provider_id, c.service_day, c.client_status_id, c.onboarding_docs_json,
+              cs.status_key AS client_status_key
+       FROM clients c
+       LEFT JOIN client_statuses cs ON cs.id = c.client_status_id
+       WHERE c.id = ?
+       LIMIT 1`,
+      [clientId]
+    );
+    if (!row || !Number(row.provider_id) || !String(row.service_day || '').trim()) return;
+    const key = String(row.client_status_key || '').trim().toLowerCase();
+    const promotable = new Set(['packet', 'received', 'in_process', 'needs_day_assignment', 'pending_corrections']);
+    if (!promotable.has(key)) return;
+    const [[readyRow]] = await connection.execute(
+      `SELECT id FROM client_statuses WHERE agency_id = ? AND LOWER(status_key) = 'ready_to_schedule' AND is_active = TRUE LIMIT 1`,
+      [row.agency_id]
+    );
+    if (!readyRow?.id || Number(readyRow.id) === Number(row.client_status_id)) return;
+    await connection.execute(
+      `UPDATE clients SET client_status_id = ?, updated_by_user_id = ? WHERE id = ?`,
+      [readyRow.id, userId || null, clientId]
+    );
+    await connection.execute(
+      `INSERT INTO client_status_history (client_id, changed_by_user_id, field_changed, from_value, to_value, note)
+       VALUES (?, ?, 'client_status_id', ?, ?, ?)`,
+      [
+        clientId,
+        userId || null,
+        row.client_status_id ? String(row.client_status_id) : null,
+        String(readyRow.id),
+        key === 'pending_corrections'
+          ? 'Day and provider assigned — moved to Ready to Schedule (pending document signature / verbal acknowledgment task retained)'
+          : 'Day and provider assigned — moved to Ready to Schedule'
+      ]
+    ).catch(() => null);
+  } catch {
+    // Best-effort status promotion; never block assignment save
+  }
+}
+
 export async function afterScopedProviderAssignmentChanged(connection, { clientId, userId = null, forceLegacy = false, assignmentSchoolId = null }) {
   const cid = parseInt(clientId, 10);
   if (!cid) return;
@@ -234,6 +276,7 @@ export async function afterScopedProviderAssignmentChanged(connection, { clientI
   await resolveAssignedEnrollmentWaitlist(connection, cid);
   if (forceLegacy) {
     await syncPrimaryLegacyFromClientAssignments(connection, { clientId: cid, userId });
+    await promoteAssignedSchoolClientToReadyToSchedule(connection, { clientId: cid, userId });
     await queueSchoolClientStatusEmails(connection, { clientId: cid, assignmentSchoolId, actorUserId: userId });
     await queueFamilyIntroduction(connection, { clientId: cid });
     await queueInitialSchoolContact(connection, cid);
@@ -245,6 +288,7 @@ export async function afterScopedProviderAssignmentChanged(connection, { clientI
   if (!hasLegacy) {
     await syncPrimaryLegacyFromClientAssignments(connection, { clientId: cid, userId });
   }
+  await promoteAssignedSchoolClientToReadyToSchedule(connection, { clientId: cid, userId });
   await queueSchoolClientStatusEmails(connection, { clientId: cid, assignmentSchoolId, actorUserId: userId });
   await queueFamilyIntroduction(connection, { clientId: cid });
   await queueInitialSchoolContact(connection, cid);

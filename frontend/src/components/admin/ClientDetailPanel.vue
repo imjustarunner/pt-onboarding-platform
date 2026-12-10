@@ -18,11 +18,13 @@
     @alert-click="onOverviewAlertClick"
   >
     <template #tasks>
-      <ClientChartTodoMenu v-if="clientChartClientId && !route.meta?.auricwellPreview" ref="clientPendingTasks" :alerts="overviewAlertItems" :agency-id="clientAgencyId" :client-id="clientChartClientId" :billing-enabled="canViewClientBillingImport" :paper-enabled="paperProcessingAvailable" :agency-slug="route.params.organizationSlug" :clinical-notes="canViewMedicalRecord ? clientTaskEncounters : []" @alert-click="onOverviewAlertClick" @open-note="openPendingClientNote" />
+      <ClientChartTodoMenu v-if="!paperPacketChartLocked && clientChartClientId && !route.meta?.auricwellPreview" ref="clientPendingTasks" :alerts="overviewAlertItems" :agency-id="clientAgencyId" :client-id="clientChartClientId" :billing-enabled="canViewClientBillingImport" :paper-enabled="paperProcessingAvailable" :agency-slug="route.params.organizationSlug" :clinical-notes="canViewMedicalRecord ? clientTaskEncounters : []" @alert-click="onOverviewAlertClick" @open-note="openPendingClientNote" />
     </template>
     <template #quick-actions>
-      <ClientFollowUpTask ref="followUpTask" :agency-id="selectedAgencyId || client.agency_id" />
-      <ClientQuickActions :context-label="chartSubnav.find(item => item.id===effectiveHubSub)?.label || tabs.find(item=>item.id===chartHub)?.label" :actions="profileQuickActions" @action="onProfileQuickAction" />
+      <template v-if="!paperPacketChartLocked">
+        <ClientFollowUpTask ref="followUpTask" :agency-id="selectedAgencyId || client.agency_id" />
+        <ClientQuickActions :context-label="chartSubnav.find(item => item.id===effectiveHubSub)?.label || tabs.find(item=>item.id===chartHub)?.label" :actions="profileQuickActions" @action="onProfileQuickAction" />
+      </template>
     </template>
     <template #header>
       <div class="modal-header cdp-header" :class="{ 'cdp-header--collapsed': headerCollapsed }">
@@ -167,10 +169,11 @@
 
         <section v-if="paperPacketChartLocked" class="cdp-packet-lock-gate" aria-label="Packet processing required">
           <div v-if="!packetGateWorkspaceOpen" class="cdp-packet-lock-card">
+            <div class="cdp-packet-lock-brand">SchoolCareBridge · Enrollment Packet</div>
             <div class="cdp-packet-lock-badge">Packet processing required</div>
             <h3 class="cdp-packet-lock-title">This packet must be processed</h3>
             <p class="cdp-packet-lock-copy">
-              This client’s enrollment packet has not been completed yet. Process the packet to the end before editing the chart, changing status, or assigning a provider.
+              This client’s enrollment packet has not been completed yet. Process the packet to the end before editing the chart, changing status, or assigning a service day &amp; provider.
             </p>
             <button
               type="button"
@@ -183,6 +186,7 @@
           <div v-else class="cdp-packet-lock-workspace">
             <EnrollmentPacketWorkspace
               :client-id="client.id"
+              @close="packetGateWorkspaceOpen = false"
               @completed="onPacketGateCompleted"
             />
           </div>
@@ -4462,6 +4466,36 @@ const overviewAlertItems = computed(() => {
   if (!clientCodeIsValid.value && canManageClientCode.value) {
     items.push({ id: 'missing-code', label: 'Client code missing', tone: 'warning', tab: 'overview' });
   }
+  try {
+    const docs = typeof props.client?.onboarding_docs_json === 'string'
+      ? JSON.parse(props.client.onboarding_docs_json)
+      : (props.client?.onboarding_docs_json || {});
+    const sigTasks = Array.isArray(docs?.paperProcessing?.pendingSignatureTasks)
+      ? docs.paperProcessing.pendingSignatureTasks.filter((t) => t?.status !== 'resolved')
+      : [];
+    for (const t of sigTasks) {
+      items.push({
+        id: `pending-sig-${t.key || 'doc'}`,
+        label: t.label || 'Document signature / verbal acknowledgment needed',
+        tone: 'warning',
+        tab: 'records'
+      });
+    }
+  } catch { /* ignore malformed onboarding_docs_json */ }
+  const isSchoolAffiliated = String(props.client?.client_type || '').toLowerCase() === 'school'
+    || String(props.client?.organization_type || '').toLowerCase() === 'school';
+  const missingSchoolDayOrProvider = isSchoolAffiliated
+    && !isClientTerminated.value
+    && !isClientArchived.value
+    && (!Number(props.client?.provider_id) || !String(props.client?.service_day || '').trim());
+  if (missingSchoolDayOrProvider && canEditPaperwork.value) {
+    items.push({
+      id: 'school-onboarding-setup',
+      label: 'SchoolCareBridge: Assign service day & provider',
+      tone: 'warning',
+      action: 'open-school-onboarding'
+    });
+  }
   if (unsignedNotesCount.value > 0) {
     const n = unsignedNotesCount.value;
     items.push({
@@ -5099,19 +5133,31 @@ const canEditPaperwork = computed(() => {
   return ['super_admin', 'admin', 'support', 'staff'].includes(r) && hasAgencyAccess.value;
 });
 
-const paperProcessingAvailable=computed(()=>canEditPaperwork.value&&isPaperPacketClient(props.client)&&!isPaperPacketProcessed(props.client));
+const paperProcessingAvailable=computed(()=>canEditPaperwork.value&&isPaperPacketClient(props.client)&&!isPaperPacketProcessed(props.client)&&!packetProcessedLocally.value);
 const packetGateWorkspaceOpen = ref(false);
+const packetProcessedLocally = ref(false);
 const paperPacketChartLocked = computed(() => {
+  if (packetProcessedLocally.value) return false;
   if (!canEditPaperwork.value) return false;
   if (primaryOverviewProvider.value?.provider_user_id) return false;
   return isPaperPacketChartLocked(props.client);
 });
 const onPacketGateCompleted = () => {
+  packetProcessedLocally.value = true;
   packetGateWorkspaceOpen.value = false;
-  emit('updated', { ...(props.client || {}), paper_packet_processed_at: new Date().toISOString() });
+  emit('updated', { ...(props.client || {}), paper_packet_processed_at: new Date().toISOString(), keepOpen: true });
+  // Immediately open SchoolCareBridge day & provider assignment interface for school clients
+  const isSchool = String(props.client?.client_type || '').toLowerCase() === 'school'
+    || String(props.client?.organization_type || '').toLowerCase() === 'school'
+    || Boolean(props.client?.organization_id);
+  if (isSchool && canEditPaperwork.value) {
+    clientActionsInitialAction.value = null;
+    clientActionsOpen.value = true;
+  }
 };
 watch(() => props.client?.id, () => {
   packetGateWorkspaceOpen.value = false;
+  packetProcessedLocally.value = false;
 });
 
 const clientPaperwork = useClientPaperwork(
@@ -6706,6 +6752,11 @@ const handleClose = async () => {
 };
 
 const onOverviewAlertClick = (alert) => {
+  if (alert?.action === 'open-school-onboarding') {
+    clientActionsInitialAction.value = null;
+    clientActionsOpen.value = true;
+    return;
+  }
   if (alert?.tab) goChartSub(alert.tab);
 };
 
@@ -10086,6 +10137,7 @@ watch(
 .client-care-closure{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0;padding:14px 18px;border:1px solid #d9e3f0;border-radius:12px;background:#f5f8fd}.client-care-closure p{margin:5px 0 0;font-size:.875rem}.client-care-closure .cdp-btn-primary{background:#173e75;color:white;border:1px solid #173e75}
 .cdp-packet-lock-gate{padding:28px 20px}
 .cdp-packet-lock-card{max-width:560px;margin:28px auto;padding:36px 32px;border:1px solid #e2e8f0;border-radius:16px;background:#fff;box-shadow:0 12px 32px rgba(15,23,42,.08);text-align:center}
+.cdp-packet-lock-brand{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#173e75;margin-bottom:8px}
 .cdp-packet-lock-badge{display:inline-block;padding:4px 12px;border-radius:999px;background:#fef2f2;color:#b91c1c;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:14px}
 .cdp-packet-lock-title{margin:0 0 10px;font-size:24px;font-weight:800;color:#0f172a}
 .cdp-packet-lock-copy{margin:0 0 24px;font-size:15px;line-height:1.55;color:#475569}

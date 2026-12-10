@@ -2,7 +2,8 @@
   <div class="ob-panel" :class="{ 'ob-panel--modal': asModal, 'ob-panel--workspace': variant === 'workspace', 'ob-panel--paper': paperWorkflowOpen }">
     <div v-if="asModal" class="ob-panel-header">
       <div>
-        <h3 class="ob-title">Client actions</h3>
+        <div v-if="checklist?.client_type === 'school' || clientMeta?.client_type === 'school'" style="font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #173e75; margin-bottom: 2px;">SchoolCareBridge</div>
+        <h3 class="ob-title">{{ (checklist?.client_type === 'school' || clientMeta?.client_type === 'school') ? 'School Assignments & Checklist' : 'Client actions' }}</h3>
         <p class="ob-sub muted">{{ clientLabel }}</p>
       </div>
       <button type="button" class="close" aria-label="Close client actions" @click="$emit('close')">×</button>

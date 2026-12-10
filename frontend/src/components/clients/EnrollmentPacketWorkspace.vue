@@ -636,10 +636,13 @@
                   <option value="unclear">Unclear — needs follow-up</option>
                 </select>
               </label>
-              <label class="epw-field">
+              <label v-if="consents.roiStatus === 'present'" class="epw-field">
                 <span>Paper signed date *</span>
                 <input v-model="consents.roiSignedDate" type="date" class="epw-input" />
               </label>
+              <p v-else class="epw-muted" style="margin: 6px 0 0; font-size: 12px;">
+                No date needed — packet will process as <strong>Pending Corrections</strong> and create a pending task for document signature / provider verbal acknowledgment.
+              </p>
             </div>
 
             <div class="epw-subpanel" @click="jumpToPage(consents.disclosurePage || 5)">
@@ -652,10 +655,13 @@
                   <option value="unclear">Unclear — needs follow-up</option>
                 </select>
               </label>
-              <label class="epw-field">
+              <label v-if="consents.disclosureStatus === 'present'" class="epw-field">
                 <span>Paper signed date *</span>
                 <input v-model="consents.disclosureSignedDate" type="date" class="epw-input" />
               </label>
+              <p v-else class="epw-muted" style="margin: 6px 0 0; font-size: 12px;">
+                No date needed — packet will process as <strong>Pending Corrections</strong> and create a pending task for document signature / provider verbal acknowledgment.
+              </p>
             </div>
           </div>
 
@@ -764,7 +770,10 @@
             </div>
             <div class="epw-summary-item">
               <span class="epw-muted">Consents &amp; Next Workflow</span>
-              <strong>ROI signed {{ consents.roiSignedDate || '—' }} · Consent signed {{ consents.disclosureSignedDate || '—' }}</strong>
+              <strong>
+                ROI: {{ consents.roiStatus === 'present' ? `signed ${consents.roiSignedDate || '—'}` : 'Missing / unsigned (verbal ack task)' }}
+                · Consent: {{ consents.disclosureStatus === 'present' ? `signed ${consents.disclosureSignedDate || '—'}` : 'Missing / unsigned (verbal ack task)' }}
+              </strong>
               <div>On completion: Status → <strong>In Process</strong> · Insurance verification task queued automatically</div>
             </div>
           </div>
@@ -1636,7 +1645,11 @@ async function saveConsentsStep() {
     const res = await api.put(`/clients/${props.clientId}/paper-packet-processing`, {
       step: 'consents',
       data: {
-        signaturesConfirmed: consents.roiStatus === 'present' && consents.disclosureStatus === 'present',
+        signaturesConfirmed: Boolean(
+          consents.sourceViewed &&
+          ['present', 'missing', 'unclear'].includes(consents.roiStatus) &&
+          ['present', 'missing', 'unclear'].includes(consents.disclosureStatus)
+        ),
         staffRoiConfirmed: consents.denyReviewed,
         staffChanges,
         remindersAndLocation: {
@@ -1658,13 +1671,13 @@ async function saveConsentsStep() {
           roi: {
             status: consents.roiStatus,
             signerName: consents.signerName,
-            signedDate: consents.roiSignedDate,
+            signedDate: consents.roiStatus === 'present' ? consents.roiSignedDate : '',
             page: consents.roiPage
           },
           disclosure: {
             status: consents.disclosureStatus,
             signerName: consents.signerName,
-            signedDate: consents.disclosureSignedDate,
+            signedDate: consents.disclosureStatus === 'present' ? consents.disclosureSignedDate : '',
             page: consents.disclosurePage
           }
         }
