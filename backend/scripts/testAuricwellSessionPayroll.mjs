@@ -168,7 +168,15 @@ try {
   await db.query(
     "UPDATE clinical_sessions SET client_id=204,scheduled_start_at='2026-12-03 18:00:00',service_code='90834' WHERE id=4;UPDATE clinical_note_drafts SET client_id=204,date_of_service='2026-12-03' WHERE clinical_session_id=4",
   );
-  await db.query("UPDATE payroll_import_rows SET note_status='NO_NOTE' WHERE id=305");
+  await db.query('UPDATE payroll_import_rows SET service_date=NULL WHERE id=305');
+  const undated = await autoItem();
+  assert.equal(undated.automaticMatch, false);
+  await assert.rejects(save(main, undated, 'pay', { units: 1 }), /has no service date/);
+  assert.equal(
+    (await payrollServiceReport(main, deps)).billingRows.find((r) => r.rowId === 305).comparison,
+    'Missing service date',
+  );
+  await db.query("UPDATE payroll_import_rows SET note_status='NO_NOTE', service_date='2026-11-30' WHERE id=305");
   assert.equal((await autoItem()).automaticMatch, false);
   await db.query("UPDATE payroll_import_rows SET note_status='FINALIZED' WHERE id=305");
   await runFixture({ ...main, id: 50 }, { enabled: true, items: [auto], exceptions: [] });

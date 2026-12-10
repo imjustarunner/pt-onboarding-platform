@@ -60,7 +60,7 @@
             <strong>Possible billing matches</strong>
             <ul>
               <li v-for="r in s.candidates" :key="r.id">
-                Row #{{ r.id }} · Period #{{ r.periodId }} ·
+                Row #{{ r.id }} · Period #{{ r.periodId }} · {{ r.serviceDate || 'Missing date' }} ·
                 {{ r.clientId ? 'Chart #' + r.clientId : 'Chart unconfirmed' }} · Provider #{{ r.userId || '?' }} ·
                 {{ r.code }} · {{ r.units }} units · {{ r.payable ? 'Payable' : 'Unpaid' }}
               </li>
