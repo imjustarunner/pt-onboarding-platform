@@ -5,7 +5,7 @@ import pool from '../config/database.js';
 import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { clientHasDemographicsOnFile } from './demographicsImport.service.js';
-import { isAppNativeOfficeClient, isPaperPacketClient, isSchoolRegistrationClient } from '../utils/paperPacketClient.js';
+import { isAppNativeNewClient, isPaperPacketClient, isSchoolRegistrationClient } from '../utils/paperPacketClient.js';
 import { readPaperPacketDemographicCandidate } from './paperPacketDemographics.service.js';
 import { isIntakeAutoTreatmentPlan } from './treatmentPlanPrecedence.service.js';
 import { isIntakeAvailableForCare } from './intakeDraftReview.service.js';
@@ -82,7 +82,7 @@ export async function loadChartSetupStatus({ client, actorUserId = null } = {}) 
   return {
     recordsImportSelectedSections:(()=>{try{const state=(typeof client.onboarding_docs_json==='string'?JSON.parse(client.onboarding_docs_json):client.onboarding_docs_json)?.recordsImport;return state?.status==='pending'&&Array.isArray(state.selectedSections)?state.selectedSections:null;}catch{return null;}})(),
     recordsImportStatus: (()=>{try{return (typeof client.onboarding_docs_json==='string'?JSON.parse(client.onboarding_docs_json):client.onboarding_docs_json)?.recordsImport?.status||null;}catch{return null;}})(),
-    requiresRecordImport: !isAppNativeOfficeClient(client),
+    requiresRecordImport: !isAppNativeNewClient(client),
     demographicsOnFile,
     intakeOnFile: intakeDone,
     planOnFile: !!planDone?.onFile,

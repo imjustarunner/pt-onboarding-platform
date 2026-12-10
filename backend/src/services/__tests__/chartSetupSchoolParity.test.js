@@ -39,10 +39,18 @@ it.each(['PUBLIC_INTAKE_LINK', 'PUBLIC_OFFICE_INTAKE', 'DIGITAL_FORM', 'ADAPTIVE
 
 it.each([
   { client_type: 'school', source: 'PUBLIC_INTAKE_LINK' },
+  { client_type: 'school', source: 'SCHOOL_UPLOAD' },
+  { client_type: 'school', source: 'SCHOOL_UPLOAD_INTERNAL' }
+])('does not require legacy Bring Up to Date import for newly enrolled school clients: %j', async client => {
+  expect(await loadChartSetupStatus({ client: { id: 4, agency_id: 6, ...client } }))
+    .toMatchObject({ requiresRecordImport: false });
+});
+
+it.each([
   { client_type: 'clinical', source: 'BULK_IMPORT' },
   { client_type: 'clinical', source: 'ADMIN_CREATED' },
   { client_type: 'clinical', source: null }
-])('preserves record imports for existing school and legacy workflows: %j', async client => {
+])('preserves record imports for legacy workflows: %j', async client => {
   expect(await loadChartSetupStatus({ client: { id: 4, agency_id: 6, ...client } }))
     .toMatchObject({ requiresRecordImport: true });
 });

@@ -64,7 +64,7 @@
     <SecureSessionCommentHistory v-if="currentPage==='session-comments' && canUseSessionComments(viewerRole)" :client-id="clientId" :family="familyViewer" />
     <template v-if="currentPage==='secure-messages'"><button v-if="canCompose || canEmailGuardian" type="button" class="btn btn-primary" @click="$emit('secure-message')">New secure message</button><ClientSecureMessageRecords :client-id="clientId" /></template>
     <SchoolAbsenceRecords v-if="currentPage==='school-communications' && organizationId" :client-id="clientId" />
-    <ClientNotificationHistory v-if="currentPage==='communication-audit'" :client-id="clientId" />
+    <ClientNotificationHistory v-if="currentPage==='communication-audit'" :client-id="clientId" @view-email="openAuditEmail" />
 
     <details v-if="currentPage==='communications'"><summary>Signed enrollment communication choices</summary>
     <section v-if="intakeCommPrefsLoading" class="intake-comm-prefs muted">Loading intake communication preferences…</section>
@@ -684,6 +684,12 @@ const openEmailBody = async (item) => {
   } finally {
     if (viewingEmail.value === selection) bodyLoading.value = false;
   }
+};
+
+const openAuditEmail = (auditItem) => {
+  if (!auditItem?.id) return;
+  const matched = items.value.find((i) => Number(i.id) === Number(auditItem.id));
+  return openEmailBody(matched || auditItem);
 };
 
 const closeEmailModal = () => {
