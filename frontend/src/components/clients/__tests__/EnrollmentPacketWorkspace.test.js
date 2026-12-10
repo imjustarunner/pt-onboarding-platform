@@ -306,4 +306,29 @@ describe('EnrollmentPacketWorkspace', () => {
       })
     );
   });
+
+  it('shows a security-scan action instead of firing a 400 PDF fetch when the source packet is blocked', async () => {
+    const blockedCtx = sampleContext();
+    blockedCtx.documents = [{ id: 4888, original_name: 'packet.pdf', scan_status: 'blocked', submittedDate: '2026-12-08' }];
+    blockedCtx.state = { documentId: 4888, completedSteps: [] };
+    apiMocks.get.mockImplementation((url) => {
+      if (url.includes('/duplicates')) return Promise.resolve({ data: { candidates: [] } });
+      return Promise.resolve({ data: blockedCtx });
+    });
+    apiMocks.post.mockImplementation((url) => {
+      if (url.includes('/check')) return Promise.resolve({ data: { status: 'pending', message: 'Security scan queued.' } });
+      return Promise.resolve({ data: { claimed: true } });
+    });
+
+    const wrapper = mount(EnrollmentPacketWorkspace, { props: { clientId: 2849 } });
+    await flushPromises();
+
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="blocked-packet-notice"]').exists()).toBe(true);
+    const scanBtn = wrapper.findAll('[data-testid="blocked-packet-notice"] button').find((b) => b.text().includes('Run Security Scan'));
+    await scanBtn.trigger('click');
+    await flushPromises();
+    expect(apiMocks.post).toHaveBeenCalledWith('/clients/2849/paper-packet-processing/documents/4888/check', { reread: true });
+    expect(wrapper.text()).toContain('Security scan queued.');
+  });
 });
