@@ -9,11 +9,17 @@ export async function acknowledgeReviewedPaperRoi({client,actorUserId=null,roiEx
   const docs=object(client.onboarding_docs_json),state=object(docs.paperProcessing),documentId=Number(docs.paperPacketSource?.documentId||state.documentId||0);
   if(!documentId)return false; // Keep the separate legacy/manual workflow.
   const review=object(state.consentReview),expiry=String(review.roiExpiresAt||'');
+  const legacyAttested=review.legacyPreVersioned===true&&review.legacyAttestation===true;
+  const hasVersionId=positive(review.versionId);
   if(review.kind!=='human_source_review'||Number(state.documentId)!==documentId||Number(review.documentId)!==documentId
-    ||![review.evaluationId,review.versionId,review.reviewedByUserId].every(positive)||!review.reviewedAt
+    ||![review.evaluationId,review.reviewedByUserId].every(positive)||(!hasVersionId&&!legacyAttested)||!review.reviewedAt
     ||review.sourceViewed!==true||review.denyReviewed!==true||!state.completedSteps?.includes('consents')
     ||!/^\d{4}-\d{2}-\d{2}$/.test(expiry)||!['roi','disclosure'].every(key=>review[key]?.status==='present'&&review[key]?.signedDate)
     ||(roiExpiresAt!==undefined&&String(roiExpiresAt||'').slice(0,10)!==expiry))throw invalid();
+  const versionClause=hasVersionId
+    ? `AND CAST(JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.versionId')) AS UNSIGNED)=?`
+    : `AND JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.legacyPreVersioned')=TRUE AND JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.legacyAttestation')=TRUE`;
+  const params=[documentId,Number(review.evaluationId),expiry,Number(actorUserId)||null,client.id,client.agency_id,client.organization_id,documentId,documentId,Number(review.evaluationId),...(hasVersionId?[Number(review.versionId)]:[]),review.reviewedAt,expiry];
   const [saved]=await db.execute(`UPDATE clients c
     JOIN client_phi_documents d ON d.id=? AND d.client_id=c.id AND d.agency_id=c.agency_id AND d.school_organization_id=c.organization_id
     JOIN client_paper_packet_vision_evals e ON e.id=? AND e.client_id=c.id AND e.school_organization_id=c.organization_id AND e.phi_document_id=d.id
@@ -24,14 +30,14 @@ export async function acknowledgeReviewedPaperRoi({client,actorUserId=null,roiEx
       AND JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.kind'))='human_source_review'
       AND CAST(JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.documentId')) AS UNSIGNED)=?
       AND CAST(JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.evaluationId')) AS UNSIGNED)=?
-      AND CAST(JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.versionId')) AS UNSIGNED)=?
+      ${versionClause}
       AND JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.reviewedAt'))=?
       AND JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.roiExpiresAt'))=?
       AND JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.sourceViewed')=TRUE
       AND JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.denyReviewed')=TRUE
       AND JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.roi.status'))='present'
       AND JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.consentReview.disclosure.status'))='present'`,
-  [documentId,Number(review.evaluationId),expiry,Number(actorUserId)||null,client.id,client.agency_id,client.organization_id,documentId,documentId,Number(review.evaluationId),Number(review.versionId),review.reviewedAt,expiry]);
+  params);
   if(Number(saved.affectedRows)!==1)throw invalid();
   await audit(null,{actionType:'paper_roi_review_acknowledged',agencyId:client.agency_id,userId:actorUserId,targetType:'client',targetId:client.id,metadata:{documentId,evaluationId:Number(review.evaluationId),reviewedByUserId:Number(review.reviewedByUserId),roiExpiresAt:expiry}});
   return true;

@@ -11,6 +11,7 @@ import {
 } from '../../utils/enrollmentPacketTemplates.js';
 import { paperReadingForStaff } from '../paperPacketReading.service.js';
 import { paperProcessingContext } from '../paperPacketProcessing.service.js';
+import { acknowledgeReviewedPaperRoi } from '../managedPaperRoiAcknowledgement.service.js';
 import {
   scorePaperPsc17,
   normalizePaperClinicalData,
@@ -230,5 +231,57 @@ describe('Enrollment Packet Overhaul Phase 2', () => {
     });
     expect(ctx.documents).toHaveLength(1);
     expect(ctx.documents[0].submittedDate).toBe('2026-12-08');
+  });
+
+  it('acknowledges ROI completion for legacy-attested packets when versionId is null, and rejects unattested null versionId', async () => {
+    const db = { execute: vi.fn().mockResolvedValue([{ affectedRows: 1 }]) };
+    const audit = vi.fn().mockResolvedValue(undefined);
+    const baseReview = {
+      kind: 'human_source_review',
+      documentId: 99,
+      evaluationId: 42,
+      versionId: null,
+      legacyPreVersioned: true,
+      legacyAttestation: true,
+      reviewedByUserId: 7,
+      reviewedAt: '2026-12-09T18:00:00Z',
+      roiExpiresAt: '2027-12-09',
+      sourceViewed: true,
+      denyReviewed: true,
+      roi: { status: 'present', signedDate: '2026-12-09' },
+      disclosure: { status: 'present', signedDate: '2026-12-09' }
+    };
+    const ok = await acknowledgeReviewedPaperRoi({
+      client: {
+        id: 10,
+        agency_id: 2,
+        organization_id: 5,
+        onboarding_docs_json: JSON.stringify({
+          paperPacketSource: { documentId: 99 },
+          paperProcessing: { documentId: 99, completedSteps: ['consents'], consentReview: baseReview }
+        })
+      },
+      actorUserId: 7,
+      roiExpiresAt: '2027-12-09'
+    }, db, audit);
+    expect(ok).toBe(true);
+    expect(db.execute).toHaveBeenCalledTimes(1);
+
+    await expect(acknowledgeReviewedPaperRoi({
+      client: {
+        id: 10,
+        agency_id: 2,
+        organization_id: 5,
+        onboarding_docs_json: JSON.stringify({
+          paperPacketSource: { documentId: 99 },
+          paperProcessing: {
+            documentId: 99,
+            completedSteps: ['consents'],
+            consentReview: { ...baseReview, legacyAttestation: false }
+          }
+        })
+      },
+      actorUserId: 7
+    }, db, audit)).rejects.toThrow(/Review and save the current paper consents/i);
   });
 });
