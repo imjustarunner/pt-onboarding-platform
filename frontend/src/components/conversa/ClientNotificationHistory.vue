@@ -3,6 +3,25 @@ import { computed, ref, watch } from 'vue';
 import {groupCommunicationAudit} from '../../utils/clientCommunicationPages.js';
 import api from '../../services/api';
 const props = defineProps({ clientId: { type: [Number, String], required: true }, guardian: Boolean, language:{type:String,default:'en'} });
+const emit = defineEmits(['view-email']);
+function emailCommId(item) {
+  if (props.guardian || item?.channel !== 'email') return null;
+  const m = String(item?.id || '').match(/^email-(\d+)$/);
+  return m ? Number(m[1]) : null;
+}
+function openEmail(item) {
+  const id = emailCommId(item);
+  if (!id) return;
+  emit('view-email', {
+    id,
+    channel: 'email',
+    templateType: item.type,
+    subject: kindLabel(item.type),
+    recipientAddress: item.recipient || '',
+    deliveryStatus: item.status || '',
+    sentAt: item.occurredAt || null
+  });
+}
 const es=computed(()=>props.language==='es');
 const words=(en,spanish)=>es.value?spanish:en;
 function timeLabel(value){const date=new Date(value);return Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat(es.value?'es-US':'en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(date);}
@@ -44,7 +63,7 @@ watch(() => props.clientId, () => { notifications.value = [];hasMore.value=false
     <details v-if="!guardian && internalCount"><summary>{{ internalCount }} internal scheduling records in this history page</summary><p>These are scheduling logs, not messages to the family. They do not confirm that someone changed an appointment or that a notification was sent.</p><label><input v-model="showInternal" type="checkbox" /> Show internal records</label></details>
     <p v-if="loading" role="status">{{ words('Loading communications…','Cargando comunicaciones…') }}</p><p v-else-if="error" role="alert">{{ error }}</p>
     <p v-else-if="!visibleNotifications.length">{{ hasMore ? words('No messages on this page. Load older communications below.','No hay mensajes en esta página. Cargue comunicaciones anteriores a continuación.') : words('No communications have been recorded for this dependent yet.','Aún no se han registrado comunicaciones para este dependiente.') }}</p>
-    <ol v-else><li v-for="item in visibleNotifications" :key="item.id"><div><strong>{{item.type==='internal_schedule_record'?'Internal scheduling decision':kindLabel(item.type)}}<template v-if="item.recordCount"> · {{item.recordCount}} records</template></strong><span>{{ item.organization || words('Your organization','Su organización') }} · {{item.type==='internal_schedule_record'?'Audit':channelLabel(item.channel)}} · {{ statusLabel(item) }}</span></div><div><span>{{ item.recipient ? `${words('To','Para')} ${item.recipient}` : item.type === 'internal_schedule_record' ? words('No message recipient','Sin destinatario de mensaje') : words('Recipient not recorded','Destinatario no registrado') }}</span><time>{{ timeLabel(item.occurredAt) }}</time><span v-if="item.actorId">Recorded by staff #{{item.actorId}}</span><span v-if="item.reason">{{item.reason}}</span><span v-if="item.grouping==='recorded_minute'">Grouped by recorded minute; operation not identified.</span></div></li></ol>
+    <ol v-else><li v-for="item in visibleNotifications" :key="item.id"><div><strong>{{item.type==='internal_schedule_record'?'Internal scheduling decision':kindLabel(item.type)}}<template v-if="item.recordCount"> · {{item.recordCount}} records</template></strong><span>{{ item.organization || words('Your organization','Su organización') }} · {{item.type==='internal_schedule_record'?'Audit':channelLabel(item.channel)}} · {{ statusLabel(item) }}</span></div><div><span>{{ item.recipient ? `${words('To','Para')} ${item.recipient}` : item.type === 'internal_schedule_record' ? words('No message recipient','Sin destinatario de mensaje') : words('Recipient not recorded','Destinatario no registrado') }}</span><time>{{ timeLabel(item.occurredAt) }}</time><span v-if="item.actorId">Recorded by staff #{{item.actorId}}</span><span v-if="item.reason">{{item.reason}}</span><span v-if="item.grouping==='recorded_minute'">Grouped by recorded minute; operation not identified.</span><button v-if="emailCommId(item)" type="button" class="view-email-btn" @click="openEmail(item)">{{ words('View email','Ver correo') }}</button></div></li></ol>
     <button v-if="hasMore" type="button" :disabled="loading" @click="load(true)">{{ words('Load older communications','Cargar comunicaciones anteriores') }}</button>
   </section>
 </template>

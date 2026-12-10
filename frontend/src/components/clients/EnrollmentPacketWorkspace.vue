@@ -863,7 +863,7 @@ const state = ref({});
 const session = ref(null);
 const lockConflict = ref('');
 const highlightRegion = ref(null);
-const sendPortalInvitations = ref(false);
+const sendPortalInvitations = ref(true);
 
 const duplicateCandidates = ref([]);
 const duplicateChecked = ref(false);

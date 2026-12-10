@@ -19,6 +19,12 @@ export function isAppNativeOfficeClient(client) {
   return DIGITAL_INTAKE_SOURCES.has(normalizeSource(client)) && !isSchoolRegistrationClient(client);
 }
 
+/** Newly enrolled clients created via digital intake or school paper-packet upload do not need legacy EHR "Bring up to date" import. */
+export function isAppNativeNewClient(client) {
+  const source = normalizeSource(client);
+  return DIGITAL_INTAKE_SOURCES.has(source) || PAPER_SOURCES.has(source) || isPaperPacketClient(client);
+}
+
 export function isPaperPacketClient(client) {
   if (!client) return false;
   let docs = client.onboarding_docs_json || {};

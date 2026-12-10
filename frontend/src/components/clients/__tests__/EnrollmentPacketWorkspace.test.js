@@ -166,7 +166,7 @@ describe('EnrollmentPacketWorkspace', () => {
 
     expect(apiMocks.post).toHaveBeenCalledWith(
       '/clients/501/paper-packet-processing/complete',
-      expect.objectContaining({ sendInvitations: false })
+      expect.objectContaining({ sendInvitations: true })
     );
     expect(wrapper.emitted('completed')).toBeTruthy();
     expect(wrapper.emitted('open-next')?.[0]).toEqual([505]);
