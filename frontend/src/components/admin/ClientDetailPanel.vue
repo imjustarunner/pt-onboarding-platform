@@ -7,11 +7,11 @@
     :tenant-id="selectedAgencyId || client.agency_id" :tenant-name="primaryAgencyDisplayName"
     :return-label="props.returnLabel || (props.schoolOrganizationId ? 'Back to school portal' : '')"
     @workspace-mode="changeClinicalWorkspaceMode"
-    :tabs="tabs"
+    :tabs="paperPacketChartLocked ? [] : tabs"
     :active-tab="chartHub"
-    :subnav="chartSubnav"
+    :subnav="paperPacketChartLocked ? [] : chartSubnav"
     :active-sub="effectiveHubSub"
-    :alert-items="overviewAlertItems"
+    :alert-items="paperPacketChartLocked ? [] : overviewAlertItems"
     @close="handleClose"
     @update:active-tab="onHubChange"
     @update:active-sub="onHubSubChange"
@@ -80,7 +80,7 @@
                 </span>
               </div>
               <div v-show="!headerCollapsed" class="cdp-meta-row">
-                <button v-if="canEditHeaderStatus" type="button" class="cdp-pill cdp-status-edit" :class="statusPillClass" aria-label="Change client status" title="Change client status" @click="editHeaderStatus">
+                <button v-if="canEditHeaderStatus && !paperPacketChartLocked" type="button" class="cdp-pill cdp-status-edit" :class="statusPillClass" aria-label="Change client status" title="Change client status" @click="editHeaderStatus">
                   {{ isClientArchived ? 'Inactive' : displayStatusLabel }} ▾
                 </button>
                 <span v-else
@@ -165,6 +165,30 @@
       </div>
     </template>
 
+        <section v-if="paperPacketChartLocked" class="cdp-packet-lock-gate" aria-label="Packet processing required">
+          <div v-if="!packetGateWorkspaceOpen" class="cdp-packet-lock-card">
+            <div class="cdp-packet-lock-badge">Packet processing required</div>
+            <h3 class="cdp-packet-lock-title">This packet must be processed</h3>
+            <p class="cdp-packet-lock-copy">
+              This client’s enrollment packet has not been completed yet. Process the packet to the end before editing the chart, changing status, or assigning a provider.
+            </p>
+            <button
+              type="button"
+              class="cdp-packet-lock-btn"
+              @click="packetGateWorkspaceOpen = true"
+            >
+              Process this packet
+            </button>
+          </div>
+          <div v-else class="cdp-packet-lock-workspace">
+            <EnrollmentPacketWorkspace
+              :client-id="client.id"
+              @completed="onPacketGateCompleted"
+            />
+          </div>
+        </section>
+
+        <template v-else>
         <p v-if="clientEmailError" role="alert" class="error">{{ clientEmailError }}</p>
         <form v-if="showGuardianEmail" class="cdp-guardian-email" @submit.prevent="composeGuardianEmail">
           <label>Guardian email
@@ -2792,6 +2816,7 @@
       </footer>
     </template>
 
+        </template>
     <template #modals>
       <ClientAlertDialog :client-id="client?.id" />
       <ClientTerminationDialog v-if="terminateModalOpen" :client-id="Number(client.id)" :client-name="client.full_name || client.initials || 'Client'" :agency-id="Number(client.agency_id)" :mode="closureMode" @close="closeTerminateModal" @saved="closeTerminateModal(); emit('updated',{keepOpen:true})" />
@@ -2873,6 +2898,7 @@ import IncomingContactReferrals from '../clientExchange/IncomingContactReferrals
 import ClientReferralLinks from '../clients/ClientReferralLinks.vue';
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick, provide, defineAsyncComponent } from 'vue';
 const ClientOnboardingChecklistPanel = defineAsyncComponent(() => import('../clients/ClientOnboardingChecklistPanel.vue'));
+const EnrollmentPacketWorkspace = defineAsyncComponent(() => import('../clients/EnrollmentPacketWorkspace.vue'));
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../../store/auth';
 import ProgramParticipation from '../ProgramParticipation.vue';
@@ -2880,7 +2906,7 @@ import api from '../../services/api';
 import { openEnrollmentReceipt, openOperationalDocument } from '../../utils/openEnrollmentReceipt.js';
 import { canAccessMedicalBilling, canAccessClientAccountSupport } from '../../config/medicalBillingAccess';
 import ClientChartTodoMenu from './clientChart/ClientChartTodoMenu.vue';
-import {isPaperPacketClient, isPaperPacketProcessed} from '../../utils/paperPacketClient.js';
+import {isPaperPacketClient, isPaperPacketProcessed, isPaperPacketChartLocked} from '../../utils/paperPacketClient.js';
 import ClientInsuranceEditor from '../billing/ClientInsuranceEditor.vue';
 import ClientCareCoverageSummary from '../billing/ClientCareCoverageSummary.vue';
 import ClientPaymentFollowup from '../billing/ClientPaymentFollowup.vue';
@@ -5074,6 +5100,19 @@ const canEditPaperwork = computed(() => {
 });
 
 const paperProcessingAvailable=computed(()=>canEditPaperwork.value&&isPaperPacketClient(props.client)&&!isPaperPacketProcessed(props.client));
+const packetGateWorkspaceOpen = ref(false);
+const paperPacketChartLocked = computed(() => {
+  if (!canEditPaperwork.value) return false;
+  if (primaryOverviewProvider.value?.provider_user_id) return false;
+  return isPaperPacketChartLocked(props.client);
+});
+const onPacketGateCompleted = () => {
+  packetGateWorkspaceOpen.value = false;
+  emit('updated', { ...(props.client || {}), paper_packet_processed_at: new Date().toISOString() });
+};
+watch(() => props.client?.id, () => {
+  packetGateWorkspaceOpen.value = false;
+});
 
 const clientPaperwork = useClientPaperwork(
   computed(() => props.client),
@@ -10045,4 +10084,12 @@ watch(
 
 <style scoped>
 .client-care-closure{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0;padding:14px 18px;border:1px solid #d9e3f0;border-radius:12px;background:#f5f8fd}.client-care-closure p{margin:5px 0 0;font-size:.875rem}.client-care-closure .cdp-btn-primary{background:#173e75;color:white;border:1px solid #173e75}
+.cdp-packet-lock-gate{padding:28px 20px}
+.cdp-packet-lock-card{max-width:560px;margin:28px auto;padding:36px 32px;border:1px solid #e2e8f0;border-radius:16px;background:#fff;box-shadow:0 12px 32px rgba(15,23,42,.08);text-align:center}
+.cdp-packet-lock-badge{display:inline-block;padding:4px 12px;border-radius:999px;background:#fef2f2;color:#b91c1c;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:14px}
+.cdp-packet-lock-title{margin:0 0 10px;font-size:24px;font-weight:800;color:#0f172a}
+.cdp-packet-lock-copy{margin:0 0 24px;font-size:15px;line-height:1.55;color:#475569}
+.cdp-packet-lock-btn{display:inline-flex;align-items:center;justify-content:center;padding:16px 34px;border:none;border-radius:12px;background:#173e75;color:#fff;font-size:17px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(23,62,117,.28);transition:background .15s ease,transform .1s ease}
+.cdp-packet-lock-btn:hover{background:#12315d;transform:translateY(-1px)}
+.cdp-packet-lock-workspace{margin:0 auto}
 </style>
