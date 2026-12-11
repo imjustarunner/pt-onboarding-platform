@@ -99,7 +99,7 @@ const loadOffices = async () => {
 const onOfficeChanged = () => {
   copyMessage.value = '';
   // Keep officeId in query so child pages can use it
-  router.replace({ query: { ...route.query, officeId: selectedOfficeId.value || undefined } });
+  router.replace({ query: { ...route.query, officeId: selectedOfficeId.value || undefined, roomId: undefined } });
 };
 
 watch(() => route.query.officeId, id => {
