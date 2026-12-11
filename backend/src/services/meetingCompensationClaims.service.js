@@ -2,7 +2,8 @@ import { staffMeetingNeedsFinalization } from './staffMeetingPolicy.js';
 import { trainingPayIncludes, trainingPayPolicy } from './scheduledTrainingPolicy.js';
 import { recordTrainingAttendance } from './scheduledTrainingAttendance.service.js';
 import { trainingCompensationOverrides } from './scheduledTrainingCompensation.service.js';
-import { isStudentIntern, loadMeetingPayIdentity } from './internMeetingPolicy.service.js';
+import PayrollPeriod from '../models/PayrollPeriod.model.js';
+import { cpaPayIdentity, isStudentIntern, loadMeetingPayIdentity } from './internMeetingPolicy.service.js';
 import {meetingClaimHourlyRate} from './meetingClaimRate.service.js';
 import { huddleTitle, huddleHostServiceCode } from './huddlePolicy.js';
 import PayrollSalaryPosition from '../models/PayrollSalaryPosition.model.js';
@@ -210,6 +211,64 @@ function buildPayload({
   };
 }
 
+// CPA review and finalization use the same evidence and calculation. Keep this path read-only.
+async function evaluateCpaParticipant({event,userId,claimDate,scheduledMinutes,rollupMinutes,segments,manual,needsFinalization}) {
+  const agencyId=Number(event.agency_id),eventId=Number(event.id);
+  const serviceCode=Number(event.provider_id)===userId ? ADMIN_TIME_SERVICE_CODE : MEETING_SERVICE_CODE;
+  const identity=await cpaPayIdentity({agencyId,userId,asOfDate:claimDate});
+  const {computeSegmentSeconds}=await import('./meetingAttendanceSegments.service.js');
+  const personal=segments.filter(row=>Number(row.user_id)===userId);
+  const manualMinutes=Number(manual?.minutes);
+  const minutes=manualMinutes>0 ? manualMinutes : personal.length
+    ? Math.round(computeSegmentSeconds(personal,event)/60*100)/100 : rollupMinutes;
+  const source=manualMinutes>0 ? 'Host-attested time' : personal.length ? 'Joined attendance intervals' : minutes ? 'Attendance rollup' : 'Unrecorded';
+  const report={userId,serviceCode,minutes,attendanceSource:source,claimDate,
+    classification: isStudentIntern(identity) ? 'Student intern' : identity.credential || identity.title || 'Unconfirmed',
+    classificationSource:identity.classificationSource,effectiveOn:identity.effectiveOn,
+    rateSource:serviceCode===MEETING_SERVICE_CODE ? 'Support Activity (MEETING)' : 'Administrative time',hourlyRate:null};
+  const hold=(error,action,extra={})=>({...report,ok:true,skipped:true,error,action,...extra});
+  const [claims]=await pool.execute(`SELECT id,status,claim_type,
+    JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.source')) AS source,
+    CAST(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.scheduleEventId')) AS UNSIGNED) AS eventId
+    FROM payroll_time_claims WHERE agency_id=? AND user_id=? AND (
+      id=? OR CAST(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.scheduleEventId')) AS UNSIGNED)=?
+      OR (claim_date=? AND claim_type IN ('meeting_training','indirect_time') AND
+        JSON_EXTRACT(payload_json,'$.scheduleEventId') IS NULL AND status NOT IN ('withdrawn','rejected')))
+    ORDER BY id DESC`,[agencyId,userId,manual?.covered_claim_id||0,eventId,claimDate]);
+  const covered=claims.find(row=>Number(row.id)===Number(manual?.covered_claim_id) ||
+    Number(row.eventId)===eventId && (row.source!==COMP_CLAIM_SOURCE || row.status!=='submitted'));
+  if(covered)return hold('existing_'+covered.status+'_claim','Payroll should review the linked claim. Its recorded time and amount are preserved.',{claimId:covered.id});
+  const unlinked=claims.filter(row=>!row.eventId);
+  if(unlinked.length)return hold('possible_manual_claim','Payroll should compare the unlinked entries for this date before crediting additional time.',{candidateClaimIds:unlinked.map(row=>row.id)});
+  if(manual && manual.claim_policy!=='submit')return hold('manual_'+manual.claim_policy,'Review the host’s attendance and payroll coverage decision.');
+  if(needsFinalization)return hold('in_person_time_confirmation_required','The host should finalize the meeting and confirm each participant’s actual attendance.');
+  if(!minutes)return hold('no_minutes','Ask the host to verify actual attendance and record the minutes in the manual meeting log.');
+  if(!(manualMinutes>0) && personal.some(seg=>!seg.ended_at) && !event.meeting_completed_at)return hold('open_attendance','Have the host finalize attendance, then review the completed intervals.');
+  if(source==='Attendance rollup' && scheduledMinutes>0 && minutes>scheduledMinutes)return hold('attendance_review','Reconcile overlapping devices or obtain host-attested additional time.');
+  if(!identity.effectiveOn && (!identity.role && !identity.credential && !identity.title && !identity.employment_type ||
+    isStudentIntern(identity) && /\b(LPCC|LPCA|LSW|MFTC|LAC[- ]?C)\b/i.test(identity.credential || '')))
+    return hold('classification_review','Payroll should reconcile employment classification and credential effective on the meeting date.');
+  if(isStudentIntern(identity))return hold('intern_unpaid_indirect','Review the student internship classification for the meeting date.');
+  if(ADMIN_SALARY_ROLES.has(String(identity.role).toLowerCase()))return hold('admin_not_compensated','Review the administrative role and compensation terms.');
+  const salary=await PayrollSalaryPosition.findActiveForUser({agencyId,userId,asOfDate:claimDate});
+  if(Number(salary?.salary_per_pay_period)>0)return hold('salary_not_compensated','Review the salary position effective on the meeting date.');
+  report.hourlyRate=await meetingClaimHourlyRate({agency_id:agencyId,user_id:userId,claim_date:claimDate,payload:{serviceCode}},null);
+  if(!(report.hourlyRate>0) && !manual)return hold('no_usable_rate','Payroll should verify the individual rate effective on the meeting date.');
+  const period=await PayrollPeriod.findForAgencyByDate({agencyId,dateYmd:claimDate});
+  if(period?.posted_at || period?.finalized_at || ['posted','finalized','closed'].includes(period?.status))return hold('closed_period','Payroll should reconcile the closed period and obtain approval for any adjustment.');
+  const win=await computeSubmissionWindow({agencyId,effectiveDateYmd:claimDate,submittedAt:new Date(),timeZone:'America/Denver',hardStopPolicy:'60_days'});
+  if(!win.ok)return hold(win.meta?.reason||'outside_submission_window',win.errorMessage || 'Payroll should review the submission window.');
+  const existing=claims.find(row=>row.source===COMP_CLAIM_SOURCE && Number(row.eventId)===eventId);
+  if(!(report.hourlyRate>0))return {...report,ok:true,claimId:existing?.id||null,action:'Host-attested time awaits payroll rate review before approval.'};
+  return {...report,ok:true,claimId:existing?.id||null,action:existing?'Review the existing submitted claim against the verified minutes.':'Eligible for one submitted time claim.'};
+}
+
+export async function previewCpaCompensation(eventId,agencyId) {
+  const event=await loadEvent(eventId);
+  if(!event || Number(event.agency_id)!==Number(agencyId) || meetingTypeLabelForEvent(event)!=='CPA Meeting')return {results:[]};
+  return syncCompensationClaimsUnlocked({event,previewCpa:true});
+}
+
 async function upsertClaim({
   agencyId,
   userId,
@@ -239,7 +298,7 @@ async function upsertClaim({
     hardStopPolicy: '60_days'
   });
   if (!win?.ok) {
-    return { ok: false, skipped: true, error: win?.errorMessage || 'outside submission window' };
+    return { userId, ok: false, skipped: true, error: win?.errorMessage || 'outside submission window' };
   }
 
   if (existing?.id && existing.status !== 'submitted') return {ok:true,skipped:true,error:`existing_${existing.status}_claim`,claimId:existing.id,userId};
@@ -290,6 +349,7 @@ async function syncCompensationClaimsUnlocked({
   event = null,
   actorUserId = null,
   onlyTrainingUserId = null,
+  previewCpa = false,
   allowScheduledFallback = true
 } = {}) {
   try {
@@ -314,6 +374,8 @@ async function syncCompensationClaimsUnlocked({
 
     const kind = String(row.kind || '').trim().toUpperCase();
     const meetingType = meetingTypeLabelForEvent(row);
+    const cpa=meetingType==='CPA Meeting';
+    if(previewCpa && !cpa)return {results:[]};
     const scheduledMinutes = Number(row.all_day || 0) === 1
       ? 60
       : minutesBetweenMysql(row.start_at, row.end_at);
@@ -321,7 +383,8 @@ async function syncCompensationClaimsUnlocked({
 
     // Prefer live segment rebuild when available.
     let hasSegments = false;
-    try {
+    const cpaSegments=cpa ? await (await import('./meetingAttendanceSegments.service.js')).listSegmentsForEvent(eid) : [];
+    if (!cpa) try {
       const [segRows] = await pool.execute(
         `SELECT 1 FROM provider_schedule_event_attendance_segments WHERE event_id = ? LIMIT 1`,
         [eid]
@@ -367,7 +430,7 @@ async function syncCompensationClaimsUnlocked({
 
     // Once segments exist (or meeting completed), never fall back to full scheduled duration.
     const useScheduledFallback = false; // Invitations alone never establish payable attendance.
-    if (!minutesByUser.size && !(useScheduledFallback && meetingEnded && scheduledMinutes >= 1)) {
+    if (!cpa && !minutesByUser.size && !(useScheduledFallback && meetingEnded && scheduledMinutes >= 1)) {
       return { ok: true, skipped: true, error: 'waiting_for_attendance_or_end', results: [] };
     }
 
@@ -376,13 +439,30 @@ async function syncCompensationClaimsUnlocked({
     try {
       const [logs] = await pool.execute('SELECT id,platform,reason FROM manual_meeting_logs WHERE event_id=?',[eid]);
       manualLog = logs[0] || null;
-      if (manualLog) [manualAttendees] = await pool.execute('SELECT user_id,claim_policy,covered_claim_id FROM manual_meeting_log_attendees WHERE log_id=?',[manualLog.id]);
+      if (manualLog) [manualAttendees] = await pool.execute('SELECT user_id,minutes,claim_policy,covered_claim_id FROM manual_meeting_log_attendees WHERE log_id=?',[manualLog.id]);
     } catch (error) { if (error.code !== 'ER_NO_SUCH_TABLE') throw error; }
-    if(!manualLog && staffMeetingNeedsFinalization(row))return {ok:true,skipped:true,error:'in_person_time_confirmation_required',results:[]};
+    const needsFinalization=!manualLog && staffMeetingNeedsFinalization(row);
+    if(!previewCpa && needsFinalization)return {ok:true,skipped:true,error:'in_person_time_confirmation_required',results:[]};
     const meetingSubtype = normalizeMeetingSubtype(row.meeting_subtype ?? row.meetingSubtype);
     const results = [];
+    if(cpa) for(const person of [...cpaSegments,...manualAttendees]) {
+      if(Number(person.user_id)>0)participantIds.add(Number(person.user_id));
+    }
     for (const uid of participantIds) {
-      if (training && onlyTrainingUserId && uid !== onlyTrainingUserId) continue;
+      if (onlyTrainingUserId && uid !== Number(onlyTrainingUserId)) continue;
+      if(cpa){
+        const review=await evaluateCpaParticipant({event:row,userId:uid,claimDate,scheduledMinutes,needsFinalization,
+          rollupMinutes:minutesByUser.get(uid)||0,segments:cpaSegments,manual:manualAttendees.find(p=>Number(p.user_id)===uid)});
+        if(previewCpa){results.push(review);continue;}
+        if(review.skipped){results.push({userId:uid,ok:review.ok,skipped:true,error:review.error,claimId:review.claimId});continue;}
+        const payload=buildPayload({event:row,meetingType,serviceCode:review.serviceCode,
+          payRateSource:uid===hostId?'admin_time':'meeting',totalMinutes:review.minutes});
+        payload.totalMinutes=review.minutes;
+        payload.attendanceSource=review.attendanceSource;
+        if(manualLog)payload.manualMeetingLogId=manualLog.id;
+        results.push(await upsertClaim({agencyId,userId:uid,actorUserId,claimDate,payload}));
+        continue;
+      }
       const required = training && trainingPreferences.some(p=>Number(p.user_id)===uid && Number(p.is_required)===1);
       if (training && !trainingPayIncludes(trainingPayPolicy(row), required)) {
         results.push({userId:uid,ok:true,skipped:true,error:trainingPayPolicy(row)==='unpaid' ? 'unpaid_training' : 'optional_training'});
