@@ -356,7 +356,24 @@ it('opens the treating provider’s default from Note needed and reaches the pra
   mockRoute.query = {billingScope: '1', billingSection: 'claims'};
   payload.claims = [{agency_id: 1, client_id: 12, key: 'session:61', stage: 'note_needed',
     service_code: 'H0004', provider_user_id: 14, provider_name: 'Riley Clinician', assigned_supervisor_names: 'Avery Mentor'}];
-  api.get.mockImplementation(async path => ({data: path.endsWith('/claim-billing-mode') ? {mode: 'self', supervisors: []} : payload}));
+  const responses = {
+    '/medical-billing/workspace': payload,
+    '/medical-billing/billing-suggestions': {items: []},
+    '/medical-billing/claim-billing-mode': {mode: 'self', supervisors: []},
+    '/medical-billing/service-codes': {items: []},
+    '/medical-billing/service-fees': {agreement: null, history: [], activationEnabled: false, canEdit: false},
+    '/medical-billing/eligibility-automation': {
+      policy: null, clients: [], nextAfter: null, totals: {enrolled: 0}, offices: [], usage: [], recent: [],
+      workerEnabled: false, connectionReady: false, accountLimit: null,
+      intake: {enabled: false, workerEnabled: false, officeId: null, billingQueueConfigured: false, jobs: []}
+    },
+    '/medical-billing/supervised-payer-policies': {items: []},
+    '/medical-billing/supervised-provider-readiness': {providers: []}
+  };
+  api.get.mockImplementation(async path => {
+    if (!Object.hasOwn(responses, path)) throw new Error('Missing billing test response for ' + path);
+    return {data: responses[path]};
+  });
   const wrapper = mount(BillingWorkspaceView);
   await flushPromises();
   expect(wrapper.get('tbody').text()).toContain('Avery Mentor');
@@ -372,6 +389,9 @@ it('opens the treating provider’s default from Note needed and reaches the pra
   await button(drawer, 'Open payer billing settings').trigger('click');
   await flushPromises();
   expect(router.replace).toHaveBeenCalledWith({query: expect.objectContaining({billingSection: 'settings', billingScope: '1'})});
+  expect(wrapper.get('[aria-labelledby="eligibility-automation-title"]').text()).toContain('0 clients enrolled');
+  expect(wrapper.get('[aria-label="Supervised billing policies"]').text()).toContain('New payer/product policy');
+  expect(api.get.mock.calls.map(([path]) => path).filter(path => !Object.hasOwn(responses, path))).toEqual([]);
   expect(api.post).not.toHaveBeenCalled();
   wrapper.unmount();
 });
