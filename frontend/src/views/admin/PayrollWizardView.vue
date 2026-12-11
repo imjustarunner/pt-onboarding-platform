@@ -36,7 +36,6 @@
       </div>
     </div>
 
-    <AuricwellSessionReview v-if="selectedPeriodId" :key="selectedPeriodId" :period-id="selectedPeriodId" />
     <div v-if="pageError" class="pw-error">{{ pageError }}</div>
     <div v-if="loading" class="pw-loading">Loading wizard…</div>
 
@@ -289,6 +288,8 @@
             <!-- Generic guided steps -->
             <template v-else>
               <PayrollWizardEmpty v-if="missingPriorReport && !Object.keys(importErrors).length" title="No catch-up report to review" message="No report was uploaded for this prior period. Continue to the next review." />
+              <AuricwellSessionReview v-else-if="currentStep?.key === 'auricwell_services'" :key="selectedPeriodId" :period-id="selectedPeriodId"
+                @readiness="onAuricwellReadiness" @changed="onAuricwellChanged" />
               <!-- Inline Raw Import panel -->
               <template v-else-if="showRawPanel">
                 <div class="pw-inline-panel pw-inline-panel--guided">
@@ -906,7 +907,7 @@ const iconSubmit = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" 
 const phasesAll = [
   { key: 'uploads', title: 'Upload Reports', subtitle: 'Current + prior catch-up files', icon: iconCalendar, stepKeys: ['upload_reports'] },
   { key: 'prior', title: 'Prior Catch-up', subtitle: 'Draft audit Run 2 & 3', icon: iconReview, stepKeys: ['draft_audit_prior', 'draft_audit_two_ago', 'batch_catchup'] },
-  { key: 'review', title: 'Review Data', subtitle: 'Drafts, missed appts & codes', icon: iconAdjust, stepKeys: ['drafts', 'missed_appts', 'h0031', 'h0032', 'h2014', '90853', 'h2032'] },
+  { key: 'review', title: 'Review Data', subtitle: 'Drafts, missed appts & codes', icon: iconAdjust, stepKeys: ['drafts', 'auricwell_services', 'missed_appts', 'h0031', 'h0032', 'h2014', '90853', 'h2032'] },
   { key: 'stage', title: 'Adjustments', subtitle: 'Claims, stage & to-dos', icon: iconPreview, stepKeys: ['claims', 'stage'] },
   { key: 'compliance', title: 'Compliance', subtitle: 'Late notes & session limits', icon: iconCompliance, stepKeys: ['compliance'] },
   { key: 'submit', title: 'Run & Post', subtitle: 'Calculate and publish', icon: iconSubmit, stepKeys: ['run', 'preview', 'post'] }
@@ -952,6 +953,12 @@ const stepsAll = [
     actions: [
       { id: 'open_raw', label: 'Review Draft Audit', primary: true, open: 'raw', mode: 'draft_audit' },
     ],
+    skippable: false
+  },
+  {
+    key: 'auricwell_services',
+    title: 'AuricWell services',
+    description: 'Review payroll exceptions and compare services with the imported billing report.',
     skippable: false
   },
   {
@@ -1108,17 +1115,13 @@ const stepsAll = [
   }
 ];
 
-const phases = computed(() =>
-  complianceUnlocked.value
-    ? phasesAll
-    : phasesAll.filter((p) => p.key !== 'compliance')
-);
+const phases = computed(() => phasesAll
+  .filter(p => p.key !== 'compliance' || complianceUnlocked.value)
+  .map(p => ({ ...p, stepKeys: p.stepKeys.filter(key => steps.value.some(s => s.key === key)) })));
 
-const steps = computed(() =>
-  complianceUnlocked.value
-    ? stepsAll
-    : stepsAll.filter((s) => s.key !== 'compliance')
-);
+const usesAuricwell = computed(() => selectedPeriod.value?.auricwellServiceReview === true);
+const steps = computed(() => stepsAll.filter(s =>
+  (s.key !== 'compliance' || complianceUnlocked.value) && (s.key !== 'auricwell_services' || usesAuricwell.value)));
 
 const currentStep = computed(() => steps.value[stepIdx.value] || steps.value[0]);
 
@@ -1218,7 +1221,7 @@ const currentReview = computed(() => reviewStates.value[currentStep.value?.key])
 const stepIsLoading = computed(() => {
   if (Object.keys(importErrors.value).length || missingPriorReport.value) return false;
   const key = currentStep.value?.key;
-  if (!payrollRawStepModes[key] && !['batch_catchup','claims','stage','preview'].includes(key)) return false;
+  if (!payrollRawStepModes[key] && !['batch_catchup','claims','stage','preview','auricwell_services'].includes(key)) return false;
   return !currentReview.value || currentReview.value.loading || currentReview.value.saving;
 });
 const continueBlocker = computed(() => {
@@ -1228,7 +1231,7 @@ const continueBlocker = computed(() => {
   if (importError) return importError;
   if (key === 'upload_reports') return loadingExistingImports.value ? 'Checking uploaded reports…' : !existingImports.value.current ? 'Upload the current payroll report before continuing.' : Object.values(uploadFiles.value).some(Boolean) ? 'Upload or clear the selected files before continuing.' : '';
   if (missingPriorReport.value) return loadingExistingImports.value ? 'Checking catch-up reports…' : '';
-  if (payrollRawStepModes[key] || ['batch_catchup', 'claims'].includes(key)) return payrollReviewBlocker(currentReview.value);
+  if (payrollRawStepModes[key] || ['batch_catchup', 'claims', 'auricwell_services'].includes(key)) return payrollReviewBlocker(currentReview.value);
   if (key === 'run') return supervisionReadiness.value && !supervisionReadiness.value.ready ? payrollReviewBlocker(supervisionReadiness.value,'Resolve supervision conflicts before calculating payroll.') : canSeeRunResults.value ? '' : 'Run Payroll to calculate this period before continuing.';
   if (key === 'preview') return canSeeRunResults.value ? payrollReviewBlocker(currentReview.value) : 'Run Payroll before opening Preview Post.';
   if (key === 'post') return isPeriodPosted.value ? '' : !postPrerequisitesReady.value ? 'The payroll inputs changed or a review is unfinished. Complete the required reviews before posting.' : 'Post Payroll successfully before finishing.';
@@ -1255,6 +1258,15 @@ const invalidateFromStep = key => {
 const onStepReadiness = (key, state) => {
   reviewStates.value = { ...reviewStates.value, [key]: state };
   if (!state.loading && !state.saving && !state.error && Number(state.pendingCount)>0) invalidateFromStep(key);
+};
+const onAuricwellReadiness = state => {
+  if (Number(state.periodId) === Number(selectedPeriodId.value)) onStepReadiness('auricwell_services', state);
+};
+const onAuricwellChanged = async state => {
+  if (Number(state.periodId) !== Number(selectedPeriodId.value)) return;
+  invalidateFromStep('auricwell_services');
+  await loadPeriodDetails();
+  await saveProgress();
 };
 const firstUnreviewedPrerequisite = computed(() => steps.value.findIndex(s => s.key !== 'compliance' && !['post'].includes(s.key) && !reviewCompleted(s.key)));
 const postPrerequisitesReady = computed(() => isPeriodPosted.value || firstUnreviewedPrerequisite.value < 0);
