@@ -13,8 +13,9 @@ it('recovers a four-item self share after the disclosure fails and the chart reo
   localStorage.setItem('user',JSON.stringify({id:41}));
   const person={id:3,kind:'client',name:'QA Client',email:'self@example.invalid',forms:true};
   const forms=[{key:'phq9',title:'PHQ-9 client self-report',instrumentId:'phq9'},{key:'gad7',title:'GAD-7 client self-report',instrumentId:'gad7'}];
+  let reviewedHash='same';
   api.get.mockImplementation(async url=>({data:url==='/client-updates/status'?{enabled:true}:
-    url.includes('/preview/smart/')?{context:{contentHash:'same'}}:url.includes('/enrollment-portal/')?{recipients:[person],documents:forms}:
+    url.includes('/preview/smart/')?{context:{contentHash:reviewedHash}}:url.includes('/enrollment-portal/')?{recipients:[person],documents:forms}:
     url.endsWith('/updates/catalog')?{recipients:[person],portalSteps:[{key:'insurance',title:'Insurance card'}]}:{}}));
   let interrupted=true;
   api.post.mockImplementation(async url=>{
@@ -33,6 +34,11 @@ it('recovers a four-item self share after the disclosure fails and the chart reo
   expect(wrapper.text()).toContain('Assigned · PHQ-9 client self-report');
   expect(wrapper.text()).toContain('Assigned · GAD-7 client self-report');
   expect(wrapper.get('.review-selection').text()).toContain('Insurance card');
+  reviewedHash='changed';
+  await sendButton().trigger('click');await flushPromises();
+  expect(wrapper.text()).toContain('The form changed. Open its preview again');
+  expect(api.post.mock.calls.filter(([url])=>url.endsWith('/smart-form'))).toHaveLength(1);
+  reviewedHash='same';
   await sendButton().trigger('click');await flushPromises();
   const calls=api.post.mock.calls.map(([url])=>url);
   expect(calls.filter(url=>url.endsWith('/assignments'))).toHaveLength(1);

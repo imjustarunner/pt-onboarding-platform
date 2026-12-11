@@ -444,6 +444,17 @@ export async function assignClientUpdateToPortal(requestId, { actorUserId, guard
 }
 
 /** Bind the current living disclosure, never a legacy PDF with a similar name. */
+export async function existingDisclosureItems(connection,{agencyId,clientId,guardianUserId}) {
+  const [items]=await connection.execute(`SELECT r.id AS request_id,r.packet_public_key,i.reference_key,i.title,i.item_type,i.status,
+      JSON_EXTRACT(packet.custom_messages,'$.disclosureSchoolCityId') AS disclosure_school_city_id,
+      JSON_UNQUOTE(JSON_EXTRACT(packet.custom_messages,'$.disclosureAgencyRoster')) AS disclosure_agency_roster,
+      EXISTS(SELECT 1 FROM intake_submissions s JOIN intake_links l ON l.id=s.intake_link_id WHERE l.public_key=CAST(r.packet_public_key AS BINARY) AND s.submitted_at IS NOT NULL) AS submitted
+      FROM client_update_requests r JOIN client_update_items i ON i.request_id=r.id
+      LEFT JOIN intake_links packet ON packet.public_key=CAST(r.packet_public_key AS BINARY)
+      WHERE r.agency_id=? AND r.client_id=? AND r.guardian_user_id=? AND r.status IN ('sent','in_progress')`,[agencyId,clientId,guardianUserId]);
+  return items;
+}
+
 export async function assignSmartDisclosureToPortal({agencyId,clientId,guardianUserId,locale,contentHash,actorUserId,assignedTeamOnly=false,agencyWide=false,schoolCityId,useRecordedAuthority=false}) {
   assertEnabled();
   if(!['en','es'].includes(locale)||!/^[a-f0-9]{40}$/.test(String(contentHash||'')))throw fail(400,'Review the current disclosure and language before assigning it.');
@@ -470,13 +481,7 @@ export async function assignSmartDisclosureToPortal({agencyId,clientId,guardianU
     const [[link]]=await connection.execute('SELECT access_enabled,permissions_json FROM client_guardians WHERE client_id=? AND guardian_user_id=? FOR UPDATE',[clientId,guardianUserId]);
     if(Number(link?.access_enabled)!==1||ClientGuardian.isNoView(link.permissions_json))throw fail(403,'This account is no longer authorized for clinical documents.');
     if (useRecordedAuthority && !hasRecordedGuardianSigningAuthority(link)) throw fail(409, 'Review and confirm the recipient’s signing authority.');
-    const [items]=await connection.execute(`SELECT r.id AS request_id,r.packet_public_key,i.reference_key,i.title,i.item_type,i.status,
-      JSON_EXTRACT(packet.custom_messages,'$.disclosureSchoolCityId') AS disclosure_school_city_id,
-      JSON_UNQUOTE(JSON_EXTRACT(packet.custom_messages,'$.disclosureAgencyRoster')) AS disclosure_agency_roster,
-      EXISTS(SELECT 1 FROM intake_submissions s JOIN intake_links l ON l.id=s.intake_link_id WHERE l.public_key=CAST(r.packet_public_key AS BINARY) AND s.submitted_at IS NOT NULL) AS submitted
-      FROM client_update_requests r JOIN client_update_items i ON i.request_id=r.id
-      LEFT JOIN intake_links packet ON packet.public_key=CAST(r.packet_public_key AS BINARY)
-      WHERE r.agency_id=? AND r.client_id=? AND r.guardian_user_id=? AND r.status IN ('sent','in_progress')`,[agencyId,clientId,guardianUserId]);
+    const items=await existingDisclosureItems(connection,{agencyId,clientId,guardianUserId});
     const disclosureItem=item=>item.item_type==='document'&&Boolean(Number(item.disclosure_school_city_id))===Boolean(school)
       && (item.disclosure_agency_roster === 'true') === agencyWide
       &&(/^(smart_disclosure:)/.test(item.reference_key)||/disclosure|divulgaci[oó]n/i.test(item.title));

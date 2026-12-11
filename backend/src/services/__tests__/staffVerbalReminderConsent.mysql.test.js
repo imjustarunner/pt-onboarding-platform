@@ -196,6 +196,32 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     for (const [message] of send.mock.calls) await expect(prepareSmsDelivery(message)).rejects.toMatchObject({ code: 'sms_opted_out' });
   });
 
+  it('retains both line-specific confirmation receipts after one transport fails and staff retry',async()=>{
+    for(const sender of Object.values(runtime.senders))Object.assign(sender.registration,{
+      verbalClientTextConsentApproved:true,verbalClientTextConsentVersion:VERBAL_CLIENT_TEXT_CONSENT_VERSION});
+    send.mockImplementation(async message=>{if(message.purpose==='care')throw Error('Synthetic sender failure');return {sid:'captured'};});
+    const combined={...input(),purpose:'both',version:VERBAL_CLIENT_TEXT_CONSENT_VERSION,
+      disclosure:verbalClientTextDisclosure({name:'Synthetic Practice'},registration)};
+    const submit=()=>recordStaffCombinedTextConsent({user,clientId:101,input:combined,sendConfirmation:send,refreshReminders:refresh});
+    const first=await submit();
+    expect(first.outcomes.reminders).toMatchObject({activated:true,confirmation:'accepted'});
+    expect(first.outcomes.care).toMatchObject({activated:true,confirmation:'review'});
+    await submit();
+    const context=await staffReminderConsentContext(user,101);
+    expect(context.recipients[0].textChoices.reminders.confirmation).toBe('accepted');
+    expect(context.recipients[0].textChoices.care.confirmation).toBe('review');
+    expect(send.mock.calls.map(([message])=>message.purpose)).toEqual(['reminders','care']);
+    const report=await readFile(new URL('../../scripts/reportPortalVerbalConsent.sql',import.meta.url),'utf8');
+    const db=await runtime.db.getConnection();
+    try {
+      await db.query('SET @practice=2');
+      const [results]=await db.query(report);
+      expect(results.filter(Array.isArray).at(-1)).toEqual([{finding:'Both activations recorded',agreements:1}]);
+      await db.query('SET @practice=99');
+      expect((await db.query(report))[0].filter(Array.isArray).flat()).toEqual([]);
+    } finally {db.release();}
+  });
+
   it('saves one combined attestation on both lines and resumes each without duplicate welcome texts', async () => {
     const combined = {
       ...input(), purpose: 'both', version: VERBAL_CLIENT_TEXT_CONSENT_VERSION,

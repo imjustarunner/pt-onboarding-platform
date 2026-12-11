@@ -290,7 +290,7 @@ function isSelected(item){
   return idsFor(item.group).includes(item.id);
 }
 function toggleItem(item,on){
-  if(item.assignable===false)return;
+  if(retry.value || item.assignable===false)return;
   authority.value=false;
   if(item.group==='portalSteps' && item.id==='payment')authorizationOnlyPackage.value=false;
   if(item.group==='release'){
@@ -394,7 +394,7 @@ async function assignProviderDisclosure() {
 const visiblePackages=computed(()=>packages.value.filter(p=>!packageFilter.value || Number(p.school_only)));
 const packageSize=p=>['documents','assessments','portalSteps','foundationKeys'].reduce((n,k)=>n+(p.selection_json?.[k]?.length || 0),0);
 async function usePackage(pkg){
-  if(saving.value || attemptedDelivery.value)return;
+  if(saving.value || retry.value || attemptedDelivery.value)return;
   const stored=pkg.selection_json;
   const paymentSteps=stored.portalSteps || [];
   const useCurrentPayment=catalog.portalSteps.some(step=>step.key==='payment');
@@ -426,7 +426,7 @@ async function usePackage(pkg){
 }
 const refreshAvailable = computed(() => enabled.value && props.clinicalMode==='full' && clinicalCatalog.value?.refreshFoundationKeys?.length);
 async function useRefreshPackage(){
-  if(saving.value || attemptedDelivery.value)return;
+  if(saving.value || retry.value || attemptedDelivery.value)return;
   clearSelection();
   clinicalAction.value='complete';
   clinical.foundationKeys.value=[...clinicalCatalog.value.refreshFoundationKeys];
@@ -630,6 +630,8 @@ const retryMatches = computed(() => {
   if (!draft) return true;
   if (draft.recipient.id!==chosen.value?.id || draft.recipient.kind!==chosen.value?.kind) return false;
   const visible=new Set(selectedItems.value.map(item=>item.group+':'+item.id));
+  const expected=Object.values(draft.selected).reduce((count,ids)=>count+ids.length,0)+draft.smart.length+draft.foundations.length;
+  if(visible.size!==expected || Object.keys(draft.context).some(key=>context[key]!==draft.context[key]) || clinicalAction.value!==draft.action)return false;
   return Object.entries(draft.selected).every(([group,ids])=>ids.every(id=>visible.has(group+':'+id)))
     && draft.foundations.every(id=>visible.has('foundation:'+id)) && draft.smart.every(id=>visible.has('smart:'+id));
 });
@@ -656,6 +658,7 @@ async function send({ directDisclosure = false } = {}) {
     const reviewedSmartForms = [];
     for(const key of smartKeys.value){
       const {data}=await api.get(`/clients/${clientId}/updates/preview/smart/${key}`,{params:{locale:requestContext.locale}});
+      if(current!==generation)return;
       const previewHash=previewedSmart.get(key+':'+requestContext.locale);
       if(previewHash && previewHash!==data.context?.contentHash){
         if(current===generation)error.value='The form changed. Open its preview again before assigning.';

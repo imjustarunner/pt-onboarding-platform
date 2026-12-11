@@ -150,7 +150,8 @@ async function textChoice(client, person, purpose, program, row, stopped) {
         if (state === 'verbal' && matched) {
           const [[receipt]] = await pool.execute(`SELECT metadata FROM user_activity_log
             WHERE action_type='staff_verbal_reminder_confirmation' AND agency_id=?
-              AND JSON_EXTRACT(metadata,'$.consentEventId')=? ORDER BY id DESC LIMIT 1`, [client.agency_id, matched.consentEventId]);
+              AND JSON_EXTRACT(metadata,'$.consentEventId')=?
+              ORDER BY JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.confirmation')) IN ('accepted','review') DESC, id DESC LIMIT 1`, [client.agency_id, matched.consentEventId]);
           confirmation = parse(receipt?.metadata).confirmation || 'review';
         }
       }

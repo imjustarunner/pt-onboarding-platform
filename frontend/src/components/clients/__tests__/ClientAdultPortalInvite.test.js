@@ -19,6 +19,12 @@ it.each([['sent','Invitation sent'],['pending','Invitation pending delivery'],['
  }
  expect(api.post).not.toHaveBeenCalled();
 });
+it('shows an expired setup link and the previous recipient address beside deliberate resend',async()=>{
+ fixture([{...own,setup_link_expired:1,invitation_receipt:{status:'sent',at:'2026-10-08T19:00:00Z',address:'previous@example.invalid'}}]);
+ const w=mount(OwnPortal,{props:{clientId:12,agencyId:2}});await flushPromises();
+ expect(w.text()).toContain('Setup link expired');expect(w.text()).toContain('previous@example.invalid');
+ expect(w.text()).toContain('Resend client invitation');expect(api.post).not.toHaveBeenCalled();w.unmount();
+});
 it('shows saved email without sending, then prepares and invites only the explicitly confirmed adult',async()=>{
  api.post.mockResolvedValueOnce({data:{guardianUser:{id:50}}}).mockResolvedValueOnce({data:{recipients:[{...recipient,guardianUserId:77},recipient]}}).mockResolvedValueOnce({data:{status:'sent'}});
  const w=mount(OwnPortal,{props:{clientId:12,agencyId:2}});await flushPromises();expect(w.text()).toContain(client.email);expect(api.post).not.toHaveBeenCalled();expect(button(w).attributes('disabled')).toBeDefined();

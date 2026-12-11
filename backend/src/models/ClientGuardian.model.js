@@ -54,6 +54,11 @@ class ClientGuardian {
          u.last_name,
          u.email,
          COALESCE(NULLIF(u.phone_number,''), NULLIF(u.personal_phone,''), NULLIF(u.work_phone,'')) AS phone,
+         (u.passwordless_token_purpose='setup' AND NULLIF(u.passwordless_token,'') IS NOT NULL) AS has_setup_link,
+         CASE WHEN u.passwordless_token_purpose='setup' AND NULLIF(u.passwordless_token,'') IS NOT NULL AND u.passwordless_token_expires_at IS NOT NULL
+           THEN u.passwordless_token_expires_at <= UTC_TIMESTAMP()
+           WHEN NULLIF(u.temporary_password_hash,'') IS NOT NULL AND u.temporary_password_expires_at IS NOT NULL
+           THEN u.temporary_password_expires_at <= UTC_TIMESTAMP() ELSE 0 END AS setup_link_expired,
          u.profile_photo_path,
          u.status,
          u.is_active,
