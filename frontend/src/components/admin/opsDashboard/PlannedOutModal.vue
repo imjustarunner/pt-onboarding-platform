@@ -1,9 +1,9 @@
 <template>
-  <div class="pom-backdrop" @click.self="$emit('close')">
-    <div class="pom" role="dialog" aria-modal="true" aria-labelledby="pom-title">
+  <Teleport to="body">
+    <dialog ref="dialog" class="pom-dialog" aria-labelledby="pom-title" @cancel.prevent="close">
       <header class="pom-head">
         <h3 id="pom-title">Submit planned out</h3>
-        <button type="button" class="pom-x" aria-label="Close" @click="$emit('close')">×</button>
+        <button type="button" class="pom-x" aria-label="Close" :disabled="saving" @click="close">×</button>
       </header>
 
       <form v-if="!savedCancellation && !preflight" class="pom-form" @submit.prevent="submit">
@@ -61,7 +61,7 @@
         </div>
 
         <p v-if="spanType !== 'all_day'" class="pom-tz-note">
-          Times are in your local time zone — <strong>{{ myTimezoneLabel }}</strong>. Everyone else will see this converted to their own time zone.
+          Times are in <strong>{{ myTimezoneLabel }}</strong>.
         </p>
         <p v-if="selectedWhen" class="pom-info" role="status">Planned out: <strong>{{ selectedWhen }}</strong></p>
 
@@ -122,7 +122,7 @@
         </p>
 
         <footer class="pom-foot">
-          <button type="button" class="btn ghost" @click="$emit('close')">Cancel</button>
+          <button type="button" class="btn ghost" :disabled="saving" @click="close">Cancel</button>
           <button type="submit" class="btn primary" :disabled="saving">
             {{ saving ? 'Saving…' : availability === 'unavailable' && cancelScopes.length ? 'Review affected items' : 'Submit planned out' }}
           </button>
@@ -146,35 +146,45 @@
       </section>
       <section v-else class="pom-form"><p role="alert">{{ error }}</p><button type="button" class="btn primary" @click="showResume=true">Continue saved cancellations</button><button type="button" @click="emit('created');emit('close')">Close and follow up later</button></section>
       <DayCancellationDialog v-if="showResume" :provider-id="savedCancellation.providerId" :agency-id="Number(selectedAgencyIds[0] || agencyId)" :date="savedCancellation.date" :review-token="savedCancellation.token" @close="showResume=false" @saved="emit('created');emit('close')" />
-    </div>
-  </div>
+    </dialog>
+  </Teleport>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import api from '../../../services/api';
 import { detectLocalTimezone, timezoneLabelFor, zonedDatetimeLocalToIso } from '../../../utils/timezones.js';
-import { defineAsyncComponent } from 'vue';
 const DayCancellationDialog = defineAsyncComponent(() => import('../../schedule/DayCancellationDialog.vue'));
 import { formatPlannedOutWhen } from '../../../utils/plannedOuts.js';
 
 const props = defineProps({
   agencyId: { type: [Number, String], required: true },
   userId: { type: [Number,String], default:null }, initialDate: String, timeZone: String,
-  agencyOptions: { type: Array, default: () => [] }, initialAgencyIds: { type: Array, default: () => [] }
+  agencyOptions: { type: Array, default: () => [] }, initialAgencyIds: Array
 });
 
 const emit = defineEmits(['close', 'created']);
+const dialog = ref(null);
+onMounted(() => {
+  if (typeof dialog.value?.showModal === 'function') dialog.value.showModal();
+  else dialog.value?.setAttribute('open', '');
+});
+
+function close() {
+  if (saving.value) return;
+  if (savedCancellation.value) emit('created');
+  emit('close');
+}
 
 const myTimezone = props.timeZone || detectLocalTimezone();
-const selectedAgencyIds = ref(props.initialAgencyIds.length ? [...props.initialAgencyIds] : props.agencyOptions.map(agency => agency.id));
+const selectedAgencyIds = ref([...(props.initialAgencyIds ?? props.agencyOptions.map(agency => agency.id))]);
 const myTimezoneLabel = timezoneLabelFor(myTimezone);
 const agencyName = id => props.agencyOptions.find(agency => agency.id === Number(id))?.label;
 
 const spanType = ref(props.initialDate ? 'all_day' : 'hours');
 const startLocal = ref('');
 const endLocal = ref('');
-const dayDate = ref('');
+const dayDate = ref(props.initialDate || '');
 const halfDayPart = ref('am');
 const startDate = ref(props.initialDate || '');
 const endDateInclusive = ref(props.initialDate || '');
@@ -298,21 +308,20 @@ async function confirmPlannedOut() {
 </script>
 
 <style scoped>
-.pom-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1200;
-  background: rgba(15, 23, 42, 0.45);
-  display: grid;
-  place-items: center;
-  padding: 16px;
-}
-.pom {
-  width: min(560px, 100%);
-  background: #fff;
+.pom-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: none;
   border-radius: 16px;
+  background: #fff;
+  color: inherit;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
-  overflow: hidden;
+  overflow-y: auto;
+}
+.pom-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
 }
 .pom-head {
   display: flex;

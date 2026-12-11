@@ -62,6 +62,20 @@ describe('personal attended meeting library',()=>{
   expect(result.meetings).toHaveLength(1);expect(result.meetings[0]).toMatchObject({type:'team',participants:[{user_id:10,name:'Sam Jones'}]});
   expect(result.counts).toEqual({cpa:1,group_supervision:1});expect(result.total).toBe(1);
  });
+ it('drills from all administrative records into the CPA subset with matching counts', async () => {
+  const team = [
+   { id: 1, meeting_subtype: 'CPA', title: 'Onboarding' },
+   ...Array.from({ length: 13 }, (_, i) => ({ id: i + 2, meeting_subtype: 'mentorship', title: 'Mentor check-in' })),
+   { id: 15, meeting_subtype: 'town_hall', title: 'Town hall' }
+  ];
+  mocks.execute.mockImplementation(async (sql, args) => sql.includes('SELECT m.id') && args[0] === 'team' ? [team] : [[]]);
+  const allAdmin = await listMyMeetings({ agencyId: 2, userId: 10, category: 'administrative' });
+  const cpa = await listMyMeetings({ agencyId: 2, userId: 10, category: 'cpa' });
+  expect(allAdmin.total).toBe(14);
+  expect(cpa.total).toBe(1);
+  expect(cpa.counts).toEqual(allAdmin.counts);
+  expect(cpa.meetings[0].title).toBe('Onboarding');
+ });
  it.each([
   ['supervision',{session_type:'group'},'group_supervision'],['supervision',{session_type:'individual'},'supervision'],
   ['team',{kind:'HUDDLE',meeting_subtype:'general'},'huddle'],['team',{meeting_subtype:'cpa'},'cpa'],

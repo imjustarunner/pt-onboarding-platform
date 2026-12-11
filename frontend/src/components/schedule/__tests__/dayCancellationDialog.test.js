@@ -62,6 +62,24 @@ afterEach(() => {
 });
 
 describe('day cancellation review', () => {
+  it('opens Planned Out as a separate modal for a date six days ahead', async () => {
+    wrapper = mount(Dialog, { props: { providerId: 7, agencyId: 2, date: '2026-10-19', timeZone: 'America/Denver' }, attachTo: document.body });
+    await flushPromises();
+    expect(button('Review day').element.disabled).toBe(true);
+    const absenceType = wrapper.findAll('select').find(select => select.text().includes('Nonurgent'));
+    await absenceType.setValue('false');
+    expect(button('Review day').element.disabled).toBe(true);
+    await button('Use Planned Out instead').trigger('click');
+    const modal = document.body.querySelector('dialog.pom-dialog');
+    expect(modal.open).toBe(true);
+    expect(modal.parentElement).toBe(document.body);
+    expect([...modal.querySelectorAll('input[type=date]')].map(input => input.value)).toEqual(['2026-10-19', '2026-10-19']);
+    expect(m.post).not.toHaveBeenCalled();
+    modal.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await flushPromises();
+    expect(document.body.querySelector('dialog.pom-dialog')).toBeNull();
+    expect(wrapper.find('dialog').element.open).toBe(true);
+  });
   it('starts a mobile single-appointment review with exactly one agency and appointment', async () => {
     const transport = {
       get: vi.fn().mockResolvedValue({data:{agencies:authorizedAgencies}}),

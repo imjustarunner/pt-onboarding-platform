@@ -102,16 +102,18 @@
             <button
               type="button"
               class="btn btn-primary btn-sm work-hours__vacation-btn"
-              :disabled="!agencyId"
+              :disabled="openingPlannedOut"
               data-testid="work-hours-set-vacation"
-              @click="showVacation = true"
+              @click="openPlannedOut"
             >
-              Schedule Planned Out
+              {{ openingPlannedOut ? 'Loading organizations…' : 'Schedule Planned Out' }}
             </button>
           </div>
           <p class="work-hours__help">
             Same-day “Out for the Day” / “Available · Logged out” from Logout status clear automatically after midnight.
           </p>
+          <p v-if="plannedOutError" class="error" role="alert">{{ plannedOutError }}</p>
+          <p v-if="plannedOutStatus" role="status">{{ plannedOutStatus }}</p>
           <ul v-if="upcomingOuts.length" class="work-hours__outs">
             <li v-for="o in upcomingOuts" :key="o.id">
               {{ formatOut(o) }}
@@ -121,14 +123,18 @@
               </span>
             </li>
           </ul>
-          <p v-else class="muted">No upcoming Planned Out notifications.</p>
+          <p v-else-if="agencyId" class="muted">No upcoming Planned Out notifications.</p>
         </section>
       </div>
     </div>
 
     <PlannedOutModal
-      v-if="showVacation && agencyId"
-      :agency-id="agencyId"
+      v-if="showVacation"
+      :agency-id="plannedOutAgencies[0].id"
+      :agency-options="plannedOutAgencies"
+      :initial-agency-ids="initialPlannedOutAgencies"
+      :user-id="userId"
+      :time-zone="scheduleTimeZone || timezone"
       @close="showVacation = false"
       @created="onVacationCreated"
     />
@@ -145,6 +151,7 @@ import { statusLabel } from '../../utils/plannedOuts.js';
 
 const props = defineProps({
   userId: { type: Number, required: true },
+  scheduleTimeZone: String,
   openByDefault: { type: Boolean, default: false },
   forceOpen: { type: Boolean, default: false }
 });
@@ -163,6 +170,11 @@ const rows = ref([]);
 const timezoneSource = ref('');
 const homeState = ref('');
 const showVacation = ref(false);
+const openingPlannedOut = ref(false);
+const plannedOutError = ref('');
+const plannedOutStatus = ref('');
+const plannedOutAgencies = ref([]);
+const initialPlannedOutAgencies = ref([]);
 const upcomingOuts = ref([]);
 
 const dayOptions = [
@@ -282,9 +294,46 @@ async function loadOuts() {
   }
 }
 
-function onVacationCreated() {
+async function openPlannedOut() {
+  const userId = props.userId;
+  openingPlannedOut.value = true;
+  plannedOutError.value = '';
+  plannedOutStatus.value = '';
+  try {
+    const { data } = await api.get(`/availability/providers/${userId}/day-cancellation/agencies`, {
+      skipGlobalLoading: true
+    });
+    if (userId !== props.userId) return;
+    plannedOutAgencies.value = (data?.agencies || []).map(agency => ({ id: Number(agency.id), label: agency.name }));
+    if (!plannedOutAgencies.value.length) {
+      plannedOutError.value = 'No organizations are available for Planned Out on this schedule.';
+      return;
+    }
+    const active = Number(agencyId.value);
+    initialPlannedOutAgencies.value = plannedOutAgencies.value.some(agency => agency.id === active)
+      ? [active]
+      : plannedOutAgencies.value.length === 1 ? [plannedOutAgencies.value[0].id] : [];
+    showVacation.value = true;
+  } catch (e) {
+    if (userId === props.userId) {
+      plannedOutError.value = e?.response?.data?.error?.message || 'Could not open Planned Out. Try again.';
+    }
+  } finally {
+    openingPlannedOut.value = false;
+  }
+}
+
+watch(() => props.userId, () => {
   showVacation.value = false;
+  plannedOutError.value = '';
+  plannedOutStatus.value = '';
+});
+
+function onVacationCreated(plannedOut) {
+  showVacation.value = false;
+  plannedOutStatus.value = plannedOut ? 'Planned Out submitted.' : 'Planned Out saved. Check the schedule for any follow-up.';
   loadOuts();
+  window.dispatchEvent(new Event('pt-schedule-refresh'));
 }
 
 const load = async () => {

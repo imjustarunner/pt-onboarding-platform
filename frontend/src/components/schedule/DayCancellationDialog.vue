@@ -97,9 +97,13 @@ function latestUrgentDay() {
   return shiftDate(today, 2);
 }
 const latestCancelDate = computed(latestUrgentDay);
-const dateTooFar = computed(() => urgent.value && dates.value.some(date => date > latestCancelDate.value));
+const restrictDates = computed(() => urgent.value || (!props.appointmentId && !props.schoolId));
+const dateTooFar = computed(() => restrictDates.value && dates.value.some(date => date > latestCancelDate.value));
+const plannedOutDate = computed(() => addDate.value > latestCancelDate.value
+  ? addDate.value
+  : dates.value.find(day => day > latestCancelDate.value) || props.date);
 function addDay() {
-  if (urgent.value && addDate.value > latestCancelDate.value) { error.value = 'Please use Planned Out.'; return; }
+  if (restrictDates.value && addDate.value > latestCancelDate.value) { error.value = 'Please use Planned Out.'; return; }
   if (addDate.value && !dates.value.includes(addDate.value) && dates.value.length < 14) dates.value = [...dates.value, addDate.value].sort();
   addDate.value = '';
 }
@@ -226,11 +230,11 @@ async function apply(retryFailed = false) {
         </p>
         <label class="day-field">{{ appointmentId ? 'Cancellation type' : 'Absence type' }} <select v-model="urgent" @change="reasonCategory = urgent ? 'provider_unavailable' : 'facility'; followUpAction = 'none'"><option :value="true">Urgent — sickness, weather, unexpected absence</option><option :value="false">Nonurgent — planned cancellation</option></select></label>
         <p>Each selected recipient gets the email you review below. Parents who already opted into texts also get a short text with the portal link. Replies go to support, with support and any supervisor copied. The letter does not mention rescheduling unless you add that yourself.</p>
-        <p v-if="urgent && dateTooFar" class="day-error" role="alert">Please use Planned Out. Cancel Day is only for today, tomorrow, and the next day.</p>
+        <p v-if="dateTooFar" class="day-error" role="alert">Please use Planned Out. Cancel Day is only for today, tomorrow, and the next day.</p>
         <div class="reason-choices" role="group" aria-label="Reason for the absence"><button v-for="reason in reasons" :key="reason.key" type="button" :aria-pressed="reasonKey === reason.key" @click="chooseReason(reason)">{{ reason.label }}</button></div>
         <p class="reason-preview">The letters will say this is {{ reasonKey === 'illness' ? 'because of illness' : reasonKey === 'family_emergency' ? 'because of a family emergency' : reasonKey === 'weather' ? 'because of weather' : reasonKey === 'personal_emergency' ? 'because of a personal emergency' : reasonKey === 'transportation' ? 'because of a transportation issue' : 'because of unforeseen circumstances' }}.</p>
         <fieldset><legend>Agencies to review</legend><label v-for="a in agencies" :key="a.id"><input v-model="selected" type="checkbox" :value="a.id"> {{ a.label }}</label></fieldset>
-        <label v-if="!appointmentId" class="day-field">Add another date <input v-model="addDate" type="date" :max="urgent ? latestCancelDate : undefined"></label><button v-if="!appointmentId" type="button" :disabled="!addDate || dates.length >= 14 || (urgent && addDate > latestCancelDate)" @click="addDay">Add date</button>
+        <label v-if="!appointmentId" class="day-field">Add another date <input v-model="addDate" type="date" :max="restrictDates ? latestCancelDate : undefined"></label><button v-if="!appointmentId" type="button" :disabled="!addDate || dates.length >= 14 || (restrictDates && addDate > latestCancelDate)" @click="addDay">Add date</button>
         <p v-for="date in dates" :key="date">{{ date }} <button v-if="dates.length > 1" type="button" @click="dates = dates.filter(d => d !== date)">Remove date</button></p>
         <label class="day-field">Notifications <select v-model="notificationMode"><option value="send">Review and send cancellation notifications</option><option value="none">Do not send now — create a to-do</option></select></label>
         <label v-if="notificationMode === 'none'" class="day-field">Follow-up note (internal record) <textarea v-model="suppressionReason" maxlength="500" rows="2" /></label>
@@ -346,7 +350,7 @@ async function apply(retryFailed = false) {
       <button v-else-if="plan.status === 'partial'" type="button" class="day-primary" :disabled="busy" @click="apply(true)">Retry failed items</button>
       <button v-if="!forwardMode && finished && plan.unsentFamilyNotices > 0" type="button" class="day-primary" :disabled="busy" @click="reviewUnsent">Review unsent family emails</button>
     </footer>
-    <PlannedOutModal v-if="showPlannedOut" :agency-id="selected[0]" :agency-options="agencies" :initial-agency-ids="selected" :user-id="providerId" :initial-date="date" :time-zone="timeZone" @close="showPlannedOut = false" @created="emit('saved'); close()" />
+    <PlannedOutModal v-if="showPlannedOut" :agency-id="selected[0]" :agency-options="agencies" :initial-agency-ids="selected" :user-id="providerId" :initial-date="plannedOutDate" :time-zone="timeZone" @close="showPlannedOut = false" @created="emit('saved'); close()" />
   </dialog>
 </template>
 <style scoped>

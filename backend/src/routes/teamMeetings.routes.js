@@ -1,3 +1,4 @@
+import { getStaffMeetingHistory, listStaffMeetingEmployees, listStaffMeetingHistory } from '../services/staffMeetingHistory.service.js';
 import { meetingNotificationChannelOptions, getMeetingNotificationCenter, putMeetingNotificationCenter, getMeetingEmailRecord, searchMeetingCommunications } from '../controllers/meetingCommunications.controller.js';
 import { listPendingInPersonMeetings, getInPersonFinalization, previewInPersonFinalization, saveInPersonFinalization } from '../controllers/scheduledMeetingFinalization.controller.js';
 import { meetingDialInController } from '../controllers/meetingDialIn.controller.js';
@@ -105,6 +106,20 @@ router.get('/my-meetings/:type/:id', getMyMeeting);
 router.get('/my-meetings/:type/:id/activity', getMyMeetingActivity);
 router.put('/my-meetings/:type/:id/personal-note', saveMyMeetingNote);
 router.post('/my-meetings/:type/:id/summary', retryMyMeetingSummary);
+// Organization meeting history uses normal staff authentication and read-only queries.
+const staffHistory = read => async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    if (req.teamMeetingInvitationAccess) return res.status(403).json({ error: { message: 'Staff sign-in required.' } });
+    res.json(await read(req.user, req.query, req.params.type, req.params.id));
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: { message: error.message } });
+    next(error);
+  }
+};
+router.get('/staff-history/employees', staffHistory(listStaffMeetingEmployees));
+router.get('/staff-history/:type/:id', staffHistory(getStaffMeetingHistory));
+router.get('/staff-history', staffHistory(listStaffMeetingHistory));
 router.get('/admin-log', listAdminMeetingsLog);
 router.get('/types', getMeetingTypeSettings);
 router.put('/types/:typeKey', putMeetingTypeSettings);
