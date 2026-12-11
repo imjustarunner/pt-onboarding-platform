@@ -2718,14 +2718,19 @@ export const createOfficeBookingRequest = async (req, res, next) => {
     if (clientId) await assertAppointmentClients(policyAgencyId, [{ clientId }], {
       providerUserId: requestedProviderId, serviceLocationId: req.body?.serviceLocationId
     });
+    const allowRoomExtension = req.body?.reviewReservedRoom === true;
     if (req.body?.backgroundBooking === true && clientId && !req.body?.appointmentId && !req.body?.appointmentSeriesId) {
       const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');
       const body={...req.body,agencyId:policyAgencyId,providerUserId:requestedProviderId};
       const prior=await appointmentBookingJobs.existing(req.user,body,{operation:'office_request'});
       if(prior)return res.status(202).json(prior);
-      const owned=await findOwnedOfficeSessionReservation({office:loc,roomId,clientId,providerId:requestedProviderId,
-        startAt,endAt,recurrence:normalizedRecurrence,occurrenceCount:bookedOccurrenceCount||1});
-      if(!owned)return res.status(202).json(await appointmentBookingJobs.queue(req.user,body,bookedOccurrenceCount||1,{operation:'office_request'}));
+      // Review explicit use of a held room before queueing. An unavailable
+      // first date should still let staff review the other recurring dates.
+      if (!allowRoomExtension) {
+        const owned = await findOwnedOfficeSessionReservation({ office: loc, roomId, clientId, providerId: requestedProviderId,
+          startAt, endAt, recurrence: normalizedRecurrence, occurrenceCount: bookedOccurrenceCount || 1 });
+        if (!owned) return res.status(202).json(await appointmentBookingJobs.queue(req.user, body, bookedOccurrenceCount || 1, { operation:'office_request' }));
+      }
     }
     if (req.body?.reviewBookingConflicts === true && req.body?.asyncOwnedSession === true
       && clientId && roomId && !req.body?.appointmentId && !req.body?.appointmentSeriesId) {
@@ -2747,7 +2752,7 @@ export const createOfficeBookingRequest = async (req, res, next) => {
         // Only book a subset here when using an existing room reservation.
         allowAvailableDates: req.body?.reviewReservedRoom === true,
         checkRoom: roomId && req.body?.reviewReservedRoom === true ? occurrence => reviewOwnedOfficeRoom({
-          office:loc,roomId,providerId:requestedProviderId,actorUserId:req.user.id
+          office:loc,roomId,providerId:requestedProviderId,actorUserId:req.user.id, recurrence:normalizedRecurrence, allowRoomExtension
         },occurrence) : undefined
       });
       if (!conflictReview) return;
@@ -2800,7 +2805,7 @@ export const createOfficeBookingRequest = async (req, res, next) => {
       timeZone: loc.timezone || 'America/Denver',
       includesBuffer: roomBlock.startAt !== startAt || roomBlock.endAt !== endAt
     } : undefined;
-    const ownedInput = { makeupForAppointmentId:req.body?.makeupForAppointmentId ?? null, learningSubjectKey:req.body?.learningSubjectKey ?? null, office: loc, roomId: room?.id || null,
+    const ownedInput = { allowRoomExtension, makeupForAppointmentId:req.body?.makeupForAppointmentId ?? null, learningSubjectKey:req.body?.learningSubjectKey ?? null, office: loc, roomId: room?.id || null,
       providerId: requestedProviderId, actorUserId: req.user.id, agencyId: policyAgencyId, clientId,
       startAt, endAt, recurrence: normalizedRecurrence, occurrenceCount: bookedOccurrenceCount || 1,
       ...validatedSelection, serviceLocationId: rawSelection.serviceLocationId || null, notes,

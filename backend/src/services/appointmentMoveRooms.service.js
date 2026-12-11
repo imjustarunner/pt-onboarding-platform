@@ -1,15 +1,13 @@
 import pool from '../config/database.js';
 import OfficeLocation from '../models/OfficeLocation.model.js';
 import OfficeScheduleMaterializer from './officeScheduleMaterializer.service.js';
-import { mysqlDateTimeForDateHour, parseUtcDate, utcToZonedMysqlWall } from '../utils/officeEventDateTime.util.js';
+import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { roomBlockForSession } from '../utils/officeSessionWindow.js';
 import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import { officeSessionGapSql } from '../utils/officeSessionGap.js';
 import { isOwnEmptyReservation, reservationWindowsCover } from '../utils/officeMoveReservation.js';
 import { parseMeetingSettings } from './meetingSettingsPolicy.js';
-import { validateOfficeSlotSeries } from './officeSlotSeries.service.js';
-import { hasPendingSoftHoldAt } from './officeRequestSoftHold.service.js';
-import { withinOfficeRecordWindow } from '../utils/officeRecordWindow.js';
+import { adjacentOfficeHour, canReserveExtension } from './officeRoomExtension.service.js';
 import { activeOfficeAppointmentStatuses, officeReservationVisitSql, projectOwnedOfficeRemainder } from '../utils/officeReservationRemainder.js';
 
 const ownerId = row => Number(row.booked_provider_id || row.assigned_provider_id);
@@ -23,39 +21,6 @@ export function isAssignedMoveReservation(row, providerId, agencyId, sourceEvent
   if (sourceEventId && (Number(context.officeSessionLeadEventId) === Number(sourceEventId)
       || Number(context.officeSessionBufferEventId) === Number(sourceEventId))) return !Number(row.has_appointment);
   return isOwnEmptyReservation(row, providerId, { forClientAppointment: true });
-}
-
-async function canReserveExtension(executor, { officeId, roomId, providerId, appointmentId, timeZone, extension }) {
-  const wall = utcToZonedMysqlWall(extension.startAt, timeZone);
-  const date = wall.slice(0, 10);
-  const hour = Number(wall.slice(11, 13));
-  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-  if (!withinOfficeRecordWindow(date, timeZone)) return false;
-  const [[visit]] = await executor.execute(`SELECT id FROM appointments WHERE room_id=? AND id<>?
-    AND start_at<? AND end_at>? AND status IN ${activeOfficeAppointmentStatuses} LIMIT 1`,
-  [roomId, appointmentId, extension.endAt, extension.startAt]);
-  if (visit) return false;
-  // A row may not have been generated yet for a standing assignment. Check
-  // legacy and standing assignments and pending requests before taking the hour.
-  const slot = await validateOfficeSlotSeries({
-    pool: executor, roomId, providerId, officeLocationId: officeId, startDate: date, weekday,
-    startHour: hour, endHour: hour + 1, recurrence: 'ONCE', officeTimeZone: timeZone, sessionBooking: true
-  });
-  return slot.ok && !await hasPendingSoftHoldAt({
-    officeLocationId: officeId, roomId, date, weekdayIndex: weekday,
-    startHour: hour, endHour: hour + 1, timeZone, executor
-  });
-}
-
-function adjacentOfficeHour(group, overlapping, block, startAt, endAt, timeZone) {
-  const wall = utcToZonedMysqlWall(block.startAt, timeZone);
-  const localEnd = utcToZonedMysqlWall(block.endAt, timeZone);
-  const finalHour = wall.slice(0, 10) === localEnd.slice(0, 10) ? Number(localEnd.slice(11, 13)) - 1 : 23;
-  const start = mysqlDateTimeForDateHour(wall.slice(0, 10), finalHour, timeZone);
-  if (!start || start <= startAt || start >= endAt || start <= block.startAt) return null;
-  if (group.some(row => +parseUtcDate(row.end_at) > +parseUtcDate(start))
-      || !reservationWindowsCover(overlapping, startAt, start)) return null;
-  return { startAt: start, endAt: block.endAt };
 }
 
 export function createAppointmentMoveRoomReader({

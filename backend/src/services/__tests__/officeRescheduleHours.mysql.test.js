@@ -10,11 +10,18 @@ vi.mock('../officeMoveEmail.service.js', () => ({ queueOfficeMoveReceipt: vi.fn(
 vi.mock('../appointmentStaffTools.service.js', () => ({ default: { authorizeEdit: vi.fn() } }));
 vi.mock('../clientSchedulingGuard.service.js', () => ({ withClientSchedulingLock: (_ids, work) => work() }));
 vi.mock('../appointment.service.js', () => ({ updateAppointment: vi.fn() }));
+vi.mock('../officeScheduleMaterializer.service.js', async importOriginal => ({
+  ...await importOriginal(), default: { materializeWeek: vi.fn() }
+}));
 vi.mock('../appointmentConflict.service.js', () => ({ assertAppointmentWindowAvailable: vi.fn() }));
 vi.mock('../../models/Appointment.model.js', () => ({ default: { findById: async id => {
   const [[a]] = await m.db.execute('SELECT * FROM appointments WHERE id=?', [id]);
   return { id: a.id, agencyId: 2, providerUserId: a.provider_user_id, startAt: a.start_at, endAt: a.end_at };
+}, findByOfficeEventId: async id => {
+  const [[appointment]] = await m.db.execute('SELECT id FROM appointments WHERE office_event_id=?', [id]);
+  return appointment || null;
 } } }));
+import { reviewOwnedOfficeRoom } from '../ownedOfficeSession.service.js';
 import { keepUnusedReservationSegments } from '../officeReservationSegments.service.js';
 import { moveOfficeSessionOccurrence } from '../officeSessionMove.service.js';
 import { readAppointmentMoveRooms } from '../appointmentMoveRooms.service.js';
@@ -81,6 +88,24 @@ describe.skipIf(!socketPath && (process.env.CI !== 'true' || !process.env.SCHEDU
     await db.query("INSERT INTO appointments(id,provider_user_id,room_id,office_event_id,start_at,end_at,status,business_type) VALUES (2542,7,7,1,'2026-12-10 00:15:00','2026-12-10 01:15:00','scheduled','mental_health')");
   });
   afterAll(async () => { if (db) await db.end(); if (admin) { await admin.query('DROP DATABASE IF EXISTS ' + schema); await admin.end(); } });
+
+  it('reviews a 4:30 booking across an open 5 PM hour and rejects later competing room use', async () => {
+    const booking = { office: { id: 1, timezone: 'America/Denver' }, roomId: 7, providerId: 7,
+      actorUserId: 7, agencyId: 2, allowRoomExtension: true, recurrence: 'WEEKLY' };
+    // The room has a legacy 4 PM reservation and the prior appointment ends at 4:30.
+    await db.query("UPDATE office_events SET start_at='2026-12-10 23:00:00',end_at='2026-12-11 00:00:00' WHERE id=1");
+    await db.query("UPDATE appointments SET start_at='2026-12-10 23:00:00',end_at='2026-12-10 23:30:00' WHERE id=2542");
+    const window = { startAt: '2026-12-10 23:30:00', endAt: '2026-12-11 00:30:00' };
+    await expect(reviewOwnedOfficeRoom(booking, window)).resolves.toBeNull();
+    // Although this other session starts after 5:30, the extension must reserve the whole hour.
+    await db.query(`INSERT INTO appointments(id,provider_user_id,room_id,start_at,end_at,status)
+      VALUES (2543,8,7,'2026-12-11 00:45:00','2026-12-11 01:00:00','scheduled')`);
+    await expect(reviewOwnedOfficeRoom(booking, window)).resolves.toMatchObject({
+      allowOverlap: false, reason: expect.stringContaining('cannot cover this session')
+    });
+    const [[count]] = await db.query('SELECT COUNT(*) AS amount FROM office_events WHERE room_id=7');
+    expect(count.amount).toBe(1);
+  });
 
   it('moves a 5:15 to 6:15 session into adjacent own room hours and retains one appointment', async () => {
     await expect(moveOfficeSessionOccurrence({ ...input, assignedRoomAgencyId: 2 })).resolves.toEqual([1]);
