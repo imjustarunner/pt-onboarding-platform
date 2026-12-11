@@ -3,7 +3,8 @@ import { PDFDocument } from 'pdf-lib';
 
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() }, onTableWrite: vi.fn() }));
 vi.mock('../documentSigning.service.js', () => ({ default: { convertHTMLToPDF: vi.fn() } }));
-vi.mock('../enrollmentPacket.service.js', () => ({
+vi.mock('../enrollmentPacket.service.js', async original => ({
+  ...await original(),
   buildEnrollmentPacketContext: vi.fn(() => { throw new Error('School packets must use their saved template'); }),
   generateEnrollmentPacketPdfFromContext: vi.fn(() => { throw new Error('School packets must use their original renderer'); })
 }));
@@ -20,6 +21,7 @@ import OrganizationAffiliation from '../../models/OrganizationAffiliation.model.
 import ClientSchoolStaffRoiAccess from '../../models/ClientSchoolStaffRoiAccess.model.js';
 import SchoolPacketTemplate, { defaultHtmlForLocale } from '../../models/SchoolPacketTemplate.model.js';
 import DocumentSigningService from '../documentSigning.service.js';
+import pool from '../../config/database.js';
 import { listDisclosureProviders } from '../smartDisclosure.service.js';
 import { resolvePacketBrandChrome } from '../packetBrandChrome.service.js';
 import { buildEnrollmentPacketContext, generateEnrollmentPacketPdfFromContext } from '../enrollmentPacket.service.js';
@@ -38,6 +40,7 @@ const providers = [{ id: 8, fullName: 'Current Provider', schoolAssigned: true, 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(pool.execute).mockResolvedValue([[]]);
   vi.spyOn(Agency, 'findById').mockImplementation(async id => Number(id) === 40 ? school : Number(id) === 2 ? agency : null);
   vi.spyOn(OrganizationAffiliation, 'getActiveAgencyIdForOrganization').mockResolvedValue(2);
   vi.spyOn(AgencySchool, 'getActiveAgencyIdForSchool').mockResolvedValue(null);
@@ -60,6 +63,7 @@ it.each(['en', 'es'])('restores the complete saved %s school template with live 
   expect(html).toContain('class="page-break"');
   expect(html).toContain('form-blank');
   expect(html).toContain('School Contact');
+  expect(html).toContain(locale === 'es' ? 'Autorización de pago' : 'Payment authorization');
   expect(html).toContain('Current Provider');
   expect(html).toContain('Example School');
   expect(html).not.toContain('{{SCHOOL_STAFF_TABLE}}');
@@ -72,7 +76,7 @@ it('preserves custom school template content and its original layout', async () 
   const html = '<section><h2>Existing agency wording</h2><div class="page-break"></div><p style="margin: 24px">Custom school questionnaire</p>{{SCHOOL_STAFF_TABLE}}{{DISCLOSURE_CARE_TEAM}}</section>';
   vi.mocked(SchoolPacketTemplate.getOrCreateForAgency).mockResolvedValueOnce({ version: 12, html_content: html });
   const context = await buildSchoolPrintablePacketContext({ organizationId: 40 });
-  expect(context.templateHtml).toBe(html);
+  expect(context.templateHtml).toContain(html);
   expect(buildSchoolPrintablePacketHtml(context)).toContain('<p style="margin: 24px">Custom school questionnaire</p>');
   const unifiedContext = { ...context, templateHtml: `<section class="enrollment-document">${html}</section>` };
   expect(schoolPrintablePacketContentHash(context)).not.toBe(schoolPrintablePacketContentHash(unifiedContext));
@@ -110,4 +114,12 @@ it('prints the original body and prepends the separate full-page school cover', 
   expect(html).toContain('School Contact');
   expect(options).toMatchObject({ displayHeaderFooter: true, disableFallback: true, margin: { top: '0.75in', bottom: '0.5in' } });
   expect(generateEnrollmentPacketPdfFromContext).not.toHaveBeenCalled();
+});
+
+it('prints an edited legal section from the shared enrollment library', async () => {
+  vi.mocked(pool.execute).mockImplementation(async sql => [sql.includes('enrollment_foundation_documents')
+    ? [{document_key:'informed-consent',version:2,content_html:'<p>Agency-approved synthetic revision.</p>'}]
+    : []]);
+  const context = await buildSchoolPrintablePacketContext({ organizationId: 40 });
+  expect(buildSchoolPrintablePacketHtml(context)).toContain('Agency-approved synthetic revision.');
 });

@@ -5,6 +5,7 @@ export default {
     'src/services/__tests__/appointmentOfficeDisposition.test.js',
     'src/services/__tests__/bookingConflictReview.test.js',
     'src/services/__tests__/appointmentSeriesCancellation.test.js',
+    'src/services/__tests__/appointmentReinstatement.mysql.test.js',
     'src/services/__tests__/guardianCancellationOperations.test.js',
     'src/services/__tests__/manualSessionReminder.test.js',
     'src/services/__tests__/scheduleWeather.test.js',

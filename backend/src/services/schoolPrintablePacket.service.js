@@ -481,6 +481,38 @@ export async function buildSchoolPrintablePacketContext({ organizationId, locale
     }
   }
 
+  let templateHtml = injectIntakeLegalIntoPacketHtml(
+    String(template?.html_content || defaultHtmlForLocale(loc) || DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML),
+    resolveIntakeLegalFromTheme(tenantAgency?.theme_settings, loc)
+  );
+  if (tenantAgency) {
+    const { withSchoolReleaseGuidelines, enrollmentPaymentDocument, enrollmentCampaignDocument,
+      normalizeEnrollmentCommunicationParagraph } = await import('./enrollmentPacket.service.js');
+    const { applyEnrollmentFoundationOverrides } = await import('./enrollmentFoundations.service.js');
+    const { translateEnrollmentPacketHtml } = await import('./enrollmentPacketLocale.js');
+    templateHtml = await applyEnrollmentFoundationOverrides({
+      agencyId, channel: 'school', audience: 'guardian', locale: loc,
+      html: withSchoolReleaseGuidelines(templateHtml, loc)
+    });
+    templateHtml = normalizeEnrollmentCommunicationParagraph(templateHtml, loc);
+    const payment = await enrollmentPaymentDocument({ locale: loc });
+    const communications = enrollmentCampaignDocument(tenantAgency, { locale: loc, audience: 'guardian' });
+    if (communications.sections.length) {
+      // Leave the original school-location verification and signature in place.
+      // The purpose-specific page supplies the optional communication choices.
+      templateHtml = templateHtml.replace(
+        /<h3>\s*(?:Appointment Reminders &amp; Text \(SMS\) Opt-In|Recordatorios de Citas[^<]*)\s*<\/h3>[\s\S]*?(?=<div class="signature-box">)/i,
+        loc === 'es'
+          ? '<p>Elija sus recordatorios y mensajes en la sección Preferencias opcionales de comunicación al final del paquete.</p>'
+          : '<p>Choose reminders and texts in Optional communication preferences at the end of this packet.</p>'
+      );
+    }
+    templateHtml += `<div class="page-break"></div>${payment.html}`;
+    if (communications.sections.length) {
+      templateHtml += `<div class="page-break"></div>${translateEnrollmentPacketHtml(communications.html,loc)}`;
+    }
+  }
+
   const brand = await resolvePacketBrandChrome(tenantAgency || organization, { packetKind: 'school' });
 
   return {
@@ -496,10 +528,12 @@ export async function buildSchoolPrintablePacketContext({ organizationId, locale
       slug: String(organization.portal_url || organization.slug || '').trim(),
       address: buildSchoolAddress(organization)
     },
-    templateHtml: injectIntakeLegalIntoPacketHtml(
-      String(template?.html_content || defaultHtmlForLocale(loc) || DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML),
-      resolveIntakeLegalFromTheme(tenantAgency?.theme_settings, loc)
-    ),
+    agency: tenantAgency ? {
+      name: tenantAgency.official_name || tenantAgency.name,
+      address: buildSchoolAddress(tenantAgency),
+      phone: tenantAgency.phone_number || ''
+    } : null,
+    templateHtml,
     staffRows,
     providers
   };
@@ -553,6 +587,10 @@ function buildPacketStyleBlock(brand = null) {
         size: ${PAGE_SIZE.widthIn}in ${PAGE_SIZE.heightIn}in;
       }
       * { box-sizing: border-box; }
+      .paper-field { break-inside: avoid; margin-bottom: 12px; }
+      .paper-field p { margin-bottom: 3px; }
+      .paper-line { border-bottom: 1px solid #999; min-height: 18px; }
+      .paper-choices span { display: inline-block; margin-inline-end: 18px; }
       html, body {
         margin: 0;
         padding: 0;
@@ -966,6 +1004,9 @@ function buildPacketBodyContentHtml(packetContext = {}) {
   const bodyHtml = substituteTokens(
     prepareRoiStaffLayout(preparePacketVersionReference(packetContext?.templateHtml || DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML)),
     {
+      AGENCY_NAME: escapeHtml(packetContext?.agency?.name || ''),
+      AGENCY_ADDRESS: escapeHtml(packetContext?.agency?.address || ''),
+      AGENCY_PHONE: escapeHtml(packetContext?.agency?.phone || ''),
       SCHOOL_NAME: escapeHtml(schoolName),
       SCHOOL_ADDRESS: escapeHtml(schoolAddress),
       PACKET_VERSION: escapeHtml(String(packetVersionForRender(packetContext))),
@@ -984,9 +1025,9 @@ function buildPacketBodyContentHtml(packetContext = {}) {
   `;
 }
 
-function wrapPacketHtmlDocument(schoolName, innerHtml, brand = null) {
+function wrapPacketHtmlDocument(schoolName, innerHtml, brand = null, locale = 'en') {
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${normalizeLocale(locale)}">
   <head>
     <meta charset="utf-8" />
     <title>${escapeHtml(schoolName || 'School')} Enrollment Packet</title>
@@ -1006,7 +1047,8 @@ export function buildSchoolPrintablePacketHtml(packetContext = {}) {
   return wrapPacketHtmlDocument(
     schoolName,
     `${buildCoverPageHtml(packetContext)}${buildPacketBodyContentHtml(packetContext)}`,
-    brand
+    brand,
+    packetContext.locale
   );
 }
 
@@ -1014,14 +1056,14 @@ export function buildSchoolPrintablePacketHtml(packetContext = {}) {
 // dynamic school title — no watermark, no header/footer chrome, no page number.
 function buildSchoolPrintablePacketCoverDocument(packetContext = {}) {
   const schoolName = packetContext?.organization?.name || '';
-  return wrapPacketHtmlDocument(schoolName, buildCoverPageHtml(packetContext), packetContext?.brand || null);
+  return wrapPacketHtmlDocument(schoolName, buildCoverPageHtml(packetContext), packetContext?.brand || null, packetContext.locale);
 }
 
 // Content pages are rendered separately so the header logo, footer, page
 // numbers, and watermark only ever apply to these pages — never the cover.
 function buildSchoolPrintablePacketBodyDocument(packetContext = {}) {
   const schoolName = packetContext?.organization?.name || '';
-  return wrapPacketHtmlDocument(schoolName, buildPacketBodyContentHtml(packetContext), packetContext?.brand || null);
+  return wrapPacketHtmlDocument(schoolName, buildPacketBodyContentHtml(packetContext), packetContext?.brand || null, packetContext.locale);
 }
 
 function buildPdfChromeTemplates(packetContext = {}) {

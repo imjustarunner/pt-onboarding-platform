@@ -31,7 +31,7 @@ export function createAppointmentOfficeDisposition({ db=pool, roomLock=(input,wo
     if (Number(event.booked_provider_id||event.assigned_provider_id)!==Number(appointment.providerUserId)) throw fail('The office reservation belongs to another provider. Refresh before canceling.');
     return event;
   }
-  async function apply(appointment, actorUserId, choice) {
+  async function apply(appointment, actorUserId, choice, cancellationRevision = null) {
     const initial=await reservation(appointment);
     if (!initial) return {choice,officeEventId:null};
     return roomLock({roomId:initial.room_id,startAt:initial.start_at,endAt:initial.end_at},async conn=>{
@@ -39,8 +39,10 @@ export function createAppointmentOfficeDisposition({ db=pool, roomLock=(input,wo
       if (recorded.length) {
         const raw=recorded[0].metadata_json;
         const result=parse(decrypt(typeof raw==='string'?raw:JSON.stringify(raw)));
-        if (result.choice!==choice) throw fail('This cancellation already recorded a different office choice. Review its history before changing it.');
-        return result;
+        if ((result.cancellationRevision || null) === cancellationRevision) {
+          if (result.choice!==choice) throw fail('This cancellation already recorded a different office choice. Review its history before changing it.');
+          return result;
+        }
       }
       const event=await check(appointment,choice,conn);
       if (!event) return {choice,officeEventId:null};
@@ -79,7 +81,7 @@ export function createAppointmentOfficeDisposition({ db=pool, roomLock=(input,wo
       for (const table of ['provider_virtual_slot_availability','provider_in_person_slot_availability']) {
         await conn.execute(`UPDATE ${table} SET is_active=FALSE,updated_at=CURRENT_TIMESTAMP WHERE source_event_id=?`,[event.id]);
       }
-      const result={choice,officeEventId:replacementId,originalOfficeEventId:Number(event.id)};
+      const result={choice,officeEventId:replacementId,originalOfficeEventId:Number(event.id),...(cancellationRevision ? { cancellationRevision } : {})};
       await conn.execute(`INSERT INTO appointment_communications
         (appointment_id,agency_id,direction,channel,kind,body_preview,metadata_json,created_by_user_id)
         VALUES (?,?,'system','in_app','office_cancellation_choice',?,?,?)`,

@@ -1394,6 +1394,11 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
   let noShowReviews;
   try {noShowReviews=await (await import('./appointmentNoShowReview.service.js')).processDueAppointmentNoShows({limit:20,agencyId});}
   catch(error){noShowReviews={failed:1,coverage:'incomplete',code:'NO_SHOW_SOURCE_UNAVAILABLE'};console.warn('[no-show] Attendance outcome processing needs review.',error.code||'NO_SHOW_SOURCE_UNAVAILABLE');}
+  try {
+    await (await import('./appointmentReinstatement.service.js')).appointmentReinstatement.processDue({ agencyId });
+  } catch (error) {
+    console.warn('[appointment-reinstatement] Follow-up queue unavailable.', error.code || 'failed');
+  }
   let scheduleUpdates;
   try {
     scheduleUpdates = await (await import('./appointmentScheduleNotice.service.js')).appointmentScheduleNotices.processDue({ limit: 20, agencyId });

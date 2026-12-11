@@ -27,6 +27,7 @@ import { publishedSmsProgramSeed } from '../utils/smsPublishedProgramSeeds.js';
 import { buildPublicPortalBaseUrl } from '../utils/publicPortalUrl.js';
 import DocumentSigningService from './documentSigning.service.js';
 import StorageService from './storage.service.js';
+import { getLocalizedSmartRoiBundle } from './smartSchoolRoiCopy.js';
 import { enrollmentPacketText, translateEnrollmentPacketHtml, localizeEnrollmentPacketSections, enrollmentPacketLocaleNotice } from './enrollmentPacketLocale.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -62,6 +63,14 @@ export function tutoringFoundationSource(locale = 'en') {
   return `<h2>Learning services consent</h2><p>{{AGENCY_NAME}} provides tutoring and learning support. Goals, scheduling, fees and available services will be reviewed with you before services begin. Tutoring is not psychotherapy or a medical diagnosis. Ask the agency which services are appropriate for your needs.</p><h2>Policy and services agreement</h2><p>The agency will explain its current scheduling, attendance, cancellation and payment policies before services begin. You may ask questions, request an accessible format and retain a copy of the enrollment documents.</p><h2>Learning records and privacy</h2><p>The agency maintains enrollment and learning records. Ask the agency about access, corrections and requests to share those records. A separate authorization is used when required to share information with a school or another party.</p><h2>Release of information</h2><p>I authorize {{AGENCY_NAME}} to exchange the school coordination information I select below with {{SCHOOL_NAME}} at {{SCHOOL_ADDRESS}}. Purpose: coordinate tutoring and learning support. I may limit recipients or information and may revoke this authorization through the agency; prior authorized disclosures cannot be reversed. Ask the agency how disclosed records are protected.</p>{{SCHOOL_STAFF_TABLE}}<p>Expiration date or event: ____________________________</p><p>Separate release signature: ____________________________ Date: ______________</p>${platformAcknowledgmentSource({channel:'school',locale})}`;
 }
 
+export function withSchoolReleaseGuidelines(html, locale) {
+  if (/<h2\b[^>]*>\s*(?:school release guidelines|pautas de autorización escolar)\s*<\/h2>/i.test(html)) return html;
+  const title = locale === 'es' ? 'Pautas de autorización escolar' : 'School release guidelines';
+  const guidelines = getLocalizedSmartRoiBundle(locale).guidelines
+    .map(text => `<li>${escape(text.replace(/ITSCO/g, '{{AGENCY_NAME}}'))}</li>`).join('');
+  return `${html}<h2>${title}</h2><ul>${guidelines}</ul>`;
+}
+
 export async function getEnrollmentFoundationSource({ agencyId, channel = 'office', locale = 'en', audience = 'guardian' }) {
   const agency = await Agency.findById(Number(agencyId));
   if (!agency) throw fail(404, 'Agency not found');
@@ -79,6 +88,12 @@ export async function getEnrollmentFoundationSource({ agencyId, channel = 'offic
     html = template?.html_content || defaultOfficePacketHtml(variant, loc);
     html = isNluPacketChromeAgency(agency) ? applyNluOfficeLegalIfNeeded(html) : tokenizeOfficeDisclosureEntity(html);
   }
+  if (!/<h2\b[^>]*>\s*(?:insurance information|información del seguro)\s*<\/h2>/i.test(html)) {
+    html += loc === 'es'
+      ? '<h2>Información del seguro</h2><p>Indique los datos de su cobertura vigente.</p>'
+      : '<h2>Insurance information</h2><p>Enter your current coverage details.</p>';
+  }
+  if (channel === 'school') html = withSchoolReleaseGuidelines(html,loc);
   if (!/AuricWell acknowledgment/i.test(html)) html += platformAcknowledgmentSource({ channel, locale: loc });
   if (channel === 'school' && !/SchoolCareBridge acknowledgment/i.test(html)) {
     const bridge = platformAcknowledgmentSource({channel,locale:loc});
@@ -98,6 +113,36 @@ export async function getEnrollmentFoundationSource({ agencyId, channel = 'offic
       .replace(/ITSCO(?:,? LLC)?/gi,'{{AGENCY_NAME}}');
   }
   return { html: cleanEnrollmentHtml(normalizeEnrollmentCommunicationParagraph(html,loc)), agency, version: Number(template?.version || 1), channel, locale: loc };
+}
+
+export async function enrollmentSchoolReleaseGuidelines({agencyId, locale}) {
+  const context = {agencyId, locale, channel:'school', audience:'guardian'};
+  const source = await getEnrollmentFoundationSource(context);
+  const {listFoundationDocuments} = await import('./enrollmentFoundations.service.js');
+  const guidelines = (await listFoundationDocuments({...context, html:source.html})).find(document=>document.key==='school-roi-guidelines');
+  if (!guidelines) return [];
+  const plain = guidelines.editableHtml.replaceAll('{{AGENCY_NAME}}',escape(source.agency.official_name || source.agency.name));
+  return sanitizeHtml(plain.replace(/<\/(?:li|p|div|h3|h4)>|<br\s*\/?\s*>/gi, '\n'), {
+    allowedTags:[], allowedAttributes:{}
+  }).split(/\n+/).map(text=>text.replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').trim()).filter(Boolean);
+}
+
+// Smart Disclosure keeps its live credential and signature sections. Its
+// agency introduction comes from the same saved section as the printable packet.
+export async function enrollmentDisclosureIntroduction({agencyId, locale, client}) {
+  const channel = String(client?.client_type || '').toLowerCase() === 'school' || client?.school_organization_id ? 'school' : 'office';
+  const audience = channel === 'school' || client?.is_dependent ? 'guardian' : 'self';
+  const context = {agencyId, locale, channel, audience};
+  const source = await getEnrollmentFoundationSource(context);
+  const {listFoundationDocuments, assertProtectedFoundationSource} = await import('./enrollmentFoundations.service.js');
+  const disclosure = (await listFoundationDocuments({...context, html:source.html})).find(document => document.key === 'disclosure');
+  if (!disclosure) return null;
+  assertProtectedFoundationSource(disclosure);
+  const agency = source.agency;
+  return cleanEnrollmentHtml(disclosure.editableHtml
+    .replaceAll('{{AGENCY_NAME}}', escape(agency.official_name || agency.name))
+    .replaceAll('{{AGENCY_ADDRESS}}', escape([agency.street_address,agency.city,agency.state,agency.postal_code].filter(Boolean).join(', ')))
+    .replaceAll('{{AGENCY_PHONE}}', escape(agency.phone_number || '')));
 }
 
 const basicField = (key,label,type='text',options=[]) => ({key,label,type,options,required:false});
@@ -158,20 +203,56 @@ export function sectionsToPaperHtml(sections = []) {
 }
 const doc = (key,title,html,sections=[],version=1) => ({ key,title,html:cleanEnrollmentHtml(html),sections,editable:false,version,hash:crypto.createHash('sha256').update(JSON.stringify({html,sections,version})).digest('hex') });
 
+const SPANISH_PACKET_TEXT_PURPOSES = {
+  care:'Mensajes administrativos con su equipo de atención',
+  reminders:'Recordatorios de citas, cambios de horario, cancelaciones y enlaces para acceder a sesiones',
+  billing:'Avisos opcionales sobre su cuenta y estados de cuenta con enlaces para iniciar sesión',
+  marketing:'Anuncios opcionales sobre los programas y servicios de este centro',
+  account_security:'Mensajes solicitados de acceso y seguridad de la cuenta'
+};
+const SPANISH_PACKET_TEXT_PROGRAMS = {
+  operations:'Mensajes de atención y citas', billing:'Avisos de facturación', marketing:'Anuncios opcionales', account:'Acceso y seguridad'
+};
+
 export function enrollmentCampaignDocument(agency, options) {
   const flags = parse(agency.feature_flags, {});
   const sections = [];
   const notices = [];
+  const es = options.locale === 'es';
   for (const program of Object.keys(SMS_PROGRAMS).filter(key=>!['workforce','polling'].includes(key))) {
     const published = flags.smsCampaignPackets?.[program]?.published || publishedSmsProgramSeed(agency, program);
     if (!published?.profile) continue;
     const packet = buildCampaignPacket(published.profile,{agencyId:agency.id,program,origin:buildPublicPortalBaseUrl(agency),published:true,publishedAt:published.at});
     const display = campaignPublicContent(packet, options.audience === 'guardian' ? 'guardian' : 'client');
-    sections.push({title:display.programName,fields:display.consent.disclosure.purposes.map(p=>fieldTuple(basicField(`sms_${program}_${p.purpose}`,p.label,'radio',[{value:'yes',label:'Yes'},{value:'no',label:'No'}])))});
-    notices.push(`<h3>${escape(display.programName)}</h3><p>${escape(display.consent.disclosure.text)}</p><p>Terms: ${escape(packet.links.termsUrl)}<br>Privacy: ${escape(packet.links.privacyUrl)}</p>`);
+    const name = es ? SPANISH_PACKET_TEXT_PROGRAMS[program] || display.programName : display.programName;
+    const disclosure = es
+      ? `${packet.registration.brandName} (${packet.registration.legalName}) usa la plataforma de mensajería para enviar al número de este formulario los mensajes que seleccione. Marque Sí o No para cada tipo de mensaje. Recibir mensajes es opcional. Puede marcar No en todos. La frecuencia varía. Pueden aplicarse tarifas de mensajes y datos. Responda STOP para detener este programa en todos sus números. Responda HELP o comuníquese con ${packet.registration.supportContact} para obtener ayuda. START o UNSTOP reactiva las suscripciones existentes solo si el programa lo permite. Los operadores no son responsables por retrasos ni por mensajes sin entregar. Los SMS no tienen cifrado de extremo a extremo. Use el portal seguro para información clínica delicada. No se monitorean los mensajes para emergencias. En caso de emergencia, llame al 911. El permiso para publicidad es independiente y no es necesario para recibir servicios ni hacer compras. Su selección no autoriza publicidad de afiliados ni de terceros. Lea los términos y el aviso de privacidad de los mensajes antes de firmar.`
+      : display.consent.disclosure.text;
+    sections.push({title:name,fields:display.consent.disclosure.purposes.map(p=>fieldTuple(basicField(
+      `sms_${program}_${p.purpose}`,es ? SPANISH_PACKET_TEXT_PURPOSES[p.purpose] || p.label : p.label,'radio',
+      [{value:'yes',label:es?'Sí':'Yes'},{value:'no',label:'No'}])))});
+    notices.push(`<h3>${escape(name)}</h3><p>${escape(disclosure)}</p><p>${es?'Términos':'Terms'}: ${escape(packet.links.termsUrl)}<br>${es?'Privacidad':'Privacy'}: ${escape(packet.links.privacyUrl)}</p>`);
   }
   const fields = [{title:'Contact preferences',fields:[fieldTuple(basicField('sms_mobile','Mobile number for selected text messages','tel')),fieldTuple(basicField('sms_authority','Name and relationship / authority of the person choosing these preferences'))]},...sections];
-  return doc('communications-preferences','Optional communication preferences',`<h2>Optional communication preferences</h2><p>Choose each message type independently. Nothing is preselected. Leave blank or choose No to decline. Staff must review recorded choices before activating subscriptions. A packet signature does not opt you into every program.</p>${notices.join('')}${sections.length ? sectionsToPaperHtml(fields) : '<p>No client messaging programs are currently published by this agency. Ask staff about available communication options.</p>'}`,sections.length?fields:[]);
+  const signature = es
+    ? 'Firma de quien elige estas preferencias: __________________________ Fecha: ______________'
+    : 'Signature of the person choosing these preferences: __________________________ Date: ______________';
+  const directions = '<p>Choose each message type independently. Nothing is preselected. Leave blank or choose No to decline. Staff must review recorded choices before activating subscriptions. A packet signature does not opt you into every program.</p>';
+  const choices = sections.length
+    ? `${sectionsToPaperHtml(fields)}<p>${signature}</p>`
+    : '<p>No client messaging programs are currently published by this agency. Ask staff about available communication options.</p>';
+  return doc('communications-preferences','Optional communication preferences',
+    `<h2>Optional communication preferences</h2>${directions}${notices.join('')}${choices}`, sections.length ? fields : []);
+}
+
+export async function enrollmentPaymentDocument({service = 'counseling', locale = 'en'} = {}) {
+  const {billingTermsForProfiles, localizedBillingTerms} = await import('./familyBillingPolicy.service.js');
+  const paymentTerms = billingTermsForProfiles([{clientType:service}]);
+  const paymentTitle = locale === 'es' ? 'Autorización de pago' : 'Payment authorization';
+  const paymentDirections = locale === 'es'
+    ? 'Lea esta información y firme la autorización de pago por separado en el portal seguro. Si necesita guardar una tarjeta, use el formulario seguro de Stripe en el portal.'
+    : 'Review these terms and sign the payment authorization separately in the secure portal. If a card is needed, use the secure Stripe form in the portal.';
+  return doc('payment-authorization',paymentTitle,`<h2>${paymentTitle}</h2><p>${paymentDirections}</p><p>${escape(localizedBillingTerms(paymentTerms,locale))}</p>`);
 }
 
 export async function getEnrollmentPacketDocuments(input = {}) {
@@ -219,10 +300,17 @@ export async function getEnrollmentPacketDocuments(input = {}) {
     const roi=schoolDocs.find(d=>d.key==='school-roi');
     if(roi) {assertProtectedFoundationSource(roi);const fields=enrollmentFoundationSections('school-roi',{audience,staffRows});documents.push({...doc('school-roi',roi.title,substitute(roi.html),fields,roi.version),foundationKey:'school-roi'});}
   }
+  const guidelinesIndex = documents.findIndex(d=>d.key==='school-roi-guidelines');
+  if (guidelinesIndex >= 0) {
+    const [guidelines] = documents.splice(guidelinesIndex,1);
+    const roiIndex = documents.findIndex(d=>d.key==='school-roi');
+    if (roiIndex >= 0) documents.splice(roiIndex+1,0,guidelines);
+  }
   if(channel==='school' && !documents.some(d=>d.key==='schoolcarebridge-acknowledgment')) documents.push(doc('schoolcarebridge-acknowledgment','SchoolCareBridge acknowledgment',platformAcknowledgmentSource({channel,locale}).slice(platformAcknowledgmentSource({channel,locale}).indexOf('<h2>SchoolCareBridge'))));
   const insuranceSections=[{title:'Coverage information',fields:[basicField('coverage_type','Coverage','radio',[{value:'medicaid',label:'Medicaid'},{value:'commercial',label:'Commercial insurance'},{value:'self_pay',label:'Self pay / no insurance'}]),basicField('insurance_payer','Insurance company / payer name'),basicField('member_id','Member / Medicaid ID'),basicField('group_number','Group number (if applicable)'),basicField('subscriber_name','Subscriber name'),basicField('subscriber_dob','Subscriber date of birth','date'),basicField('subscriber_relationship','Relationship to client'),basicField('secondary_insurance','Secondary insurance company and member ID (if any)')].map(fieldTuple)}];
   const insuranceSource=foundations.find(d=>d.key==='insurance-information');
   documents.push(doc('insurance-information','Insurance and payment information',`<h2>Insurance and payment information</h2><p><strong>If you have Medicaid, do not write payment-card or bank details on this form. Please still provide your insurance information.</strong> Do not include card numbers, security codes or bank account information in this packet. Other payment arrangements can be made directly with the agency.</p><p>Provide copies or photos of the front and back of every current insurance card through the secure client portal, or bring them to the office. Contact ${escape(agency.support_team_email||agency.phone_number||'the agency')} for a secure submission method. Tutoring coverage, if any, must be confirmed with the agency and payer.</p>${insuranceSource?substitute(insuranceSource.html).replace(/<h2[^>]*>[\s\S]*?<\/h2>/i,''):''}${sectionsToPaperHtml(insuranceSections)}`,insuranceSections,Number(insuranceSource?.version||1)));
+  documents.push(await enrollmentPaymentDocument(options));
   documents.push(enrollmentCampaignDocument(agency,options));
   if(service==='counseling') {
     const masterFields=parse(master?.intake_steps,[]).filter(step=>eligibleStep(step,audience)).flatMap(step=>step.fields||[]);
@@ -263,9 +351,8 @@ export async function getEnrollmentPacketDocuments(input = {}) {
   }
   for(let index=0;index<documents.length;index++){
     const item=documents[index];
-    const notice=item.key==='communications-preferences'&&item.sections.length?enrollmentPacketLocaleNotice({locale,hasLocalizedCommunications:false}):'';
     const paperHtml=item.key==='school-roi'?item.html.replace(/(<li[^>]*>\s*)(Deny|Denegar)(?=\s)/gi,'$1☐ $2'):item.html;
-    const html=translateEnrollmentPacketHtml(notice+paperHtml,locale).replace(/<div\b[^>]*class=["'][^"']*\bpage-break\b[^"']*["'][^>]*>\s*<\/div>/gi,'');
+    const html=translateEnrollmentPacketHtml(paperHtml,locale).replace(/<div\b[^>]*class=["'][^"']*\bpage-break\b[^"']*["'][^>]*>\s*<\/div>/gi,'');
     documents[index]={...item,...doc(item.key,enrollmentPacketText(item.title,locale),html,localizeEnrollmentPacketSections(item.sections,locale),item.version)};
   }
   const manifest=documents.map(d=>`<li>${escape(d.title)} · v${d.version}</li>`).join('');

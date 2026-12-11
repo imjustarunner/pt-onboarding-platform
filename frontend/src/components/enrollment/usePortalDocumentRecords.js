@@ -9,7 +9,7 @@ export function usePortalDocumentRecords(props, clientId, clientName) {
   const foundations=computed(()=>(catalog.value?.documents || []).map(d=>({
     group:'foundation',id:d.key,title:d.title,...(d.instrumentId?{instrumentId:d.instrumentId}:{})
   })));
-  const saved=computed(()=>records.value.filter(r=>!r.revoked && r.documentKey !== 'cssrs-screener' && r.source?.kind !== 'portal-screening' && !['screening-questionnaires','school-roi','communications-preferences','insurance-information','enrollment-form','packet-acknowledgment'].includes(r.source?.foundationKey)).map(r=>({group:'records',id:r.id,version:r.version,documentKey:r.documentKey,title:r.documentName || r.title})));
+  const saved=computed(()=>records.value.filter(r=>!r.revoked && r.documentKey !== 'cssrs-screener' && r.source?.kind !== 'portal-screening' && !['screening-questionnaires','school-roi','communications-preferences','enrollment-form','packet-acknowledgment'].includes(r.source?.foundationKey)).map(r=>({group:'records',id:r.id,version:r.version,documentKey:r.documentKey,title:r.documentName || r.title})));
   const selected=computed(()=>[
     ...saved.value.filter(d=>recordIds.value.includes(d.id)),
     ...foundations.value.filter(d=>foundationKeys.value.includes(d.id))

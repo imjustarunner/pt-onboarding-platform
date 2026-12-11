@@ -44,3 +44,10 @@ it('redacts hidden author names in shared message metadata without changing auth
   const messages=[{sender_user_id:11,sender_first_name:'Taylor',sender_last_name:'QA',body:'Previously authored content.'}];
   expect(await redactGuardianThreadAuthors(1,10,messages,db)).toEqual([{sender_user_id:11,sender_first_name:'Guardian',sender_last_name:'',sender_profile_photo_path:null,body:'Previously authored content.'}]);
 });
+
+it('rejects guardian-sharing reads and writes from a self relationship', async()=>{
+  rows[0].relationship_type='self';
+  await expect(readGuardianContactSharing(20,10,db)).rejects.toMatchObject({status:403});
+  await expect(saveGuardianContactSharing(20,10,{name:true,email:true,phone:true},db)).rejects.toMatchObject({status:403});
+  expect(db.execute.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
+});

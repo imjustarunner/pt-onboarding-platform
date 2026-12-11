@@ -5,9 +5,10 @@ import CanceledSessionDetails from './CanceledSessionDetails.vue';
 
 const props = defineProps({
   providerId: { type: Number, required: true },
-  item: { type: Object, required: true }
+  item: { type: Object, required: true },
+  canBookReplacement: Boolean
 });
-const emit = defineEmits(['close', 'archived', 'details']);
+const emit = defineEmits(['close', 'archived', 'details', 'reinstated', 'book-replacement']);
 const dialog = ref(null);
 const busy = ref(false);
 const error = ref('');
@@ -33,7 +34,8 @@ async function archive() {
   <dialog ref="dialog" class="calendar-cancellation-dialog" aria-labelledby="calendar-cancellation-title" @cancel.prevent="!busy && emit('close')">
     <h2 id="calendar-cancellation-title">{{ item.archived ? 'Deleted calendar item' : 'Canceled calendar item' }}</h2>
     <p>{{ item.clientName || item.label }}<template v-if="item.type === 'appointment'"> · Appointment #{{ item.id }}</template></p>
-    <CanceledSessionDetails v-if="item.type === 'appointment'" :appointment-id="item.id" />
+    <CanceledSessionDetails v-if="item.type === 'appointment'" :appointment-id="item.id" :can-book-replacement="canBookReplacement"
+      @reinstated="emit('reinstated', $event)" @busy="busy=$event" @book-replacement="emit('book-replacement', $event)" />
     <p v-if="item.archived">This item is in the calendar archive.</p>
     <p v-else-if="item.canArchive">Deleting removes this item from the calendar and keeps its history in the archive.</p>
     <p v-if="error" role="alert">{{ error }}</p>

@@ -733,7 +733,7 @@ export async function listOnboardingQueue({ agencyId, scope = 'all', limit = 200
 
   const ACTION_STATUSES = [
     'packet', 'pending', 'screener', 'prospective', 'onboarded',
-    'received', 'pending_corrections', 'in_process',
+    'received', 'pending_corrections', 'in_process', 'needs_day_assignment',
     'confirmation_pending', 'confirmed_returning', 'ready_to_schedule',
     'scheduled', 'current', 'unable_to_reach', 'other_transfer',
     'continuation_unknown', 'returning', 'spring_update_pending'
@@ -741,7 +741,7 @@ export async function listOnboardingQueue({ agencyId, scope = 'all', limit = 200
   const statusList = ACTION_STATUSES.map((s) => `'${s}'`).join(', ');
   const CHECKLIST_STATUSES = new Set([
     'packet', 'pending', 'screener', 'prospective', 'onboarded',
-    'received', 'pending_corrections', 'in_process'
+    'received', 'pending_corrections', 'in_process', 'needs_day_assignment'
   ]);
 
   const [rows] = await pool.execute(

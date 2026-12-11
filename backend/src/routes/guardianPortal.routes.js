@@ -176,6 +176,7 @@ router.post('/clients/:clientId/cancellations/:operationId/feedback', rateLimit(
 router.post('/clients/:clientId/appointments/:appointmentId/replacement-offer', replacementResponse);
 router.get('/clients/:clientId/notification-history', listClientNotificationHistory);
 router.get('/clients/:clientId/notification-setup', notificationSetup.getSetup);
+router.get('/clients/:clientId/notification-setup/text-agreement/:purpose', rateLimit({windowMs:60000,max:10}), notificationSetup.downloadTextAgreement);
 router.post('/clients/:clientId/notification-setup/sms-consent', notificationSetup.beginConsent);
 router.post('/clients/:clientId/notification-setup/sms-category', notificationSetup.stopCategory);
 router.put('/clients/:clientId/notification-setup/sms-failure-email', notificationSetup.failureEmail);

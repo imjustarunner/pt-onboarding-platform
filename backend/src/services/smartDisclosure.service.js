@@ -717,9 +717,10 @@ export async function buildSmartDisclosureContext({
   agency = null,
   locale = null
 } = {}) {
-  const schoolOrg = organization || null;
-  const orgType = String(schoolOrg?.organization_type || 'school').trim().toLowerCase();
   const messages = parseJsonMaybe(link?.custom_messages || link?.customMessages);
+  const agencyWide = messages?.disclosureAgencyRoster === true;
+  const schoolOrg = agencyWide ? null : organization || null;
+  const orgType = String(schoolOrg?.organization_type || 'school').trim().toLowerCase();
   const assignedTeamOnly = messages?.disclosureAssignedTeamOnly === true;
   const schoolCityOnly = !assignedTeamOnly && (
     Number(messages?.disclosureSchoolCityId) > 0
@@ -755,6 +756,11 @@ export async function buildSmartDisclosureContext({
     'signed by the person completing enrollment at the time of intake'
   );
   const businessEntity = resolveDisclosureBusinessEntity(agency, settings.businessEntity);
+  if (agencyWide) {
+    const { enrollmentDisclosureIntroduction } = await import('./enrollmentPacket.service.js');
+    const introduction = await enrollmentDisclosureIntroduction({agencyId, locale:loc, client:boundClient});
+    if (introduction) copy.introHtml = introduction;
+  }
 
   let assignedProviderIds = null;
   if (assignedTeamOnly) {
@@ -827,7 +833,7 @@ export async function buildSmartDisclosureContext({
       id: Number(boundClient.id),
       fullName: boundClient.full_name || boundClient.fullName || null
     } : null,
-    signerPrefill: assignedTeamOnly ? null : signerPrefill,
+    signerPrefill: assignedTeamOnly || agencyWide ? null : signerPrefill,
     businessEntity,
     copy,
     providers: disclosedProviders,

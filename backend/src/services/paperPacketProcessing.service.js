@@ -330,11 +330,40 @@ async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirm
       if (!['yes', 'no'].includes(state.sharedCustody)) throw fail('Clarify custody/decision-making rights before finishing this packet.');
       if ((!state.guardian1Id && !state.guardian1ContactId) || (state.guardian2Id && Number(state.guardian1Id) === Number(state.guardian2Id))) throw fail('Save distinct contacts for the parent or client.');
       if (state.sharedCustody === 'yes' && !state.guardian2Id && !state.guardian2ContactId && !state.guardian2ContactIds?.length) throw fail('Complete the second guardian’s portal contact.');
-      await deps.markSignatures({clientId:client.id,actorUserId:actorId,packetVersionLabel:state.consentReview?.versionLabel||vision.detected_version_label,packetLocale:state.consentReview?.locale||'en',paperRoiSignedDate:state.consentReview?.roi?.signedDate||null});
-      await deps.markDocuments({clientId:client.id,actorUserId:actorId,items:[{key:'roi',status:'present'}]});
-      await deps.acknowledgeRoi({clientId:client.id,actorUserId:actorId});
+      const roiSigStatus = state.consentReview?.roi?.status || 'present';
+      const disclosureSigStatus = state.consentReview?.disclosure?.status || 'present';
+      const pendingSignatureTasks = [];
+      const nowIso = new Date().toISOString();
+      if (roiSigStatus !== 'present') {
+        pendingSignatureTasks.push({
+          key: 'roi_signature',
+          label: 'School ROI signature missing — provider verbal acknowledgment or signed ROI required',
+          status: 'pending',
+          signatureStatus: roiSigStatus,
+          createdAt: nowIso
+        });
+      }
+      if (disclosureSigStatus !== 'present') {
+        pendingSignatureTasks.push({
+          key: 'consent_signature',
+          label: 'Packet consent signature missing — provider verbal acknowledgment or signed consent required',
+          status: 'pending',
+          signatureStatus: disclosureSigStatus,
+          createdAt: nowIso
+        });
+      }
+      const hasMissingSignatures = pendingSignatureTasks.length > 0;
+      state.pendingSignatureTasks = pendingSignatureTasks;
+
+      if (roiSigStatus === 'present' || disclosureSigStatus === 'present') {
+        await deps.markSignatures({clientId:client.id,actorUserId:actorId,packetVersionLabel:state.consentReview?.versionLabel||vision.detected_version_label,packetLocale:state.consentReview?.locale||'en',paperRoiSignedDate:state.consentReview?.roi?.signedDate||null});
+      }
+      await deps.markDocuments({clientId:client.id,actorUserId:actorId,items:[{key:'roi',status:roiSigStatus === 'present' ? 'present' : 'missing'}]});
+      if (roiSigStatus === 'present') {
+        await deps.acknowledgeRoi({clientId:client.id,actorUserId:actorId});
+      }
       client = await readClient(clientId, deps);
-      state.processedAt = new Date().toISOString(); state.processedByUserId = actorId;
+      state.processedAt = nowIso; state.processedByUserId = actorId;
       state.verifiedGuardianIds = [state.guardian1Id,state.guardian2Id].filter(Boolean).map(Number);
       state.signatureSourceDocumentId = Number(state.documentId); state.packetEvaluationId = Number(vision.id);delete state.workingDraftEnc;
       const verifiedDocSignedDate = calendar(state.consentReview?.disclosure?.signedDate) || calendar(state.consentReview?.roi?.signedDate) || null;
@@ -348,14 +377,21 @@ async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirm
       );
       state.followUpStatus = null;
       await writeState(client, state, actorId, deps);
-      // Update enrollment status to In Process so insurance verification and provider assignment can proceed.
-      // Never approve insurance, assign a provider, or mark clinically enrolled here.
+      // Advance status accurately:
+      // - Both signatures present -> Needs Day Assignment (ready for school day + provider assignment)
+      // - Any signature missing/unclear -> Pending Corrections (provider can still be assigned & complete verbal acknowledgment)
       if (typeof deps.setLifecycleStatus === 'function' && (deps.clients === Client || overridesHasStatus(deps))) {
+        const targetStatusKey = hasMissingSignatures
+          ? LIFECYCLE_STATUS_KEYS.PENDING_CORRECTIONS
+          : LIFECYCLE_STATUS_KEYS.NEEDS_DAY_ASSIGNMENT;
+        const statusNote = hasMissingSignatures
+          ? 'Paper packet processed with missing document signature(s) — pending provider verbal acknowledgment or signed documents'
+          : 'Paper packet processed with all signatures verified; ready for day and provider assignment';
         await deps.setLifecycleStatus({
           clientId: client.id,
-          statusKey: LIFECYCLE_STATUS_KEYS.IN_PROCESS,
+          statusKey: targetStatusKey,
           actorUserId: actorId,
-          note: 'Administrative paper packet processing completed; routed for insurance verification'
+          note: statusNote
         }).catch(() => null);
       }
       // Apply appointment reminder & written SMS opt-in preferences recorded from the paper packet
@@ -553,16 +589,24 @@ async function validateHumanEvidence(client,state,vision,evidence,deps,actorId){
  if(!version?.id && !allowLegacyPreVersioned)throw fail('The printed packet version could not be matched for this school. Leave it pending and obtain the correct packet.');
  const signatures={};for(const key of ['roi','disclosure']) {
    const signature=evidence[key]||{}, hint=defaults[key];
+   const status = ['present', 'missing', 'unclear'].includes(String(signature.status || '').toLowerCase())
+     ? String(signature.status).toLowerCase()
+     : 'missing';
    const signerName=String(signature.signerName || defaults.signerName || '').trim().slice(0,255);
-   if (signature.signedDate && !calendar(signature.signedDate)) throw fail('Use a valid signed date from the packet.');
-   const signedDate=calendar(signature.signedDate) || hint.signedDate;
-   const page=Number(signature.page || hint.page) || null;
-   if (signature.status !== 'present') throw fail('Confirm the existing signature for the school ROI and the packet consent bundle. Missing or uncertain signatures stay pending.');
-   if (!signedDate) throw fail('The paper date and submission date are unavailable. Review this packet date.');
-   if (page !== null && (!Number.isInteger(page) || page < 1 || page > 100)) throw fail('The detected source page is invalid. Recheck the packet.');
-   signatures[key]={status:'present',signerName:signerName || null,signedDate,dateSource:signature.signedDate && signature.dateSource !== 'submission' ? 'paper' : hint.dateSource || 'paper',page};
+   if (status === 'present') {
+     if (signature.signedDate && !calendar(signature.signedDate)) throw fail('Use a valid signed date from the packet.');
+     const signedDate=calendar(signature.signedDate) || hint.signedDate;
+     if (!signedDate) throw fail('The paper date and submission date are unavailable. Review this packet date.');
+     const page=Number(signature.page || hint.page) || null;
+     if (page !== null && (!Number.isInteger(page) || page < 1 || page > 100)) throw fail('The detected source page is invalid. Recheck the packet.');
+     signatures[key]={status:'present',signerName:signerName || null,signedDate,dateSource:signature.signedDate && signature.dateSource !== 'submission' ? 'paper' : hint.dateSource || 'paper',page,verbalAckRequired:false};
+   } else {
+     const page=Number(signature.page || hint.page) || null;
+     if (page !== null && (!Number.isInteger(page) || page < 1 || page > 100)) throw fail('The detected source page is invalid. Recheck the packet.');
+     signatures[key]={status,signerName:signerName || null,signedDate:null,dateSource:null,page,verbalAckRequired:true};
+   }
  }
- const expiresAt=paperPacketRoiExpiresAtYmd(signatures.roi.signedDate);
+ const expiresAt = signatures.roi.signedDate ? paperPacketRoiExpiresAtYmd(signatures.roi.signedDate) : null;
  const staff=await deps.staff.listSchoolStaffRosterForClient({clientId:client.id,schoolOrganizationId:client.organization_id,roiExpiresAt:expiresAt});
  if(!staff.length)throw fail('Review the school staff list before confirming the paper release.');
  return {

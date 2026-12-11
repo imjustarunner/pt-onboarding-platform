@@ -381,7 +381,8 @@ export async function ensureIssuedRoiSigningLinkForClient({
   actorUserId = null,
   regenerate = false,
   preferredLanguageCode = 'en',
-  recipientGuardianUserId = 0
+  recipientGuardianUserId = 0,
+  staffAssignment = null
 }) {
   const selection = await resolveSchoolRoiSelection(schoolOrganizationId);
   const preferredLocale = normalizeLanguageCode(preferredLanguageCode);
@@ -397,14 +398,18 @@ export async function ensureIssuedRoiSigningLinkForClient({
     clientId: client.id,
     schoolOrganizationId, recipientGuardianUserId
   });
+  const matchesAssignment = !staffAssignment || (existing?.staff_requested_at
+    && existing?.roi_context_json?.issuedConfig?.contentHash === staffAssignment.contentHash);
   const hasUsableKey =
     existing
     && !regenerate
+    && matchesAssignment
     && String(existing.status || '').trim().toLowerCase() !== 'completed'
     && Number(existing.intake_link_id || 0) === Number(selectedLink.id || 0)
     && String(existing.public_key || '').trim();
 
-  if(existing?.status==='completed' && !regenerate)return {ok:true,issuedLink:existing,config:selection.explicitConfig,selectedLink,preferredLanguageCode:preferredLocale};
+  const replaceCompleted = regenerate || (staffAssignment && existing?.status === 'completed');
+  if(existing?.status==='completed' && !replaceCompleted)return {ok:true,issuedLink:existing,config:selection.explicitConfig,selectedLink,preferredLanguageCode:preferredLocale};
 
   const issuedLink = hasUsableKey
     ? existing
@@ -414,8 +419,9 @@ export async function ensureIssuedRoiSigningLinkForClient({
         intakeLinkId: Number(selectedLink.id),
         publicKey: crypto.randomBytes(24).toString('hex'),
         issuedByUserId: actorUserId,
-        preserveCompleted: !regenerate,
-        recipientGuardianUserId
+        preserveCompleted: !replaceCompleted,
+        recipientGuardianUserId,
+        ...(staffAssignment ? { staffAssignment: { ...staffAssignment, preferredLanguageCode: preferredLocale } } : {})
       });
 
   return { ok: true, issuedLink, config: selection.explicitConfig, selectedLink, preferredLanguageCode: preferredLocale };
