@@ -93,3 +93,13 @@ it('edits a diagnosis in the note and saves its justification to the client char
  expect(wrapper.emitted('saved')[0][0].diagnoses).toEqual(revised);
  expect(wrapper.text()).toContain('Saved to the client file.');wrapper.unmount();
 });
+
+it('uses the intake draft in an empty chart and preserves a deliberately cleared session field', async () => {
+  api.get.mockResolvedValue({data:{...context, presentingProblem:null}});
+  const wrapper=await open({presentingProblem:'Synthetic intake concern'});
+  expect(wrapper.get('textarea').element.value).toBe('Synthetic intake concern');
+  await wrapper.setProps({presentingProblemOverride:''});
+  expect(wrapper.get('textarea').element.value).toBe('');
+  expect(api.patch).not.toHaveBeenCalled();
+  wrapper.unmount();
+});

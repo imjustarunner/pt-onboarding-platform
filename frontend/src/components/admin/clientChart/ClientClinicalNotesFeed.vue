@@ -18,10 +18,14 @@
         <div class="ccnf-filters">
           <select v-model="kindFilter" class="ccnf-select" aria-label="Filter note type">
             <option value="all">All types</option>
+            <option v-if="rows.some(row => row.completedPreparation)" value="preparation">Completed intake preparation</option>
+            <option v-if="!isLearning" value="clinical">Clinical documentation only</option>
             <option value="progress">Progress / session</option>
             <option value="intake">Intake</option>
             <option value="plan">{{ isLearning ? 'Learning progress' : 'Treatment progress' }}</option>
             <option v-if="!isLearning" value="contact">Contact</option>
+            <option v-if="!isLearning" value="consultation">Consultation</option>
+            <option v-if="!isLearning" value="misc">Miscellaneous</option>
             <option v-if="!isLearning" value="termination">Termination</option>
           </select>
         </div>
@@ -118,7 +122,7 @@
     <div v-if="loading && !rows.length" class="ccnf-muted">Loading notes…</div>
     <div v-else-if="error" class="ccnf-error">{{ error }}</div>
     <div v-else-if="!filteredRows.length" class="ccnf-muted">
-      No notes on file yet.
+      {{ rows.length ? 'No notes match this filter.' : 'No notes on file yet.' }}
       <button type="button" class="ccnf-text-link" @click="startNewNoteInProfile">Add a contact or miscellaneous note</button>
       or finalize an intake.
     </div>
@@ -141,7 +145,11 @@
           }
         ]"
       >
-        <button type="button" class="ccnf-row-open" @click="openRow(row)">
+        <button v-if="row.kind === 'contact-group'" type="button" class="ccnf-row-open" :aria-expanded="expandedContacts.has(row.key)" @click="toggleContactGroup(row.key)">
+          <strong>{{ row.count }} contact notes</strong> · {{ formatDate(row.oldest) }} – {{ formatDate(row.newest) }}
+          <span>{{ expandedContacts.has(row.key) ? '▴' : '▾' }}</span>
+        </button>
+        <button v-else type="button" class="ccnf-row-open" @click="openRow(row)">
           <div class="ccnf-line">
             <strong class="ccnf-line-title">{{ row.title }}</strong>
             <span class="ccnf-line-meta">{{ row.dateLabel }}</span>
@@ -179,6 +187,7 @@
 </template>
 
 <script setup>
+import { groupContactRows } from '../../../utils/contactNoteRows.js';
 import InternalDiagnosticCriteriaReview from '../../clinical/InternalDiagnosticCriteriaReview.vue';
 import EnrollmentAssessmentHistory from '../../clinical/EnrollmentAssessmentHistory.vue';
 import ConfidentialClinicalEntries from '../../clinical/ConfidentialClinicalEntries.vue';
@@ -213,6 +222,12 @@ const router = useRouter();
 const loading = ref(false);
 const error = ref('');
 const kindFilter = ref('all');
+const expandedContacts = ref(new Set());
+watch(() => [props.clientId, props.agencyId, kindFilter.value], () => { expandedContacts.value = new Set(); });
+function toggleContactGroup(key) {
+  if (expandedContacts.value.has(key)) expandedContacts.value.delete(key);
+  else expandedContacts.value.add(key);
+}
 const workspace = ref(null);
 const selfPayBusyKey = ref('');
 const selfPayNoteIds = ref(new Set());
@@ -426,7 +441,7 @@ const rows = computed(() => {
   for (const cn of chart.value.contactNotes || []) {
     out.push({
       key: `contact-${cn.id}`,
-      kind: 'contact',
+      kind: cn.category === 'clinical' ? 'consultation' : cn.category && cn.category !== 'contact' ? 'misc' : 'contact',
       tone: 'contact',
       codeTone: '',
       title: (!cn.category || cn.category === 'contact') ? 'Contact note' : cn.category === 'clinical' ? 'Consultation note' : 'Miscellaneous note',
@@ -452,6 +467,7 @@ const rows = computed(() => {
     const serviceDate = inn.date_of_service || inn.scheduled_start_at;
     out.push({
       key: `intake-${inn.id}`,
+      completedPreparation: inn.completed_preparation === true,
       kind: 'intake',
       tone: 'intake',
       codeTone: '',
@@ -506,8 +522,13 @@ const rows = computed(() => {
 });
 
 const filteredRows = computed(() => {
-  if (kindFilter.value === 'all') return rows.value;
-  return rows.value.filter((r) => r.kind === kindFilter.value);
+  if (kindFilter.value === 'preparation') return rows.value.filter(row => row.completedPreparation);
+  const active = rows.value.filter(row => !row.completedPreparation);
+  const grouped = groupContactRows(active, expandedContacts.value);
+  if (kindFilter.value === 'all') return grouped;
+  if (kindFilter.value === 'contact') return grouped.filter(row => ['contact', 'contact-group'].includes(row.kind));
+  return active.filter(row => kindFilter.value === 'clinical' ? !['contact', 'misc'].includes(row.kind) : row.kind === kindFilter.value);
+
 });
 
 let feedSequence = 0;

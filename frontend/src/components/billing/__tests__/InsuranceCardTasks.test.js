@@ -53,3 +53,14 @@ it('tells billing staff when card images belong to the designated review team',a
 it('shows a card file error inside the preview instead of leaving a blank frame',async()=>{
  api.get.mockResolvedValueOnce({data:{tasks:[task()]}}).mockResolvedValueOnce({data:new Blob(['<html>not a card</html>'],{type:'text/html'})});const w=mount(InsuranceCardTasks,{props:{agencyId:1},attachTo:document.body});await flushPromises();await w.findAll('button').find(b=>b.text().startsWith('View primary card')).trigger('click');await flushPromises();expect(document.querySelector('[aria-labelledby="insurance-preview-title"] [role="alert"]').textContent).toContain('not an image or PDF');expect(document.querySelector('[aria-labelledby="insurance-preview-title"] iframe')).toBeNull();w.unmount();
 });
+
+it('lists stored card sides in Documents without starting follow-up or loading the file', async () => {
+  api.get.mockResolvedValue({data:{documents:[{profileId:32,slot:'primary_front'}]}});
+  const w=mount(InsuranceCardTasks,{props:{agencyId:1,clientId:101,staff:true,documentsOnly:true}});
+  await flushPromises();
+  expect(w.text()).toContain('Primary card · front');
+  expect(api.get.mock.calls.map(([path])=>path)).toEqual(['/clients/101/insurance-card']);
+  expect(api.get.mock.calls[0][1].params).toEqual({view:'documents'});
+  expect(api.post).not.toHaveBeenCalled();
+  w.unmount();
+});

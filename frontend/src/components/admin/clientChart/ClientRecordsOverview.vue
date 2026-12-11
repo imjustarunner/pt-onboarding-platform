@@ -49,7 +49,7 @@
         class="rco-metric"
         @click="$emit('navigate', 'billing')"
       >
-        <span class="rco-metric__k">Claims needing attention</span>
+        <span class="rco-metric__k">Imported claims needing attention</span>
         <strong class="rco-metric__v">{{ claimsAttentionCount }}</strong>
         <span class="rco-metric__l">View claims →</span>
       </button>
@@ -96,6 +96,13 @@
         </section>
 
         <section v-if="!operationalOnly" class="rco-card">
+          <h4>Current diagnoses</h4>
+          <p v-if="loading">Loading diagnoses…</p>
+          <p v-else-if="!overviewDiagnoses">Current diagnoses unavailable.</p>
+          <p v-else-if="!overviewDiagnoses.length">No current diagnoses on file.</p>
+          <ul v-else class="rco-list"><li v-for="(dx, index) in overviewDiagnoses" :key="dx.id || dx.icd10_code">{{ dx.icd10_code || dx.code }} {{ dx.description }}{{ index === 0 ? ' · Primary' : '' }}</li></ul>
+        </section>
+        <section v-if="!operationalOnly" class="rco-card">
           <div class="rco-card__row">
             <h4>Treatment plans</h4>
             <button type="button" class="rco-link" @click="$emit('navigate', 'treatment-plans')">View all plans</button>
@@ -119,7 +126,7 @@
             <h4>Documents &amp; uploads</h4>
             <button type="button" class="rco-link" @click="$emit('navigate', 'documents')">View all</button>
           </div>
-          <div v-if="!docRows.length" class="muted tiny">No signed files on the chart yet.</div>
+          <div v-if="!docRows.length" class="muted tiny">No documents returned for this view.</div>
           <table v-else class="rco-table">
             <tbody>
               <tr v-for="doc in docRows" :key="doc.id">
@@ -144,6 +151,7 @@
               </tr>
             </tbody>
           </table>
+          <InsuranceCardTasks v-if="canViewInsuranceCards" staff documents-only :agency-id="agencyId" :client-id="clientId" />
         </section>
       </div>
 
@@ -233,8 +241,9 @@
             <div><span>Paid</span><strong>{{ claimCounts.paid }}</strong></div>
             <div><span>Needs correction</span><strong>{{ claimCounts.correction }}</strong></div>
           </div>
-          <h5 class="rco-mini">Recent claims</h5>
-          <div v-if="!encounters.length" class="muted tiny">No claims on file.</div>
+          <ClientChartClaims :agency-id="agencyId" :client-id="clientId" />
+          <h5 class="rco-mini">Imported billing encounters</h5>
+          <div v-if="!encounters.length" class="muted tiny">No imported billing encounters on file.</div>
           <ul v-else class="rco-list">
             <li v-for="enc in encounters.slice(0, 5)" :key="enc.id">
               <div>
@@ -266,6 +275,8 @@
 
 <script setup>
 import { formatAuditTimestamp } from '../../../utils/formatDate';
+import InsuranceCardTasks from '../../billing/InsuranceCardTasks.vue';
+import ClientChartClaims from '../../billing/ClientChartClaims.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { isUnsignedClinicalNote } from '../../../utils/clientEncounterUtils.js';
 import { useRouter, useRoute } from 'vue-router';
@@ -288,6 +299,7 @@ const props = defineProps({
   clientId: { type: [Number, String], required: true },
   client: { type: Object, default: null },
   agencyId: { type: [Number, String], default: null },
+  canViewInsuranceCards: Boolean,
   canViewBilling: { type: Boolean, default: false },
   operationalOnly: Boolean,
   canProcessPaper: Boolean,
@@ -314,6 +326,7 @@ const sessions = ref([]);
 const artifacts = ref([]);
 const artifactAccess = ref('loading');
 const encounters = ref([]);
+const overviewDiagnoses = ref(null);
 const lastLoadedAt = ref(null);
 
 const documentsOnFile = computed(() => (artifacts.value || []).filter((a) => !a.missing));
@@ -565,11 +578,13 @@ async function load() {
           skipGlobalLoading: true
         }).then((r) => {
           notes.value = Array.isArray(r.data?.notes) ? r.data.notes : [];
+          overviewDiagnoses.value = Array.isArray(r.data?.diagnoses) ? r.data.diagnoses : null;
           plans.value = Array.isArray(r.data?.plans) ? r.data.plans : [];
           sessions.value = Array.isArray(r.data?.sessions) ? r.data.sessions : [];
           encounters.value = Array.isArray(r.data?.billingEncounters) ? r.data.billingEncounters : [];
         }).catch((e) => {
           failures.push(e);
+          overviewDiagnoses.value = null;
           notes.value = [];
           plans.value = [];
           sessions.value = [];

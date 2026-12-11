@@ -8,6 +8,40 @@ export function intakeDraftContext(row) {
   catch { return raw ? { originalContext: raw } : {}; }
 }
 
+function ordered(value) {
+  if (Array.isArray(value)) return value.map(ordered);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])]));
+}
+
+export function packetPreparationFingerprint(row) {
+  const suggested = typeof row.suggested_dx_json === 'string' ? JSON.parse(row.suggested_dx_json) : row.suggested_dx_json;
+  return createHash('sha256').update(JSON.stringify([
+    row.service_code, row.tool_id, ...['scrubbed_input_enc','note_body_enc','note_sections_json_enc'].map(key => String(row[key] || '')), ordered(suggested || null)
+  ])).digest('hex');
+}
+
+// Only suppress an untouched preparation whose enrollment is tied to a signed intake.
+// Keep every original row available in history, including ambiguous legacy records.
+export function completedPacketPreparations(rows, notes) {
+  const signedSubmissions = new Set();
+  const key = row => [row.agency_id, row.client_id, row.intake_submission_id].join('/');
+  for (const row of rows) {
+    if (!row.intake_submission_id) continue;
+    if (row.status === 'final' || notes.some(note => note.provider_signed_at &&
+      Number(note.agency_id) === Number(row.agency_id) && Number(note.client_id) === Number(row.client_id) &&
+      Number(note.preparation_id) === Number(row.id) && note.session_service_code === row.service_code)) signedSubmissions.add(key(row));
+  }
+  return new Set(rows.filter(row => {
+    if (!signedSubmissions.has(key(row)) || row.status !== 'diagnosis_pending' || row.finalized_at || row.diagnosis_action || row.confirmed_dx_json) return false;
+    try {
+      const context = intakeDraftContext(row);
+      return context.source === 'intake_packet_bootstrap' && Object.keys(context).length === 2 &&
+        context.originalDraftFingerprint === packetPreparationFingerprint(row);
+    } catch { return false; }
+  }).map(row => row.id));
+}
+
 export const isImportedIntake = context => ['client_records_import', 'client_creation_record_import'].includes(context?.source);
 
 export function isIntakeAvailableForCare(row, context = intakeDraftContext(row)) {

@@ -288,7 +288,7 @@ onBeforeUnmount(() => {
         <button v-if="retryNeeded" type="button" class="btn btn-secondary" @click="retry">Retry transcription</button>
         <button type="button" class="btn btn-secondary" @click="discard">{{autoInsert ? 'End dictation · keep narrative' : 'Discard dictation'}}</button>
       </div>
-      <p v-if="state === 'recording'" role="status">Microphone on. Speak your own note when you’re alone.</p>
+      <p v-if="state === 'recording'" role="status">Microphone on. Speak your own note when you’re alone. {{ autoInsert ? 'Pause dictation to transcribe the latest words into Session Narrative.' : 'Choose Pause dictation, review the transcript, then choose Add to note.' }}</p>
       <progress v-if="state === 'recording' && signal !== null" :value="signal" max="100" aria-label="Microphone input level" />
       <p v-if="state === 'starting'" role="status">Opening microphone…</p>
       <p v-if="processing" role="status">Transcribing the latest audio…</p>

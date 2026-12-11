@@ -65,7 +65,7 @@ import crypto from 'crypto';
 import { validationResult } from 'express-validator';
 import { logAuditEvent } from '../services/auditEvent.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
-import { intakeDraftChartSummary } from '../services/intakeDraftReview.service.js';
+import { completedPacketPreparations, intakeDraftChartSummary } from '../services/intakeDraftReview.service.js';
 import { queueCommittedClinicalSourceChange } from '../services/assistantClinicalSourceChange.service.js';
 import ClinicalSession from '../models/clinical/ClinicalSession.model.js';
 import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
@@ -457,7 +457,7 @@ export async function proposePlanDiagnosisJustification(req, res, next) {
     const { clientAccess } = await import('../services/safetyPlans/access.js');
     const client = await clientAccess(req.user, clientId);
     const draft = await draftPlanDiagnosisJustification({ input:req.body, client, user:req.user });
-    await logNoteAidChartEvent(req, { clientId, agencyId, action:'treatment_plan_diagnosis_justification_drafted',
+    await logNoteAidChartEvent(req, { clientId, agencyId, action:req.route?.path === '/intakes/diagnosis-justification' ? 'intake_diagnosis_justification_drafted' : 'treatment_plan_diagnosis_justification_drafted',
       metadata: { code:draft.code, source:draft.source, supportedFactCount:draft.evidence.length } });
     return res.set('Cache-Control','no-store').json(draft);
   } catch (error) { next(error); }
@@ -1070,7 +1070,8 @@ export const listClientChart = async (req, res, next) => {
     let notes = [];
     try {
       const [noteRows] = await clinicalPool.execute(
-        `SELECT n.id, n.clinical_session_id, n.title, n.note_type, n.version_number, n.provider_signed_at, n.supervisor_cosigned_at,
+        `SELECT n.id, n.client_id, JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json, '$.structuredChart.packetIntakeDraftId')) AS preparation_id,
+                n.clinical_session_id, n.title, n.note_type, n.version_number, n.provider_signed_at, n.supervisor_cosigned_at,
                 n.is_billable, n.created_at, n.updated_at, n.created_by_user_id, n.agency_id,
                 n.content_review_status, n.content_review_source,
                 cs.service_code AS session_service_code
@@ -1085,7 +1086,8 @@ export const listClientChart = async (req, res, next) => {
     } catch (e) {
       if (!String(e?.message || '').includes('Unknown column') && e.code !== 'ER_BAD_FIELD_ERROR') throw e;
       const [noteRows] = await clinicalPool.execute(
-        `SELECT n.id, n.clinical_session_id, n.title, n.note_type, n.version_number, n.provider_signed_at, n.supervisor_cosigned_at,
+        `SELECT n.id, n.client_id, JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json, '$.structuredChart.packetIntakeDraftId')) AS preparation_id,
+                n.clinical_session_id, n.title, n.note_type, n.version_number, n.provider_signed_at, n.supervisor_cosigned_at,
                 n.is_billable, n.created_at, n.updated_at, n.created_by_user_id, n.agency_id,
                 cs.service_code AS session_service_code
          FROM clinical_notes n
@@ -1248,7 +1250,10 @@ export const listClientChart = async (req, res, next) => {
     try {
       const ClientIntakeNoteDraft = (await import('../models/ClientIntakeNoteDraft.model.js')).default;
       const rows = await ClientIntakeNoteDraft.listForClient({ clientId, agencyId });
-      intakeNotes = rows.filter(row => row.status !== 'failed').map(row => intakeDraftChartSummary(row, sessions));
+      const completed = completedPacketPreparations(rows, notes);
+      intakeNotes = rows.filter(row => row.status !== 'failed').map(row => ({
+        ...intakeDraftChartSummary(row, sessions), completed_preparation: completed.has(row.id)
+      }));
     } catch {
       intakeNotes = [];
     }
@@ -1891,6 +1896,7 @@ export const getClinicalNoteById = async (req, res, next) => {
 
     const billingAccess = await hasSchedulingBillingAccess(req.user, note.agency_id);
     let linkedClaim = null;
+    let claimLookupUnavailable = false;
     try {
       const [claimRows] = billingAccess ? await clinicalPool.execute(`SELECT id, claim_lifecycle AS claim_status, billing_npi, rendering_npi
         FROM clinical_claims WHERE clinical_note_id = ? AND agency_id = ? AND is_deleted = 0 ORDER BY id DESC LIMIT 1`,
@@ -1918,7 +1924,7 @@ export const getClinicalNoteById = async (req, res, next) => {
         };
       }
     } catch {
-      linkedClaim = null;
+      claimLookupUnavailable = true;
     }
 
     let clientPayer = null;
@@ -1929,6 +1935,14 @@ export const getClinicalNoteById = async (req, res, next) => {
 
     await logNoteAidChartEvent(req, { clientId: note.client_id, agencyId: note.agency_id, action: 'clinical_note_viewed', metadata: { noteId: note.id, clinicalSessionId: note.clinical_session_id || null } });
     const serviceDetailView = effectiveServiceDetails(note,serviceDetailSession);
+    const savedLocation = serviceDetailView.locationSnapshot || note.clinical_version_encounter_context?.locationSnapshot || structuredChart?.locationSnapshot || metadata.locationSnapshot;
+    if (savedLocation) serviceDetailView.locationAddress = [savedLocation.streetAddress, savedLocation.city, savedLocation.state, savedLocation.postalCode].filter(Boolean).join(', ');
+    let claimConfiguration = null;
+    if (billingAccess && clinicalSessionId && (!linkedClaim?.billingNpi || !linkedClaim?.renderingNpi)) {
+      const { readNoteClaimConfiguration } = await import('../services/noteClaimConfiguration.service.js');
+      claimConfiguration = await readNoteClaimConfiguration({agencyId:note.agency_id, sessionId:clinicalSessionId,
+        session:serviceDetailSession, dateOfService:metadata.dateOfService || note.clinical_version_encounter_context?.dateOfService});
+    }
     const billingStage = versions ? clinicalBillingStageFromSummary(note, versions) : null;
     let serviceDetailProposal = null;
     if (metadata.source === H0002_SOURCE && metadata.screeningTaskId && !metadata.structuredChart?.participants) {
@@ -2049,6 +2063,7 @@ export const getClinicalNoteById = async (req, res, next) => {
         treatingClinician,
         providerSigner,
         linkedClaim,
+        ...(billingAccess ? {claimConfiguration, claimLookupUnavailable} : {}),
         clientPayer,
         locationLabel: serviceDetailView.locationLabel,
         startTime: serviceDetailView.startTime,
@@ -3399,15 +3414,24 @@ export const listMedicalClaims = async (req, res, next) => {
     const agencyId = parseIntValue(req.query.agencyId);
     if (!agencyId) return res.status(400).json({ error: { message: 'agencyId is required' } });
     await ClinicalEligibilityService.ensureAgencyAccess({ reqUser: req.user, agencyId });
+    const clientId = req.query.view !== 'chart' || req.query.clientId == null ? null : Number(req.query.clientId);
+    if (req.query.view === 'chart' && (!Number.isSafeInteger(clientId) || clientId < 1)) return res.status(400).json({error:{message:'A valid client ID is required.'}});
     const [rows] = await clinicalPool.execute(
       `SELECT id,id AS claimId,agency_id,payer_sequence,parent_claim_id,metadata_json, clinical_session_id, client_id, claim_number, claim_status, amount_cents, currency_code,
               clinical_note_id, payer_name, claim_lifecycle, claimmd_claim_id, claimmd_last_status,
               date_of_service, diagnosis_codes_json, place_of_service, created_at, updated_at
        FROM clinical_claims
-       WHERE agency_id = ? AND is_deleted = 0
+       WHERE agency_id = ? AND is_deleted = 0 ${clientId ? 'AND client_id = ?' : ''}
        ORDER BY created_at DESC`,
-      [agencyId]
+      clientId ? [agencyId, clientId] : [agencyId]
     );
+    if (clientId && req.query.view === 'chart') {
+      const latest = collapseClaimAttempts(await visibleClinicalWork(rows, {db:pool})).sort((a,b) => Number(b.id) - Number(a.id));
+      return res.set('Cache-Control','no-store').json({claims:latest.slice(0,200).map(row => ({
+        id:row.id, dateOfService:row.date_of_service, status:row.claim_lifecycle || row.claim_status || null,
+        number:row.claim_number || null, payerSequence:row.payer_sequence || 1
+      }))});
+    }
     const [responsibilities]=await pool.execute("SELECT r.source_key,r.id,r.amount_cents,r.status,COALESCE(SUM(a.paid_cents),0) AS paid_cents FROM family_receivables r LEFT JOIN family_receivable_allocations a ON a.receivable_id=r.id WHERE r.agency_id=? AND r.source_type='claim_responsibility' GROUP BY r.id",[agencyId]);
     const byClaim=new Map(responsibilities.map(r=>[String(r.source_key),r]));
     await attachClaimReferences(rows,clinicalPool);

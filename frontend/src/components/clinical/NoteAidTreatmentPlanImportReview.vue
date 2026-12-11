@@ -553,6 +553,7 @@ import { intakeDiagnoses } from '../../utils/noteAidIntakeIntegration.js';
 import { CLINICAL_INTERVENTION_SEED } from '../../config/clinicalInterventionSeed.js';
 import {
   DURATION_PRESETS,
+  objectiveDurationMonths,
   DEFAULT_MEASUREMENT_METHOD,
   completionDateFromDurationMonths,
   durationLabel,
@@ -976,7 +977,10 @@ function applyDurationToAll() {
 function mapGoal(g, effectiveDate, { deriveScores = true } = {}) {
   const stored=String(g.projectedCompletion||g.projected_completion||'').slice(0,10);
   const restoredMonths=effectiveDate && /^\d{4}-\d{2}-\d{2}$/.test(stored) ? DURATION_PRESETS.find(months=>completionDateFromDurationMonths(months,effectiveDate)===stored) : null;
-  const months = g.durationMonths != null ? Number(g.durationMonths) : restoredMonths || null;
+  const objectiveMonths = (g.objectives || []).map(o => objectiveDurationMonths(o, effectiveDate));
+  const sharedMonths = objectiveMonths.length && objectiveMonths.every(value => value === objectiveMonths[0]) ? objectiveMonths[0] : null;
+  const explicit = g.durationMonths ?? g.duration_months;
+  const months = explicit != null ? Number(explicit) : restoredMonths || (!stored && sharedMonths) || null;
   return {
     editorKey: ++editorKey,
     id: g.id, status: g.status, superseded_at: g.superseded_at, reviewStatus: g.reviewStatus || (g.aiGenerated ? 'pending' : null),
@@ -1003,7 +1007,7 @@ function mapGoal(g, effectiveDate, { deriveScores = true } = {}) {
         id: o.id, status: o.status, superseded_at: o.superseded_at, scaleEdited: !deriveScores,
         reviewStatus: o.reviewStatus || ((o.aiGenerated || g.aiGenerated) ? 'pending' : null),
         projectedCompletion: String(o.projectedCompletion || o.projected_completion || (usesChartDraft.value ? stored : '')).slice(0,10),
-        durationMonths: o.durationMonths || null,
+        durationMonths: objectiveDurationMonths(o, effectiveDate),
         skipScale: o.skipScale === true || !!o.scaleExemption || String(o.measurement_method || '').startsWith('Alternate measure:'),
         scaleExemption: o.scaleExemption || String(o.measurement_method || '').match(/^Alternate measure:\s*(.+)$/)?.[1] || '',
         kioskPrompt: o.kioskPrompt || o.kiosk_prompt || '',

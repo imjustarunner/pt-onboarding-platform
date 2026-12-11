@@ -109,8 +109,10 @@ export const TREATMENT_PLAN_FOCUS_AND_INTERVENTIONS = [
   CLINICAL_INTERVENTION_SEED.join('; ')
 ].join('\n');
 
+const necessity90791 = 'For 90791, include a separate Medical Necessity: section when the supplied evidence documents symptoms, functional impact and the clinical reason for this service. Keep proposed follow-up in Treatment Recommendations. If evidence is insufficient, leave medical necessity for the clinician.';
 export const INTAKE_PLAN_OUTPUT_INSTRUCTIONS = [
   INTAKE_OUTPUT_INSTRUCTIONS,
+  necessity90791,
   'Only if the clinician explicitly requests a treatment plan in this submission, append it AFTER all intake sections.',
   'For that appended plan, use Goal 1:, Objective 1.1:, Interventions 1.1:, Projected Time to Completion 1: and additional numbered goals/objectives as clinically supported, ending with Discharge Plan:.',
   'Use SMART objectives with a 1–10 scale, baseline, target, anchor definitions, and measurement method when provided. Mark missing measurements for clinician assessment instead of inventing numbers.',
@@ -276,7 +278,7 @@ export function getOutputInstructionsForTool(toolId) {
   if (isColoradoFreeformToolId(id)) return COLORADO_FREEFORM_PARAGRAPH_INSTRUCTIONS;
   if (id === 'clinical_h0031_intake') return H0031_INTAKE_OUTPUT_INSTRUCTIONS;
   if (id === 'clinical_90791_intake_plan') return INTAKE_PLAN_OUTPUT_INSTRUCTIONS;
-  if (id === 'clinical_90791_note_aid') return INTAKE_OUTPUT_INSTRUCTIONS;
+  if (id === 'clinical_90791_note_aid') return [INTAKE_OUTPUT_INSTRUCTIONS, necessity90791].join('\n');
   if (isTreatmentPlanToolId(id)) return TREATMENT_PLAN_OUTPUT_INSTRUCTIONS;
   return null;
 }
