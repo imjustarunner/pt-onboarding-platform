@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; connect-src 'none'"><title>AuricWell · Family portal design preview</title><style>:root{--ink:#192843;--muted:#52627a;--navy:#182e50;--blue:#224781;--teal:#246759;--line:#d9e1e8;--paper:#fff;--canvas:#f6f8f9;--warm:#fbf5e7;--gold:#835918;--tint:#e7eef8;--mint:#e0f2eb;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:#e9eef2;font-size:16px;-webkit-text-size-adjust:100%}
+*{box-sizing:border-box}body{margin:0}#surface{container-type:inline-size;background:var(--canvas);max-width:100%;margin:auto}body.phone #surface{max-width:400px;box-shadow:0 0 0 1px var(--line)}#layout{position:relative;min-height:100svh}button,select,input,textarea{font:inherit;color:inherit}button,select{cursor:pointer}button{border:none;background:none;text-align:left}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #2374ac;outline-offset:2px}button:disabled{opacity:.55;cursor:default}button:active{filter:brightness(.95)}a{color:var(--blue)}svg.ico{width:20px;height:20px;flex:none;stroke-width:1.7}.sr,.skip:not(:focus){position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}.skip:focus{position:fixed;z-index:99;background:white;padding:12px}
+.bar{background:var(--paper);border-bottom:1px solid var(--line)}.topwrap{height:63px;margin:auto;max-width:1336px;padding:0 19px;display:flex;align-items:center;justify-content:space-between}.brand,.user-actions,.pill,.rowbtn,.btn,.outline,.sec-heading,.nameplate{display:flex;align-items:center}.brand{gap:9px}.brand b{display:block;font-weight:710;font-size:21px;letter-spacing:-.8px;line-height:1.08}.brand small{font-size:12px;color:var(--muted);font-weight:550}.logo svg{width:38px;height:38px;display:block}.user-actions{gap:3px}.icon-only,.identity,.close{display:grid;place-items:center;width:44px;height:44px;border-radius:50%}.identity{background:var(--tint);font-weight:700;font-size:14px}.icon-only:hover,.close:hover{background:#eff3f5}
+.workspace{max-width:1336px;margin:auto}.panel{min-width:0}.context{background:rgba(255,255,255,.98);border-bottom:1px solid var(--line);padding:8px 18px 9px}.context-header{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--muted);gap:9px}.context-header strong{color:var(--ink)}#contextBar{position:sticky;top:0;z-index:4}.children{display:flex;gap:6px;flex-wrap:wrap}.chip{display:inline-flex;align-items:center;gap:7px;min-height:44px;border:1px solid #ccd6df;border-radius:10px;background:white;padding:3px 11px;font-size:14px;font-weight:590}.chip[aria-pressed=true]{border-color:var(--navy);background:var(--navy);color:white}.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;background:#6991b8}.dot.A{background:#4b9988}.dot.R{background:#bf8564}.chip[aria-pressed=true] .dot{outline:1px solid #fff9}.orgline{font-size:12px;color:var(--muted);margin:6px 0 0}.service-select{min-height:44px;max-width:100%;border:0;background:#eef3f4;padding:0 8px;border-radius:6px;font-weight:550;margin-top:5px}
+main{max-width:1140px;margin:auto;padding:18px 18px 90px}h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,4.6vw,38px);line-height:1.14;letter-spacing:-1.2px;font-weight:670}h2{font-size:19px;letter-spacing:-.45px;font-weight:665;line-height:1.3}h3{font-size:16px;line-height:1.4}p{line-height:1.5}.lead{margin:5px 0 0;color:var(--muted);font-size:14px}.heading{margin-bottom:17px}.grid,.col{display:grid;align-content:start;gap:16px}.sec-heading{gap:8px;justify-content:space-between;margin-bottom:9px}.count{font-size:12px;background:#eef2f5;border-radius:20px;padding:3px 8px;font-weight:600}.link{font-size:14px;color:var(--blue);font-weight:650;padding:6px 1px;min-height:44px}.surface{border:1px solid var(--line);border-radius:13px;background:white;overflow:hidden}.pad{padding:15px}.rowbtn{width:100%;min-height:60px;gap:11px;padding:10px 13px;color:inherit}.rowbtn:hover,.secondary:hover{background:#f4f7f8}.rowbtn + .rowbtn,.rowbtn + .line,.line + .rowbtn{border-top:1px solid var(--line)}.rowtext{flex:1;min-width:0}.rowtext b{display:block;font-size:15px;font-weight:630;line-height:1.35}.rowtext small,.muted{display:block;color:var(--muted);font-size:13px;line-height:1.45;margin-top:2px}.arrow{color:#64758a;font-size:23px}.icbox{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:9px;background:#edf2f7;color:#355377}.icbox.amber{background:var(--warm);color:var(--gold)}.icbox.teal{background:var(--mint);color:var(--teal)}.visit{padding:17px 16px;background:var(--navy);border-radius:13px;color:white}.visit .cap{color:#b8dcd0;font-size:12px;font-weight:650;letter-spacing:.03em}.datebox{background:#f4faf9;color:var(--navy);border-radius:10px;width:55px;min-width:55px;text-align:center;padding:7px 3px}.datebox span{font-size:11px;letter-spacing:.1em;font-weight:700}.datebox b{display:block;font-size:25px;line-height:1.05}.visitcore{display:flex;gap:12px;align-items:center;margin:12px 0}.visitcore h2{font-size:21px}.visitcore p,.visitfoot{font-size:14px;color:#e0e8ee}.visitfoot{display:flex;align-items:center;gap:7px;flex-wrap:wrap;border-top:1px solid #ffffff30;padding-top:7px;justify-content:space-between}.visitfoot button{color:white;font-weight:650;min-height:44px;font-size:14px}.btn,.outline{min-height:44px;justify-content:center;gap:8px;padding:8px 15px;font-size:14px;line-height:1.3;font-weight:625;border-radius:9px}.btn{background:var(--navy);color:white}.outline{background:white;border:1px solid #bac8d5;color:var(--navy)}.wide{width:100%}.buttons{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pair button{min-height:53px;justify-content:flex-start}.badge{display:inline-flex;align-items:center;font-size:12px;font-weight:620;padding:3px 8px;border-radius:6px;background:var(--tint);color:var(--blue)}.badge.good{background:var(--mint);color:var(--teal)}.badge.warn{background:var(--warm);color:var(--gold)}.secondary{background:white}.rows{margin:9px 0 0}.kv{display:flex;justify-content:space-between;align-items:baseline;padding:6px 0;gap:16px;font-size:14px}.kv span{color:var(--muted)}.kv strong{text-align:right;font-weight:590}.finance-title,.between{display:flex;align-items:center;gap:10px;justify-content:space-between}.finance-title h3{display:flex;align-items:center;gap:8px}.finance{padding:15px}.finance+.finance{border-top:1px solid var(--line)}.privacy{display:flex;align-items:flex-start;gap:8px;color:var(--muted);font-size:13px}.privacy svg{width:16px}.empty{padding:17px;background:white;border:1px dashed #b7c5d2;border-radius:10px}.empty p{font-size:14px;color:var(--muted);margin-top:3px}.sk{height:13px;background:#e0e7eb;border-radius:5px;margin:8px 0}.sk:nth-child(2){width:72%}.sk:nth-child(3){width:46%}.list-title{margin:18px 0 8px}.stack{display:grid;gap:12px}.avatar{width:37px;height:37px;flex:none;display:grid;place-items:center;border-radius:50%;font-size:13px;font-weight:700;background:var(--mint);color:#295e50}.avatar.R{background:#f6e8df;color:#80543b}
+#side{display:none}#bottom{position:fixed;z-index:6;bottom:0;left:50%;transform:translateX(-50%);width:100%;border-top:1px solid #cbd7df;background:#fffffff9;display:grid;grid-template-columns:repeat(4,1fr);padding:4px 8px max(5px,env(safe-area-inset-bottom));box-shadow:0 -2px 10px #23375207}body.phone #bottom{max-width:400px}#bottom button{display:grid;place-content:center;justify-items:center;gap:2px;min-height:49px;font-size:12px;color:#52647d;font-weight:550;border-radius:9px}#bottom button[aria-current=page]{color:#132f52;background:#eaf0f5;font-weight:700}.navbutton{display:flex;align-items:center;gap:12px;min-height:44px;width:100%;font-size:15px;font-weight:560;color:#425671;border-radius:8px;padding:6px 12px}.navbutton[aria-current=page]{color:#173c55;background:#e5eef0;font-weight:650}.navbutton:hover{background:#edf2f4}#lab{max-width:1120px;margin:0 auto;padding:12px 16px 84px;color:#536176;font-size:13px}#lab summary{min-height:44px;cursor:pointer;width:fit-content;padding:12px 3px}.lab-fields{display:flex;gap:12px;flex-wrap:wrap}.lab-fields label{display:grid;gap:5px}.lab-fields select,.lab-fields button,.field select,.field textarea{min-height:44px;border:1px solid #becbd6;background:white;padding:7px;border-radius:8px}.lab-fields button{align-self:end}.lab-fields+p{margin-top:8px}.field{display:grid;gap:5px;font-size:14px;font-weight:600;margin-top:12px}.field textarea{resize:vertical;width:100%;min-height:84px}.check{display:flex;align-items:center;min-height:44px;gap:9px;font-size:14px;line-height:1.4}.check input{width:20px;height:20px}.locked{display:grid;justify-content:center;gap:12px;text-align:center;margin:18svh auto}.bubble{border:1px solid var(--line);background:white;border-radius:9px;padding:12px;font-size:14px}.bubble.mine{background:#eff6f5}.bubble small{display:block;color:var(--muted);margin-bottom:4px}
+dialog{color:var(--ink);border:1px solid #c8d5dd;border-radius:16px;padding:18px;width:calc(100% - 28px);max-width:460px;max-height:84svh;overflow:auto;box-shadow:0 18px 55px #14253a28}dialog::backdrop{background:#16243c70}.dialoghead{display:flex;align-items:center;justify-content:space-between;gap:8px}.dialoghead h2{font-size:23px}.close{background:#eff3f6}.dialogbody{display:grid;gap:12px;margin-top:9px}.dialogbody p{font-size:15px}.dialogbody .buttons{margin-top:0}.fine{font-size:13px;color:var(--muted)}
+@container (min-width:840px){.topwrap{height:73px;padding:0 34px}.workspace{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:calc(100svh - 73px)}#side{display:block;padding:22px 14px;background:white;border-right:1px solid var(--line)}#side nav{position:sticky;top:16px;display:grid;gap:4px}.sidegap{border-top:1px solid var(--line);margin:10px 6px}.context{padding:12px 30px;display:flex;align-items:center;gap:12px}.orgline{margin:0 0 0 auto;text-align:right}.service-select{margin:0 0 0 auto}.context-header{display:none}main{padding:27px 30px 38px}.grid{grid-template-columns:minmax(0,1.45fr) minmax(245px,.95fr);align-items:start;gap:22px}.col{gap:24px}.heading{margin-bottom:22px}.lead{font-size:15px}.visit{padding:21px}.visitcore{margin:19px 0}.visitcore h2{font-size:24px}.visitcore p{line-height:1.65}.rowbtn{min-height:66px}#bottom{display:none}.finance{padding:18px}.pair{grid-template-columns:1fr}.list-title{margin-top:22px}}
+@media(min-width:840px){body:not(.phone) #lab{padding-bottom:15px}}@media(max-width:365px){.chip{padding:4px 8px}.context,main{padding-left:12px;padding-right:12px}.pair{grid-template-columns:1fr}.rowbtn{padding:9px}.visitcore h2{font-size:19px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+[hidden]{display:none!important}.chip .ico{width:17px;height:17px}.brand .logo svg{max-height:38px}.brand .logo{flex:none}
+
+.homehead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:16px}.homehead .heading{margin:0}.wallet{background:white;font-size:13px;color:#244b49;border-color:#a7c9c0}
+@media(min-width:840px){body:not(.phone) #bottom{display:none}}body.phone #bottom{display:grid}
+
+.also{color:#eff5f7;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;border-top:1px solid #ffffff38;width:100%;padding:8px 0 0}.also b,.also small{display:block;font-size:13px}.also small{font-size:12px;color:#cdd9e4;margin-top:2px}
+
+.field input{min-height:44px;max-width:100%;border:1px solid #becbd6;border-radius:8px;padding:8px}.dialogbody form{display:grid;gap:9px}.dialogbody .field{margin-top:2px}#assignDemo{display:flex;align-items:end;gap:5px;flex-wrap:wrap}
+</style></head><body class="phone">
+<a class="skip" href="#content">Skip to care information</a>
+<div id="surface"><div id="layout">
+<header class="bar"><div class="topwrap"><div class="brand"><span class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="240 160 544 544" fill="none">
+  <defs>
+    <radialGradient id="auricwell-blue" cx=".35" cy=".18" r=".95">
+      <stop stop-color="#0647B0"/>
+      <stop offset=".55" stop-color="#06368B"/>
+      <stop offset="1" stop-color="#002352"/>
+    </radialGradient>
+    <linearGradient id="auricwell-gold" x1="376" y1="503" x2="544" y2="292" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A77510"/>
+      <stop offset=".48" stop-color="#D4A017"/>
+      <stop offset="1" stop-color="#F7D97D"/>
+    </linearGradient>
+    <linearGradient id="auricwell-facet" x1="517" y1="281" x2="649" y2="504" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF0AC"/>
+      <stop offset=".55" stop-color="#EBC557"/>
+      <stop offset="1" stop-color="#B88413"/>
+    </linearGradient>
+  </defs>
+  <!-- Standalone AuricWell peak and wave, without the wordmark or raster padding. -->
+  <path d="M458 215C342 237 257 338 257 460C257 521 276 564 321 582C380 610 441 570 510 533C571 497 613 494 653 505L517 272L346 537L328 536L512 247L675 508C703 512 729 521 753 534C762 511 767 487 767 460C767 340 681 237 565 215C621 287 689 388 698 478L512 178L326 478C335 388 403 287 458 215Z" fill="url(#auricwell-blue)"/>
+  <path d="M517 272L653 505C610 484 580 467 550 472C474 482 418 548 346 537Z" fill="url(#auricwell-gold)"/>
+  <path d="M517 282L507 354L512 344L514 288L653 505L577 459Z" fill="url(#auricwell-facet)"/>
+  <path d="M517 282L507 354L512 344L511 396L472 441L499 422L450 507C487 487 520 473 550 472C559 471 569 473 580 477L527 410L577 441L550 369Z" fill="#F5D775"/>
+  <path d="M527 410L577 459L653 505L572 469Z" fill="#9B6A0A"/>
+  <path d="M303 594C373 644 445 588 521 555C598 521 657 520 741 556C694 629 612 678 512 678C431 678 355 647 303 594Z" fill="url(#auricwell-blue)"/>
+</svg>
+</span><span><b>AuricWell</b><small>Family portal</small></span></div><div class="user-actions"><button data-action="security" class="icon-only" aria-label="Security and session controls" title="Security and session controls"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg></button><button data-action="prefs" class="identity" aria-label="Jamie’s account preferences">JD</button></div></div></header>
+<div class="workspace"><aside id="side" aria-label="Portal navigation"></aside><div class="panel"><div id="contextBar"></div><main id="content" tabindex="-1"></main></div></div>
+</div></div><nav id="bottom" aria-label="Mobile navigation"></nav>
+<footer id="lab"><details id="review"><summary>Design preview settings</summary><div class="lab-fields"><label>Preview size<select id="viewport"><option value="auto">Fit this screen</option><option value="phone">Phone preview</option></select></label><label>Family access<select id="persona"><option value="family">Two children, three services</option><option value="limited">One child has billing access only</option><option value="restricted">One child has restricted records</option><option value="coverage">Medicaid-covered care</option><option value="mixed">Medicaid and self-pay siblings</option><option value="payer">Billing-only guardian</option><option value="revoked">One link removed</option></select></label><label>Section state<select id="state"><option value="normal">Normal</option><option value="loading">Loading</option><option value="empty">Empty</option><option value="error">Connection error</option></select></label><span id="assignDemo"></span><button data-action="reset">Reset sample family</button></div><p>Interactive design review. All names, appointments and payments are fictional. Changes last for this tab.</p></details></footer>
+<dialog id="sheet" aria-labelledby="dialog-title"></dialog><div class="sr" role="status" aria-live="polite" id="announce"></div>
+<script>'use strict';
+const $ = id => document.getElementById(id);
+const paths = {
+ home:'M3 11 12 3l9 8M5 10v11h5v-7h4v7h5V10',
+ visits:'M3 7h18v14H3zM3 10h18M7 3v6m10-6v6M7 14h3m4 0h3',
+ messages:'M3 4h18v13H9l-6 4zM7 9h10m-10 4h6',
+ more:'M4 6h16M4 12h16M4 18h16',
+ documents:'M5 2h9l5 5v15H5zM14 2v6h5M8 13h8m-8 4h6',
+ billing:'M2 5h20v15H2zM2 10h20m-16 5h5',
+ team:'M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-6 8a6 6 0 0 1 12 0m1-16a4 4 0 0 1 0 8m1 2a6 6 0 0 1 6 6',
+ prefs:'M4 7h16M4 17h16M8 4v6m8 4v6',
+ lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
+ contacts:'M5 3h4l2 5-3 2a16 16 0 0 0 6 6l2-3 5 2v4c-1 5-10-1-14-5C4 11 1 4 5 3Z',
+ arrow:'M4 12h15m-6-6 6 6-6 6', grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'
+};
+function icon(name){return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';}
+const esc = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+paths.plans=paths.documents;paths.familyAccess=paths.team;
+const people = {A:'Alex',R:'Riley'};
+const orgs = {J:'Juniper Family Care',N:'Northstar Learning'};
+const services = [
+ {id:'office',child:'A',org:'J',name:'Office counseling',provider:'Maya Chen',location:'Juniper West office',day:'10',date:'Thursday, Dec 10',time:'3:30 PM',task:'Review enrollment form',message:'Directions for Thursday',body:'Please use the west entrance for your visit on Thursday.'},
+ {id:'school',child:'A',org:'J',name:'School counseling',provider:'Noah Lane',location:'Willow School',day:'11',date:'Friday, Dec 11',time:'9:00 AM',task:null,message:null},
+ {id:'learning',child:'R',org:'N',name:'Reading tutoring',provider:'Robin Ellis',location:'Northstar learning studio',day:'14',date:'Monday, Dec 14',time:'4:15 PM',task:'Review learning agreement',message:'Reading session materials',body:'We have the reading materials ready for your next visit.'}
+];
+// These synthetic grants model independent care, paperwork and billing responses.
+const grants = {
+ family:{care:['office','school','learning'],forms:['office','learning'],billing:['A','R']},
+ limited:{care:['office','school'],forms:['office'],billing:['A','R']},
+ restricted:{care:['office','school'],forms:['office','learning'],billing:['A']},
+ mixed:{care:['office','school','learning'],forms:['office','learning'],billing:['A','R']},
+ coverage:{care:['office','school'],forms:['office'],billing:['A']},
+ payer:{care:[],forms:[],billing:['A','R']},
+ revoked:{care:['office','school'],forms:['office'],billing:['A']}
+};
+const navNames={home:'Home',visits:'Visits',messages:'Messages',more:'More',documents:'Documents',billing:'Billing & insurance',team:'Care team',prefs:'Account preferences',contacts:'Organization contacts',plans:'Shared plans',familyAccess:'Family contacts & access'};
+// Independent sample permissions correspond to distinct server responses.
+const fullFamilyActions = {plans:['office','learning'],contacts:['A','R'],insurance:['A'],events:['learning']};
+const actionRights = {
+ family:fullFamilyActions, mixed:fullFamilyActions,
+ limited:{plans:['office'],contacts:['A'],insurance:['A'],events:[]},
+ restricted:{plans:['office'],contacts:['A'],insurance:['A'],events:[]},
+ coverage:{plans:['office'],contacts:['A'],insurance:['A'],events:[]},
+ payer:{plans:[],contacts:[],insurance:[],events:[]},
+ revoked:{plans:['office'],contacts:['A'],insurance:['A'],events:[]}
+};
+const myServices=kind=>care().filter(s=>actionRights[persona][kind].includes(s.id));
+const myChildren=kind=>roster().filter(id=>actionRights[persona][kind].includes(id)&&(child==='all'||child===id));
+const covered=id=>id==='A'&&['coverage','mixed'].includes(persona);
+const planInfo={
+ office:{title:'Treatment plan',version:'Dec 7 · Version 2',goal:'Practice a calming routine before school.',request:'jamie-office-v2'},
+ learning:{title:'Learning plan',version:'Dec 1 · Version 1',goal:'Read a new passage and identify its main idea.',request:null}
+};
+function extraData(){return {ack:new Set(),assigned:new Set(),reviewed:new Set(),eventReply:{},cancelled:new Set(),contact:{},invite:{},policy:{},reminders:{},skipped:new Set()};}
+function attentionRows(skipDocuments=false){
+ const rows=[];
+ for(const s of myServices('plans')){
+  const plan=planInfo[s.id];
+  if(plan.request&&!data.ack.has(plan.request))rows.push(row('plan','Sign treatment plan',people[s.child]+' · Shared with you · '+plan.version,s.id,'documents','amber'));
+ }
+ for(const s of skipDocuments?[]:forms()){
+  if(data.assigned.has(s.id)&&!data.reviewed.has(s.id))rows.push(row('assigned','Complete family check-in',people[s.child]+' · Assigned to you',s.id,'documents','amber'));
+ }
+ for(const s of myServices('events')){
+  if(!data.eventReply[s.id])rows.push(row('event','RSVP to family reading night',people[s.child]+' · Friday, Dec 18',s.id,'visits','teal'));
+ }
+ return rows;
+}
+function plans(){
+ const list=myServices('plans');
+ return sectionState('Plans',()=>surface(list.map(s=>row('plan',planInfo[s.id].title,people[s.child]+' · '+planInfo[s.id].version,s.id,'documents')).join('')),'No shared plans','Plans appear when your team shares them.',list.length>0);
+}
+function peopleSettings(){
+ const ids=myChildren('contacts');
+ if(!ids.length)return empty('Contact settings unavailable','Choose a child whose contact settings you can manage.');
+ return ids.map(id=>{
+  const saved=data.contact[id];
+  const reminder=saved?'Grandparent · Email '+(saved.email?'on':'off')+' · Text '+(saved.sms?'awaiting START':'off'):'Add a grandparent or another reminder contact';
+  return sect(people[id],surface(row('reminderContact',saved?'Edit reminder contact':'Add reminder contact',reminder,id,'contacts')+row('inviteGuardian','Invite a second parent or guardian',data.invite[id]?'Invitation pending':'Separate portal account',id,'team')+row('schedule','My appointment reminders',data.reminders[id]||'Use the provider’s schedule',id,'prefs')));
+ }).join('');
+}
+function additionalAction(a,k){
+ if(a==='retryAssigned'){data.documentsRetried=true;render();notice('Assigned forms refreshed.');return;}
+ if(a==='assignSample'){
+  if(!forms().some(s=>s.id===k))return;
+  data.assigned.add(k);$('review').open=false;selectPage('home');notice('Sample check-in assigned');return;
+ }
+ if(a==='assigned'){
+  if(!forms().some(s=>s.id===k)||!data.assigned.has(k))return;
+  modal('assigned',k,'Family check-in','<p>'+people[byId(k).child]+' · Assigned to Jamie Dale</p><p>Review the family contact information for the upcoming appointment.</p>'+(data.reviewed.has(k)?'<p>Complete.</p>':btn('finishAssigned','Complete sample check-in',k,'btn')));return;
+ }
+ if(a==='finishAssigned'&&opened?.type==='assigned'&&opened.key===k&&forms().some(s=>s.id===k)){
+  data.reviewed.add(k);done('Check-in complete','The item has been removed from your open tasks.');return;
+ }
+ if(a==='plan'){
+  const s=myServices('plans').find(s=>s.id===k);if(!s)return;
+  const info=planInfo[k],signed=data.ack.has(info.request);
+  const sign=info.request?(signed?'<p>Jamie Dale acknowledged this version in the preview.</p>':'<form id="planSignature"><label class="check"><input id="reviewPlan" type="checkbox" required>I reviewed this version and agree to sign electronically in the preview.</label><label class="field">Sample signer name<input id="demoSigner" placeholder="Jamie Dale" required maxlength="80"></label><button class="btn">Sign sample acknowledgment</button></form>'):'<p>Shared for viewing.</p>';
+  modal('plan',k,info.title,'<p>'+meta(s)+'</p>'+surface('<div class="pad"><h3>'+info.version+'</h3><p>'+info.goal+'</p></div>')+sign);return;
+ }
+ if(a==='event'){
+  const s=myServices('events').find(s=>s.id===k);if(!s)return;
+  modal('event',k,'Family reading night','<p>For Jamie and '+people[s.child]+' · '+orgs[s.org]+'</p><p>Friday, Dec 18 · 5:00 PM MT</p><p>Your response · '+(data.eventReply[k]||'Awaiting RSVP')+'</p><div class="buttons">'+['Yes','Maybe','No'].map(v=>btn('eventReply',v,v)).join('')+'</div>');return;
+ }
+ if(a==='eventReply'&&opened?.type==='event'&&myServices('events').some(s=>s.id===opened.key)&&['Yes','Maybe','No'].includes(k)){
+  data.eventReply[opened.key]=k;done('RSVP saved','Your sample event response is '+k+'.');return;
+ }
+ if(a==='declineVisit'){
+  const s=care().find(s=>s.id===k);if(!s||data.cancelled.has(k))return;
+  const school=k==='school';
+  modal('declineVisit',k,school?'Report an absence':'Review cancellation','<p>'+people[s.child]+' · '+s.name+' · '+s.date+'</p><p>'+(school?'The school care team will receive an absence report.':'This sample visit has no cancellation fee. Your appointment stays booked until you confirm.')+'</p>'+btn('commitDecline',school?'Report sample absence':'Confirm sample cancellation',k,'btn'));return;
+ }
+ if(a==='commitDecline'&&opened?.type==='declineVisit'&&opened.key===k&&care().some(s=>s.id===k)){
+  data.cancelled.add(k);done(k==='school'?'Absence recorded':'Visit cancelled','Your response applies to this visit only.');return;
+ }
+ if(a==='insurance'){
+  if(!myChildren('insurance').includes(k))return;
+  const entry=data.policy[k]||{};
+  modal('insurance',k,'Update insurance','<p>'+people[k]+' · '+orgs[agencyFor(k)]+'</p><form id="policyForm"><label class="field">Policy to update<select id="policySlot"><option>Primary</option><option>Secondary</option></select></label><p class="fine">Use the supplied sample policy and card images for this preview.</p><label class="check"><input type="checkbox" id="frontCard">Attach sample card front</label><label class="check"><input type="checkbox" id="backCard">Attach sample card back</label><label class="check"><input type="checkbox" required>I confirm this sample coverage information.</label><button class="btn">Submit for billing review</button></form><p class="fine">'+Object.entries(entry).map(([slot,v])=>slot+' submitted · '+v).join('<br>')+'</p>');return;
+ }
+ if(a==='reminderContact'){
+  if(!myChildren('contacts').includes(k))return;
+  const c=data.contact[k]||{};
+  modal('reminderContact',k,'Grandparent’s reminders','<p>'+people[k]+' · Sam Dale, sample grandparent</p><form id="reminderForm"><label class="check"><input type="checkbox" id="emailReminder" '+(c.email?'checked':'')+'>Email appointment reminders</label><label class="check"><input id="smsReminder" type="checkbox" '+(c.sms?'checked':'')+'>Text appointment reminders</label><div id="contactConsent"></div><p class="fine">Sam receives reminders only. Texts start after Sam opts in by replying START.</p><button class="btn">Save sample contact</button></form>');
+  consentFields();return;
+ }
+ if(a==='inviteGuardian'){
+  if(!myChildren('contacts').includes(k))return;
+  modal('inviteGuardian',k,'Invite a second guardian','<p>'+people[k]+' · Taylor Dale · taylor@example.invalid</p><p>Taylor will need to accept the invitation using their own account. Shared records and signing permissions follow this child’s access settings.</p>'+(data.invite[k]?'<p>Invitation pending.</p>':btn('sendGuardian','Create sample invitation',k,'btn')));return;
+ }
+ if(a==='sendGuardian'&&opened?.type==='inviteGuardian'&&opened.key===k&&myChildren('contacts').includes(k)){
+  data.invite[k]=true;done('Sample invitation pending','Taylor has not accepted this invitation.');return;
+ }
+ if(a==='schedule'){
+  if(!myChildren('contacts').includes(k))return;
+  modal('schedule',k,'My appointment reminders','<p>'+people[k]+' · Jamie Dale</p><form id="reminderSchedule"><label class="field">Reminder schedule<select id="reminderMode">'+['Use the provider’s schedule','Email me 24 hours before','Turn off my appointment reminders'].map(v=>'<option'+(data.reminders[k]===v?' selected':'')+'>'+v+'</option>').join('')+'</select></label><button class="btn">Save my schedule</button></form><p class="fine">You can still RSVP to visits with reminders turned off.</p>');return;
+ }
+}
+function consentFields(){
+ if(!$('contactConsent'))return;
+ const email=$('emailReminder').checked,sms=$('smsReminder').checked;
+ $('contactConsent').innerHTML=(email?'<label class="check"><input required type="checkbox">Sam agreed to email reminders.</label>':'')+(sms?'<label class="check"><input required type="checkbox">Sam agreed to text reminders.</label><label class="check"><input id="inviteSMS" type="checkbox">Sam agreed to receive one opt-in invitation.</label>':'')+((email||sms)?'<label class="check"><input required type="checkbox">I understand the contact will receive the selected reminder communications after the applicable consent steps.</label>':'');
+}
+function familySubmit(form){
+ if(!opened)return;
+ const k=opened.key;
+ if(form==='planSignature'&&opened.type==='plan'&&myServices('plans').some(s=>s.id===k)&&planInfo[k].request&&$('reviewPlan').checked){
+  if($('demoSigner').value.trim()!=='Jamie Dale'){notice('Use Jamie Dale, the sample signer.');$('demoSigner').setCustomValidity('Use the sample signer name Jamie Dale.');$('demoSigner').reportValidity();return;}
+  data.ack.add(planInfo[k].request);done('Sample plan signed','Jamie Dale acknowledged '+people[byId(k).child]+'’s '+planInfo[k].version+'. Other guardians sign separately.');return;
+ }
+ if(form==='policyForm'&&opened.type==='insurance'&&myChildren('insurance').includes(k)){
+  const sides=[$('frontCard').checked?'front':'',$('backCard').checked?'back':''].filter(Boolean);
+  (data.policy[k]||={})[$('policySlot').value]=sides.length?'Card '+sides.join(' and '):'Policy details only';
+  done('Insurance submitted','Your sample update is awaiting billing review.');return;
+ }
+ if(form==='reminderForm'&&opened.type==='reminderContact'&&myChildren('contacts').includes(k)){
+  data.contact[k]={email:$('emailReminder').checked,sms:$('smsReminder').checked,invite:!!$('inviteSMS')?.checked};
+  done('Sample contact saved',data.contact[k].sms?(data.contact[k].invite?'Text opt-in pending. Sam must reply START.':'No invitation sent. Sam’s text opt-in is pending.'):'Your selected contact preferences are saved.');return;
+ }
+ if(form==='reminderSchedule'&&opened.type==='schedule'&&myChildren('contacts').includes(k)){
+  data.reminders[k]=$('reminderMode').value;done('Reminder schedule saved','Your choice applies to '+people[k]+'’s visits.');return;
+ }
+}
+
+document.addEventListener('input',e=>{if(e.target.id==='demoSigner')e.target.setCustomValidity('');});
+function walletLabel(){
+ const eligible=bills().filter(canSave);
+ return child==='all'&&eligible.length===1&&bills().some(covered)?'Add payment method for '+people[eligible[0]]:'Add payment method';
+}
+const demo = () => ({...extraData(),cards:{J:false,N:true},signed:new Set(),confirmed:new Set(),changes:new Set(),replies:{},read:new Set(),responsible:{A:false,R:true},auto:{A:false,R:false},texts:{J:true,N:false}});
+let loadingTimer;
+let data=demo(), persona='family', page='home', child='all', service='all', state='normal', locked=false, opened=null, focusBefore=null;
+const rights=()=>grants[persona];
+const authorized=(kind)=>services.filter(s=>rights()[kind].includes(s.id));
+const forContext=s=>(child==='all'||child===s.child)&&(service==='all'||s.id===service);
+const care=()=>authorized('care').filter(forContext);
+const forms=()=>authorized('forms').filter(forContext);
+const bills=()=>rights().billing.filter(id=>child==='all'||id===child);
+const roster=()=>Object.keys(people).filter(id=>rights().billing.includes(id)||[...authorized('care'),...authorized('forms')].some(s=>s.child===id));
+const visibleServices=()=>services.filter(s=>s.child===child&&(rights().care.includes(s.id)||rights().forms.includes(s.id)));
+const byId=id=>services.find(s=>s.id===id);
+const agencyFor=id=>id==='A'?'J':'N';
+const canSave=id=>rights().billing.includes(id)&&!covered(id);
+const wallets=()=>Array.from(new Set(bills().filter(canSave).map(agencyFor)));
+const accessLabel=id=>authorized('care').some(s=>s.child===id)?'':authorized('forms').some(s=>s.child===id)?'Forms only':'Billing only';
+const btn=(action,label,key='',style='outline')=>'<button class="'+style+'" data-action="'+action+'" data-key="'+esc(key)+'">'+esc(label)+'</button>';
+const row=(action,title,detail,key,shape,tone='')=>'<button class="rowbtn" data-action="'+action+'" data-key="'+esc(key||'')+'"><span class="icbox '+tone+'">'+icon(shape)+'</span><span class="rowtext"><b>'+esc(title)+'</b><small>'+esc(detail)+'</small></span><span class="arrow" aria-hidden="true">›</span></button>';
+const surface=html=>'<div class="surface">'+html+'</div>';
+const sect=(title,html)=>'<section><div class="sec-heading"><h2>'+esc(title)+'</h2></div>'+html+'</section>';
+const heading=(title,detail='')=>'<div class="heading"><h1>'+esc(title)+'</h1>'+(detail?'<p class="lead">'+esc(detail)+'</p>':'')+'</div>';
+const empty=(title,detail)=>'<div class="empty"><h3>'+esc(title)+'</h3><p>'+esc(detail)+'</p></div>';
+const keyval=(key,value)=>'<div class="kv"><span>'+esc(key)+'</span><strong>'+esc(value)+'</strong></div>';
+const link=(p)=>btn('page',navNames[p],p,'link');
+const meta=s=>people[s.child]+' · '+s.provider+' · '+orgs[s.org];
+const pending=()=>forms().filter(s=>s.task&&!data.signed.has(s.id));
+function nav(places){return places.map(p=>'<button class="navbutton" data-action="page" data-key="'+p+'"'+((page===p||(p==='more'&&!['home','visits','messages','more'].includes(page)&&places.length===4))?' aria-current="page"':'')+'>'+icon(p)+'<span>'+navNames[p]+'</span></button>').join('');}
+function context(){
+ const chips=['all',...roster()].map(id=>'<button class="chip" data-action="child" data-key="'+id+'" aria-pressed="'+(child===id)+'">'+(id==='all'?icon('team'):'<i class="dot '+id+'"></i>')+(people[id]||'Family')+(id!=='all'&&accessLabel(id)?' · '+accessLabel(id):'')+'</button>').join('');
+ const ss=visibleServices();
+ const sel=ss.length>1?'<label class="sr" for="service">Service and organization</label><select class="service-select" id="service"><option value="all">All services · '+orgs[ss[0].org]+'</option>'+ss.map(s=>'<option value="'+s.id+'"'+(service===s.id?' selected':'')+'>'+s.name+' · '+orgs[s.org]+'</option>').join('')+'</select>':'<div class="orgline">'+(child==='all'?[...new Set(roster().map(agencyFor))].map(k=>orgs[k]).join(' · '):ss.length?ss[0].name+' · '+orgs[ss[0].org]:orgs[agencyFor(child)]+' · Billing only')+'</div>';
+ return '<div class="context"><div class="children" role="group" aria-label="View family or child">'+chips+'</div>'+sel+'</div>';
+}
+function sectionState(label,normal,emptyText,emptyDescription,allowed=true){
+ if(!allowed)return empty(label+' access','Your current access does not include this section.');
+ if(state==='loading')return '<div class="empty" role="status" aria-busy="true"><h3>Loading '+esc(label.toLowerCase())+'…</h3><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>';
+ if(state==='error')return '<div class="empty"><h3>'+esc(label)+' unavailable</h3><p>Check your connection and try again.</p>'+btn('retry','Try again','','link')+'</div>';
+ if(state==='empty')return empty(emptyText,emptyDescription);
+ return normal();
+}
+function hero(){
+ const upcoming=care().filter(visit=>!data.cancelled.has(visit.id));
+ const s=upcoming[0];
+ const nextChild=upcoming.find(later=>s&&later.child!==s.child);
+ const nextLine=nextChild?'<button class="also" data-action="visit" data-key="'+nextChild.id+'"><span><b>'+people[nextChild.child]+' · '+nextChild.name+'</b><small>'+nextChild.date+' · '+nextChild.time+' MT</small></span><span aria-hidden="true">›</span></button>':'';
+ const inner=()=>s?'<article class="visit"><div class="cap">Next visit · '+people[s.child]+'</div><div class="visitcore"><div class="datebox"><span>DEC</span><b>'+s.day+'</b></div><div><h2>'+s.name+'</h2><p>'+s.date.split(',')[0]+' · '+s.time+' MT</p></div></div><div class="visitfoot"><span>With '+s.provider+'</span>'+btn('visit',data.confirmed.has(s.id)||data.changes.has(s.id)?'Visit details →':'RSVP or view visit →',s.id,'')+'</div>'+nextLine+'</article>':empty('No upcoming visits','New visits will appear here.');
+ return sectionState('Visits',inner,'No upcoming visits','Your next scheduled visit will appear here.',care().length>0);
+}
+function home(){
+ const inbox=care().filter(s=>s.message&&!data.read.has(s.id));
+ const taskSourceUnavailable=state==='error'&&!data.documentsRetried&&forms().length>0;
+ const parts=taskSourceUnavailable?[row('retryAssigned','Couldn’t load assigned forms','Try again','','documents','amber')]:[];
+ for(const task of taskSourceUnavailable?[]:pending())parts.push(row('document',task.task,people[task.child]+' · '+orgs[task.org],task.id,'documents','amber'));
+ if(inbox.length)parts.push(row('page',inbox.length===1?'1 unread message':inbox.length+' unread messages',[...new Set(inbox.map(s=>people[s.child]))].join(' and '),'messages','messages','teal'));
+ parts.push(...attentionRows(taskSourceUnavailable));
+ const quick=(myServices('plans').length?row('page','Shared plans','Goals and signatures','plans','documents'):'')+(bills().length?row('page','Billing & insurance','Coverage, balances and payment settings','billing','billing'):'')+(care().length?row('page','Care team','Find a provider or send a message','team','team'):'')+(forms().length?row('page','All documents','Review forms and completed paperwork','documents','documents'):'');
+ return '<div class="homehead">'+heading(child==='all'?'Your family':people[child]+'’s overview','Tuesday, December 8')+(wallets().length?btn('wallet',walletLabel(),'','outline wallet'):'')+'</div>'+'<div class="grid"><div class="col">'+(care().length?hero():empty(child==='all'?'Billing access':accessLabel(child),forms().length?'Shared forms are available below.':'You can manage the billing information shared with this account.'))+sect('Needs your attention',parts.length?surface(parts.join('')):empty('You’re caught up','There are no open tasks or unread messages here.'))+'</div><div class="col">'+sect('Quick actions',surface(quick))+'</div></div>';
+}
+function visitList(){
+ const events=myServices('events').map(s=>row('event','Family reading night',people[s.child]+' · RSVP '+(data.eventReply[s.id]||'requested'),s.id,'visits'));
+ return sectionState('Visits',()=>surface(care().map(s=>row('visit',s.name,s.date+' · '+s.time+' MT · '+meta(s)+(data.cancelled.has(s.id)?' · '+(s.id==='school'?'Absence reported':'Cancelled'):''),s.id,'visits')).concat(events).join('')),'No upcoming visits','Scheduled visits will appear here.',care().length>0);
+}
+function messages(){
+ const threads=care().filter(s=>s.message||data.replies[s.id]?.length);
+ return sectionState('Messages',()=>threads.length?surface(threads.map(s=>row('thread',s.message||'Conversation with '+s.provider,meta(s)+(data.read.has(s.id)?'':' · Unread'),s.id,'messages','teal')).join('')):empty('No conversations','Open your care team to start a message.'),'No messages yet','Conversations shared with you will appear here.',care().length>0);
+}
+function documents(){
+ const assigned=forms().filter(s=>data.assigned.has(s.id)).map(s=>row('assigned','Family check-in',people[s.child]+' · '+(data.reviewed.has(s.id)?'Complete':'Assigned to you'),s.id,'documents'));
+ return sectionState('Documents',()=>surface(forms().map(s=>row('document',s.task,people[s.child]+' · '+orgs[s.org]+' · '+(data.signed.has(s.id)?'Completed':'Needs review'),s.id,'documents','amber')).concat(assigned).join('')),'No shared documents','Shared forms and documents will appear here.',forms().length>0);
+}
+function finance(id){
+ const academic=id==='R',org=agencyFor(id);
+ if(covered(id))return '<article class="finance"><h3>'+people[id]+'</h3><p class="muted">'+orgs[org]+'</p>'+keyval('Insurance','Medicaid on file')+keyval('Verification',data.policy[id]?'Update awaiting review':'Verified for Dec 8')+keyval('Payment method','No card required')+keyval('Your balance','No statement shared')+keyval('Automatic payments','Unavailable')+(persona==='mixed'?'<details><summary>Private payment settings</summary><p class="fine">Saving a card is optional for this account.</p>'+btn('voluntary',data.cards.J?'View saved example card':'Manage optional wallet',id,'link')+'</details>':'')+'</article>';
+ return '<article class="finance"><div class="finance-title"><h3><i class="dot '+id+'"></i>'+people[id]+'</h3><span class="badge '+(data.responsible[id]?'good':'warn')+'">'+(data.responsible[id]?'Payer selected':'Payer setup open')+'</span></div><p class="muted">'+orgs[org]+'</p><div class="rows">'+keyval('Insurance',academic?'Self-pay service':'Policy on file')+keyval('Verification',academic?'Not applicable':data.policy[id]?'Update awaiting review':'Awaiting verification')+keyval('Responsible payer',data.responsible[id]?'You':'Not selected')+keyval('Your balance',academic?'$25.00':'No statement shared')+keyval('Automatic payments',data.auto[id]?'Authorized · $50 limit':'Off')+'</div>'+btn('setup','Review billing settings →',id,'link')+'</article>';
+}
+function billing(){
+ const may=bills().length>0;
+ const insuranceEntries=myChildren('insurance').map(id=>row('insurance','Update insurance or add card images',people[id]+' · Primary or secondary coverage',id,'documents'));
+ const summaries=sectionState('Billing',()=>surface(bills().map(finance).join('')),'No statements or coverage shared','A balance will appear once a statement is available.',may);
+ return '<div class="grid"><div class="col">'+sect('By child',summaries)+(insuranceEntries.length?sect('Your insurance',surface(insuranceEntries.join(''))):'')+'</div><div class="col">'+(wallets().length?sect('Your payment methods',surface('<div class="pad stack">'+wallets().map(k=>'<div><h3>'+orgs[k]+'</h3><p class="muted">'+(data.cards[k]?'Sample Visa ending '+(k==='J'?'4242':'1184'):'No card saved')+'</p></div>').join('')+'</div>'))+'<p class="privacy">'+icon('lock')+'Only the payment methods saved by your account appear here.</p>':'')+'</div></div>';
+}
+function team(){return care().length?surface(care().map(s=>row('thread',s.provider,people[s.child]+' · '+s.name+' · '+orgs[s.org],s.id,'messages','teal')).join('')):empty('Care team access','Provider details are available with care access.');}
+function more(){const routes=[...(forms().length?['documents']:[]),...(bills().length?['billing']:[]),...(care().length?['team']:[]),...(myServices('plans').length?['plans']:[]),...(myChildren('contacts').length?['familyAccess']:[]),'contacts','prefs'];return surface(routes.map(p=>row('page',navNames[p],({familyAccess:'Reminder contacts and guardian invitations',plans:'View plans and requested signatures',contacts:'Phone numbers and office information',prefs:'Language, reminders and security',team:'Providers and secure conversations',billing:'Coverage and your payment methods',documents:'Shared forms and paperwork'})[p],p,p)).join('')+row('preview','Design preview settings','Explore access and loading states','','grid'));}
+function prefs(){return '<div class="col">'+(myChildren('contacts').length?sect('Appointment reminders',surface(myChildren('contacts').map(id=>row('schedule','My reminder schedule',people[id]+' · '+(data.reminders[id]||'Use the provider’s schedule'),id,'visits')).join(''))):'')+sect('Communication preferences',surface([...new Set(roster().map(agencyFor))].map(k=>row('texts','Appointment and support texts',orgs[k]+' · '+(data.texts[k]?'On':'Off'),k,'prefs')).join('')))+sect('Account',surface(row('language','Language','English · Preview language','','prefs')+row('security','Security','Lock your portal or sign out','','lock')))+'</div>';}
+function contacts(){return surface([...new Set(roster().map(agencyFor))].map(k=>'<div class="finance"><h3>'+orgs[k]+'</h3>'+keyval('Main office',k==='J'?'(303) 555-0117':'(303) 555-0148')+keyval('Billing','Extension 2')+'</div>').join(''));}
+function render(){
+ $('assignDemo').innerHTML=locked?'':forms().map(s=>btn('assignSample','Assign sample check-in for '+people[s.child],s.id)).join('');
+ document.querySelector('.user-actions').hidden=locked;
+ $('side').hidden=locked; $('bottom').hidden=locked;
+ $('contextBar').innerHTML=locked?'':context();
+ $('side').innerHTML=locked?'':'<nav aria-label="Main">'+nav(['home','visits','messages','more'])+'<div class="sidegap"></div>'+nav([...(forms().length?['documents']:[]),...(bills().length?['billing']:[]),...(care().length?['team']:[]),'prefs'])+'</nav>';
+ $('bottom').innerHTML=locked?'':nav(['home','visits','messages','more']);
+ $('content').innerHTML=locked?'<div class="locked"><h1>Portal locked</h1><p>Family information is hidden.</p>'+btn('unlock','Resume sample session','','btn')+'</div>':page==='home'?home():(page==='billing'?'<div class="homehead">'+heading(navNames[page],child==='all'?'Family overview':people[child])+(wallets().length?btn('wallet',walletLabel(),'','outline wallet'):'')+'</div>':heading(navNames[page],page==='prefs'?'Jamie Dale':child==='all'?'Family overview':people[child]))+({visits:visitList,messages,more,documents,billing,team,prefs,contacts,plans,familyAccess:peopleSettings}[page])();
+}
+function modal(type,key,title,body){
+ const d=$('sheet');
+ if(!d.open)focusBefore=document.activeElement;
+ opened={type,key};
+ d.innerHTML='<div class="dialoghead"><h2 id="dialog-title">'+esc(title)+'</h2><button class="close" data-action="close" aria-label="Close">×</button></div><div class="dialogbody">'+body+'</div>';
+ if(!d.open)d.showModal();
+}
+function close(){if($('sheet').open)$('sheet').close();opened=null;}
+function notice(text){$('announce').textContent=text;}
+function done(title,detail){render();modal('receipt','',title,'<p>'+esc(detail)+'</p>'+btn('close','Done','','btn'));}
+function selectPage(p){
+ if(!Object.hasOwn(navNames,p))return;
+ close();page=p;render();window.scrollTo(0,0);$('content').focus({preventScroll:true});
+}
+function wallet(k,voluntary=false){
+ const allowed=voluntary&&persona==='mixed'&&bills().includes('A')?['J']:wallets();
+ if(!allowed.length)return;
+ if(!allowed.includes(k))k=allowed[0];
+ const orgField=allowed.length>1?'<label class="field">Organization<select id="walletOrg">'+allowed.map(id=>'<option value="'+id+'"'+(k===id?' selected':'')+'>'+orgs[id]+'</option>').join('')+'</select></label>':'<p>'+orgs[k]+'</p>';
+ modal(voluntary?'optionalWallet':'wallet',k,voluntary?'Optional private wallet':'Add payment method',orgField+'<p>Save a card in your private wallet for this organization. Automatic payments need a separate authorization.</p><div class="surface pad"><h3>Sample Visa •••• '+(k==='J'?'4242':'1184')+'</h3><p class="muted">Demo card supplied for this preview.</p></div>'+btn('saveCard',data.cards[k]?'Keep saved example card':'Save example card',k,'btn'));
+}
+function setup(id){
+ if(!canSave(id))return;
+ modal('setup',id,people[id]+'’s billing settings','<p>'+orgs[agencyFor(id)]+'</p>'+surface(row('responsibility','Financial responsibility',data.responsible[id]?'Accepted by you':'Review who pays',id,'documents')+row('recurring','Automatic payments',data.auto[id]?'On · Review or turn off':'Off · Separate authorization',id,'billing'))+'<p class="fine">Any balance is based on a statement issued to your account.</p>');
+}
+function visit(s){
+ if(!s||!care().includes(s))return;
+ modal('visit',s.id,s.name,'<p>'+meta(s)+'</p>'+surface('<div class="pad">'+keyval('When',s.date+' · '+s.time+' MT')+keyval('Where',s.location)+keyval('Status',data.cancelled.has(s.id)?(s.id==='school'?'Absence reported':'Cancelled'):data.changes.has(s.id)?'Change requested':data.confirmed.has(s.id)?'Confirmed':'Scheduled')+'</div>')+'<div class="buttons">'+(data.cancelled.has(s.id)||data.confirmed.has(s.id)||data.changes.has(s.id)?'':btn('confirmVisit','Confirm visit',s.id,'btn'))+(data.cancelled.has(s.id)?'':btn('declineVisit',s.id==='school'?'Report an absence':'I can’t attend',s.id))+(data.changes.has(s.id)||data.cancelled.has(s.id)?'':btn('changeVisit','Request a new time',s.id))+'</div>');
+}
+function thread(s){
+ if(!s||!care().includes(s))return;
+ data.read.add(s.id);render();
+ modal('thread',s.id,s.message||'Message your provider','<p>'+meta(s)+'</p>'+(s.body?'<div class="bubble"><small>'+s.provider+'</small>'+s.body+'</div>':'')+(data.replies[s.id]||[]).map(t=>'<div class="bubble mine"><small>You</small>'+esc(t)+'</div>').join('')+'<form id="reply"><label class="field">Your message<textarea id="replyText" required maxlength="500" placeholder="Write a sample message"></textarea></label><div class="buttons"><button class="btn" type="submit">Send sample message</button></div></form>');
+}
+function doc(s){
+ if(!s||!forms().includes(s))return;
+ modal('document',s.id,s.task,'<p>'+people[s.child]+' · '+orgs[s.org]+'</p>'+surface('<div class="pad"><h3>'+ (s.id==='learning'?'Learning agreement':'Enrollment information')+'</h3><p class="muted">Review the program contact and participation information for '+people[s.child]+'.</p></div>')+(data.signed.has(s.id)?'<p>Review complete.</p>':btn('finishDoc','Mark sample form reviewed',s.id,'btn')));
+}
+const check=label=>'<label class="check"><input type="checkbox" id="consent">'+esc(label)+'</label>';
+function action(a,k){
+ if(a==='close'){close();return;}
+ if(a==='preview'){close();$('review').open=true;$('review').scrollIntoView({block:'center'});$('persona').focus({preventScroll:true});return;}
+ if(a==='unlock'&&locked){locked=false;selectPage('home');return;}
+ if(locked)return;
+ if(a==='page'){if(k!==page)history.pushState({page:k,child,service},'');selectPage(k);return;}
+ if(a==='child'&&(k==='all'||roster().includes(k))){close();child=k;service='all';render();window.scrollTo(0,0);document.querySelector('.chip[aria-pressed=true]')?.focus({preventScroll:true});notice('Viewing '+(people[k]||'all family members'));return;}
+ if(a==='retry'){state='normal';$('state').value=state;render();notice('Section refreshed');return;}
+ if(a==='prefs'){selectPage('prefs');return;}
+ if(a==='wallet'){wallet(k);return;}
+ if(a==='voluntary'&&persona==='mixed'&&bills().includes('A')){wallet('J',true);return;}
+ if(a==='saveCard'&&opened?.key===k&&((opened.type==='wallet'&&wallets().includes(k))||(opened.type==='optionalWallet'&&k==='J'&&persona==='mixed'&&bills().includes('A')))){data.cards[k]=true;done('Payment method saved',orgs[k]+' · Your sample card is ready. No charge was made.');return;}
+ if(a==='setup'){setup(k);return;}
+ if(a==='visit'){visit(byId(k));return;}
+ if(a==='document'){doc(byId(k));return;}
+ if(a==='thread'){thread(byId(k));return;}
+ if(a==='finishDoc'&&opened?.type==='document'&&opened.key===k&&forms().includes(byId(k))){data.signed.add(k);done('Form reviewed','The sample review is recorded for '+people[byId(k).child]+'.');return;}
+ if(a==='confirmVisit'&&opened?.type==='visit'&&opened.key===k&&care().includes(byId(k))){data.confirmed.add(k);render();visit(byId(k));return;}
+ if(a==='changeVisit'&&care().includes(byId(k))){modal('change',k,'Request a visit change','<p>Ask '+byId(k).provider+' to contact you about another time. Your current appointment stays scheduled until a new time is confirmed.</p>'+btn('submitChange','Send sample request',k,'btn'));return;}
+ if(a==='submitChange'&&opened?.type==='change'&&opened.key===k&&care().includes(byId(k))){data.changes.add(k);done('Request recorded','The sample visit remains on your calendar.');return;}
+ if(a==='responsibility'&&canSave(k)){
+  modal('responsibility',k,'Financial responsibility','<p>'+people[k]+' · '+orgs[agencyFor(k)]+'</p><p>The responsible payer agrees to cover future verified charges for this child. The organization will issue any balance separately. Saving a card and authorizing automatic charges are separate steps.</p>'+(data.responsible[k]?'<p>You have accepted financial responsibility.</p>':check('I accept financial responsibility for this child in the preview.')+'<button class="btn" data-action="accept" disabled>Accept responsibility</button>'));return;
+ }
+ if(a==='recurring'&&canSave(k)){
+  const ready=data.responsible[k]&&data.cards[agencyFor(k)];
+  const content=data.auto[k]?btn('revoke','Turn off automatic payments',k):!ready?'<p>First accept financial responsibility and save a payment method for this organization.</p>':check('I authorize the example card for future verified charges up to $50 per charge.')+'<button class="btn" data-action="authorize" disabled>Authorize sample automatic payments</button>';
+  modal('recurring',k,'Automatic payment authorization','<p>'+people[k]+' · '+orgs[agencyFor(k)]+'</p><p>This applies only to this child and this organization. You can turn it off at any time.</p>'+content);return;
+ }
+ if(a==='accept'&&opened?.type==='responsibility'&&bills().includes(opened.key)&&$('consent')?.checked){data.responsible[opened.key]=true;done('Responsibility accepted','Your automatic payment setting is unchanged.');return;}
+ if(a==='authorize'&&opened?.type==='recurring'&&bills().includes(opened.key)&&data.responsible[opened.key]&&data.cards[agencyFor(opened.key)]&&$('consent')?.checked){data.auto[opened.key]=true;done('Sample authorization saved','Future verified charges for this child have a $50 per-charge limit.');return;}
+ if(a==='revoke'&&opened?.type==='recurring'&&opened.key===k&&bills().includes(k)){data.auto[k]=false;done('Automatic payments off','The card remains in your private wallet.');return;}
+ if(a==='texts'&&roster().some(id=>agencyFor(id)===k)){modal('texts',k,'Appointment and support texts','<p>'+orgs[k]+' · Texts are '+(data.texts[k]?'on':'off')+'. This preference applies to appointment reminders and non-urgent support.</p>'+btn('toggleTexts',data.texts[k]?'Turn off sample texts':'Turn on sample texts',k,'btn'));return;}
+ if(a==='toggleTexts'&&opened?.type==='texts'&&opened.key===k){data.texts[k]=!data.texts[k];done('Preference saved',orgs[k]+' · Sample texts are '+(data.texts[k]?'on.':'off.'));return;}
+ if(a==='language'){modal('language','','Portal language','<p>The review is available in English. The existing portal language selector will be available in Account in the integrated design.</p>'+btn('close','Done','','btn'));return;}
+ if(a==='security'){modal('security','','Security','<p>Hide your family’s information on this device.</p>'+btn('lock','Lock sample portal','','btn')+btn('signout','End sample session'));return;}
+ if(a==='lock'||a==='signout'){close();locked=true;child='all';service='all';page='home';if(a==='signout')data=demo();render();window.scrollTo(0,0);$('content').focus();return;}
+ additionalAction(a,k);
+ if(a==='reset'){data=demo();persona='family';state='normal';child='all';service='all';$('persona').value=persona;$('state').value=state;selectPage('home');}
+}
+document.addEventListener('click',event=>{const button=event.target.closest('button[data-action]');if(button)action(button.dataset.action,button.dataset.key||'');});
+document.addEventListener('change',event=>{
+ const {id,value}=event.target;
+ if(['emailReminder','smsReminder'].includes(id)){consentFields();return;}
+ if(id==='viewport'){document.body.classList.toggle('phone',value==='phone');window.scrollTo(0,0);return;}
+ if(id==='persona'){clearTimeout(loadingTimer);state='normal';$('state').value=state;close();persona=value;child='all';service='all';data=demo();page='home';}
+ if(id==='state'){close();data.documentsRetried=false;state=value;clearTimeout(loadingTimer);if(value==='loading')loadingTimer=setTimeout(()=>{if(state==='loading'){state='normal';$('state').value=state;render();notice('Section loaded');}},3500);}
+ if(id==='walletOrg'&&opened?.type==='wallet'){wallet(value);return;}
+ if(id==='consent'){const submit=$('sheet').querySelector('button[data-action="accept"],button[data-action="authorize"]');if(submit)submit.disabled=!event.target.checked;return;}
+ if(id==='service'){close();service=visibleServices().some(s=>s.id===value)?value:'all';}
+ if(['persona','state','service'].includes(id)){render();window.scrollTo(0,0);$('content').focus({preventScroll:true});}
+});
+document.addEventListener('submit',event=>{
+ event.preventDefault();if(event.target.id!=='reply')familySubmit(event.target.id);if(event.target.id!=='reply'||opened?.type!=='thread')return;
+ const s=byId(opened.key),text=$('replyText').value.trim();if(!s||!care().includes(s)||!text)return;
+ (data.replies[s.id]||=[]).push(text);thread(s);notice('Sample message added.');
+});
+$('sheet').addEventListener('close',()=>{if(!$('sheet').open){opened=null;if(focusBefore?.isConnected)focusBefore.focus({preventScroll:true});else $('content').focus({preventScroll:true});}});
+$('viewport').value=document.body.classList.contains('phone')?'phone':'auto';
+render();
+
+history.replaceState({page:'home',child:'all',service:'all'},'');
+window.addEventListener('popstate',event=>{
+ if(locked)return;
+ const target=event.state||{};
+ child=roster().includes(target.child)?target.child:'all';
+ service=visibleServices().some(s=>s.id===target.service)?target.service:'all';
+ selectPage(Object.hasOwn(navNames,target.page)?target.page:'home');
+});
+</script></body></html>
