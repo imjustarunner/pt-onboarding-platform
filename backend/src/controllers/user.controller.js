@@ -4467,7 +4467,8 @@ export const getUserScheduleSummary = async (req, res, next) => {
         ...(!borrowedAway && r.client_id
           ? appointmentRecurrence({ ...r, agency_id: officeBookingAgencyId(r) })
           : { recurrenceSeriesId: null, recurrenceFrequency: null }),
-        roomOccupancy: borrowedAway ? 'borrowed' : Number(r.office_gap_blocked) ? 'occupied' : officeOccupancy(r),
+        roomOccupancy: borrowedAway ? 'borrowed' : officeOccupancy(r),
+        roomReservationSegment: !borrowedAway && parseMeetingSettings(r.session_context_json).reservationSegment === true,
         displayStatus: Number(r.office_gap_blocked) === 1 ? 'BLOCKED' : toDisplayStatus({ status: r.status, slotState: normalizedSlotState }),
         id: r.id,
         buildingId: r.office_location_id,

@@ -4,11 +4,11 @@ import { officeSessionGapSql } from '../utils/officeSessionGap.js';
 import { roomBlockForSession } from '../utils/officeSessionWindow.js';
 import Appointment from '../models/Appointment.model.js';
 import { assertAppointmentWindowAvailable } from './appointmentConflict.service.js';
-import { keepUnusedReservationSegments, settleOfficeSessionContinuation } from './officeReservationSegments.service.js';
+import { insertOwnedOfficeRemainder, isolateOfficeVisit, keepUnusedReservationSegments, materializeOfficeRemainder, settleOfficeSessionContinuation } from './officeReservationSegments.service.js';
 import { randomUUID } from 'node:crypto';
 import { shiftedAppointmentWindow } from '../utils/appointmentSeriesMove.js';
 import { pendingOfficeWindows,overlappingRequest } from './officeRoomAllocation.service.js';
-import { mysqlDateTimeForDateHour, utcToZonedMysqlWall } from '../utils/officeEventDateTime.util.js';
+import { mysqlDateTimeForDateHour, toMysqlUtcDateTime, utcToZonedMysqlWall } from '../utils/officeEventDateTime.util.js';
 import { queueOfficeMoveReceipt } from './officeMoveEmail.service.js';
 import { publishOfficeAssignmentEvent } from './officeAssignmentBookingAvailability.service.js';
 import { legacyOfficeAvailabilityDuplicates } from '../utils/officeLegacyDuplicates.js';
@@ -127,28 +127,37 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
   const eventId = Number(event.id);
   if (!event || !['BOOKED', 'RELEASED'].includes(event.status)) throw fail('Only active office reservations can be moved');
   if (['NO_SHOW', 'CANCELLED', 'CANCELED'].includes(String(event.status_outcome || '').toUpperCase())) throw fail('The linked session cannot be moved in its current status.');
-  const [appointments] = await conn.execute('SELECT id, status, business_type, agency_id FROM appointments WHERE office_event_id = ? FOR UPDATE', [eventId]);
-  const roomBlock = appointments.length ? roomBlockForSession(startAt, endAt, timeZone) : { startAt, endAt };
-  const sameRoomContained = Number(newRoomId) === Number(event.room_id)
-    && utc(roomBlock.startAt) >= utc(event.start_at) && utc(roomBlock.endAt) <= utc(event.end_at);
+  const [appointments] = await conn.execute('SELECT id, status, business_type, agency_id, start_at, end_at FROM appointments WHERE office_event_id = ? FOR UPDATE', [eventId]);
+  const roomBlock = appointments.length && !assignedRoomAgencyId ? roomBlockForSession(startAt, endAt, timeZone) : { startAt, endAt };
   if (appointments.some((a) => !['scheduled', 'confirmed', 'client_confirmed','reschedule_requested','checked_in','completed'].includes(a.status)||a.status==='completed'&&['learning','tutoring'].includes(a.business_type))) throw fail('The linked session cannot be moved in its current status.');
   const [notes] = await clinicalPool.execute(`SELECT n.id FROM clinical_notes n JOIN clinical_sessions s ON s.id = n.clinical_session_id
     WHERE s.office_event_id = ? AND n.is_deleted = 0 AND n.provider_signed_at IS NOT NULL LIMIT 1`, [eventId]);
   if (notes.length) throw fail('A signed note is attached to this session. Preserve that record and book a new session.');
   const providerId = Number(event.booked_provider_id || event.assigned_provider_id);
+  let addedRoomTime = null;
+  const originalVisit = assignedRoomAgencyId && appointments.length === 1
+    ? { startAt: appointments[0].start_at, endAt: appointments[0].end_at } : null;
   if (assignedRoomAgencyId) {
-    if (!appointments.length || appointments.some(row => Number(row.agency_id) !== assignedRoomAgencyId)) {
+    if (appointments.length !== 1 || appointments.some(row => Number(row.agency_id) !== assignedRoomAgencyId)) {
       throw fail('This session changed. Refresh the schedule before moving it.');
     }
+    event = await isolateOfficeVisit(conn, event, originalVisit, actorUserId);
     const eligible = await readAppointmentMoveRooms({
       id: appointments[0].id, agencyId: assignedRoomAgencyId, providerUserId: providerId, sourceTimezone: timeZone
     }, { startAt, endAt, officeId: event.office_location_id, roomId: newRoomId, sourceEventId: eventId,
-      allowExtension: !!roomExtension, executor: conn });
+      allowExtension: !!roomExtension, includeRemainders: true, executor: conn });
     const extension = eligible[0]?.extensionWindow;
     if (!eligible.length || (extension && (extension.startAt !== roomExtension.startAt || extension.endAt !== roomExtension.endAt))) {
       throw fail('Your destination reservation changed or is occupied. Check the available rooms again.');
     }
+    for (const remainder of eligible[0].remainders) await materializeOfficeRemainder(conn, remainder, actorUserId);
+    addedRoomTime = extension;
   }
+  const sameRoom = Number(newRoomId) === Number(event.room_id);
+  const sameRoomContained = sameRoom
+    && utc(roomBlock.startAt) >= utc(event.start_at) && utc(roomBlock.endAt) <= utc(event.end_at);
+  const reusesSourceTime = assignedRoomAgencyId && sameRoom
+    && utc(originalVisit.startAt) < utc(endAt) && utc(originalVisit.endAt) > utc(startAt);
   const localStart = utcToZonedMysqlWall(roomBlock.startAt, timeZone);
   const localEnd = utcToZonedMysqlWall(roomBlock.endAt, timeZone);
   const requestedWindow = {
@@ -166,7 +175,7 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
     AND (status IS NULL OR status <> 'CANCELLED') AND e.id <> ? FOR UPDATE`, [newRoomId, roomBlock.endAt, roomBlock.startAt, eventId]);
   const contextOf = row => typeof row.session_context_json === 'string' ? JSON.parse(row.session_context_json) : row.session_context_json || {};
   // The appointment can reuse its own buffer hours while changing time within that reservation.
-  const ownAvailability = roomConflicts.filter(row => isOwnEmptyReservation(row, providerId)
+  const ownAvailability = roomConflicts.filter(row => isOwnEmptyReservation(row, providerId, { forClientAppointment: !!assignedRoomAgencyId })
     || (Number(contextOf(row).officeSessionLeadEventId) === eventId
       || Number(contextOf(row).officeSessionBufferEventId) === eventId) && Number(row.booked_provider_id || row.assigned_provider_id) === providerId);
   if (roomConflicts.length !== ownAvailability.length) throw fail('This office is occupied or assigned to another provider. Request an available office before moving the session.');
@@ -176,7 +185,7 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
     await assertAppointmentWindowAvailable(conn, {...appointment,startAt,endAt,acknowledgedTimeConflicts},row.id);
   }
   if (sameRoomContained && !roomConflicts.length) {
-    await settleOfficeSessionContinuation(conn, event, 'release');
+    await settleOfficeSessionContinuation(conn, event, reusesSourceTime ? 'keep' : 'release', originalVisit, actorUserId);
     await keepUnusedReservationSegments(conn, event, roomBlock.startAt, roomBlock.endAt, actorUserId);
     await conn.execute(`UPDATE office_events SET session_context_json=JSON_SET(COALESCE(session_context_json,JSON_OBJECT()),
       '$.sessionStartAt',?,'$.sessionEndAt',?) WHERE id=?`, [startAt, endAt, eventId]);
@@ -192,10 +201,7 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
   for (const available of ownAvailability) {
     // Keep the unused edges of a longer room reservation available.
     for (const [from, to] of [[available.start_at, roomBlock.startAt], [roomBlock.endAt, available.end_at]]) {
-      if (utc(from) >= utc(to)) continue;
-      await conn.execute(`INSERT INTO office_events (office_location_id, room_id, start_at, end_at, status, slot_state, assigned_provider_id, booked_provider_id, source, created_by_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [event.office_location_id, newRoomId, from, to, available.status, available.slot_state || null,
-        available.assigned_provider_id || null, available.booked_provider_id || null, available.source || null, actorUserId]);
+      await insertOwnedOfficeRemainder(conn, available, from, to, actorUserId);
     }
     await conn.execute("UPDATE office_events SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [available.id]);
   }
@@ -206,7 +212,7 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
     const originalDate = `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
     await conn.execute('UPDATE office_booking_plans SET skipped_dates_json = ? WHERE id = ?', [JSON.stringify([...new Set([...skips, originalDate])]), event.booking_plan_id]);
   }
-  await settleOfficeSessionContinuation(conn, event, 'release');
+  await settleOfficeSessionContinuation(conn, event, reusesSourceTime ? 'keep' : 'release', originalVisit, actorUserId);
   await conn.execute(`UPDATE office_events SET room_id = ?, start_at = ?, end_at = ?, standing_assignment_id = NULL, booking_plan_id = NULL,
     recurrence_group_id = ?, assigned_provider_id = ?, google_sync_status = 'PENDING', updated_at = CURRENT_TIMESTAMP,
     session_context_json = JSON_SET(JSON_REMOVE(COALESCE(session_context_json, JSON_OBJECT()),
@@ -214,6 +220,16 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
       '$.sessionStartAt', ?, '$.sessionEndAt', ?,
       '$.officeBlockStartAt', ?, '$.officeBlockEndAt', ?)
     WHERE id = ?`, [newRoomId, roomBlock.startAt, roomBlock.endAt, detachedGroupId, providerId, startAt, endAt, roomBlock.startAt, roomBlock.endAt, eventId]);
+  if (reusesSourceTime) {
+    const eventStart = toMysqlUtcDateTime(event.start_at), eventEnd = toMysqlUtcDateTime(event.end_at);
+    await insertOwnedOfficeRemainder(conn, event, eventStart, startAt < eventEnd ? startAt : eventEnd, actorUserId);
+    await insertOwnedOfficeRemainder(conn, event, endAt > eventStart ? endAt : eventStart, eventEnd, actorUserId);
+  }
+  if (addedRoomTime) {
+    await insertOwnedOfficeRemainder(conn, { office_location_id: event.office_location_id, room_id: newRoomId,
+      booked_provider_id: providerId, source: 'PROVIDER_REQUEST', session_context_json: { agencyId: assignedRoomAgencyId } },
+    endAt, toMysqlUtcDateTime(addedRoomTime.endAt), actorUserId);
+  }
   if (event.standing_assignment_id && (Number(newRoomId) !== Number(event.room_id) || utc(startAt).getTime() !== utc(event.start_at).getTime())) {
     await conn.execute(`INSERT INTO office_events (office_location_id, room_id, start_at, end_at, status, standing_assignment_id, assigned_provider_id, created_by_user_id)
       VALUES (?, ?, ?, ?, 'CANCELLED', ?, ?, ?)`, [event.office_location_id, event.room_id, event.start_at, event.end_at, event.standing_assignment_id, providerId, actorUserId]);

@@ -30,7 +30,7 @@ export function dayScheduleEntries(summary={},date,timeZone='America/Denver',det
   });
   officeReservationCalendarRows(summary.officeEvents,sessions).filter(event=>!officeCoveredBySession(event,sessions)).forEach((event,i)=>{
     const type=event.calendarOfficeBuffer ? 'Office assigned' : ({ASSIGNED_BOOKED:'Office session',ASSIGNED_TEMPORARY:'Room hold',ASSIGNED_AVAILABLE:'Office opening',COMPANY_HOLD:'Company hold'})[String(event.slotState || '').toUpperCase()] || 'Office reservation';
-    const usage=event.roomOccupancy==='occupied'?'Occupied':event.roomOccupancy==='vacant'?'Vacant':'Not confirmed';
+    const usage=event.roomOccupancy==='occupied'?'Occupied':event.roomOccupancy==='vacant'?'Vacant':'Reserved for provider';
     add({...event,...(event.calendarOfficeBuffer?{title:`Assigned available · ${usage}`}:{})},type,'Office schedule',i);
   });
   (summary.supervisionSessions || []).forEach((event,i)=>add({...event,title:event.counterpartyName || 'Supervision'},'Supervision','Supervision',i));

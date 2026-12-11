@@ -114,7 +114,18 @@ export function officeReservationCalendarRows(offices = [], events = []) {
         && number(visit.roomId)>0 && number(visit.roomId)===number(office.roomId)
         && number(visit.officeLocationId,visit.buildingId)===number(office.buildingId,office.officeLocationId);
     });
-    if (!matches.length) return [office];
+    if (!matches.length) {
+      // A saved buffer retains the reservation's owner. Use its exact dates
+      // on the provider calendar without advertising it as a vacant room.
+      return [(office.officeGapBlocked || office.roomReservationSegment) && owner > 0
+        && ['ASSIGNED_AVAILABLE', 'ASSIGNED_BOOKED'].includes(office.slotState)
+        && !office.hasAppointment && !office.appointmentId && !office.clientId && !office.clinicalSessionId
+        && !office.noteContextId && !office.billingContextId && !office.statusOutcome
+        && !['vacant', 'staff', 'borrowed'].includes(office.roomOccupancy)
+        ? { ...office, slotState: 'ASSIGNED_AVAILABLE', calendarOfficeBuffer: true,
+          roomOccupancy: office.roomOccupancy === 'occupied' ? 'occupied' : 'reserved' }
+        : office];
+    }
     let gaps=[[+start,+end]];
     for (const visit of matches) {
       const [from,to]=range(visit);
@@ -122,12 +133,11 @@ export function officeReservationCalendarRows(offices = [], events = []) {
         : [...(+from>a ? [[a,+from]]:[]),...(+to<b ? [[+to,b]]:[])]);
     }
     return gaps.map(([from,to])=>{
-      const vacant=office.roomOccupancy==='vacant';
-      const occupied=!vacant && to-from<=2*60*60*1000;
+      const usage = ['vacant', 'occupied', 'staff', 'borrowed'].includes(office.roomOccupancy) ? office.roomOccupancy : 'reserved';
       return {...office,startAt:new Date(from).toISOString(),endAt:new Date(to).toISOString(),
         title:'Room reservation',status:'RELEASED',slotState:'ASSIGNED_AVAILABLE',
-        assignedProviderId:number(office.assignedProviderId,owner),roomOccupancy:vacant?'vacant':occupied?'occupied':'reserved',
-        officeGapBlocked:occupied,calendarOfficeBuffer:true,hasAppointment:false,isClientSession:false,
+        assignedProviderId:number(office.assignedProviderId,owner),roomOccupancy:usage,
+        officeGapBlocked:usage !== 'vacant' && to-from<=2*60*60*1000,calendarOfficeBuffer:true,hasAppointment:false,isClientSession:false,
         serviceCode:null,tenantServiceId:null,appointmentTypeCode:null,appointmentSubtypeCode:null,
         appointmentId:null,appointmentStartAt:null,appointmentEndAt:null,appointmentStatus:null,
         clientId:null,clientName:null,clinicalSessionId:null,noteContextId:null,billingContextId:null,

@@ -50,3 +50,19 @@ it('stops automatic client reattachment at the selected date without changing ea
  expect(isDetachedOfficeReservation({status:'RELEASED',session_context_json:'{"officeCancellationDisposition":"release"}'})).toBe(true);
  expect(isDetachedOfficeReservation({status:'BOOKED',client_id:55,session_context_json:'{"officeCancellationDisposition":"release"}'})).toBe(false);
 });
+
+it('keeps the unused room edges when a legacy rounded appointment is released', async () => {
+  event.start_at = '2027-01-03 17:00:00';
+  event.end_at = '2027-01-03 20:00:00';
+  event.session_context_json = { agencyId: 2, roomOccupancy: 'occupied' };
+  await expect(service.apply(appointment, 7, 'release')).resolves.toMatchObject({ choice: 'release' });
+  expect(db.execute).toHaveBeenCalledWith(expect.stringContaining('SELECT id FROM appointments'), [
+    appointment.id, event.room_id, appointment.endAt, appointment.startAt
+  ]);
+  expect(created.map(row => row.args.slice(2, 4))).toEqual([
+    ['2027-01-03 17:00:00', appointment.startAt],
+    [appointment.endAt, '2027-01-03 20:00:00'],
+    [appointment.startAt, appointment.endAt]
+  ]);
+  expect(created.slice(0, 2).map(row => JSON.parse(row.args.at(-1)).roomOccupancy)).toEqual(['occupied', 'occupied']);
+});

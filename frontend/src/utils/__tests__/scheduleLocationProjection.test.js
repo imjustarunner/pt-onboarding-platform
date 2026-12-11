@@ -79,13 +79,13 @@ it('does not treat a 5–7 room reservation as fully covered by a 5:15–6:15 ap
 
 const reservedRoom={id:45,appointmentId:821,clientId:81,clientName:'Synthetic client',assignedProviderId:7,bookedProviderId:7,buildingId:8,roomId:10,startAt:'2026-12-10T00:00:00Z',endAt:'2026-12-10T02:00:00Z',status:'BOOKED',slotState:'ASSIGNED_BOOKED'};
 const exactVisit={kind:'PERSONAL_EVENT',appointmentId:821,officeEventId:45,clientId:81,providerId:7,officeLocationId:8,roomId:10,startAt:'2026-12-10T00:15:00Z',endAt:'2026-12-10T01:15:00Z',modality:'IN_PERSON'};
-it('draws only the unused room edges as occupied assignments without changing the appointment or reservation',()=>{
+it('draws only the unused room edges as provider reservations without changing the appointment or reservation',()=>{
  const original=JSON.stringify(reservedRoom),visit=JSON.stringify(exactVisit);
  const rows=officeReservationCalendarRows([reservedRoom],[exactVisit]);
  expect(rows.map(row=>[row.startAt,row.endAt])).toEqual([
   ['2026-12-10T00:00:00.000Z','2026-12-10T00:15:00.000Z'],['2026-12-10T01:15:00.000Z','2026-12-10T02:00:00.000Z']
  ]);
- for(const row of rows)expect(row).toMatchObject({slotState:'ASSIGNED_AVAILABLE',roomOccupancy:'occupied',officeGapBlocked:true,calendarOfficeBuffer:true,appointmentId:null,clientId:null,clientName:null,assignedProviderId:7});
+ for(const row of rows)expect(row).toMatchObject({slotState:'ASSIGNED_AVAILABLE',roomOccupancy:'reserved',officeGapBlocked:true,calendarOfficeBuffer:true,appointmentId:null,clientId:null,clientName:null,assignedProviderId:7});
  expect(JSON.stringify(reservedRoom)).toBe(original);expect(JSON.stringify(exactVisit)).toBe(visit);
 });
 it('keeps the room edges visible when a quarter-hour appointment spans two hourly room records',()=>{
@@ -115,5 +115,14 @@ it('keeps the day list’s client time distinct from its before-and-after office
  expect(result.filter(row=>row.type==='Session')).toHaveLength(1);
  expect(result.find(row=>row.type==='Session').timeLabel).toBe('5:15 PM–6:15 PM');
  expect(result.filter(row=>row.type==='Office assigned').map(row=>row.timeLabel)).toEqual(['5:00 PM–5:15 PM','6:15 PM–7:00 PM']);
- expect(result.filter(row=>row.type==='Office assigned').every(row=>row.serviceCode==='' && row.title==='Assigned available · Occupied')).toBe(true);
+ expect(result.filter(row=>row.type==='Office assigned').every(row=>row.serviceCode==='' && row.title==='Assigned available · Reserved for provider')).toBe(true);
+});
+
+it('shows a saved occupied room segment as a reservation even after its neighboring appointment moves', () => {
+ const row = { ...reservedRoom, id: 46, appointmentId: null, clientId: null,
+   roomReservationSegment: true, roomOccupancy: 'occupied',
+   startAt: '2026-12-10T01:15:00Z', endAt: '2026-12-10T02:00:00Z' };
+ expect(officeReservationCalendarRows([row])).toEqual([
+   { ...row, slotState: 'ASSIGNED_AVAILABLE', calendarOfficeBuffer: true }
+ ]);
 });

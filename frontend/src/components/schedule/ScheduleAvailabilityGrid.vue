@@ -12860,8 +12860,8 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
           recurrenceSeriesId: top?.standingAssignmentId ? `office:${top.standingAssignmentId}` : null,
           canReschedule: canManageOffices.value || Number(top?.bookedProviderId || top?.assignedProviderId || 0) === Number(authStore.user?.id),
           isOfficeBlock: true,
-          officeStatus: canSetRoomUse ? 'reserved' : 'booked',
-          officeOccupancyLabel: canSetRoomUse ? 'Not confirmed' : null,
+          officeStatus: top.roomOccupancy === 'occupied' ? 'occupied' : canSetRoomUse ? 'reserved' : 'booked',
+          officeOccupancyLabel: top.roomOccupancy === 'occupied' ? 'Occupied' : canSetRoomUse ? 'Not confirmed' : null,
           roomQuickContext: canSetRoomUse ? buildModalContext({dayName,hour,roomId,slot:top}) : null,
           officeStatusLabel: published ? 'Your reserved office is published for in-person sessions' : 'Office reservation — see linked appointments for session availability',
           officeRoomLabel,
@@ -12891,12 +12891,16 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       });
     } else if (st === 'ASSIGNED_AVAILABLE') {
       const blocked = top?.officeGapBlocked === true;
-      const onSelectedSchedule = Number(top?.assignedProviderId) === Number(props.userId);
+      const onSelectedSchedule = Number(top?.bookedProviderId || top?.assignedProviderId) === Number(props.userId);
       const staffUse = onSelectedSchedule && top?.roomOccupancy !== 'vacant' && (
         supervisionSessionsInCell(dayName, hour, minute).some(event => !isScheduleEventTerminal(event))
         || scheduleEventsInCell(dayName, hour, minute).some(event => ['TEAM_MEETING', 'HUDDLE'].includes(event.kind) && !isScheduleEventTerminal(event))
       );
-      const occupied = blocked || ['occupied', 'staff', 'borrowed'].includes(top?.roomOccupancy) || staffUse;
+      const occupied = ['occupied', 'staff', 'borrowed'].includes(top?.roomOccupancy) || staffUse;
+      const canUseOwnedRoom = onSelectedSchedule && !staffUse && !['staff','borrowed','vacant'].includes(top?.roomOccupancy)
+        && !top?.hasAppointment && !top?.appointmentId && !top?.clientId && !top?.clinicalSessionId
+        && !top?.noteContextId && !top?.billingContextId && !top?.statusOutcome
+        && (Number(authStore.user?.id) === Number(props.userId) || ['admin','support','super_admin'].includes(String(authStore.user?.role || '').toLowerCase()));
       const assignedLabel = occupied ? `Occupied · ${roomShort}` : top?.roomOccupancy === 'vacant' ? `Vacant · ${roomShort}`
         : (colorBlocksByTenant.value ? `Assigned · ${roomShort}` : roomShort || 'Office');
       blocks.push({
@@ -12905,17 +12909,18 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
         ...(top.calendarOfficeBuffer ? {isOfficeBuffer:true,draggable:false,startAt:top.startAt,endAt:top.endAt,spanBlock:true,
           timedSlice:appointmentSpanSlice(top.startAt,top.endAt,dayName,hour,minute)} : {}),
         eventId: Number(top?.id || 0),
+        ownedRoomSessionSlot: canUseOwnedRoom && (top.calendarOfficeBuffer || top.roomOccupancy === 'occupied') ? top : null,
         isOfficeBlock: true,
         officeStatus: occupied ? 'occupied' : top?.roomOccupancy === 'vacant' ? 'vacant' : 'reserved',
-        officeOccupancyLabel: occupied ? 'Occupied' : top?.roomOccupancy === 'vacant' ? 'Vacant' : 'Not confirmed',
-        roomQuickContext: !top.calendarOfficeBuffer && !occupied && top?.roomOccupancy !== 'vacant' && onSelectedSchedule
+        officeOccupancyLabel: occupied ? 'Occupied' : top?.roomOccupancy === 'vacant' ? 'Vacant' : top.calendarOfficeBuffer ? 'Reserved for provider' : 'Not confirmed',
+        roomQuickContext: !top.calendarOfficeBuffer && !blocked && !occupied && top?.roomOccupancy !== 'vacant' && onSelectedSchedule
           && (Number(authStore.user?.id) === Number(props.userId) || ['admin','support','super_admin'].includes(String(authStore.user?.role || '').toLowerCase()))
           ? buildModalContext({dayName,hour,roomId,slot:top}) : null,
         officeStatusLabel: occupied ? 'Assigned available · Occupied' : top?.roomOccupancy === 'vacant' ? 'Assigned available · Vacant' : 'Assigned available',
         officeEmpty: true,
         officeRoomLabel,
         shortLabel: `${buildingPrefix}${assignedLabel}${intakeSuffix}`,
-        title: top.calendarOfficeBuffer ? `Room reservation · ${clockRangeLabel(top.startAt,top.endAt)} · ${occupied ? 'Occupied' : 'Not confirmed'}`
+        title: top.calendarOfficeBuffer ? `Room reservation · ${clockRangeLabel(top.startAt,top.endAt)} · ${occupied ? 'Occupied' : 'Reserved for provider'}`
           : blocked ? `Occupied between sessions · ${officeTitle(dayName, hour, top)}`
           : staffUse ? `Occupied for a meeting or supervision · ${officeTitle(dayName, hour, top)}`
             : officeTitle(dayName, hour, top),
@@ -19508,7 +19513,7 @@ const officeBookingHint = computed(() => {
     return 'Recurring office booking updates the assigned slot booking plan immediately.';
   }
   if (officeBookingRecurrence.value === 'ONCE') {
-    return 'Available office rooms are reserved automatically. Occupied rooms cannot be booked.';
+    return 'Use the provider’s existing room time or reserve an available room.';
   }
   return 'Additional recurring office-time requests go to approvals. Client sessions reserve an open room automatically.';
 });
@@ -21768,7 +21773,7 @@ const openSlotActionModal = async ({
     scheduleEventRecurrenceEndMode.value=editorRecurrenceUntilDate.value&&scheduleEventRecurrence.value!=='ONCE'?'until':'indefinite';
   }
   if (!sourceOpenSlot && Number(minute) > 0) {
-    modalStartMinute.value = snapQuarterMinute(Number(minute));
+    modalStartMinute.value = normalizedInitialRequestType === 'individual_session' ? Number(minute) : snapQuarterMinute(Number(minute));
     modalEndMinute.value = Number(modalEndHour.value) < 24 ? modalStartMinute.value : 0;
   }
   // Deep links use the same rollout boundary as the header and chooser, after
@@ -28057,7 +28062,22 @@ const dispatchCellBlockAction = (block, dayName, hour, minute = 0, showCancellat
     : () => dispatchCellBlockAction(block, dayName, hour, minute, false);
   if (showCancellation && openCalendarCancellation(block, openDetails)) return;
   if (block?.peerOnly) return;
-  if (block?.isOfficeBuffer) { flashScheduleToast('This time belongs to the room reservation. Open the client session to change its time.'); return; }
+  if (block?.ownedRoomSessionSlot) {
+    const slot = block.ownedRoomSessionSlot;
+    const wall = toZonedDatetimeLocalValue(slot.startAt, slot.buildingTimezone || officeTimezoneIana.value);
+    const [startHour, startMinute] = wall.slice(11, 16).split(':').map(Number);
+    void openSlotActionModal({
+      dayName, hour: startHour, minute: startMinute, dateYmd: wall.slice(0, 10), roomId: Number(slot.roomId),
+      slot, preserveSelectionRange: false, initialRequestType: 'individual_session',
+      initialModality: 'IN_PERSON', actionSource: 'office_block'
+    }).then(() => {
+      if (showRequestModal.value && requestType.value === 'individual_session') {
+        return onQuickActionSelect({ id: 'individual_session' });
+      }
+    });
+    return;
+  }
+  if (block?.isOfficeBuffer) { flashScheduleToast('This room time is reserved for its provider.'); return; }
   if (block?.borrowedRoom) { void openBorrowedRoom(block.borrowedRoom); return; }
   const kind = String(block?.kind || '');
   if (kind === 'sevt' && (block?.eventKind === 'COMPANY_EVENT_INVITATION')) {
