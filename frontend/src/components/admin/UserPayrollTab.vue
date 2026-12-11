@@ -26,147 +26,157 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="p in periods" :key="p.id" class="clickable" @click="toggleOpen(p)">
-              <td>
-                <div class="title">{{ p.label }}</div>
-                <div class="meta">{{ p.period_start }} → {{ p.period_end }}</div>
-              </td>
-              <td>{{ p.status }}</td>
-              <td class="right">{{ fmtNum(p.total_units) }}</td>
-              <td class="right">{{ fmtMoney(p.total_amount) }}</td>
-            </tr>
+            <template v-for="p in periods" :key="p.id">
+              <tr class="clickable" @click="toggleOpen(p)">
+                <td>
+                  <button class="period-toggle" type="button" :aria-expanded="openPeriodId === p.id"
+                    :aria-controls="openPeriodId === p.id ? 'pay-detail-' + userId + '-' + p.id : undefined"
+                    @click.stop="toggleOpen(p)">
+                    <span aria-hidden="true">{{ openPeriodId === p.id ? '▾' : '▸' }}</span>
+                    {{ periodTitle(p) }}
+                  </button>
+                  <div v-if="customPeriodLabel(p) && (p.period_start || p.period_end)" class="meta">{{ formatDateRange(p.period_start, p.period_end) }}</div>
+                </td>
+                <td>{{ p.status }}</td>
+                <td class="right">{{ fmtNum(p.total_units) }}</td>
+                <td class="right">{{ fmtMoney(p.total_amount) }}</td>
+              </tr>
+              <tr v-if="openPeriod && openPeriodId === p.id" :id="'pay-detail-' + userId + '-' + p.id" class="pay-period-detail">
+                <td colspan="4">
+                  <div class="breakdown-card">
+                    <h3 class="breakdown-title">Pay breakdown · {{ periodTitle(openPeriod) }}</h3>
+                    <div>
+                      <div class="row"><strong>Total Pay:</strong> {{ fmtMoney(openPeriod.total_amount ?? 0) }}</div>
+                      <div class="row"><strong>Total Credits/Hours:</strong> {{ fmtNum(openPeriod.total_hours ?? 0) }}</div>
+                      <div class="row"><strong>Tier Credits (Final):</strong> {{ fmtNum(openPeriod.tier_credits_final ?? openPeriod.tier_credits_current ?? 0) }}</div>
+
+                      <div
+                        class="warn-box"
+                        v-if="openPeriod.breakdown && openPeriod.breakdown.__priorStillUnpaid && (openPeriod.breakdown.__priorStillUnpaid.totalUnits || 0) > 0"
+                        style="margin-top: 10px; border: 1px solid #ffb5b5; background: #ffecec;"
+                      >
+                        <div>
+                          <strong>Unpaid when the prior payroll was posted (historical):</strong>
+                          {{ fmtNum(openPeriod.breakdown.__priorStillUnpaid.totalUnits) }} units
+                        </div>
+                        <div class="muted" style="margin-top: 4px;" v-if="openPeriod.breakdown.__priorStillUnpaid.periodStart">
+                          {{ formatDateRange(openPeriod.breakdown.__priorStillUnpaid.periodStart, openPeriod.breakdown.__priorStillUnpaid.periodEnd) }}
+                        </div>
+                        <div class="muted" style="margin-top: 6px;" v-if="(openPeriod.breakdown.__priorStillUnpaid.lines || []).length">
+                          <div><strong>Details:</strong></div>
+                          <div v-for="(l, i) in (openPeriod.breakdown.__priorStillUnpaid.lines || [])" :key="`prior-unpaid:${l.serviceCode}:${i}`">
+                            - {{ l.serviceCode }}: {{ fmtNum(l.unpaidUnits) }} units
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="breakdown-grid" v-if="openPeriod.breakdown && openPeriod.breakdown.__tier" style="margin-top: 10px;">
+                        <div class="breakdown-row" style="grid-template-columns: 1fr;">
+                          <div class="code">Benefit Tier</div>
+                          <div class="muted"><strong>{{ openPeriod.breakdown.__tier.label }}</strong></div>
+                          <div class="muted"><strong>Status:</strong> {{ openPeriod.breakdown.__tier.status }}</div>
+                        </div>
+                      </div>
+
+                      <AuricwellPayStubServices :services="openPeriod.breakdown?.__auricwellServices" />
+                      <h4 class="breakdown-title" style="margin-top: 12px;">Service Codes</h4>
+                      <div class="table-wrap" v-if="openPeriodServiceLines.length">
+                        <table class="table">
+                          <thead>
+                            <tr>
+                              <th>Code</th>
+                              <th class="right">No Note</th>
+                              <th class="right">Draft</th>
+                              <th class="right">Finalized</th>
+                              <th class="right">Credits/Hours</th>
+                              <th class="right">Rate</th>
+                              <th class="right">Amount</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr v-for="l in openPeriodServiceLines" :key="l.code">
+                              <td class="code">{{ l.code }}</td>
+                              <td class="right muted">{{ fmtNum(l.noNoteUnits ?? 0) }}</td>
+                              <td class="right muted">{{ fmtNum(l.draftUnits ?? 0) }}</td>
+                              <td class="right">{{ fmtNum(l.finalizedUnits ?? l.units ?? 0) }}</td>
+                              <td class="right muted">{{ fmtNum(l.hours ?? 0) }}</td>
+                              <td class="right muted">{{ fmtMoney(l.rateAmount ?? 0) }}</td>
+                              <td class="right">{{ fmtMoney(l.amount ?? 0) }}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                      <div v-else class="muted">No breakdown available.</div>
+
+                      <div v-if="hasAdjustments" class="adjustments-section" style="margin-top: 16px;">
+                        <h4 class="breakdown-title">Additional Pay / Overrides</h4>
+                        <div v-if="visibleAdjustmentLines.length">
+                          <div v-for="(l, i) in visibleAdjustmentLines" :key="`adj:${l.type}:${i}`" class="row">
+                            <strong>{{ l.label }}:</strong>
+                            {{ fmtMoney(l.amount ?? 0) }}
+                            <span class="muted" v-if="l.meta && (l.meta.hours || l.meta.rate)">
+                              • {{ fmtNum(l.meta.hours ?? 0) }} hrs @ {{ fmtMoney(l.meta.rate ?? 0) }}
+                            </span>
+                            <span class="muted" v-if="l.taxable === false"> • non-taxable</span>
+                            <span class="muted" v-else> • taxable</span>
+                          </div>
+                        </div>
+                        <div v-else>
+                          <div class="row" v-if="showOverrideRow('mileageAmount')">
+                            <strong>Mileage:</strong> {{ fmtMoney(openPeriodAdjustments.mileageAmount ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showOverrideRow('medcancelAmount')">
+                            <strong>Med Cancel:</strong> {{ fmtMoney(openPeriodAdjustments.medcancelAmount ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showOverrideRow('otherTaxableAmount')">
+                            <strong>Other taxable:</strong> {{ fmtMoney(openPeriodAdjustments.otherTaxableAmount ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showOverrideRow('imatterAmount')">
+                            <strong>IMatter:</strong> {{ fmtMoney(openPeriodAdjustments.imatterAmount ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showOverrideRow('missedAppointmentsAmount')">
+                            <strong>Missed appointments:</strong> {{ fmtMoney(openPeriodAdjustments.missedAppointmentsAmount ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showOverrideRow('bonusAmount')">
+                            <strong>Bonus:</strong> {{ fmtMoney(openPeriodAdjustments.bonusAmount ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showOverrideRow('reimbursementAmount')">
+                            <strong>Reimbursement:</strong> {{ fmtMoney(openPeriodAdjustments.reimbursementAmount ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showOverrideRow('tuitionReimbursementAmount')">
+                            <strong>Tuition reimbursement (tax-exempt):</strong> {{ fmtMoney(openPeriodAdjustments.tuitionReimbursementAmount ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showOverrideRow('timeClaimsAmount')">
+                            <strong>Time claims:</strong> {{ fmtMoney(openPeriodAdjustments.timeClaimsAmount ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showManualPayLinesRow">
+                            <strong>Manual pay lines:</strong> {{ fmtMoney(openPeriodAdjustments.manualPayLinesAmount ?? 0) }}
+                          </div>
+                          <div v-if="manualPayLines.length" class="muted" style="margin-top: 6px;">
+                            <div v-for="(ml, j) in manualPayLines" :key="`${ml.id || j}`">
+                              - {{ ml.label }}: {{ fmtMoney(ml.amount ?? 0) }}
+                            </div>
+                          </div>
+                          <div class="row" v-if="showPtoRow">
+                            <strong>PTO:</strong>
+                            {{ fmtNum(openPeriodAdjustments.ptoHours ?? 0) }} hrs @ {{ fmtMoney(openPeriodAdjustments.ptoRate ?? 0) }} =
+                            {{ fmtMoney(openPeriodAdjustments.ptoPay ?? 0) }}
+                          </div>
+                          <div class="row" v-if="showOverrideRow('salaryAmount')">
+                            <strong>Salary override:</strong> {{ fmtMoney(openPeriodAdjustments.salaryAmount ?? 0) }}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            </template>
             <tr v-if="!periods.length">
               <td colspan="4" class="muted">No payroll records yet.</td>
             </tr>
           </tbody>
         </table>
-      </div>
-
-      <div v-if="openPeriod" class="breakdown-card">
-        <h3 class="breakdown-title">Breakdown: {{ openPeriod.label }}</h3>
-        <div v-if="openPeriod">
-          <div class="row"><strong>Total Pay:</strong> {{ fmtMoney(openPeriod.total_amount ?? 0) }}</div>
-          <div class="row"><strong>Total Credits/Hours:</strong> {{ fmtNum(openPeriod.total_hours ?? 0) }}</div>
-          <div class="row"><strong>Tier Credits (Final):</strong> {{ fmtNum(openPeriod.tier_credits_final ?? openPeriod.tier_credits_current ?? 0) }}</div>
-
-          <div
-            class="warn-box"
-            v-if="openPeriod.breakdown && openPeriod.breakdown.__priorStillUnpaid && (openPeriod.breakdown.__priorStillUnpaid.totalUnits || 0) > 0"
-            style="margin-top: 10px; border: 1px solid #ffb5b5; background: #ffecec;"
-          >
-            <div>
-              <strong>Unpaid when the prior payroll was posted (historical):</strong>
-              {{ fmtNum(openPeriod.breakdown.__priorStillUnpaid.totalUnits) }} units
-            </div>
-            <div class="muted" style="margin-top: 4px;" v-if="openPeriod.breakdown.__priorStillUnpaid.periodStart">
-              {{ openPeriod.breakdown.__priorStillUnpaid.periodStart }} → {{ openPeriod.breakdown.__priorStillUnpaid.periodEnd }}
-            </div>
-            <div class="muted" style="margin-top: 6px;" v-if="(openPeriod.breakdown.__priorStillUnpaid.lines || []).length">
-              <div><strong>Details:</strong></div>
-              <div v-for="(l, i) in (openPeriod.breakdown.__priorStillUnpaid.lines || [])" :key="`prior-unpaid:${l.serviceCode}:${i}`">
-                - {{ l.serviceCode }}: {{ fmtNum(l.unpaidUnits) }} units
-              </div>
-            </div>
-          </div>
-
-          <div class="breakdown-grid" v-if="openPeriod.breakdown && openPeriod.breakdown.__tier" style="margin-top: 10px;">
-            <div class="breakdown-row" style="grid-template-columns: 1fr;">
-              <div class="code">Benefit Tier</div>
-              <div class="muted"><strong>{{ openPeriod.breakdown.__tier.label }}</strong></div>
-              <div class="muted"><strong>Status:</strong> {{ openPeriod.breakdown.__tier.status }}</div>
-            </div>
-          </div>
-
-      <AuricwellPayStubServices :services="openPeriod.breakdown?.__auricwellServices" />
-          <h4 class="breakdown-title" style="margin-top: 12px;">Service Codes</h4>
-          <div class="table-wrap" v-if="openPeriodServiceLines.length">
-            <table class="table">
-              <thead>
-                <tr>
-                  <th>Code</th>
-                  <th class="right">No Note</th>
-                  <th class="right">Draft</th>
-                  <th class="right">Finalized</th>
-                  <th class="right">Credits/Hours</th>
-                  <th class="right">Rate</th>
-                  <th class="right">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="l in openPeriodServiceLines" :key="l.code">
-                  <td class="code">{{ l.code }}</td>
-                  <td class="right muted">{{ fmtNum(l.noNoteUnits ?? 0) }}</td>
-                  <td class="right muted">{{ fmtNum(l.draftUnits ?? 0) }}</td>
-                  <td class="right">{{ fmtNum(l.finalizedUnits ?? l.units ?? 0) }}</td>
-                  <td class="right muted">{{ fmtNum(l.hours ?? 0) }}</td>
-                  <td class="right muted">{{ fmtMoney(l.rateAmount ?? 0) }}</td>
-                  <td class="right">{{ fmtMoney(l.amount ?? 0) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div v-else class="muted">No breakdown available.</div>
-
-          <div v-if="hasAdjustments" class="adjustments-section" style="margin-top: 16px;">
-            <h4 class="breakdown-title">Additional Pay / Overrides</h4>
-            <div v-if="visibleAdjustmentLines.length">
-              <div v-for="(l, i) in visibleAdjustmentLines" :key="`adj:${l.type}:${i}`" class="row">
-                <strong>{{ l.label }}:</strong>
-                {{ fmtMoney(l.amount ?? 0) }}
-                <span class="muted" v-if="l.meta && (l.meta.hours || l.meta.rate)">
-                  • {{ fmtNum(l.meta.hours ?? 0) }} hrs @ {{ fmtMoney(l.meta.rate ?? 0) }}
-                </span>
-                <span class="muted" v-if="l.taxable === false"> • non-taxable</span>
-                <span class="muted" v-else> • taxable</span>
-              </div>
-            </div>
-            <div v-else>
-              <div class="row" v-if="showOverrideRow('mileageAmount')">
-                <strong>Mileage:</strong> {{ fmtMoney(openPeriodAdjustments.mileageAmount ?? 0) }}
-              </div>
-              <div class="row" v-if="showOverrideRow('medcancelAmount')">
-                <strong>Med Cancel:</strong> {{ fmtMoney(openPeriodAdjustments.medcancelAmount ?? 0) }}
-              </div>
-              <div class="row" v-if="showOverrideRow('otherTaxableAmount')">
-                <strong>Other taxable:</strong> {{ fmtMoney(openPeriodAdjustments.otherTaxableAmount ?? 0) }}
-              </div>
-              <div class="row" v-if="showOverrideRow('imatterAmount')">
-                <strong>IMatter:</strong> {{ fmtMoney(openPeriodAdjustments.imatterAmount ?? 0) }}
-              </div>
-              <div class="row" v-if="showOverrideRow('missedAppointmentsAmount')">
-                <strong>Missed appointments:</strong> {{ fmtMoney(openPeriodAdjustments.missedAppointmentsAmount ?? 0) }}
-              </div>
-              <div class="row" v-if="showOverrideRow('bonusAmount')">
-                <strong>Bonus:</strong> {{ fmtMoney(openPeriodAdjustments.bonusAmount ?? 0) }}
-              </div>
-              <div class="row" v-if="showOverrideRow('reimbursementAmount')">
-                <strong>Reimbursement:</strong> {{ fmtMoney(openPeriodAdjustments.reimbursementAmount ?? 0) }}
-              </div>
-              <div class="row" v-if="showOverrideRow('tuitionReimbursementAmount')">
-                <strong>Tuition reimbursement (tax-exempt):</strong> {{ fmtMoney(openPeriodAdjustments.tuitionReimbursementAmount ?? 0) }}
-              </div>
-              <div class="row" v-if="showOverrideRow('timeClaimsAmount')">
-                <strong>Time claims:</strong> {{ fmtMoney(openPeriodAdjustments.timeClaimsAmount ?? 0) }}
-              </div>
-              <div class="row" v-if="showManualPayLinesRow">
-                <strong>Manual pay lines:</strong> {{ fmtMoney(openPeriodAdjustments.manualPayLinesAmount ?? 0) }}
-              </div>
-              <div v-if="manualPayLines.length" class="muted" style="margin-top: 6px;">
-                <div v-for="(ml, j) in manualPayLines" :key="`${ml.id || j}`">
-                  - {{ ml.label }}: {{ fmtMoney(ml.amount ?? 0) }}
-                </div>
-              </div>
-              <div class="row" v-if="showPtoRow">
-                <strong>PTO:</strong>
-                {{ fmtNum(openPeriodAdjustments.ptoHours ?? 0) }} hrs @ {{ fmtMoney(openPeriodAdjustments.ptoRate ?? 0) }} =
-                {{ fmtMoney(openPeriodAdjustments.ptoPay ?? 0) }}
-              </div>
-              <div class="row" v-if="showOverrideRow('salaryAmount')">
-                <strong>Salary override:</strong> {{ fmtMoney(openPeriodAdjustments.salaryAmount ?? 0) }}
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
 
       <!-- Compensation Level Assignment -->
@@ -833,6 +843,7 @@ import CollectedRevenueRates from '../payroll/CollectedRevenueRates.vue';
 import RecurringPayments from '../payroll/RecurringPayments.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import api from '../../services/api';
+import { formatDateRange } from '../../utils/payStubBreakdown.js';
 import { useAuthStore } from '../../store/auth';
 import UserLogTimeDutiesPanel from './UserLogTimeDutiesPanel.vue';
 import UserTimeCategoriesPanel from './UserTimeCategoriesPanel.vue';
@@ -1597,15 +1608,19 @@ const visibleRateRows = computed(() => {
   });
 });
 
+let periodRequest = 0;
 const load = async () => {
-  if (!selectedAgencyId.value) return;
+  const request = ++periodRequest;
+  periods.value = [];
+  openPeriodId.value = null;
+  if (!selectedAgencyId.value) { loading.value = false; return; }
   try {
     loading.value = true;
     error.value = '';
-    openPeriodId.value = null;
     const resp = await api.get(`/payroll/users/${props.userId}/periods`, {
       params: { agencyId: selectedAgencyId.value }
     });
+    if (request !== periodRequest) return;
     periods.value = (resp.data || []).map((p) => {
       if (typeof p.breakdown === 'string') {
         try { p.breakdown = JSON.parse(p.breakdown); } catch { /* ignore */ }
@@ -1613,9 +1628,9 @@ const load = async () => {
       return p;
     });
   } catch (e) {
-    error.value = e.response?.data?.error?.message || e.message || 'Failed to load payroll';
+    if (request === periodRequest) error.value = e.response?.data?.error?.message || e.message || 'Failed to load payroll';
   } finally {
-    loading.value = false;
+    if (request === periodRequest) loading.value = false;
   }
 };
 
@@ -2061,6 +2076,13 @@ const renameTemplate = async () => {
   }
 };
 
+const customPeriodLabel = period => {
+  const label = String(period?.label || '').trim().replace(/(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/gi, '$1');
+  return /^\d{4}-\d{2}-\d{2}\s*(?:to|→|–|-)\s*\d{4}-\d{2}-\d{2}$/i.test(label) ? '' : label;
+};
+const periodTitle = period => customPeriodLabel(period) ||
+  (period.period_start || period.period_end ? formatDateRange(period.period_start, period.period_end) : period.label || 'Pay period');
+
 const toggleOpen = (p) => {
   openPeriodId.value = openPeriodId.value === p.id ? null : p.id;
 };
@@ -2169,8 +2191,22 @@ select option {
 .clickable {
   cursor: pointer;
 }
+.period-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.period-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .breakdown-card {
-  margin-top: 14px;
+  margin: 0;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 12px;

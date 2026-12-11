@@ -29,8 +29,12 @@ export function formatNum(val) {
 export function formatDateRange(start, end) {
   const fmt = (d) => {
     if (!d) return '?';
-    const dt = new Date(d + 'T12:00:00');
-    return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const value = d instanceof Date ? (Number.isNaN(d.getTime()) ? '' : d.toISOString()) : String(d);
+    const calendarDay = /^(\d{4}-\d{2}-\d{2})(?:$|[T ])/.exec(value)?.[1];
+    if (!calendarDay) return '?';
+    const dt = new Date(calendarDay + 'T00:00:00Z');
+    if (Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10) !== calendarDay) return '?';
+    return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   };
   return `${fmt(start)} → ${fmt(end)}`;
 }
