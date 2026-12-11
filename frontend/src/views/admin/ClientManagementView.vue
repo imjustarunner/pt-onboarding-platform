@@ -218,7 +218,7 @@
             {{ ws.label }}
           </option>
         </select>
-        <select v-model="devFillFilter" @change="applyFilters" class="filter-select">
+        <select aria-label="QA and demo filter" v-model="devFillFilter" @change="applyFilters" class="filter-select">
           <option value="">All records</option>
           <option value="only">QA / demos only</option>
           <option value="exclude">Hide QA / demos</option>
@@ -362,7 +362,7 @@
 
       <div class="pagination-bar cm-pagination-bar" data-tour="clients-pagination">
         <div class="pagination-left">
-          <span class="pagination-meta">
+          <span v-if="!loading && !error" class="pagination-meta">
             Showing {{ pagedClients.length }} of {{ totalCountForDisplay }}
           </span>
           <select v-model="pageSize" class="filter-select page-size">
@@ -399,12 +399,13 @@
     </div>
     <!-- Initial empty load — only show full loading screen when we have nothing yet -->
     <div v-if="loading && clients.length === 0" class="loading">Loading clients…</div>
-    <div v-else-if="error" class="error">{{ error }}</div>
-    <div v-else-if="!loading && filteredClients.length === 0 && clients.length === 0" class="empty-state">
-      <p>No clients found. Create your first client or import from CSV.</p>
+    <div v-else-if="error" class="error" role="alert">
+      {{ error }} <button type="button" class="btn btn-secondary btn-sm" @click="fetchClients()">Retry</button>
     </div>
     <div v-else-if="!loading && filteredClients.length === 0" class="empty-state">
-      <p>No clients match your filters.</p>
+      <p v-if="devFillFilter === 'exclude'">No clients match with Hide QA / demos on.</p>
+      <p v-else-if="devFillFilter === 'only'">No clients match QA / demos only.</p>
+      <p v-else>No clients match your filters.</p>
     </div>
     <!-- Subtle refresh banner while reloading an already-populated list -->
     <div v-if="loading && clients.length > 0" class="cm-refresh-banner">
@@ -1355,6 +1356,7 @@
 </template>
 
 <script setup>
+import { createScopedListRead } from '../../services/scopedListRead';
 import { offersAssignmentService, chartOrganizationLabel } from '../../utils/clientRosterContext.js';
 import ClientQuickLook from '../../components/clients/ClientQuickLook.vue';
 import ClientTerminationDialog from '../../components/admin/ClientTerminationDialog.vue';
@@ -2576,6 +2578,7 @@ watch(effectiveAgencyScopeId, async id => {
   if (!id) return;
   try { const { data } = await api.get('/client-referral-links/directory', { params: { agencyId: id } }); referralFilterEntries.value = data.entries || []; } catch { /* surfaced when selecting a referral filter */ }
 }, { immediate: true });
+const directoryRead = createScopedListRead();
 const fetchClients = async ({ background = false } = {}) => {
   const requestSequence = ++clientRequestSequence;
   try {
@@ -2629,10 +2632,13 @@ const fetchClients = async ({ background = false } = {}) => {
     }
 
     lastClientRequestParams = params.toString();
-    const response = await api.get(`/clients?${params.toString()}`, { skipGlobalLoading: true });
+    const response = await directoryRead.read(signal =>
+      api.get(`/clients?${params.toString()}`, { signal, skipGlobalLoading: true })
+    );
     if (requestSequence !== clientRequestSequence) return;
-    const payload = response.data || [];
-    const raw = Array.isArray(payload) ? payload : (payload.items || []);
+    const payload = response.data;
+    const raw = Array.isArray(payload) ? payload : payload?.items;
+    if (!Array.isArray(raw)) throw new Error('Invalid client directory response');
     const tenantById = new Map((allTenantFilters.value || []).map((t) => [Number(t?.id), t]));
     const orgById = new Map((linkedOrganizations.value || []).map((o) => [Number(o?.id), o]));
     clients.value = (Array.isArray(raw) ? raw : [])
@@ -2664,8 +2670,10 @@ const fetchClients = async ({ background = false } = {}) => {
     }
   } catch (err) {
     if (requestSequence !== clientRequestSequence) return;
-    console.error('Failed to fetch clients:', err);
-    error.value = err.response?.data?.error?.message || 'Failed to load clients';
+    clients.value = [];
+    serverTotal.value = 0;
+    serverSummary.value = null;
+    error.value = err?.response?.data?.error?.message || 'Could not load clients with the selected filters.';
   } finally {
     if (requestSequence === clientRequestSequence) loading.value = false;
   }
@@ -3559,12 +3567,13 @@ function currentWorkspaceKey() {
     sessionId: localStorage.getItem('sessionId'), agencyId: activeAgencyId.value, path: workspacePath });
 }
 async function refreshWorkspace() {
-  await Promise.all([fetchLinkedOrganizations(), fetchClientStatuses(), fetchProviders()]);
+  void Promise.allSettled([fetchLinkedOrganizations(), fetchClientStatuses(), fetchProviders()]);
   await fetchClients();
   loadSideCounts();
 }
 onBeforeUnmount(() => {
   clientRequestSequence++;
+  directoryRead.cancel();
   if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
   if (!authStore.user?.id || !activeWorkspaceKey || activeWorkspaceKey !== currentWorkspaceKey() || !workspaceReady.value || error.value) return;
   rememberClientManagementWorkspace(activeWorkspaceKey, {
