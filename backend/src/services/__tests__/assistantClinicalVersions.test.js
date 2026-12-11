@@ -16,12 +16,20 @@ function fixture() {
   const revision = { id: 102, clinical_note_id: 21, agency_id: 2, revision_number: 2, origin: 'provider', content_hash: 'current-hash',
     snapshot_json: { title: 'Private title', notePayload: 'CURRENT approved clinical content', noteType: 'PROGRESS_NOTE', metadataJson: {}, addenda: [],
       encounterContext: { scheduledStartAt: '2026-11-04T16:00:00Z', placeOfService: '11', serviceCode: '90834', durationMinutes: 45, isTelehealth: false } } };
+  const original = { id: 101, clinical_note_id: note.id, agency_id: note.agency_id, revision_number: 1 };
   const signatures = [{ id: 401, revision_id: 102, signature_action: 'author_sign', actor_user_id: 5, signed_at: '2026-11-04T17:00:00Z', content_hash: 'current-hash' }];
   const approval = { id: 501, revision_id: 102, signature_id: 401, content_hash: 'current-hash', approved_at: '2026-11-04T17:00:00Z' };
   const clinical = { execute: vi.fn(async (sql, args) => {
     if (!sql.trim().startsWith('SELECT')) throw Error('Clinical packet reader attempted a write');
     if (sql.includes('FROM clinical_notes n LEFT JOIN')) return [[note]];
     if (sql.includes('FROM clinical_note_revision_heads')) return [[{ original_revision_id: 101, effective_revision_id: 102, pending_revision_id: 103 }]];
+    if (sql.includes('JOIN clinical_note_revisions original')) {
+      const [originalId, effectiveId, noteId, agencyId] = args;
+      const linked = original.id === originalId && original.revision_number === 1 &&
+        original.clinical_note_id === noteId && original.agency_id === agencyId &&
+        revision.id === effectiveId && revision.clinical_note_id === noteId && revision.agency_id === agencyId;
+      return [linked ? [revision] : []];
+    }
     if (sql.includes('FROM clinical_note_revisions WHERE id=')) return [[revision]];
     if (sql.startsWith('SELECT a.*,s.id')) return [[entry, pending]];
     if (sql.includes('FROM clinical_note_revision_signatures')) return [signatures];
@@ -36,7 +44,7 @@ function fixture() {
   }) };
   const deps = { mainDb: main, clinicalDb: clinical, loadDocumentationPolicy: async () => ({ version: 'synthetic', supervisorUserId: null }),
     createPrivacyContext: () => ({ redact: async text => text }) };
-  return { revision, signatures, approval, main, clinical, deps };
+  return { original, revision, signatures, approval, main, clinical, deps };
 }
 it('reads the current effective linked revision and signed additions without exposing pending or original content', async () => {
   const f = fixture(), result = await buildClinicalReviewPacket(input, f.deps);
@@ -91,6 +99,11 @@ it('fails closed if signed version history cannot be read instead of initializin
   f.clinical.execute.mockImplementation((sql, args) => sql.includes('FROM clinical_note_revision_heads') ? Promise.resolve([[]]) : original(sql, args));
   expect(await buildClinicalReviewPacket(input, f.deps)).toMatchObject({ status: 'blocked', packet: null });
   expect(f.clinical.execute.mock.calls.every(([sql]) => sql.trim().startsWith('SELECT'))).toBe(true);
+});
+it('blocks the packet when the effective revision points back to an original on another note', async () => {
+  const f = fixture();
+  f.original.clinical_note_id += 1;
+  expect(await buildClinicalReviewPacket(input, f.deps)).toMatchObject({ status: 'blocked', packet: null });
 });
 it('excludes a newly restricted effective revision through the existing privacy filter', async () => {
   const f = fixture(); f.revision.snapshot_json.metadataJson.restricted = true;

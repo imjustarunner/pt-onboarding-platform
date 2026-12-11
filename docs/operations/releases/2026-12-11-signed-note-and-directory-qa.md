@@ -30,7 +30,7 @@ frontend/node_modules/.bin/vitest run --config backend/vitest.shared-note-schedu
 docker stop aw-signed-qa-mysql
 ```
 
-Expected test totals are 55 frontend, 30 backend, nine HTTP/MySQL, and 46 scheduling/MySQL. The MySQL commands require the database to be running. A skipped MySQL suite is an incomplete run.
+Expected test totals are 55 frontend, 39 backend, nine HTTP/MySQL, and 46 scheduling/MySQL. The MySQL commands require the database to be running. A skipped MySQL suite is an incomplete run.
 
 ## Independent acceptance checks
 
