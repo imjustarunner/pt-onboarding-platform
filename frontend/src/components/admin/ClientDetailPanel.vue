@@ -291,12 +291,13 @@
             {{ chartReceiptError }}
             <a v-if="chartReceiptFallbackUrl" :href="chartReceiptFallbackUrl" target="_blank" rel="noopener">Open the enrollment receipt</a>
           </p>
-          <ClientRecordsOverview :key="`records-${client.id}`"
+          <ClientRecordsOverview :key="`records-${client.agency_id}-${client.id}-${canViewMedicalRecord}-${roleNorm}`"
             :client-id="client.id"
             :client="client"
             :agency-id="client.agency_id || selectedAgencyId"
             :can-view-billing="(canViewClientBillingImport || learningBillingEnabledForClient)
               && !['provider', 'provider_plus'].includes(roleNorm)"
+            :can-view-insurance-cards="canViewChartInsuranceCards"
             :can-manage-school-roi="canManageSchoolRoi"
             :operational-only="!canViewMedicalRecord"
             :can-process-paper="paperProcessingAvailable"
@@ -404,7 +405,7 @@
             </div>
             <div class="cdp-school-profile-item">
               <span class="cdp-school-profile-kicker">Insurance</span>
-              <strong>{{ primaryInsuranceLabel || 'Not on file' }}</strong>
+              <strong>{{ primaryInsuranceStatus }}</strong>
             </div>
             <div class="cdp-school-profile-item">
               <span class="cdp-school-profile-kicker">Status</span>
@@ -450,7 +451,7 @@
               </button>
               <button v-if="canViewMedicalRecord" type="button" class="cdp-care-chip" @click="goChartSub('clinical')">
                 <span class="cdp-care-chip__title">Clinical</span>
-                <span class="cdp-care-chip__body">{{ primaryDiagnosisLabel !== '—' ? primaryDiagnosisLabel : 'No diagnosis' }}</span>
+                <span class="cdp-care-chip__body">View clinical summary</span>
                 <span class="cdp-care-chip__meta">Open chart →</span>
               </button>
               <button v-if="canViewMedicalRecord" type="button" class="cdp-care-chip" @click="goChartSub('medical-record')">
@@ -806,7 +807,7 @@
                 <h3>Documents &amp; Insurance</h3>
               </header>
               <div class="ov-card-body">
-                <ClientCareCoverageSummary compact v-if="roleNorm !== 'school_staff'" :client-id="client.id" />
+                <ClientCareCoverageSummary compact :state="careCoverage" @refresh="loadCareCoverage" v-if="roleNorm !== 'school_staff'" :client-id="client.id" />
                 <button v-if="canViewClientBillingImport" type="button" class="btn btn-secondary" @click="setChartNav('account','billing-settings')">Open billing &amp; insurance settings</button>
                 <div v-if="false" class="ov-row">
                   <div class="ov-row-label">Ongoing paperwork</div>
@@ -886,12 +887,11 @@
                   <div class="ov-row-value">
                     <template v-if="editingOverview">
                       <div
-                        v-if="client.primary_insurer_name"
+                        v-if="primaryInsuranceLabel"
                         class="hint"
                         style="margin-bottom: 6px;"
                       >
-                        Carrier on file: <strong>{{ client.primary_insurer_name }}</strong>
-                        <span v-if="client.insurance_member_id" class="muted"> · Member {{ client.insurance_member_id }}</span>
+                        Primary carrier on file · <strong>{{ primaryInsuranceLabel }}</strong>
                       </div>
                       <select v-model="overviewForm.insurance_type_id" class="inline-select">
                         <option :value="''">—</option>
@@ -899,16 +899,7 @@
                       </select>
                     </template>
                     <template v-else>
-                      <span v-if="client.primary_insurer_name || client.insurance_type_label">
-                        {{ client.primary_insurer_name || client.insurance_type_label }}
-                        <span v-if="client.insurance_member_id" class="muted" style="font-size: 12px; margin-left: 4px;">Member {{ client.insurance_member_id }}</span>
-                        <span
-                          v-if="client.primary_insurer_name && client.insurance_type_label && client.insurance_type_label !== client.primary_insurer_name"
-                          class="muted"
-                          style="font-size: 12px; margin-left: 4px;"
-                        >({{ client.insurance_type_label }})</span>
-                      </span>
-                      <span v-else>-</span>
+                      <span>{{ primaryInsuranceStatus }}</span>
                     </template>
                   </div>
                 </div>
@@ -1431,6 +1422,11 @@
             :client="client"
           />
         </div>
+
+        <section v-if="showPanel('client-billing') && ['provider','provider_plus'].includes(roleNorm)" class="detail-section">
+          <ClientCareCoverageSummary :state="careCoverage" @refresh="loadCareCoverage" :client-id="client.id" />
+          <p>Claim and payment details are available to the billing team.</p>
+        </section>
 
         <!-- Medical Record Tab (clinical clients only — chronological record) -->
         <div v-if="showPanel('medical-record') && canViewMedicalRecord" class="detail-section">
@@ -2786,6 +2782,7 @@
           />
         </div>
 
+        <InsuranceCardTasks v-if="showPanel('phi') && canViewChartInsuranceCards" staff documents-only :agency-id="client.agency_id" :client-id="client.id" />
         <!-- Documentation Tab -->
         <ClientDocumentsTab :key="`documents-${client.id}`"
           v-if="showPanel('phi')"
@@ -2931,6 +2928,7 @@ import ClientChartTodoMenu from './clientChart/ClientChartTodoMenu.vue';
 import {isPaperPacketClient, isPaperPacketProcessed, isPaperPacketChartLocked} from '../../utils/paperPacketClient.js';
 import { buildSchoolYearOptions, normalizeSchoolYearLabel } from '../../navigation/schoolLifecycle/schoolYear.js';
 import ClientInsuranceEditor from '../billing/ClientInsuranceEditor.vue';
+import InsuranceCardTasks from '../billing/InsuranceCardTasks.vue';
 import ClientCareCoverageSummary from '../billing/ClientCareCoverageSummary.vue';
 import ClientPaymentFollowup from '../billing/ClientPaymentFollowup.vue';
 import ClientAccountSupport from '../billing/ClientAccountSupport.vue';
@@ -3133,7 +3131,7 @@ const chartSubnav = computed(() => {
     ].includes(roleNorm.value);
     if (roleNorm.value === 'support') {
       const items = [{ id: 'overview', label: 'Status' }];
-      if (canViewClientBillingImport.value) items.push({ id: 'billing', label: 'Billing & claims' });
+      if (canViewClientBillingImport.value && !['provider','provider_plus'].includes(roleNorm.value)) items.push({ id: 'billing', label: 'Billing & claims' });
       items.push({ id: 'audit', label: 'Access log' });
       return items;
     }
@@ -3838,10 +3836,30 @@ const clientAgeLabel = computed(() => {
 
 const clientIsMinor = computed(() => clientAgeLabel.value !== '' && Number(clientAgeLabel.value) < 18);
 
+const careCoverage = ref({ loading: false, error: '', summary: null });
+let coverageRequest = 0;
+async function loadCareCoverage() {
+  const id = Number(props.client?.id);
+  const request = ++coverageRequest;
+  careCoverage.value = { loading: false, error: '', summary: null };
+  if (!id || !roleNorm.value || roleNorm.value === 'school_staff') return;
+  careCoverage.value.loading = true;
+  try {
+    const { data } = await api.get(`/clients/${id}/care-insurance-labels`, { skipGlobalLoading: true });
+    if (request === coverageRequest) careCoverage.value.summary = data;
+  } catch {
+    if (request === coverageRequest) careCoverage.value.error = 'Insurance could not be loaded.';
+  } finally {
+    if (request === coverageRequest) careCoverage.value.loading = false;
+  }
+}
+watch(() => [props.client?.id, props.client?.agency_id, roleNorm.value, props.client?.primary_insurer_name], loadCareCoverage, { immediate: true });
+const canViewChartInsuranceCards = computed(() => ['admin','super_admin','support','provider','provider_plus'].includes(roleNorm.value));
 const primaryInsuranceLabel = computed(() => {
-  const name = String(props.client?.primary_insurer_name || props.client?.insurance_type_label || '').trim();
-  return name || '';
+  if (roleNorm.value === 'school_staff') return props.client?.primary_insurer_name || props.client?.insurance_type_label || '';
+  return careCoverage.value.summary?.policies?.find(policy => policy.slot === 'primary')?.insurerName || '';
 });
+const primaryInsuranceStatus = computed(() => primaryInsuranceLabel.value || (careCoverage.value.loading ? 'Loading…' : careCoverage.value.error ? 'Unavailable' : 'No primary policy on file'));
 
 const primaryOverviewProvider = computed(() => effectiveOverviewProviders.value.find(provider => provider?.is_primary)
   || effectiveOverviewProviders.value[0]);
@@ -4426,8 +4444,7 @@ const {
   diagnoses: billingDiagnoses,
   loading: billingDiagnosesLoading,
   error: billingDiagnosesError,
-  load: fetchBillingDiagnoses,
-  primaryDiagnosisLabel
+  load: fetchBillingDiagnoses
 } = useClientBillingDiagnoses(clientAgencyId, clientChartClientId, isClinicalLikeClientType);
 
 const {
@@ -4469,7 +4486,7 @@ const overviewGlanceItems = computed(() => {
   }
   items.push({ label: primaryRoleLabel.value, value: primaryProviderLabel.value, assignable: canManageServiceEnrollments.value && !showSchoolGlance.value });
   if (overviewProgramLabel.value) items.push({ label: 'Program', value: overviewProgramLabel.value });
-  items.push({ label: 'Insurance', value: primaryInsuranceLabel.value || 'Not on file' });
+  items.push({ label: 'Insurance', value: primaryInsuranceStatus.value });
   items.push({ label: 'Status', value: isClientArchived.value ? 'Archived' : displayStatusLabel.value });
   return items;
 });

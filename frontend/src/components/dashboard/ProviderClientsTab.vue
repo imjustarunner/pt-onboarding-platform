@@ -1443,7 +1443,7 @@ const officeHoverTitle = (c) => {
 
 
 const formatInsuranceTypeLabel = (c) =>
-  String(c?.insurance_type_label || c?.primary_insurer_name || '').trim() || '—';
+  String(c?.primary_insurer_name || c?.insurance_type_label || '').trim() || '—';
 
 const loadBillingPosFlags = async () => {
   const version = rosterLoadVersion, providerId = currentUserId.value, aid = agencyId.value;

@@ -16,7 +16,7 @@ const response=()=>{const r={set:vi.fn(),status:vi.fn(),json:vi.fn()};for(const 
 beforeEach(()=>{vi.clearAllMocks();Client.findById.mockResolvedValue({id:8,agency_id:2});resolveClientRecordAccess.mockResolvedValue({ok:true});readClientInsurance.mockResolvedValue({primary:{insurerName:'Payer',programType:'commercial',memberId:'PRIVATE_MEMBER',planName:'PRIVATE_PLAN',copay:'100'},secondary:{insurerName:'Medicaid',isMedicaid:true},eligibilityFieldSources:{private:'PRIVATE_SOURCE'},patient:{firstName:'PRIVATE_NAME'},verifiedForClaims:true});});
 it('returns only insurer name and coverage category, ignoring financial query parameters',async()=>{
  const r=response(),next=vi.fn();await getClientCareInsuranceLabels(req(),r,next);expect(next).not.toHaveBeenCalled();
- expect(r.json).toHaveBeenCalledWith({policies:[{insurerName:'Payer',programType:'commercial'},{insurerName:'Medicaid',programType:'medicaid'}]});
+ expect(r.json).toHaveBeenCalledWith({policies:[{slot:'primary',insurerName:'Payer',programType:'commercial'},{slot:'secondary',insurerName:'Medicaid',programType:'medicaid'}]});
  expect(JSON.stringify(r.json.mock.calls)).not.toMatch(/PRIVATE|memberId|verification|benefits|balance|patient|position/);expect(readClientInsurance).toHaveBeenCalledWith(8,2);expect(clientCareBillingSummary).not.toHaveBeenCalled();expect(r.set).toHaveBeenCalledWith('Cache-Control','no-store');
 });
 it('denies a provider outside the client record before reading insurance',async()=>{

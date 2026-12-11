@@ -2,6 +2,7 @@
   <div class="detail-section cc-clinical-tab">
     <ClinicalDiagnosisSetHistory v-if="client?.id && client?.agency_id && canViewMedicalRecord && !isLearningClient" :key="client.agency_id+':'+client.id" :agency-id="client.agency_id" :client-id="client.id" @changed="loadChartDiagnoses" />
     <ClinicalDiagnosisReviewPanel policy-only v-if="client?.id && client?.agency_id && canViewMedicalRecord && !isLearningClient" :agency-id="client.agency_id" :client-id="client.id" :provider-user-id="client.provider_id || client.provider_user_id || null" @changed="loadChartDiagnoses" />
+    <ChartCurrentDiagnoses v-if="canViewMedicalRecord && !isLearningClient && (clinicalError || clinicalLoading || (!clinicalSections.length && clinicalEncryptionKeyMissing))" :diagnoses="displayConcerns" :loading="chartContextLoading" :unavailable="Boolean(chartContextError)" />
     <div v-if="clinicalLoading" class="loading">Loading clinical chart…</div>
     <div v-else-if="clinicalError" class="error">{{ clinicalError }}</div>
 
@@ -54,7 +55,7 @@
       </div>
 
       <div
-        v-else-if="!clinicalSections.length && !billingDiagnoses.length && !keyInfoItems.length && !chartContextLoading && !chartContextError"
+        v-else-if="!clinicalSections.length && !chartDiagnoses.length && !billingDiagnoses.length && !keyInfoItems.length && !chartContextLoading && !chartContextError"
         class="empty-state cc-clinical-empty"
       >
         <p>No clinical responses on file yet.</p>
@@ -194,6 +195,7 @@
                   : 'No narrative clinical summary on file yet.'
               }}
             </p>
+            <ChartCurrentDiagnoses v-if="canViewMedicalRecord && !isLearningClient" :diagnoses="displayConcerns" :loading="chartContextLoading" :unavailable="Boolean(chartContextError)" />
             <div class="cc-clinical-status-grid">
               <div
                 v-if="!isLearningClient || riskLevelLabel !== '—'"
@@ -399,6 +401,7 @@
 </template>
 
 <script setup>
+import ChartCurrentDiagnoses from './ChartCurrentDiagnoses.vue';
 import PrivateCardButton from '../../billing/PrivateCardButton.vue';
 import { formatAuditTimestamp } from '../../../utils/formatDate.js';
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue';
@@ -522,7 +525,7 @@ async function loadChartDiagnoses() {
     if (requestSequence !== chartRequestSequence) return;
     localChartDiagnoses.value = [];
     chartContextError.value = props.canViewMedicalRecord
-      ? 'Chart medication information could not be loaded. Retry from the medical record.'
+      ? 'Chart medication information could not be loaded. Current diagnoses are also unavailable. Retry from the medical record.'
       : 'Chart information could not be loaded. Please retry.';
   } finally {
     if (requestSequence === chartRequestSequence) chartContextLoading.value = false;

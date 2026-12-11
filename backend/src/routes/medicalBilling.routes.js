@@ -271,6 +271,7 @@ router.patch(
 router.get('/clients/:clientId/clinical-context', excludeSupportClinicalContent, requireClinicalChart, clientClinicalContext);
 router.patch('/clients/:clientId/clinical-context', excludeSupportClinicalContent, requireClinicalChart, clientClinicalContext);
 router.get('/treatment-plans/authoring-context', excludeSupportClinicalContent, requireClinicalChart, getTreatmentPlanAuthoringContext);
+router.post('/intakes/diagnosis-justification', excludeSupportClinicalContent, requireClinicalChart, proposePlanDiagnosisJustification);
 router.post('/treatment-plans/diagnosis-justification', excludeSupportClinicalContent, requireClinicalChart, proposePlanDiagnosisJustification);
 
 router.get(

@@ -136,14 +136,14 @@
       <main
         ref="naMainEl"
         :data-analytics-area="demoPresentation ? (supervisorReviewItem ? 'co-sign' : 'note-editor') : undefined"
-        v-show="!!supervisorReviewItem || showTreatmentPlanWorkspace || !libraryExpanded || libraryCollapsed"
+        v-show="(!!postSignatureNotice && !hasOpenNote) || !!supervisorReviewItem || showTreatmentPlanWorkspace || !libraryExpanded || libraryCollapsed"
         class="na-main"
         :class="{ 'na-main--start': showStartPage, 'na-main--library': showAidPicker }"
       >
         <p v-if="supervisorReviewNotice" class="na-sign-attest" role="status">{{ supervisorReviewNotice }}</p>
         <div v-if="postSignatureNotice && !hasOpenNote && !showTreatmentPlanWorkspace" class="na-sign-attest na-post-signature" role="status">
           <strong>{{ postSignatureNotice.message }}</strong>
-          <button v-if="postSignatureNotice.nextPlan" type="button" class="na-btn-outline" @click="activateWorkQueueItem(postSignatureNotice.nextPlan)">Write treatment plan</button>
+          <button v-if="postSignatureNotice.nextPlan" type="button" class="na-btn-primary" @click="activateWorkQueueItem(postSignatureNotice.nextPlan)">Write treatment plan</button>
           <button v-if="postSignatureNotice.noteId" type="button" class="na-btn-outline" @click="openSignedClinicalNote(postSignatureNotice.noteId, { agencyId: postSignatureNotice.agencyId })">View chart note</button>
         </div>
         <ClinicalAppointmentAlertGate v-if="effectiveClientId && (noteAidAgencyId || currentAgencyId) && !supervisorReviewItem && !showTreatmentPlanWorkspace && !intakePlanWork && !isTerminationAid && !signedNoteViewerId"
@@ -431,7 +431,7 @@
           </button>
           <p v-else>Enter the actual duration or select an applicable service code.</p>
         </div>
-        <section v-if="privacyProposal && !chartNoteReadOnly && !signedNoteViewerId && !workspaceHydrateDepth" class="na-session-card" aria-label="Review privacy changes">
+        <section v-if="privacyProposal && !chartNoteReadOnly && !signedNoteViewerId && !workspaceHydrateDepth" ref="privacyReviewPanel" tabindex="-1" class="na-session-card" aria-label="Review privacy changes">
           <h3>Review privacy changes</h3>
           <p>Check that each replacement preserves who did what. You can revise the original wording before generating.</p>
           <details v-for="change in privacyProposal.changes" :key="change.key" open>
@@ -1088,7 +1088,7 @@
           @open-chart-intake="openClientChartIntake"
         />
         <ClientClinicalContextEditor data-note-section="Presenting problem" v-if="effectiveClientId && !signedNoteViewerId && !chartNoteReadOnly"
-          :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId" :presenting-problem="chartPresentingProblem"
+          :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId" :presenting-problem="chartPresentingProblem" :presenting-problem-override="sessionPresentingProblemOverride"
           :disabled="generating || preparingNarrivaCheck" :peer-save="clinicalContextPeerSave"
           @edit-problem="sessionPresentingProblemOverride = $event" @dirty="presentingProblemDirty = $event"
           @saved="onClinicalContextSaved($event, 'presentingProblem')" />
@@ -1536,7 +1536,7 @@
             <NarrivaClinicalAssist v-if="clinicalContextDiagnosisMode !== 'none' && !finalizedNarriva" :agency-id="noteAidAgencyId || currentAgencyId" :source-text="inputText" :diagnosis-mode="actualServiceCode === 'H0031' ? 'zr_only' : clinicalContextDiagnosisMode" :date-of-service="dateOfService" @apply="applyClinicalAssist" />
             <ExternalClinicalDiagnosis v-if="effectiveClientId" :agency-id="noteAidAgencyId || currentAgencyId" :client-id="effectiveClientId" :session-id="sessionClinicalSessionId" :date-of-service="dateOfService" @saved="recordOutsideDiagnosis" />
             <ClinicalDiagnosisSearch show-common v-if="isIntakeOutput && ['full','zr_only'].includes(clinicalContextDiagnosisMode)" v-model="diagnosisQuery" label="Add a diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="diagnosisAllowed" @select="addIntakeDiagnosis" />
-            <ClinicalDiagnosisFields :date-of-service="dateOfService" :criteria-context="{agencyId:noteAidAgencyId || currentAgencyId,draftId,ensureSaved:saveDraftNow}" v-if="structuredChartDiagnoses.length && (!isProgressAid || !canRecordProgressPrimaryDiagnosis || canRecordProgressEventMonth)" :model-value="structuredChartDiagnoses" :event-month-editable="canRecordProgressEventMonth" :disabled="!isIntakeOutput || !['full','zr_only'].includes(clinicalContextDiagnosisMode)" @update:model-value="updateNoteDiagnosisFields" />
+            <ClinicalDiagnosisFields :allow-removal="isIntakeOutput && !chartNoteReadOnly && !signedNoteViewerId" :date-of-service="dateOfService" :criteria-context="{agencyId:noteAidAgencyId || currentAgencyId,draftId,ensureSaved:saveDraftNow,intakeClientId:isIntakeOutput && effectiveClientId,writing:!skipAiAid && !chartNoteReadOnly && !signedNoteViewerId,presentingProblem:chartPresentingProblem}" v-if="structuredChartDiagnoses.length && (!isProgressAid || !canRecordProgressPrimaryDiagnosis || canRecordProgressEventMonth)" :model-value="structuredChartDiagnoses" :event-month-editable="canRecordProgressEventMonth" :disabled="!isIntakeOutput || !['full','zr_only'].includes(clinicalContextDiagnosisMode)" @update:model-value="updateNoteDiagnosisFields" />
             <p v-else-if="!isProgressAid || !canRecordProgressPrimaryDiagnosis">No chart diagnoses on file.</p>
             <div v-if="missingProgressPrimaryDiagnosis && !canRecordProgressPrimaryDiagnosis" class="na-plan-fields">
               <p>Ask the assigned clinician or supervisor to document the primary diagnosis and its justification in the chart.</p>
@@ -1888,7 +1888,7 @@ import { planObjectiveReview, objectiveReviewMessage } from '../../utils/narriva
 import ClientClinicalContextEditor from '../../components/clinical/ClientClinicalContextEditor.vue';
 import NoteAidObjectiveRatings from '../../components/clinical/NoteAidObjectiveRatings.vue';
 import NoteAidClientContextPanel from '../../components/clinical/NoteAidClientContextPanel.vue';
-import { clinicalIntakeRecordStatus, clinicalIntakeStatusText, clinicalIntakeSummaryFromDraft, enrollmentSummaryFromCopyBlocks } from '../../utils/clinicalIntakeSource.js';
+import { clinicalIntakeRecordStatus, clinicalIntakeStatusText, clinicalIntakeSummaryFromDraft, enrollmentSummaryFromCopyBlocks, intakePresentingProblem } from '../../utils/clinicalIntakeSource.js';
 import ClinicalDictationButton from '../../components/clinical/ClinicalDictationButton.vue';
 import NoteAidCsNoteBuildPanel from '../../components/clinical/NoteAidCsNoteBuildPanel.vue';
 import NarrivaModeChooser from '../../components/clinical/NarrivaModeChooser.vue';
@@ -2213,7 +2213,7 @@ function onClinicalContextSaved(context, field) {
   scheduleAutosave(600);
 }
 const chartIntakeContext = ref(null);
-const chartPresentingProblem = computed(() => sessionPresentingProblemOverride.value ?? currentChartPresentingProblem.value ?? (splitTreatmentPlanSections(latestTreatmentPlan.value || {}).presentingProblem || chartIntakeContext.value?.presentingProblem || ''));
+const chartPresentingProblem = computed(() => sessionPresentingProblemOverride.value ?? (currentChartPresentingProblem.value || (isIntakeOutput.value && intakePresentingProblem(currentClinicalIntakeDraft.value, actualServiceCode.value)) || splitTreatmentPlanSections(latestTreatmentPlan.value || {}).presentingProblem || chartIntakeContext.value?.presentingProblem || ''));
 const chartPrescribedFrequency = computed(() => splitTreatmentPlanSections(latestTreatmentPlan.value || {}).prescribedFrequency);
 
 const chartIntakeNotes = ref([]);
@@ -2283,6 +2283,7 @@ const scrubbingIdentifiers = ref(false);
 const privacyNotice = ref('');
 let lastPrivacySnapshot = '';
 const privacyProposal = ref(null);
+const privacyReviewPanel = ref(null);
 function applyPrivacyProposal() {
   const proposal = privacyProposal.value;
   privacyProposal.value = null;
@@ -2338,6 +2339,11 @@ async function scrubCurrentNoteText() {
         }
       };
       generateError.value = 'Review the proposed privacy changes before continuing.';
+      await nextTick();
+      if (isCurrent() && privacyProposal.value) {
+        privacyReviewPanel.value?.scrollIntoView?.({ block: 'center' });
+        privacyReviewPanel.value?.focus({ preventScroll: true });
+      }
       return false;
     }
     privacyProposal.value = null;
@@ -3249,7 +3255,9 @@ const diagnosisQuery = ref('');
 const diagnosisAllowed = row => canSelectSessionDiagnosis(clinicalContextDiagnosisMode.value, row);
 function updateIntakeDiagnoses(rows) {
   intakeDiagnosisSelectionReviewed.value = true;
-  intakeDiagnosisRecommendations.value = rows;
+  intakeDiagnosisRecommendations.value = rows.map((row, index) => ({ ...row, is_primary: index === 0 ? 1 : 0 }));
+  chartDiagnosticJustification.value = rows[0]?.justification || '';
+  diagnosesConfirmed.value = false;
   scheduleAutosave(600);
 }
 function addIntakeDiagnosis(row) {
@@ -3283,7 +3291,7 @@ function synchronizeIntakeFields() {
     intakeDiagnosisRecommendations.value = [...carried, ...suggestions.map(row => ({...row, generatedJustification:row.justification}))]
       .map((row,index) => ({...row, is_primary:index === 0 ? 1 : 0}));
   }
-  if (diagnoses.length) chartDiagnosticJustification.value = intakeSection(sections, 'Diagnostic Justification');
+  if (diagnoses.length && !intakeDiagnosisSelectionReviewed.value) chartDiagnosticJustification.value = intakeSection(sections, 'Diagnostic Justification');
   const next = intakeAssessments(sections);
   chartMentalStatus.value = mergeGeneratedAssessment(chartMentalStatus.value, intakeAssessmentSnapshot.value?.mentalStatusExam, next.mentalStatusExam);
   chartRiskAssessment.value = mergeGeneratedAssessment(chartRiskAssessment.value, intakeAssessmentSnapshot.value?.riskAssessment, next.riskAssessment);
@@ -3291,6 +3299,7 @@ function synchronizeIntakeFields() {
 }
 
 function recordDiagnosticJustification() {
+  if (isIntakeOutput.value && intakeDiagnosisSelectionReviewed.value) return structuredChartDiagnoses.value[0]?.justification || null;
   return (isIntakeOutput.value ? primaryChartDiagnosis.value?.justification : '') || chartDiagnosticJustification.value || null;
 }
 
@@ -3305,6 +3314,9 @@ function draftStructuredChart() {
     diagnoses: structuredChartDiagnoses.value,
     ...(isProgressAid.value && progressDiagnosisChange.value ? {diagnosisChange:progressDiagnosisChange.value} : {}),
     intakeDiagnoses: intakeDiagnosisRecommendations.value,
+    ...(initialIntakeDocumentation.value && currentClinicalIntakeDraft.value?.intakeSubmissionId &&
+        currentClinicalIntakeDraft.value.serviceCode === actualServiceCode.value
+      ? {packetIntakeDraftId: currentClinicalIntakeDraft.value.id} : {}),
     intakeDiagnosisSelectionReviewed: intakeDiagnosisSelectionReviewed.value,
     diagnosisSetSource:diagnosisSetSource.value,
     intakeDiagnosisAppliedFingerprint: intakeDiagnosisAppliedFingerprint.value,
@@ -4033,6 +4045,12 @@ async function focusGeneratedAssessment() {
 const naGeneratedOutputEl = ref(null);
 const generatedOutputFresh = ref(false);
 let generatedOutputFreshTimer = null;
+
+watch(() => [currentAgencyId.value, effectiveClientId.value], ([agency, client]) => {
+  const notice = postSignatureNotice.value;
+  if (notice && ((agency && notice.agencyId && Number(agency) !== Number(notice.agencyId)) ||
+    (client && notice.clientId && Number(client) !== Number(notice.clientId)))) postSignatureNotice.value = null;
+});
 
 async function scrollNoteMainToTop() {
   await nextTick();
@@ -6659,7 +6677,7 @@ const displayPanels = computed(() => {
     const kind = noteSectionKind(title);
     if ((isProgressAid.value && (kind === 'plan' || (kind === 'presenting' && effectiveClientId.value))) || (showNoteMedicalNecessity.value && kind === 'necessity')
       || (showStructuredChartPanel.value && ['mse', 'consent'].includes(kind))
-      || (hasStructuredDiagnosis && ['diagnosis', 'justification'].includes(kind))) delete sections[title];
+      || ((hasStructuredDiagnosis || (isIntakeOutput.value && effectiveClientId.value)) && ['diagnosis', 'justification'].includes(kind))) delete sections[title];
   }
   if (isTerminationAid.value && Object.keys(sections).length) {
     const labels = { goals_achieved: 'Treatment goals achieved', client_choice: 'Client elected to end treatment', lost_contact: 'Lost contact / discontinued attendance', transfer: 'Transfer to another provider or level of care', client_exchange: 'Referred to the Client Exchange for a new provider', lack_of_progress: 'Lack of progress', other: 'Other' };
@@ -9042,7 +9060,7 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
       await onLibrarySidebarSelect(nextProgress);
       sidebarTab.value = DOC_STATUS.STARTED;
       await scrollNoteMainToTop();
-    } else if (mode === 'queue' && nextQueue && !isTreatmentSummaryAid.value) {
+    } else if (mode === 'queue' && nextQueue && !intakePlanTodo && !isTreatmentSummaryAid.value) {
       approvalMessage.value = signedMsg;
       await activateWorkQueueItem(nextQueue);
       sidebarTab.value = DOC_STATUS.STARTED;
@@ -9052,13 +9070,15 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
       // Stay on document so print / share / sign panel remains available.
     } else {
       const signedAgencyId = Number(noteAidAgencyId.value || currentAgencyId.value);
+      const signedClientId = effectiveClientId.value;
       activeWorkQueueItemId.value = null;
       await closeNoteWorkspace();
       approvalMessage.value = signedMsg;
       postSignatureNotice.value = {
         message: shouldAutosign && !isReviewOnlyAid.value && !isTreatmentSummaryAid.value ? chartSignatureMessage : signedMsg,
-        noteId, agencyId: signedAgencyId, nextPlan: intakePlanTodo
+        noteId, agencyId: signedAgencyId, clientId: signedClientId, nextPlan: intakePlanTodo
       };
+      await scrollNoteMainToTop();
     }
   } catch (e) {
     approvalError.value = e.response?.data?.error?.message || e.message || 'Failed to persist approved note';
@@ -9505,6 +9525,7 @@ watch(dateOfService, (date, previous) => {
 
 const loadClientIntakeSummary = async (clientId) => {
   const requestSeq = ++intakeLoadSeq;
+  const intakeService = String(actualServiceCode.value || route.query?.serviceCode || route.query?.service_code || '').toUpperCase();
   const cid = Number(clientId || 0);
   const activeAgencyId = Number(chartAgencyIdForSave.value || 0);
   const currentRequest = () => requestSeq === intakeLoadSeq && Number(effectiveClientId.value) === cid
@@ -9523,8 +9544,8 @@ const loadClientIntakeSummary = async (clientId) => {
       api.get(`/clients/${cid}/records-copy-blocks`, { skipGlobalLoading: true }),
       api.get(`/clients/${cid}/intake-note`, {
         skipGlobalLoading: true,
-        params: ['90791', 'H0031'].includes(String(route.query?.serviceCode || route.query?.service_code || '').toUpperCase())
-          ? { serviceCode: String(route.query?.serviceCode || route.query?.service_code).toUpperCase() }
+        params: ['90791', 'H0031'].includes(intakeService)
+          ? { serviceCode: intakeService }
           : {}
       }),
       api.get(`/clients/${cid}/clinical-responses`, { skipGlobalLoading: true })
@@ -10780,7 +10801,7 @@ async function openIntakePlanWork(item) {
       }
       const chart = note.structuredChart || note.metadata?.structuredChart || {};
       const sections = extractSections(note.outputJson);
-      const diagnoses = (Array.isArray(chart.diagnoses) && chart.diagnoses.length ? chart.diagnoses : intakeDiagnoses(sections)).map(diagnosis => ({
+      const diagnoses = (Array.isArray(chart.diagnoses) && (chart.intakeDiagnosisSelectionReviewed || chart.diagnoses.length) ? chart.diagnoses : intakeDiagnoses(sections)).map(diagnosis => ({
         ...diagnosis, icd10_code: diagnosis.icd10_code || diagnosis.code || diagnosis.icd10Code,
         is_primary: diagnosis.is_primary ?? diagnosis.isPrimary
       }));
@@ -12378,7 +12399,7 @@ watch([chartMentalStatus, chartRiskAssessment, chartMedications, chartDiagnostic
   if (!isWorkspaceHydrating()) scheduleAutosave(600);
 }, { deep: true });
 
-watch([effectiveClientId, chartAgencyIdForSave], ([cid]) => {
+watch([effectiveClientId, chartAgencyIdForSave, () => ['90791','H0031'].includes(actualServiceCode.value) ? actualServiceCode.value : null], ([cid]) => {
   void loadClientIntakeSummary(cid);
 }, { flush: 'sync' });
 

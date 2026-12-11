@@ -23,6 +23,15 @@ export function enrollmentSummaryFromCopyBlocks(data) {
   ].filter(Boolean).join('\n\n').slice(0, 6000);
 }
 
+/** A draft can seed the note editor only from its named clinical section. */
+export function intakePresentingProblem(draft, serviceCode) {
+  if (!supportedIntake(draft) || !currentRecord(draft) ||
+      text(draft.serviceCode || draft.service_code).toUpperCase() !== text(serviceCode).toUpperCase()) return '';
+  const section = Array.isArray(draft.sections) && draft.sections.find(row =>
+    ['presenting problem', 'presenting concern', 'chief complaint'].includes(text(row?.label).toLowerCase().replace(/:$/, '')));
+  return text(section?.body);
+}
+
 /** Clinical note sections come only from the dedicated clinical intake API. */
 export function clinicalIntakeSummaryFromDraft(draft) {
   if (!supportedIntake(draft) || !['final', ...OPEN_STATUSES].includes(status(draft))) return '';
