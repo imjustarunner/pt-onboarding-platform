@@ -6387,7 +6387,8 @@ export const getClientClinicalResponses = async (req, res, next) => {
     if (!clientId) return res.status(400).json({ error: { message: 'Invalid client id' } });
 
     const userRole = String(req.user?.role || '').toLowerCase();
-    if (!await isCardReviewer(req.user)) {
+    const allowedRoles = ['super_admin', 'admin', 'support', 'provider', 'provider_plus'];
+    if (!allowedRoles.includes(userRole)) {
       return res.status(403).json({ error: { message: 'Access denied' } });
     }
 
@@ -6897,11 +6898,13 @@ export const getClientClinicalResponses = async (req, res, next) => {
     }
 
     // ── 8. Intake insurance info (guardian-entered) ─────────────────────────
-    // Displayable for clinical/admin viewers and also reused by guardian admin profile.
+    // Private insurance fields and card photo paths are restricted to
+    // designated insurance-card reviewers; assigned clinicians still receive
+    // all clinical enrollment sections above.
     const insuranceInfo = chosenSubmissionBag?.insuranceInfo && typeof chosenSubmissionBag.insuranceInfo === 'object'
       ? chosenSubmissionBag.insuranceInfo
       : null;
-    if (insuranceInfo) {
+    if (insuranceInfo && await isCardReviewer(req.user)) {
       const pri = insuranceInfo.primary && typeof insuranceInfo.primary === 'object' ? insuranceInfo.primary : null;
       const sec = insuranceInfo.secondary && typeof insuranceInfo.secondary === 'object' ? insuranceInfo.secondary : null;
       const isMedicaidPrimary = !!insuranceInfo.primaryIsMedicaid;
