@@ -16,10 +16,11 @@ import { normalizeCustomSessionReminders, validateCustomReminderChannels } from 
 import { expandAppointmentRecurrence } from '../utils/appointmentRecurrence.js';
 import { clientScheduleInstantToUtcMysql, utcMysqlToIso, utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import { withinOfficeRecordWindow } from '../utils/officeRecordWindow.js';
-import { keepUnusedReservationSegments, materializeOfficeRemainder } from './officeReservationSegments.service.js';
+import { insertOwnedOfficeRemainder, keepUnusedReservationSegments, materializeOfficeRemainder } from './officeReservationSegments.service.js';
 import { canUseOfficeSessionEvent } from '../utils/officeSessionRoom.js';
 import { officeSessionGapSql } from '../utils/officeSessionGap.js';
 import { roomBlockForSession } from '../utils/officeSessionWindow.js';
+import { adjacentOfficeHour, canReserveExtension } from './officeRoomExtension.service.js';
 import { activeOfficeAppointmentStatuses, officeReservationVisitSql, projectOwnedOfficeRemainder } from '../utils/officeReservationRemainder.js';
 
 const sqlTime = value => value instanceof Date ? value.toISOString().slice(0, 19).replace('T', ' ') : String(value || '').replace('T', ' ').replace(/Z$/, '').slice(0, 19);
@@ -38,22 +39,32 @@ export function ownedOfficeSessionOccurrences({ startAt, endAt, timeZone, recurr
 }
 // Only use a continuous, unambiguous set of rows in this room. A session may
 // straddle the remainder of one reservation and the next hourly assignment.
-async function reservationFor(db, input, occurrence, lock = false) {
+async function reservationFor(db, input, occurrence, { lock = false, allowExtension = input.allowRoomExtension } = {}) {
+  const { startAt, endAt } = occurrence;
+  const timeZone = input.office.timezone || 'America/Denver';
+  const block = allowExtension ? roomBlockForSession(startAt, endAt, timeZone) : null;
   const [rows] = await db.execute(`SELECT e.*, ${officeSessionGapSql()} AS office_gap_blocked,
       EXISTS(SELECT 1 FROM appointments a WHERE a.office_event_id=e.id) AS has_appointment,
       ${officeReservationVisitSql}
     FROM office_events e WHERE office_location_id=? AND room_id=?
-      AND end_at>? AND start_at<? AND (status IS NULL OR status<>'CANCELLED')
+      AND end_at>? AND start_at<? AND COALESCE(UPPER(e.status),'') NOT IN ('CANCELLED','CANCELED')
     ORDER BY start_at,id ${lock ? 'FOR UPDATE' : ''}`,
-    [input.office.id,input.roomId,occurrence.startAt,occurrence.endAt]);
-  const events = rows.map(row => projectOwnedOfficeRemainder(row, input.providerId, occurrence))
+    [input.office.id, input.roomId, startAt, block?.endAt || endAt]);
+  const parts = rows.map(row => projectOwnedOfficeRemainder(row, input.providerId, occurrence))
+    .filter(row => sqlTime(row.start_at) < endAt && sqlTime(row.end_at) > startAt)
     .sort((a, b) => sqlTime(a.start_at).localeCompare(sqlTime(b.start_at)));
-  if (!events.length || sqlTime(events[0].start_at) > occurrence.startAt
-      || sqlTime(events.at(-1).end_at) < occurrence.endAt) return null;
-  for (let index = 1; index < events.length; index++) {
-    if (sqlTime(events[index].start_at) !== sqlTime(events[index - 1].end_at)) return null;
+  if (!parts.length || sqlTime(parts[0].start_at) > startAt) return null;
+  for (let index = 1; index < parts.length; index++) {
+    if (sqlTime(parts[index].start_at) !== sqlTime(parts[index - 1].end_at)) return null;
   }
-  return { ...events[0], parts: events };
+  const event = { ...parts[0], parts };
+  if (sqlTime(parts.at(-1).end_at) >= endAt) return event;
+  if (!block || !usableReservation(event, input)) return null;
+  const extension = adjacentOfficeHour(rows, parts, block, startAt, endAt, timeZone);
+  if (!extension || !await canReserveExtension(db, {
+    officeId: input.office.id, roomId: input.roomId, providerId: input.providerId, timeZone, extension
+  })) return null;
+  return { ...event, extension };
 }
 
 async function roomHasOtherVisit(db, roomId, { startAt, endAt }, appointmentId = null) {
@@ -85,7 +96,7 @@ async function materializeReservationRemainders(db, event, occurrence, input) {
   for (const part of event.parts) {
     if (part.reservationRemainder) await materializeOfficeRemainder(db, part.reservationRemainder, input.actorUserId);
   }
-  const actual = await reservationFor(db, input, occurrence, true);
+  const actual = await reservationFor(db, input, occurrence, { lock: true, allowExtension: false });
   if (!usableReservation(actual, input) || actual.parts.some(part => part.reservationRemainder)) {
     throw fail('The room reservation changed while preparing its unused time.');
   }
@@ -114,21 +125,25 @@ async function prepareSegments(db, event, occurrence, input, context) {
     [JSON.stringify({ ...context, reservationSegment: true }), event.id]);
 }
 
+async function prepareRoomWindow(input, occurrence) {
+  const found = await reservationFor(pool, input, occurrence, { allowExtension: false });
+  if (found) return found;
+  const timeZone = input.office.timezone || 'America/Denver';
+  const block = roomBlockForSession(occurrence.startAt, occurrence.endAt, timeZone);
+  const date = utcDateToZonedYmd(utcMysqlToIso(occurrence.startAt), timeZone);
+  await OfficeScheduleMaterializer.materializeWeek({ officeLocationId: input.office.id,
+    weekStartRaw: date, createdByUserId: input.actorUserId,
+    reservationWindow: { date, startAt: block.startAt, endAt: block.endAt, roomId: input.roomId } });
+  return reservationFor(pool, input, occurrence);
+}
+
 export async function reviewOwnedOfficeRoom(input, occurrence) {
-  let event = await reservationFor(pool, input, occurrence);
-  if (!event) {
-    const zone = input.office.timezone || 'America/Denver';
-    const block = roomBlockForSession(occurrence.startAt, occurrence.endAt, zone);
-    await OfficeScheduleMaterializer.materializeWeek({ officeLocationId: input.office.id,
-      weekStartRaw: utcDateToZonedYmd(utcMysqlToIso(occurrence.startAt),zone), createdByUserId: input.actorUserId,
-      reservationWindow: { date: utcDateToZonedYmd(utcMysqlToIso(occurrence.startAt),zone),
-        startAt: block.startAt, endAt: block.endAt, roomId: input.roomId } });
-    event = await reservationFor(pool,input,occurrence);
-  }
-  if (usableReservation(event,input) && (event.reservationRemainder || !await Appointment.findByOfficeEventId(event.id))
-      && !await roomHasOtherVisit(pool, input.roomId, occurrence)) return null;
+  const event = await prepareRoomWindow(input, occurrence);
+  const visit = await roomHasOtherVisit(pool, input.roomId, occurrence);
+  if (!visit && usableReservation(event,input) && (event.reservationRemainder || !await Appointment.findByOfficeEventId(event.id))) return null;
   return { key: `room:${event?.id || 0}:${occurrence.startAt}`,
-    reason: 'the selected room is unavailable', allowOverlap: false };
+    reason: visit ? 'another appointment uses the room during this session'
+      : 'the provider’s room reservation cannot cover this session with the available room time', allowOverlap: false };
 }
 
 export function ownedOfficeSessionBookingKey(input) {
@@ -140,7 +155,8 @@ export async function findOwnedOfficeSessionReservation(input) {
   if (!input.roomId || !input.clientId || input.appointmentId || input.appointmentSeriesId) return null;
   const occurrences = ownedOfficeSessionOccurrences({ ...input, timeZone: input.office.timezone || 'America/Denver' });
   if (!occurrences.length) return null;
-  const first = await reservationFor(pool, input, occurrences[0]);
+  const first = input.allowRoomExtension ? await prepareRoomWindow(input, occurrences[0])
+    : await reservationFor(pool, input, occurrences[0]);
   // Immediate bookings have their own retry identity; do not reinterpret them as standing reservations.
   if (!owned(first, input.providerId)) return null;
   const context = parse(first.session_context_json);
@@ -161,13 +177,7 @@ export async function bookSessionInOwnedOffice(input) {
     // Generate only missing reservation weeks, before taking the room writer's lock.
     await progress('preparing');
     for (const [index, occurrence] of occurrences.entries()) {
-      if (!await reservationFor(pool, input, occurrence)) {
-        const block = roomBlockForSession(occurrence.startAt, occurrence.endAt, timeZone);
-        await OfficeScheduleMaterializer.materializeWeek({
-          officeLocationId: input.office.id, weekStartRaw: occurrence.date, createdByUserId: input.actorUserId,
-          reservationWindow: { date: occurrence.date, startAt: block.startAt, endAt: block.endAt, roomId: input.roomId }
-        });
-      }
+      await prepareRoomWindow(input, occurrence);
       await progress('preparing', index + 1);
     }
     const db = await pool.getConnection();
@@ -236,7 +246,7 @@ export async function bookSessionInOwnedOffice(input) {
           schedulingConflictDecision:input.schedulingConflictDecision || null,
           reservedSessionBookingKey: key, reservedSessionBookingFrequency: input.recurrence || 'ONCE', schedulingNotes: input.notes || null, notificationMode: input.notificationMode || 'default', customReminders,
           tenantServiceId: input.tenantServiceId || null, packageEntitlementId: input.packageEntitlementId || null,
-          ...(event.parts.length>1 ? {officeBlockStartAt:occurrence.startAt,officeBlockEndAt:occurrence.endAt} : {}),
+          ...(event.parts.length > 1 || event.extension ? {officeBlockStartAt:occurrence.startAt,officeBlockEndAt:occurrence.endAt} : {}),
           ...(sqlTime(event.start_at) !== occurrence.startAt || sqlTime(event.end_at) !== occurrence.endAt
             ? { sessionStartAt: occurrence.startAt, sessionEndAt: occurrence.endAt, reservationSegment: true } : {}),
           othersPresentNames: input.othersPresentNames || null };
@@ -244,10 +254,15 @@ export async function bookSessionInOwnedOffice(input) {
         if (!appointment && !row.context.reservedSessionBookingKey) {
           await db.beginTransaction();
           try {
-            const current = await reservationFor(db, input, occurrence, true);
+            const current = await reservationFor(db, input, occurrence, { lock: true });
             if (!usableReservation(current, input) || current.parts.length !== event.parts.length
                 || current.parts.some((part, index) => part.id !== event.parts[index].id)) throw fail('This reservation changed before the session was saved. Refresh the schedule.');
-            if (current.parts.some(part => part.reservationRemainder)) {
+            if (current.extension) {
+              await insertOwnedOfficeRemainder(db, { office_location_id: input.office.id, room_id: input.roomId,
+                booked_provider_id: input.providerId, source: 'PROVIDER_REQUEST', session_context_json: { agencyId: input.agencyId } },
+              current.extension.startAt, current.extension.endAt, input.actorUserId);
+            }
+            if (current.extension || current.parts.some(part => part.reservationRemainder)) {
               event = await materializeReservationRemainders(db, current, occurrence, input);
               row.event = event;
             }

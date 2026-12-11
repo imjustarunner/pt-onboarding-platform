@@ -1517,8 +1517,9 @@
               >{{ scheduleSideBySide ? 'Zoom' : `${cellPickableBlocks(d, slot.hour, slot.minute).length} items` }}</button>
               <div v-if="isCellPickExpanded(d, slot.hour, slot.minute)" class="cell-expanded-list" popover="manual"
                 :style="calendarStackPosition" role="group" :aria-label="scheduleSideBySide ? 'Enlarged schedule items' : 'Overlapping schedule items'"
-                @mouseenter="clearCalendarStackClose"
-                @mousedown.stop @pointerdown.stop @click.stop>
+                @mouseenter="holdCalendarStackOpen"
+                @mouseleave="onCalendarStackMouseLeave"
+                @mousedown.prevent.stop @pointerdown.stop @click.stop>
                 <div class="cell-expanded-header">
                   <strong>{{ calendarStackContext.day }} · {{ hourLabel(calendarStackContext.hour) }} — {{ calendarStackItems.length }} {{ calendarStackItems.length === 1 ? 'item' : 'items' }}</strong>
                   <button type="button" class="cell-layout-toggle" :aria-pressed="scheduleSideBySide"
@@ -2094,8 +2095,8 @@
             <strong>{{ selectedOfficeReservationPlaceLabel }}</strong>
             <span>Reservation repeats {{ roomReservationFrequencyLabel.toLowerCase() }}. Set how often the appointment repeats below.</span>
             <p v-if="uncoveredReservationDates.length">
-              Your reservation does not cover {{ uncoveredReservationDates.slice(0, 3).map(formatEditorDisplayDate).join(', ') }}{{ uncoveredReservationDates.length > 3 ? ` and ${uncoveredReservationDates.length - 3} more dates` : '' }}.
-              Choose dates that fit this reservation or request room time for the other dates separately.
+              This reservation’s cadence may leave {{ uncoveredReservationDates.slice(0, 3).map(formatEditorDisplayDate).join(', ') }}{{ uncoveredReservationDates.length > 3 ? ` and ${uncoveredReservationDates.length - 3} more dates` : '' }} without room time.
+              We’ll check each date when you book.
             </p>
             <details v-if="uncoveredReservationDates.length">
               <summary>Check rooms on uncovered dates</summary>
@@ -2965,7 +2966,15 @@
             <span class="room-usage-badge" role="status">{{ roomUsageLabels[selectedRoomUsage] }}</span>
             <p v-if="selectedRoomUsage === 'vacant'">Reclaim this time before using the room. You can book a session at another location while the room is vacant.</p>
             <span>{{ roomReservationFrequencyLabel }}<template v-if="roomReservationUntil"> · Reserved until {{ formatEditorDisplayDate(roomReservationUntil) }}</template></span>
+            <label v-if="headerTenantOptions.length > 1 && !editingRoomReservation" class="nr-reservation-agency">
+              <span class="nr-info-label">Booking agency</span>
+              <select v-model.number="selectedActionAgencyId" class="nr-info-select" @change="onBookingAgencyChange">
+                <option v-for="opt in headerTenantOptions" :key="opt.id" :value="Number(opt.id)">{{ opt.label }}</option>
+              </select>
+            </label>
             <div class="nr-reservation-actions">
+              <button v-if="roomSessionAction && !editingRoomReservation" class="btn btn-primary btn-sm" type="button"
+                :disabled="!!roomSessionAction.disabledReason" @click="onQuickActionSelect(roomSessionAction)">Book a session in this room</button>
               <button v-if="!pastRoomReservation && !editingRoomReservation" class="btn btn-primary btn-sm" type="button"
                 @click="editingRoomReservation = true">Edit room reservation</button>
               <button v-else-if="editingRoomReservation" class="btn btn-secondary btn-sm" type="button" :disabled="bookingStripSaving"
@@ -2983,6 +2992,8 @@
                   @click="forfeitFutureRoomReservation">{{ pastRoomReservation ? 'Forfeit room reservation' : 'Forfeit room now and forward' }}</button>
               </template>
             </div>
+            <p v-if="roomSessionAction?.disabledReason && bookingAccessReason && !editingRoomReservation"
+              class="nr-reservation-booking-help">{{ bookingAccessReason }}</p>
           </section>
           <div v-if="!showInitialBookingContext || !canEditBookingStrip || editingRoomReservation" class="nr-info-bar nr-info-bar--edit">
             <div class="nr-info-cell nr-info-cell--when">
@@ -7305,6 +7316,15 @@ const onScheduleCellPlusClick = (dayName, hour, event, minute = 0) => {
   event?.stopPropagation?.();
   selectedBlockKey.value = '';
   selectedActionSlots.value = [];
+  const dateYmd = addDaysYmd(weekStart.value, dayIdxFromWeekStartMonday(dayName));
+  const start = wallDatetimeLocalToSummaryIso(wallDatetimeFromParts(dateYmd, hour, minute), officeTimezoneIana.value);
+  const reserved = cellBlocks(dayName, hour, minute, true).map(block => block.ownedRoomSessionSlot)
+    .filter(slot => slot && +parseScheduleInstant(slot.startAt) <= Date.parse(start)
+      && +parseScheduleInstant(slot.endAt) > Date.parse(start));
+  if (reserved.length === 1) {
+    openOwnedRoomSession(reserved[0], dayName, dateYmd, hour, minute);
+    return;
+  }
   openSlotActionModal({
     dayName,
     hour,
@@ -10268,7 +10288,7 @@ const headerTenantOptions = computed(() => {
   return rows;
 });
 
-const pickDefaultOfficeTenantId = ({ officeLocationId, slotAgencyId, providerId, preferredAgencyId } = {}) => {
+const pickDefaultOfficeTenantId = ({ officeLocationId, slotAgencyId, providerId, preferredAgencyId, session = false } = {}) => {
   const scoped = (() => {
     // Mirror headerTenantOptions filtering without depending on modal open state.
     let rows = (bookingAgencyOptions.value || []).slice();
@@ -10288,8 +10308,7 @@ const pickDefaultOfficeTenantId = ({ officeLocationId, slotAgencyId, providerId,
   })();
   const allowed = new Set(scoped.length ? scoped : (bookingAgencyOptions.value || []).map((r) => Number(r.id)).filter((n) => n > 0));
   const candidates = [
-    Number(slotAgencyId || 0),
-    Number(preferredAgencyId || 0),
+    ...(session ? [preferredAgencyId, slotAgencyId] : [slotAgencyId, preferredAgencyId]).map(id => Number(id || 0)),
     Number(agencyStore.currentAgency?.id || 0),
     ...scoped
   ].filter((n) => n > 0);
@@ -10298,6 +10317,28 @@ const pickDefaultOfficeTenantId = ({ officeLocationId, slotAgencyId, providerId,
   }
   return scoped[0] || 0;
 };
+
+async function selectEligibleOfficeSessionAgency() {
+  const context = modalContext.value;
+  const providerId = scheduleActorUserId.value;
+  const originalAgency = selectedActionAgencyId.value;
+  const officeAgencies = officeAffiliatedAgencyIds(context?.officeLocationId);
+  const memberships = providerMembershipAgencyIds(providerId);
+  const candidates = bookingAgencyOptions.value.filter(row => row.id !== originalAgency
+    && officeAgencies.includes(row.id) && (!memberships.length || memberships.includes(row.id)));
+  const eligible = (await Promise.all(candidates.map(async row => {
+    try {
+      const { data } = await api.get('/appointments/booking-access', {
+        params: { agencyId: row.id, providerUserId: providerId, businessType: tutoringWorkspaceOnly.value ? 'tutoring' : 'any' },
+        skipGlobalLoading: true
+      });
+      return data?.enabled === true ? row.id : null;
+    } catch { return null; }
+  }))).filter(Boolean);
+  if (eligible.length !== 1 || modalContext.value !== context || selectedActionAgencyId.value !== originalAgency) return false;
+  selectedActionAgencyId.value = eligible[0];
+  return refreshClientSessionBookingAccess();
+}
 
 const requestedProviderPayload = (opts = {}) => {
   const pid = Number(scheduleActorUserId.value || 0);
@@ -12819,6 +12860,11 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
     const blockKeySuffix = `${agencyId || 'x'}-${buildingId || 0}-${roomId || 0}`;
     const roomShort = shortOfficeLabel(top, 'Office');
     const officeRoomLabel = `${buildingPrefix}${roomShort}${intakeSuffix}`.trim();
+    const onSelectedSchedule = Number(top.bookedProviderId || top.assignedProviderId) === Number(props.userId);
+    const canActForRoomOwner = onSelectedSchedule && (Number(authStore.user?.id) === Number(props.userId) || canSelectBookingProvider.value);
+    const roomOnly = !top.hasAppointment && !top.appointmentId && !top.clientId && !top.clinicalSessionId
+      && !top.noteContextId && !top.billingContextId && !top.statusOutcome;
+    const canUseOwnedRoom = canActForRoomOwner && roomOnly && !top.borrowedAway && !['staff','borrowed','vacant'].includes(top.roomOccupancy);
     if (st === 'ASSIGNED_BOOKED') {
       const borrow = officeBorrowMeta(top);
       if (borrow.isBorrowedAway) {
@@ -12844,13 +12890,12 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       } else {
         const published = top?.inPersonIntakeEnabled && !top?.hasAppointment && !top?.clientId && !top?.clinicalSessionId && !top?.billingContextId;
         const bookedLabel = `${published ? 'Available in person' : 'Reserved'} · ${roomShort}`;
-        const roomOnly = !top?.hasAppointment && !top?.appointmentId && !top?.clientId && !top?.clinicalSessionId
-          && !top?.billingContextId && !top?.noteContextId && !top?.roomOccupancy;
-        const canSetRoomUse = roomOnly && (canManageOffices.value
+        const canSetRoomUse = roomOnly && !top.roomOccupancy && (canManageOffices.value
           || Number(top?.bookedProviderId || top?.assignedProviderId) === Number(authStore.user?.id));
         blocks.push({
           key: `office-booked-${blockKeySuffix}`,
           kind: 'ob',
+          ownedRoomSessionSlot: canUseOwnedRoom ? top : null,
           eventId: Number(top?.id || top?.eventId || 0),
           appointmentId: isScheduleEventTerminal(top) ? 0 : Number(top?.appointmentId || 0),
           officeLocationId: buildingId,
@@ -12879,6 +12924,7 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       blocks.push({
         key: `office-temp-${blockKeySuffix}`,
         kind: 'ot',
+        ownedRoomSessionSlot: canUseOwnedRoom ? top : null,
         isOfficeBlock: true,
         officeStatus: 'temp',
         officeStatusLabel: 'Temp hold',
@@ -12891,16 +12937,11 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       });
     } else if (st === 'ASSIGNED_AVAILABLE') {
       const blocked = top?.officeGapBlocked === true;
-      const onSelectedSchedule = Number(top?.bookedProviderId || top?.assignedProviderId) === Number(props.userId);
       const staffUse = onSelectedSchedule && top?.roomOccupancy !== 'vacant' && (
         supervisionSessionsInCell(dayName, hour, minute).some(event => !isScheduleEventTerminal(event))
         || scheduleEventsInCell(dayName, hour, minute).some(event => ['TEAM_MEETING', 'HUDDLE'].includes(event.kind) && !isScheduleEventTerminal(event))
       );
       const occupied = ['occupied', 'staff', 'borrowed'].includes(top?.roomOccupancy) || staffUse;
-      const canUseOwnedRoom = onSelectedSchedule && !staffUse && !['staff','borrowed','vacant'].includes(top?.roomOccupancy)
-        && !top?.hasAppointment && !top?.appointmentId && !top?.clientId && !top?.clinicalSessionId
-        && !top?.noteContextId && !top?.billingContextId && !top?.statusOutcome
-        && (Number(authStore.user?.id) === Number(props.userId) || ['admin','support','super_admin'].includes(String(authStore.user?.role || '').toLowerCase()));
       const assignedLabel = occupied ? `Occupied · ${roomShort}` : top?.roomOccupancy === 'vacant' ? `Vacant · ${roomShort}`
         : (colorBlocksByTenant.value ? `Assigned · ${roomShort}` : roomShort || 'Office');
       blocks.push({
@@ -12909,7 +12950,7 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
         ...(top.calendarOfficeBuffer ? {isOfficeBuffer:true,draggable:false,startAt:top.startAt,endAt:top.endAt,spanBlock:true,
           timedSlice:appointmentSpanSlice(top.startAt,top.endAt,dayName,hour,minute)} : {}),
         eventId: Number(top?.id || 0),
-        ownedRoomSessionSlot: canUseOwnedRoom && (top.calendarOfficeBuffer || top.roomOccupancy === 'occupied') ? top : null,
+        ownedRoomSessionSlot: canUseOwnedRoom && !staffUse ? top : null,
         isOfficeBlock: true,
         officeStatus: occupied ? 'occupied' : top?.roomOccupancy === 'vacant' ? 'vacant' : 'reserved',
         officeOccupancyLabel: occupied ? 'Occupied' : top?.roomOccupancy === 'vacant' ? 'Vacant' : top.calendarOfficeBuffer ? 'Reserved for provider' : 'Not confirmed',
@@ -13548,7 +13589,6 @@ function cancelCalendarStackHover() {
   calendarStackOpenTimer = null;
 }
 function onScheduleGridCellEnter(day, hour, minute, event) {
-  if (!pinnedCalendarStack && hoveredPickCellKey.value && hoveredPickCellKey.value !== cellPickKey(day, hour, minute)) closeCalendarStack();
   if (minute === 0) onCellMouseEnter(day, hour, event);
 }
 function scheduleCalendarStackHover(event, day, hour, minute) {
@@ -13559,10 +13599,14 @@ function scheduleCalendarStackHover(event, day, hour, minute) {
     clearCalendarStackClose();
     return;
   }
-  closeCalendarStack();
+  cancelCalendarStackHover();
   if (!cellBlocks(day, hour, minute, true).length || appointmentDragState.value || schedResizeState.value) return;
   const pointer = { currentTarget:event.currentTarget, clientX:event.clientX, clientY:event.clientY };
-  calendarStackOpenTimer = setTimeout(() => openCalendarStack(pointer, day, hour, minute), 200);
+  calendarStackOpenTimer = setTimeout(() => openCalendarStack(pointer, day, hour, minute), calendarStackContext.value ? 350 : 200);
+}
+function holdCalendarStackOpen() {
+  cancelCalendarStackHover();
+  clearCalendarStackClose();
 }
 function clearCalendarStackClose() {
   clearTimeout(calendarStackCloseTimer);
@@ -13640,7 +13684,8 @@ function openCalendarStack(event, day, hour, minute, explicit = false) {
   const left = space < 200 ? (window.innerWidth - width) / 2
     : side === 'right' ? rect.right + gap : rect.left - gap - width;
   const maxHeight = Math.min(440 * zoom, window.innerHeight - margin * 2);
-  const top = Math.max(margin, Math.min(Number(event.clientY) || rect.top, window.innerHeight - maxHeight - margin));
+  const anchorY = event.clientY ? Number(event.clientY) - (explicit ? 0 : 48 * zoom) : rect.top;
+  const top = Math.max(margin, Math.min(anchorY, window.innerHeight - maxHeight - margin));
   calendarStackPosition.value = { position:'fixed', left:`${left / zoom}px`, top:`${top / zoom}px`, width:`${width / zoom}px`, maxHeight:`${maxHeight / zoom}px` };
   pinnedCalendarStack = explicit;
   calendarStackAnchor = container;
@@ -13652,7 +13697,7 @@ function openCalendarStack(event, day, hour, minute, explicit = false) {
     if (list?.isConnected && list.showPopover && !list.matches(':popover-open')) list.showPopover();
     const height = list?.getBoundingClientRect().height;
     if (height > 0) {
-      const y = Math.max(margin, Math.min(Number(event.clientY) || rect.top, window.innerHeight - height - margin));
+      const y = Math.max(margin, Math.min(anchorY, window.innerHeight - height - margin));
       calendarStackPosition.value = { ...calendarStackPosition.value, top:`${y / zoom}px` };
     }
   });
@@ -13674,13 +13719,16 @@ async function toggleCalendarStack(event, day, hour, minute) {
 }
 function onCalendarStackMouseLeave(event) {
   if (pinnedCalendarStack) return;
+  const anchor = calendarStackAnchor;
+  if (anchor?.contains(event.relatedTarget)) {
+    holdCalendarStackOpen();
+    return;
+  }
   cancelCalendarStackHover();
-  const container = event.currentTarget;
   clearCalendarStackClose();
-  // Allow the pointer to cross the small gap to the adjacent preview.
   calendarStackCloseTimer = setTimeout(() => {
-    if (!container.contains(document.activeElement)) closeCalendarStack();
-  }, 600);
+    if (!anchor?.contains(document.activeElement)) closeCalendarStack();
+  }, 950);
 }
 function onCalendarStackFocusOut(event) {
   if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeCalendarStack();
@@ -13724,7 +13772,7 @@ const cellBlockKindLabel = (block) => {
   const kind = String(block?.kind || '');
   if (block?.isOfficeBlock) {
     if (block.appointmentId) return 'Office appointment';
-    if (block.kind === 'oa') return block.isOfficeBuffer ? 'Reserved office buffer' : 'Office assignment';
+    if (block.kind === 'oa') return block.isOfficeBuffer ? 'Reserved room time' : 'Office assignment';
     if (block.kind === 'ot') return 'Temporary office assignment';
     return 'Office reservation';
   }
@@ -14907,9 +14955,13 @@ const officeCancellationHelp = computed(() => {
   if (booked === contexts.length) return 'Return the selected room booking to Assigned available.';
   return 'Booked hours return to Assigned available. Selected assigned hours are released.';
 });
+const roomSessionAction = computed(() => {
+  if (!sessionReservationContext.value || modalContext.value?.hasClientAppointment) return null;
+  return visibleQuickActions.value.find(action => action.id === 'individual_session') || null;
+});
 const chooserCardActions = computed(() => visibleQuickActions.value.filter(
   (action) => !action.disabledReason && (!ownSlotForfeitAction.value || action.id !== 'forfeit_slot')
-    && (!canEditBookingStrip.value || action.id !== 'extend_assignment')
+    && (!canEditBookingStrip.value || !['extend_assignment', roomSessionAction.value?.id].includes(action.id))
 ));
 const roomUsageLabels = { assigned: 'Assigned available', occupied: 'Assigned available · Occupied', vacant: 'Assigned available · Vacant' };
 function pastRoomContext(room) {
@@ -18357,7 +18409,6 @@ const requestSubmitBlockedReason = computed(() => {
   if(editorIsOpenSlot.value&&editorRecurrenceFrequency.value!=='ONCE'&&editorRecurrenceEndMode.value==='until'&&(!editorRecurrenceUntilDate.value||editorRecurrenceUntilDate.value<editorDateYmd.value))return 'Choose an end date on or after the first opening.';
   if(editorIsLearning.value&&!Number(editorTenantServiceId.value))return 'Choose the tutoring service for this session.';
   if(editorIsClinical.value&&mixedSessionServices.value&&!editorPracticeCategory.value)return 'Choose whether this session is tutoring or counseling.';
-  if (!editorHistoricalBooking.value && uncoveredReservationDates.value.length) return 'Choose appointment dates covered by your room reservation.';
   if (isSessionBookingRequestType.value && primarySessionClientId.value && editorServicesLoading.value) return 'Checking client service and provider access…';
   if (isSessionBookingRequestType.value && primarySessionClientId.value && (clientBookingIssue.value || clientSessionCategories.value) && !editorBookServiceChoices.value.length) {
     return clientBookingIssue.value || bookingAccessReason.value
@@ -19305,6 +19356,10 @@ const selectedOfficeReservationDateLabel = computed(() => {
     : modalContext.value?.dayName || modalDay.value;
 });
 const selectedOfficeReservationTimeLabel = computed(() => {
+  const context = modalContext.value;
+  if (context?.startAt && context?.endAt && sortedSelectedActionSlots().length <= 1) {
+    return clockRangeLabel(context.startAt, context.endAt);
+  }
   const format = value => {
     if (!value) return '';
     const [hour, minute] = value.split(':').map(Number);
@@ -21425,6 +21480,7 @@ const buildModalContext = ({ dayName, hour, roomId = 0, slot = null, dateYmd = n
     dayName: String(dayName),
     dateYmd: String(dateYmd || addDaysYmd(weekStart.value, dayIdxFromWeekStartMonday(dayName))).slice(0, 10),
     hour: Number(hour),
+    startAt: slot?.startAt || top?.startAt || null,
     endAt: slot?.endAt || top?.endAt || null,
     agencyId: Number(slot?.bookingAgencyId || slot?.agencyId || slot?._agencyId || top?.bookingAgencyId || top?.agencyId || top?._agencyId || 0) || null,
     officeEventId: Number(slot?.eventId || slot?.officeEventId || slot?.id || top?.id || 0) || null,
@@ -21440,6 +21496,8 @@ const buildModalContext = ({ dayName, hour, roomId = 0, slot = null, dateYmd = n
     roomLabel: roomLabel || (resolvedRoomId ? `Room ${resolvedRoomId}` : null),
     assignedProviderId: Number(slot?.assignedProviderId || slot?.assigned_provider_id || top?.assignedProviderId || 0) || null,
     bookedProviderId: Number(slot?.bookedProviderId || slot?.booked_provider_id || top?.bookedProviderId || 0) || null,
+    hasClientAppointment: !!((slot || top)?.appointmentId || (slot || top)?.hasAppointment
+      || (slot || top)?.clientId || (slot || top)?.clinicalSessionId),
     assignedFrequency: String(slot?.assignedFrequency || top?.assignedFrequency || '').toUpperCase() || null,
     bookedFrequency: String(slot?.bookedFrequency || top?.bookedFrequency || '').toUpperCase() || null,
     frequencyLabel: String(slot?.frequencyLabel || top?.frequencyLabel || '').trim() || null,
@@ -21710,7 +21768,8 @@ const openSlotActionModal = async ({
       officeLocationId: officeLocIdForTenant,
       slotAgencyId: contextAgencyId,
       providerId: providerForTenant,
-      preferredAgencyId: Number(agencyStore.currentAgency?.id || selectedActionAgencyId.value || 0)
+      preferredAgencyId: Number(effectiveAgencyId.value || agencyStore.currentAgency?.id || 0),
+      session: normalizedInitialRequestType === 'individual_session'
     }) || Number(effectiveAgencyIds.value[0] || 0) || 0;
   } else {
     const bookingIds = new Set((bookingAgencyOptions.value || []).map((row) => Number(row?.id || 0)).filter((n) => n > 0));
@@ -21778,9 +21837,15 @@ const openSlotActionModal = async ({
   }
   // Deep links use the same rollout boundary as the header and chooser, after
   // resolving the office/tenant and booking provider for this particular action.
-  if (CLIENT_SESSION_CREATE_ACTIONS.has(requestType.value) && !(await refreshClientSessionBookingAccess())) {
-    requestType.value = '';
-    requestTypeChosenByUser.value = false;
+  if (CLIENT_SESSION_CREATE_ACTIONS.has(requestType.value)) {
+    let enabled = await refreshClientSessionBookingAccess();
+    if (!enabled && requestType.value === 'individual_session' && sessionReservationContext.value) {
+      enabled = await selectEligibleOfficeSessionAgency();
+    }
+    if (!enabled) {
+      requestType.value = '';
+      requestTypeChosenByUser.value = false;
+    }
   }
   showRequestModal.value = true;
   void loadBookingMetadataForProvider();
@@ -28057,24 +28122,25 @@ const onAppointmentPointerUp = (e) => {
   // Click (no drag) — let the normal click handler run.
 };
 
+async function openOwnedRoomSession(slot, dayName, dateYmd, hour, minute) {
+  clearSelectedActionSlots();
+  await openSlotActionModal({ dayName, dateYmd, hour, minute, roomId: Number(slot.roomId), slot,
+    preserveSelectionRange: false, initialRequestType: 'individual_session', initialModality: 'IN_PERSON', actionSource: 'office_block' });
+  if (showRequestModal.value && requestType.value === 'individual_session') {
+    await onQuickActionSelect({ id: 'individual_session' });
+  }
+}
+
 const dispatchCellBlockAction = (block, dayName, hour, minute = 0, showCancellation = true) => {
   const openDetails = block?.calendarCancellation?.type === 'office_event' ? null
     : () => dispatchCellBlockAction(block, dayName, hour, minute, false);
   if (showCancellation && openCalendarCancellation(block, openDetails)) return;
   if (block?.peerOnly) return;
-  if (block?.ownedRoomSessionSlot) {
+  if (block?.ownedRoomSessionSlot && (block.isOfficeBuffer || block.officeStatus === 'occupied')) {
     const slot = block.ownedRoomSessionSlot;
     const wall = toZonedDatetimeLocalValue(slot.startAt, slot.buildingTimezone || officeTimezoneIana.value);
     const [startHour, startMinute] = wall.slice(11, 16).split(':').map(Number);
-    void openSlotActionModal({
-      dayName, hour: startHour, minute: startMinute, dateYmd: wall.slice(0, 10), roomId: Number(slot.roomId),
-      slot, preserveSelectionRange: false, initialRequestType: 'individual_session',
-      initialModality: 'IN_PERSON', actionSource: 'office_block'
-    }).then(() => {
-      if (showRequestModal.value && requestType.value === 'individual_session') {
-        return onQuickActionSelect({ id: 'individual_session' });
-      }
-    });
+    openOwnedRoomSession(slot, dayName, wall.slice(0, 10), startHour, startMinute);
     return;
   }
   if (block?.isOfficeBuffer) { flashScheduleToast('This room time is reserved for its provider.'); return; }
@@ -35767,6 +35833,8 @@ watch(editorClientSchoolLocationOptions, (schools, previous) => {
 <style scoped>
 .schedule-confirm-backdrop { position: fixed; inset: 0; z-index: 99999; background: #14243e77; display: grid; place-items: center; padding: 1rem; }
 .schedule-confirm-card { display: grid; gap: .85rem; background: white; color: #15253b; width: min(100%, 28rem); padding: 1.25rem; border-radius: .85rem; box-shadow: 0 16px 42px #15253b40; }
+.nr-reservation-agency { display: grid; gap: 4px; max-width: 280px; margin: 4px 0; }
+.nr-reservation-booking-help { margin: 0; }
 .nr-reservation-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .schedule-confirm-card p { margin: 0; }
 .schedule-conflict-dates { max-height:40vh;overflow:auto;padding-left:20px;margin:0;line-height:1.6; }

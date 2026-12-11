@@ -9,7 +9,7 @@ vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/innerstrength/dashboar
 vi.mock('../../../store/auth', () => ({ useAuthStore: () => ({ user: mocks.user, isAuthenticated: true }) }));
 vi.mock('../../../store/agency', () => ({ useAgencyStore: () => ({
   currentAgency: mocks.agency || { id: 2, name: 'The Inner Strength Institute', slug: 'innerstrength', organization_type: 'agency', feature_flags: { hasClinicalOrg: true, medicalBillingEnabled: true }, logo_url: '/assets/branding/innerstrength-mark.png' },
-  hydrateAgencyById:vi.fn(), agencies: [{ id: 377, name: 'The Inner Strength Institute', slug: 'tisi', organization_type: 'agency', feature_flags: { hasClinicalOrg: true, medicalBillingEnabled: true } }], userAgencies: []
+  hydrateAgencyById:vi.fn(), fetchAgencies:vi.fn(async()=>[]), agencies: [{ id: 377, name: 'The Inner Strength Institute', slug: 'tisi', organization_type: 'agency', feature_flags: { hasClinicalOrg: true, medicalBillingEnabled: true } }], userAgencies: []
 }) }));
 import Grid from '../ScheduleAvailabilityGrid.vue';
 import Header from '../AppointmentHeaderFields.vue';
@@ -737,4 +737,70 @@ it('shows the 5:15–6:15 client session and usable room edges inside a 5–7 re
  expect(s.agendaItems.filter(b=>b.isOfficeBuffer)).toHaveLength(2);
  expect(s.agendaItems.find(b=>b.appointmentId===821)).toMatchObject({startAt:visit.startAt,endAt:visit.endAt});
  expect(s.rawSummary.officeEvents[0]).toEqual(room);
+});
+
+it('opens the selected 4:30 quarter hour in the reserved room under the provider’s only enabled agency', async () => {
+  mocks.agency = { id: 2, name: 'Practice A', slug: 'itsco', organization_type: 'agency', timezone: 'America/Denver' };
+  const base = mocks.get.getMockImplementation();
+  mocks.get.mockImplementation(async (path, config) => path === '/appointments/booking-access'
+    ? { data: { enabled: config.params.agencyId === 377 && config.params.providerUserId === 9, serviceOfferings: ['counseling'] } }
+    : base(path, config));
+  wrapper = shallowMount(Grid, { props: { userId: 9, agencyId: 2, agencyIds: [2, 377], weekStartYmd: '2026-12-07' },
+    global: { stubs: { Teleport: true, RouterLink: true } } });
+  await flushPromises();
+  const state = wrapper.vm.$.setupState;
+  const slot = { id: 46, agencyId: 2, bookedProviderId: 9, assignedProviderId: 9, buildingId: 8, roomId: 12,
+    roomReservationSegment: true, slotState: 'ASSIGNED_BOOKED', status: 'BOOKED',
+    startAt: '2026-12-10T23:30:00Z', endAt: '2026-12-11T00:00:00Z', buildingTimezone: 'America/Denver' };
+  state.summary = { providerId: 9, scheduleAgencyIds: [2, 377], weekStart: '2026-12-07', scheduleEvents: [], officeEvents: [slot] };
+  await flushPromises();
+  state.onScheduleCellPlusClick('Thursday', 16, null, 30);
+  await flushPromises();
+  expect(state.requestType).toBe('individual_session');
+  expect(state.editorAgencyId).toBe(377);
+  expect(state.scheduleActorUserId).toBe(9);
+  expect(state.editorStartTime).toBe('16:30');
+  expect(state.editorEndTime).toBe('17:30');
+  expect(state.editorOfficeLocationId).toBe(8);
+  expect(state.editorRoomId).toBe(12);
+  expect(state.editorModality).toBe('IN_PERSON');
+  expect(mocks.agency.id).toBe(2);
+});
+
+it('lets staff change the booking agency inside the room chooser while retaining room actions', async () => {
+  mocks.agency = { id: 2, name: 'Practice A', slug: 'itsco', organization_type: 'agency', timezone: 'America/Denver' };
+  const base = mocks.get.getMockImplementation();
+  mocks.get.mockImplementation(async (path, config) => path === '/appointments/booking-access'
+    ? { data: { enabled: config.params.agencyId === 377, reason: 'No assigned service in this agency', serviceOfferings: ['counseling'] } }
+    : base(path, config));
+  wrapper = mount(Grid, { props: { userId: 9, agencyId: 2, agencyIds: [2, 377], weekStartYmd: '2026-12-07' },
+    global: { stubs: { Teleport: true, RouterLink: true } } });
+  await flushPromises();
+  const s = wrapper.vm.$.setupState;
+  await s.openSlotActionModal({ dayName: 'Thursday', hour: 16, minute: 30, roomId: 12, actionSource: 'office_block',
+    slot: { id: 46, roomId: 12, buildingId: 8, assignedProviderId: 9, standingAssignmentId: 32,
+      slotState: 'ASSIGNED_AVAILABLE', status: 'RELEASED', agencyId: 2, assignedFrequency: 'WEEKLY',
+      startAt: '2026-12-10T23:30:00Z', endAt: '2026-12-11T00:00:00Z' } });
+  await flushPromises();
+  const card = wrapper.get('[data-testid="selected-office-reservation"]');
+  expect(card.text()).toContain('Edit room reservation');
+  expect(card.text()).toContain('4:30 PM–5 PM');
+  await card.get('select').setValue(377);
+  await flushPromises();
+  expect({
+    options: card.findAll('select option').map(option => option.element.value),
+    selected: s.selectedActionAgencyId,
+    access: s.clientSessionBookingEnabled,
+    checks: mocks.get.mock.calls.filter(([path]) => path === '/appointments/booking-access').map(([, config]) => config.params.agencyId)
+  }).toMatchObject({ options: ['2', '377'], selected: 377, access: true, checks: expect.arrayContaining([377]) });
+  expect(s.roomSessionAction?.disabledReason).toBe('');
+  const book = wrapper.get('[data-testid="selected-office-reservation"]').findAll('button')
+    .find(button => button.text() === 'Book a session in this room');
+  expect(book?.element.disabled).toBe(false);
+  await book.trigger('click');
+  await flushPromises();
+  expect(s.editorAgencyId).toBe(377);
+  expect(s.scheduleActorUserId).toBe(9);
+  expect(s.editorRoomId).toBe(12);
+  expect(s.editorStartTime).toBe('16:30');
 });

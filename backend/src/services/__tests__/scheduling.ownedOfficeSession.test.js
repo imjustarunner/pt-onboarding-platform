@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-const m=vi.hoisted(()=>({execute:vi.fn(),create:vi.fn(),find:vi.fn(),bundle:vi.fn(),clients:vi.fn(),clinical:vi.fn(),window:vi.fn(),schedule:vi.fn(),notice:vi.fn(),materialize:vi.fn(),channels:vi.fn(),mirror:vi.fn()}));
+const m=vi.hoisted(()=>({execute:vi.fn(),create:vi.fn(),find:vi.fn(),bundle:vi.fn(),clients:vi.fn(),clinical:vi.fn(),window:vi.fn(),schedule:vi.fn(),notice:vi.fn(),materialize:vi.fn(),channels:vi.fn(),mirror:vi.fn(),canExtend:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.execute,getConnection:async()=>({execute:m.execute,release:vi.fn(),beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn()})},onTableWrite:()=>()=>{}}));
 vi.mock('../../models/OfficeEvent.model.js',()=>({default:{lockNameForSlot:({roomId})=>`office_room:${roomId}`,findById:async id=>events.find(row=>row.id===id)}}));
 vi.mock('../../models/Appointment.model.js',()=>({default:{findByOfficeEventId:m.find}}));
@@ -12,12 +12,13 @@ vi.mock('../sessionNotification.service.js',()=>({scheduleSessionNotifications:m
 vi.mock('../appointmentScheduleNotice.service.js',()=>({appointmentScheduleNotices:{queue:m.notice}}));
 vi.mock('../officeScheduleMaterializer.service.js',()=>({default:{materializeWeek:m.materialize,invalidateOffice:vi.fn()}}));
 vi.mock('../appointmentNotificationCustomization.service.js',async()=>({...(await vi.importActual('../appointmentNotificationCustomization.service.js')),validateCustomReminderChannels:m.channels}));
-import {bookSessionInOwnedOffice,ownedOfficeSessionOccurrences} from '../ownedOfficeSession.service.js';
+vi.mock('../officeRoomExtension.service.js',async()=>({...(await vi.importActual('../officeRoomExtension.service.js')),canReserveExtension:m.canExtend}));
+import {bookSessionInOwnedOffice,ownedOfficeSessionOccurrences,reviewOwnedOfficeRoom} from '../ownedOfficeSession.service.js';
 let events,appointments;
 const input={office:{id:1,timezone:'America/Denver'},roomId:10,providerId:501,actorUserId:501,agencyId:377,clientId:81,
  startAt:'2026-11-26 22:00:00',endAt:'2026-11-26 23:00:00',recurrence:'BIWEEKLY',occurrenceCount:2,serviceCode:'90837',modality:'IN_PERSON',serviceLocationId:44};
 beforeEach(()=>{
- vi.clearAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-12T12:00:00Z'));
+ vi.clearAllMocks();m.canExtend.mockResolvedValue(true);vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-12T12:00:00Z'));
  events=['2026-11-26','2026-12-10'].map((day,i)=>({id:18510+i,office_location_id:1,room_id:10,start_at:`${day} 22:00:00`,end_at:`${day} 23:00:00`,assigned_provider_id:501,booked_provider_id:501,status:'BOOKED',slot_state:'ASSIGNED_BOOKED',standing_assignment_id:283,booking_plan_id:350,client_id:null,session_context_json:{agencyId:2}}));appointments=[];
  m.find.mockImplementation(async eventId=>appointments.find(a=>a.officeEventId===eventId));m.bundle.mockImplementation(async id=>appointments.find(a=>a.id===id));
  m.create.mockImplementation(async data=>{const a={...data,id:100+appointments.length,officeEventId:data.officeEventId,status:'scheduled'};appointments.push(a);return a;});
@@ -40,7 +41,13 @@ beforeEach(()=>{
   }
   if(sql.startsWith("UPDATE office_events SET status='BOOKED'")){const e=events.find(e=>e.id===args[2]);e.status='BOOKED';e.booked_provider_id=args[0];e.session_context_json={...e.session_context_json,officeSessionLeadEventId:args[1]};}
   if(sql.startsWith('UPDATE office_events SET start_at=')){const e=events.find(e=>e.id===args[2]);e.start_at=args[0];e.end_at=args[1];}
- if(sql.startsWith('INSERT INTO office_events'))events.push({id:18510+events.length,office_location_id:args[0],room_id:args[1],start_at:args[2],end_at:args[3],standing_assignment_id:args[4],assigned_provider_id:args[6],session_context_json:JSON.parse(args[9])});
+ if (sql.startsWith('INSERT INTO office_events')) {
+   const booked = sql.includes("'BOOKED','ASSIGNED_BOOKED'");
+   events.push({ id: Math.max(...events.map(row => row.id)) + 1, office_location_id: args[0], room_id: args[1],
+     start_at: args[2], end_at: args[3], standing_assignment_id: args[4], assigned_provider_id: args[6],
+     status: booked ? 'BOOKED' : 'RELEASED', booked_provider_id: booked ? args[10] : null,
+     session_context_json: JSON.parse(args[9]) });
+ }
  if(sql.startsWith('UPDATE office_events SET client_id')){const e=events.find(e=>e.id===args[7]);e.client_id=args[0];e.session_context_json=JSON.parse(args[6]);}
   if(sql.startsWith('UPDATE office_events SET session_context_json=?'))events.find(e=>e.id===args[1]).session_context_json=JSON.parse(args[0]);
   if(sql.includes("'$.reservedSessionBookingComplete'"))events.find(e=>e.id===args[0]).session_context_json.reservedSessionBookingComplete=true;
@@ -223,4 +230,52 @@ it('books into a provider’s empty assignment marked occupied while rejecting a
   expect(m.create).not.toHaveBeenCalled();
   appointments.length = 0;
   await expect(bookSessionInOwnedOffice(booking)).resolves.toMatchObject({ appointmentIds: [100] });
+});
+
+it('books a weekly 4:30–5:30 visit from the provider’s remaining room time and reserves the open 5 PM hour', async () => {
+  const dates = ['2026-11-26', '2026-12-03'];
+  events[1].start_at = dates[1] + ' 23:00:00';
+  events[1].end_at = '2026-12-04 00:00:00';
+  events[0].start_at = dates[0] + ' 23:00:00';
+  events[0].end_at = '2026-11-27 00:00:00';
+  events[0].client_id = 99;
+  // Legacy row encloses a different appointment ending at 4:30.
+  appointments.push({ id: 80, officeEventId: 18510, roomId: 10, providerUserId: 501,
+    startAt: dates[0]+'T23:00:00Z', endAt: dates[0]+'T23:30:00Z', status: 'scheduled' });
+  const request = { ...input, recurrence: 'WEEKLY', allowRoomExtension: true,
+    startAt: dates[0]+' 23:30:00', endAt: '2026-11-27 00:30:00' };
+  await expect(reviewOwnedOfficeRoom(request, {startAt: request.startAt, endAt: request.endAt})).resolves.toBeNull();
+  expect(events).toHaveLength(2);
+  const result = await bookSessionInOwnedOffice(request);
+  expect(result.appointmentIds).toEqual([101, 102]);
+  expect(m.create.mock.calls.map(([row]) => [row.startAt, row.endAt])).toEqual([
+    ['2026-11-26T23:30:00Z','2026-11-27T00:30:00Z'],
+    ['2026-12-03T23:30:00Z','2026-12-04T00:30:00Z']
+  ]);
+  for (const day of ['2026-11-27', '2026-12-04']) {
+    expect(events).toContainEqual(expect.objectContaining({
+      start_at: day+' 00:30:00', end_at: day+' 01:00:00', booked_provider_id: 501
+    }));
+  }
+  await expect(bookSessionInOwnedOffice(request)).resolves.toMatchObject({ appointmentIds: [101, 102] });
+  expect(m.create).toHaveBeenCalledTimes(2);
+});
+
+it('reviews each date and never reserves the first extension when a later room hour is blocked', async () => {
+  const request = { ...input, recurrence: 'BIWEEKLY', allowRoomExtension: true,
+    startAt: '2026-11-26 22:30:00', endAt: '2026-11-26 23:30:00' };
+  m.canExtend.mockImplementation(async (_db, { extension }) => extension.startAt.startsWith('2026-11-26'));
+  await expect(reviewOwnedOfficeRoom(request, {startAt:'2026-12-10 22:30:00',endAt:'2026-12-10 23:30:00'}))
+    .resolves.toMatchObject({ allowOverlap: false, reason: expect.stringContaining('cannot cover this session') });
+  await expect(bookSessionInOwnedOffice(request)).rejects.toMatchObject({ status: 409, blockedDate: '2026-12-10' });
+  expect(m.create).not.toHaveBeenCalled();
+  expect(m.execute.mock.calls.some(([sql]) => sql.startsWith('INSERT INTO office_events'))).toBe(false);
+});
+
+it('leaves a room-only opening outside the held time in the ordinary request workflow', async () => {
+  const request = { ...input, recurrence: 'ONCE', occurrenceCount: 1, allowRoomExtension: true,
+    startAt: '2026-11-26 23:00:00', endAt: '2026-11-27 00:00:00' };
+  await expect(bookSessionInOwnedOffice(request)).resolves.toBeNull();
+  expect(m.canExtend).not.toHaveBeenCalled();
+  expect(m.create).not.toHaveBeenCalled();
 });

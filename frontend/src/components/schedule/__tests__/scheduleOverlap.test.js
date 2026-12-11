@@ -64,6 +64,7 @@ it('offers the saved side-by-side toggle on hover and zooms a single item when e
   expect(wrapper.find('[data-testid="schedule-side-by-side-setting"]').attributes('aria-checked')).toBe('true');
   await overlap.trigger('mouseleave');
   await hoverCell(wrapper.find('.sched-cell[data-day="Tuesday"][data-hour="16"] .cell-blocks'));
+  await vi.advanceTimersByTimeAsync(150);
   expect(wrapper.find('[aria-label="Enlarged schedule items"]').exists()).toBe(true);
   expect(wrapper.findAll('.cell-expanded-item')).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(700);
@@ -191,7 +192,7 @@ it('lets the pointer cross into the side preview and dismisses after leaving', a
   vi.advanceTimersByTime(200);await nextTick();
   expect(wrapper.find('.cell-expanded-list').exists()).toBe(true);
   await owner.trigger('mouseleave');
-  vi.advanceTimersByTime(599);await nextTick();
+  vi.advanceTimersByTime(949);await nextTick();
   expect(wrapper.find('.cell-expanded-list').exists()).toBe(true);
   vi.advanceTimersByTime(1);await nextTick();
   expect(wrapper.find('.cell-expanded-list').exists()).toBe(false);
@@ -253,7 +254,7 @@ it('keeps compact settings discoverable without the old permanent helper', async
   expect(settings.attributes('aria-expanded')).toBe('true');
 });
 
-it('delays a hover preview and clears it immediately when entering an empty slot', async () => {
+it('delays a hover preview and clears it after leaving for an empty slot', async () => {
   await mount({}, {focusedDay:'Tuesday'});
   const owner = wrapper.get('.sched-cell[data-day="Tuesday"][data-hour="11"] .cell-blocks');
   await owner.trigger('mouseenter');
@@ -261,7 +262,10 @@ it('delays a hover preview and clears it immediately when entering an empty slot
   expect(wrapper.find('.cell-expanded-list').exists()).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(wrapper.find('.cell-expanded-list').exists()).toBe(true);
+  await wrapper.get('.sched-cell[data-day="Tuesday"][data-hour="11"] .cell-blocks').trigger('mouseleave');
   await wrapper.get('.sched-cell[data-day="Tuesday"][data-hour="15"]').trigger('mouseenter');
+  expect(wrapper.find('.cell-expanded-list').exists()).toBe(true);
+  await vi.advanceTimersByTimeAsync(950);
   expect(wrapper.find('.cell-expanded-list').exists()).toBe(false);
 });
 it('opens the move dialog when the target local time happens to equal the original UTC clock', async () => {
@@ -310,5 +314,21 @@ it('anchors a magnified chooser using the displayed item edge',async()=>{
  vi.spyOn(cell.element,'getBoundingClientRect').mockReturnValue({left:108,right:308,top:75,bottom:165});
  await hoverCell(owner,{clientY:110});
  expect(parseFloat(s.calendarStackPosition.left)*1.5).toBeCloseTo(308);
- expect(parseFloat(s.calendarStackPosition.top)*1.5).toBeCloseTo(Math.min(110,window.innerHeight - 660 - 12));
+ expect(parseFloat(s.calendarStackPosition.top)*1.5).toBeCloseTo(Math.max(12,Math.min(110 - 48*1.5,window.innerHeight - 660 - 12)));
+});
+
+it('gives a hover preview time to cross the next row and keeps it open while the pointer is inside', async () => {
+  await mount({}, { focusedDay: 'Tuesday' });
+  const owner = wrapper.get('.sched-cell[data-day="Tuesday"][data-hour="11"] .cell-blocks');
+  await hoverCell(owner);
+  await owner.trigger('mouseleave');
+  await wrapper.get('.sched-cell[data-day="Tuesday"][data-hour="12"]').trigger('mouseenter');
+  await vi.advanceTimersByTimeAsync(650);
+  const list = wrapper.get('.cell-expanded-list');
+  await list.trigger('mouseenter');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(wrapper.find('.cell-expanded-list').exists()).toBe(true);
+  await list.trigger('mouseleave');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(wrapper.find('.cell-expanded-list').exists()).toBe(false);
 });

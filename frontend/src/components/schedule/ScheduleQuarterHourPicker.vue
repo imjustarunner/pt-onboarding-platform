@@ -27,6 +27,7 @@ const open = ref(false);
 const position = ref({});
 let openTimer;
 let closeTimer;
+let pinned = false;
 const timeLabel = minute => new Date(2000, 0, 1, props.hour, minute).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const cancelClose = () => { clearTimeout(closeTimer); };
 const show = async (focus = false) => {
@@ -37,19 +38,23 @@ const show = async (focus = false) => {
     left: `${Math.max(8, Math.min(rect.right - 132, window.innerWidth - 140))}px`,
     top: `${Math.max(8, Math.min(rect.top, window.innerHeight - 218))}px`
   };
+  pinned = focus === true;
   open.value = true;
   if (focus === true) { await nextTick(); menu.value?.querySelector('button')?.focus(); }
 };
 const close = (focus = false) => {
-  clearTimeout(openTimer); cancelClose(); open.value = false;
+  clearTimeout(openTimer); cancelClose(); pinned = false; open.value = false;
   if (focus) anchor.value?.querySelector('button')?.focus();
 };
 const scheduleOpen = (event) => {
-  if (event?.buttons) return;
+  if (event?.buttons || open.value) { cancelClose(); return; }
   cancelClose(); clearTimeout(openTimer);
   openTimer = setTimeout(() => show(), 1000);
 };
-const scheduleClose = () => { clearTimeout(openTimer); cancelClose(); closeTimer = setTimeout(() => close(), 180); };
+const scheduleClose = () => {
+  clearTimeout(openTimer); cancelClose();
+  if (!pinned) closeTimer = setTimeout(() => close(), 650);
+};
 const select = minute => { close(); emit('select', minute); };
 const onFocusOut = event => { if (!menu.value?.contains(event.relatedTarget) && !anchor.value?.contains(event.relatedTarget)) close(); };
 const onOutside = event => { if (!menu.value?.contains(event.target) && !anchor.value?.contains(event.target)) close(); };

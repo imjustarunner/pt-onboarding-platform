@@ -48,3 +48,14 @@ it('closes cleanly on resize and moves keyboard focus into the choices', async (
   await vi.advanceTimersByTimeAsync(1);
   expect(document.querySelector('.schedule-quarter-menu')).toBeNull();
 });
+
+it('keeps the clicked start-time menu open while the pointer travels to a time and dismisses outside', async () => {
+  openPicker();
+  await wrapper.get('button').trigger('click');
+  await wrapper.get('.schedule-quarter-picker').trigger('mouseleave');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(document.querySelector('.schedule-quarter-menu')).not.toBeNull();
+  document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(document.querySelector('.schedule-quarter-menu')).toBeNull();
+});
