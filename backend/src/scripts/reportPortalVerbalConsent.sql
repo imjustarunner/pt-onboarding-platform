@@ -18,4 +18,22 @@ WITH attempts AS (
   FROM attempts WHERE sequence_no=1 AND purpose IN ('reminders','care')
 )
 SELECT purpose,outcome,COUNT(*) AS recipients_on_charts FROM classified GROUP BY purpose,outcome ORDER BY purpose,outcome;
+-- The combined script creates one immutable event per purpose, linked by the request key.
+-- A missing second event is a review case. It never supplies consent for that purpose.
+WITH combined AS (
+  SELECT e.provider_message_id, e.purpose,
+    MAX(JSON_UNQUOTE(JSON_EXTRACT(a.metadata,'$.activated'))='true') AS activation_recorded
+  FROM user_activity_log a JOIN sms_permission_events e ON e.id=CAST(JSON_UNQUOTE(JSON_EXTRACT(a.metadata,'$.consentEventId')) AS UNSIGNED)
+  WHERE a.agency_id=@practice AND a.action_type='staff_record_verbal_reminder_consent'
+    AND e.purpose IN ('reminders','care') AND e.provider_message_id LIKE 'verbal:%'
+    AND JSON_UNQUOTE(JSON_EXTRACT(e.evidence_json,'$.version'))='2026-11-28.2'
+  GROUP BY e.provider_message_id,e.purpose
+), decisions AS (
+  SELECT provider_message_id,CASE WHEN COUNT(*)<2 THEN 'One purpose lacks evidence, review or collect fresh agreement'
+    WHEN SUM(activation_recorded)=0 THEN 'Both purposes recorded, neither activation recorded'
+    WHEN SUM(activation_recorded)=1 THEN 'Both purposes recorded, one activation recorded'
+    ELSE 'Both activations recorded' END AS finding
+  FROM combined GROUP BY provider_message_id
+)
+SELECT finding,COUNT(*) AS agreements FROM decisions GROUP BY finding ORDER BY finding;
 ROLLBACK;

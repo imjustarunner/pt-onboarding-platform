@@ -8,7 +8,9 @@
       <p><strong>{{ client.full_name || client.initials }}</strong> · {{ recipientEmail || 'Client email not recorded' }}</p>
       <div v-if="self && !prepareOnly" aria-label="Most recent invitation">
         <p>{{ receiptLabel }}<template v-if="receipt?.at"> · {{ receiptTime }}</template></p>
-        <p>Account setup {{ established ? 'complete' : 'pending' }}<template v-if="self.enrollment_status==='expired'"> · Enrollment invitation expired</template>.</p>
+        <p v-if="pendingSend">Review the pending email in communication history before requesting another invitation.</p>
+        <p v-if="receipt?.address && receipt.address!==recipientEmail">Invitation addressed to {{ receipt.address }}</p>
+        <p>Account setup {{ established ? 'complete' : 'pending' }}<template v-if="!established && Number(self.setup_link_expired)"> · Setup link expired</template><template v-if="self.enrollment_status==='expired'"> · Enrollment invitation expired</template>.</p>
       </div>
       <button v-if="patientInfoPending" type="button" @click="$emit('edit-contact')">Review and import Patient info</button>
       <button v-else-if="!recipientEmail" type="button" @click="$emit('edit-contact')">{{ prepareOnly ? 'Review Patient info' : 'Add client email in Demographics' }}</button>
@@ -17,9 +19,9 @@
       <p v-else-if="prepareOnly && self">Client account ready for invitation.</p>
       <template v-else>
         <p>{{ prepareOnly ? 'Prepare the client’s account for the transition invitation.' : self ? 'Send a setup invitation for the linked account.' : 'Invite this client to their own account.' }}</p>
-        <label><input v-model="confirmed" type="checkbox" :disabled="busy || delivered" /> I verified that this is the client’s own email and that the client should receive their own portal access.</label>
+        <label><input v-model="confirmed" type="checkbox" :disabled="busy || delivered || pendingSend" /> I verified that this is the client’s own email and that the client should receive their own portal access.</label>
         <label v-if="pendingRecovery"><input v-model="recoverPending" type="checkbox" :disabled="busy" /> I recognize this unfinished account from the previous setup attempt.</label>
-        <button type="button" :disabled="!confirmed || (pendingRecovery && !recoverPending) || busy || delivered" @click="invite">{{ busy ? 'Preparing account…' : prepareOnly ? 'Prepare client account' : receipt ? 'Resend client invitation' : 'Invite client to their own portal' }}</button>
+        <button type="button" :disabled="!confirmed || (pendingRecovery && !recoverPending) || busy || delivered || pendingSend" @click="invite">{{ busy ? 'Preparing account…' : prepareOnly ? 'Prepare client account' : receipt ? 'Resend client invitation' : 'Invite client to their own portal' }}</button>
       </template>
     </template>
   </section>
@@ -35,15 +37,16 @@ const config=()=>({skipGlobalLoading:true,headers:{'X-Agency-Id':String(props.ag
 const recipientEmail=computed(()=>self.value?.email||client.value?.email||'');
 const self=computed(()=>accounts.value.find(row=>row.relationship_type==='self'));
 const receipt=computed(()=>self.value?.invitation_receipt || null);
+const pendingSend=computed(()=>['pending','queued','sending'].includes(receipt.value?.status));
 const receiptTime=computed(()=>receipt.value?.at ? new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(new Date(receipt.value.at)) : '');
-const receiptLabel=computed(()=>({pending:'Invitation pending delivery',queued:'Invitation queued',sending:'Invitation send in progress',sent:'Invitation sent',delivered:'Invitation delivered',failed:'Invitation delivery failed',bounced:'Invitation bounced',undelivered:'Invitation undelivered',flagged:'Invitation held for review',skipped:'Invitation skipped',cancelled:'Invitation cancelled',redirected:'Invitation redirected to the test inbox'})[receipt.value?.status] || (receipt.value ? 'Invitation outcome unconfirmed' : 'No confirmed invitation receipt on file'));
+const receiptLabel=computed(()=>({pending:'Invitation pending delivery',queued:'Invitation queued',sending:'Invitation send in progress',sent:'Invitation sent',delivered:'Invitation delivered',failed:'Invitation delivery failed',bounced:'Invitation bounced',undelivered:'Invitation undelivered',flagged:'Invitation held for review',skipped:'Invitation skipped',cancelled:'Invitation cancelled',redirected:'Invitation redirected to the test inbox'})[receipt.value?.status] || (receipt.value ? 'Invitation outcome unconfirmed' : Number(self.value?.has_setup_link) ? 'Setup link created · email delivery unconfirmed' : 'No confirmed invitation receipt on file'));
 const established = computed(() => !props.prepareOnly && self.value?.password_setup_complete === true);
 const restricted=computed(()=>self.value && (Number(self.value.access_enabled)!==1 || ['relationshipRevoked','pendingGuardianVerification','noView','noViewOtherGuardian','dependentSelfAccess','billingOnly'].some(key=>self.value.permissions_json?.[key])));
 async function load(){const run=++generation;client.value=null;accounts.value=[];confirmed.value=false;delivered.value=false;error.value='';notice.value='';pendingRecovery.value=false;recoverPending.value=false;loading.value=true;
   try{const [identity,links]=await Promise.all([api.get(`/clients/${props.clientId}`,config()),api.get(`/clients/${props.clientId}/guardians`,config())]);if(run!==generation)return;client.value=identity.data.client||identity.data;accounts.value=Array.isArray(links.data)?links.data:[];}
   catch(e){if(run===generation)error.value=e.response?.data?.error?.message||'The client’s contact or account could not be loaded.';}
   finally{if(run===generation)loading.value=false;}}
-async function invite(){if(props.patientInfoPending){emit('edit-contact');return;}if(busy.value||!confirmed.value||restricted.value||established.value||!recipientEmail.value)return;
+async function invite(){if(props.patientInfoPending){emit('edit-contact');return;}if(busy.value||pendingSend.value||!confirmed.value||restricted.value||established.value||!recipientEmail.value)return;
   const run=generation,id=props.clientId,aid=props.agencyId,request=config();busy.value=true;emit('busy',true);error.value='';notice.value='';
   let sendStarted=false;
   try{let userId=Number(self.value?.guardian_user_id);

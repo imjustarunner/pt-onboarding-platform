@@ -57,8 +57,8 @@
             <label v-if="!person.reminderPreferences.email" class="check"><input v-model="emailRequested" type="checkbox" :disabled="busy" /> The recipient requested reminder emails at {{person.email}}.</label>
             <button type="button" class="btn btn-secondary" :disabled="busy || (!person.reminderPreferences.email && !emailRequested)" @click="saveEmailChoice(!person.reminderPreferences.email)">{{person.reminderPreferences.email?'Turn reminder emails off':'Turn reminder emails on'}}</button>
           </section>
-          <p><strong>Phone</strong> {{ person.phone || 'No valid phone saved' }}</p>
-          <p v-if="!person.phone"><a :href="person.id ? guardianAccountPath(person.id) : '/admin/clients/'+clientId+'?tab=demographics'">{{ person.id ? 'Edit this recipient’s account contact' : 'Edit this client’s chart contact' }}</a></p>
+          <p><strong>Phone</strong> {{ person.phone || 'No valid phone saved' }} · {{ person.id ? 'Linked recipient account' : 'Client chart contact' }}</p>
+          <p v-if="!person.phone"><a :href="person.id ? guardianAccountPath(person.id)+'?tab=account' : '/admin/clients/'+clientId+'?tab=demographics'">{{ person.id ? 'Edit this recipient’s account contact' : 'Edit this client’s chart contact' }}</a></p>
           <p v-if="person.stopped" class="pending">This number selected STOP. Staff cannot turn texts back on. The recipient must restart through the registered program.</p>
           <article v-for="program in programs" :key="program.purpose" class="text-program">
             <div class="program-heading">
@@ -88,7 +88,7 @@
               Read the current disclosure and record fresh consent to enable this kind of text.
             </p>
             <p v-if="program.choice.canEnroll === false && person.phone && !person.stopped && program.purpose === 'care'">
-              This recipient needs verified permission to message the care team.
+              Verify that this number identifies only this recipient on the chart and that their account allows care-team messaging.
             </p>
             <button v-if="program.purpose === 'care' && canRequestProviderTexts" type="button" class="btn btn-secondary"
               :disabled="busy || requestHandled" @click="requestProviderConsent">Email provider-texting agreement</button>

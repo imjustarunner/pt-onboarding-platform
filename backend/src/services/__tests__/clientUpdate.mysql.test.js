@@ -29,7 +29,7 @@ vi.mock('../clientPortalContext.service.js', () => ({ clientPortalInviteUrl: () 
 // This fixture has existing nonclinical portal access; credential provisioning
 // is covered by the separate portal-setup suite, not this transport test.
 vi.mock('../clinicalPortalSetupEmail.service.js', () => ({ clinicalEmailPortalLink: async () => null }));
-import { createClientUpdate, sendClientUpdate, resolveClientUpdatePacketBinding } from '../clientUpdate.service.js';
+import { existingDisclosureItems, createClientUpdate, sendClientUpdate, resolveClientUpdatePacketBinding } from '../clientUpdate.service.js';
 
 describe.skipIf(!recoveryMysqlEnabled)('saved client updates on isolated MySQL', () => {
   let fixture, migration;
@@ -58,6 +58,20 @@ describe.skipIf(!recoveryMysqlEnabled)('saved client updates on isolated MySQL',
   });
   const create = () => createClientUpdate({ agencyId: 2, clientId: 5, body: { portalSteps: ['information'] }, actorUserId: 1 });
   const deliver = id => sendClientUpdate(id, { actorUserId: 1, guardianEmail: 'caregiver@example.invalid' });
+
+  it('finds the correct disclosure packet and submitted state with different MySQL collations',async()=>{
+    const connection=await m.db.getConnection();
+    try {
+      await connection.query('CREATE TABLE intake_links(id INT,public_key VARCHAR(64) COLLATE utf8mb4_0900_ai_ci,custom_messages JSON)');
+      await connection.query('CREATE TABLE intake_submissions(intake_link_id INT,submitted_at DATETIME)');
+      const [draft]=await connection.query("INSERT INTO client_update_requests(agency_id,client_id,guardian_user_id,status,packet_public_key) VALUES(2,5,8,'in_progress','ab12')");
+      await connection.execute("INSERT INTO client_update_items(request_id,item_type,reference_key,title) VALUES(?,'document','smart_disclosure:en:abc','Disclosure')",[draft.insertId]);
+      await connection.query("INSERT INTO intake_links VALUES(1,'AB12',JSON_OBJECT()),(2,'ab12',JSON_OBJECT('disclosureAgencyRoster',true))");
+      await connection.query('INSERT INTO intake_submissions VALUES(2,NOW())');
+      const items=await existingDisclosureItems(connection,{agencyId:2,clientId:5,guardianUserId:8});
+      expect(items).toHaveLength(1);expect(items[0]).toMatchObject({submitted:1,disclosure_agency_roster:'true'});
+    } finally {await connection.query('DROP TABLE IF EXISTS intake_links,intake_submissions');connection.release();}
+  });
 
   it('reuses a scoped mixed-share draft after a lost response and rejects changed items', async () => {
     const body={portalSteps:['insurance'],guardianUserId:8,guardianEmail:'caregiver@example.invalid',shareRequestKey:'e90640ad-f36a-43b1-963a-aa684b044d50'};

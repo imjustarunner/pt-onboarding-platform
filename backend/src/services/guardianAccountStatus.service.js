@@ -8,6 +8,9 @@ export async function guardianAccountStatuses({ clientId, guardians = [], db = p
       i.id AS invitation_id, i.status AS enrollment_status, i.expires_at AS invitation_expires_at
       , comm.delivery_status AS mail_status, COALESCE(comm.sent_at,comm.generated_at) AS mail_at,
       JSON_UNQUOTE(JSON_EXTRACT(comm.metadata,'$.testInboxRedirect')) AS mail_redirect,
+      CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(comm.metadata,'$.testInboxRedirect'))='true'
+        THEN JSON_UNQUOTE(JSON_EXTRACT(comm.metadata,'$.originalTo')) ELSE comm.recipient_address END AS mail_address,
+      attempt.recipient_email AS attempt_address,
       IF(i.accepted_user_id=u.id OR JSON_EXTRACT(cg.permissions_json,'$.coGuardianInviteId')=i.id,attempt.delivery_status,NULL) AS attempt_status,
       IF(i.accepted_user_id=u.id OR JSON_EXTRACT(cg.permissions_json,'$.coGuardianInviteId')=i.id,attempt.created_at,NULL) AS attempt_at
     FROM client_guardians cg
@@ -32,8 +35,8 @@ export async function guardianAccountStatuses({ clientId, guardians = [], db = p
     const row = statuses.get(Number(guardian.guardian_user_id));
     const expired = row?.enrollment_status === 'pending' && new Date(row.invitation_expires_at).getTime() <= Date.now();
     const attempts = [
-      {at:row?.mail_at, status: row?.mail_redirect === 'true' && ['sent','delivered'].includes(row.mail_status) ? 'redirected' : row?.mail_status},
-      {at:row?.attempt_at, status:row?.attempt_status}
+      {at:row?.mail_at, address:row?.mail_address, status: row?.mail_redirect === 'true' && ['sent','delivered'].includes(row.mail_status) ? 'redirected' : row?.mail_status},
+      {at:row?.attempt_at, address:row?.attempt_address, status:row?.attempt_status}
     ].filter(attempt=>attempt.at).sort((a,b)=>new Date(b.at)-new Date(a.at));
     return { ...guardian, invitation_receipt:attempts[0] || null, password_setup_complete: Number(row?.password_setup_complete) === 1, enrollment_status: expired ? 'expired' : row?.enrollment_status || null, invitation_id: row?.invitation_id || null };
   });
