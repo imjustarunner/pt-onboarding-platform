@@ -261,3 +261,33 @@ it('offers one merge comparison for two selected active office charts and an ina
   expect(wrapper.vm.canSelectInactiveForMerge({...rows[2],merged_into_client_id:71})).toBe(false);
  }finally{wrapper.unmount();clearClientManagementWorkspaces();}
 });
+
+
+it('settles a stuck client read, retries Hide QA / demos, then reloads All records', async () => {
+  const wrapper = await assignmentDirectory();
+  const previousGet = apiMock.get.getMockImplementation();
+  try {
+    let mode = 'pending';
+    apiMock.get.mockImplementation((url, config) => {
+      if (!url.startsWith('/clients?')) return previousGet(url, config);
+      if (mode === 'pending') return new Promise(() => {});
+      return Promise.resolve({data: url.includes('demo=exclude') ? {items:[], total:0} :
+        {items:[{id:91, agency_id:2, initials:'QA', full_name:'QA fixture', status:'ACTIVE'}], total:1}});
+    });
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+    const request = wrapper.vm.fetchClients();
+    await vi.advanceTimersByTimeAsync(15001);
+    await request;
+    vi.useRealTimers();
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('Could not load clients');
+    mode = 'success';
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('No clients match with Hide QA / demos on.');
+    await wrapper.get('select[aria-label="QA and demo filter"]').setValue('');
+    await flushPromises();
+    expect(wrapper.vm.clients.map(row=>row.id)).toEqual([91]);
+    expect(apiMock.get.mock.calls.filter(([url])=>url.startsWith('/clients?')).at(-1)[0]).not.toContain('demo=exclude');
+  } finally { vi.useRealTimers(); wrapper.unmount(); clearClientManagementWorkspaces(); }
+});
