@@ -16,7 +16,7 @@ export async function rescheduleContext(req, res, next) {
 }
 
 export async function rescheduleOptions(req, res, next) {
-  try { res.set('Cache-Control', 'no-store'); res.json(await appointmentReschedule.options(await authorized(req), req.body || {})); }
+  try { res.set('Cache-Control', 'no-store'); res.json(await appointmentReschedule.options(await authorized(req), req.body || {}, req.user.id)); }
   catch (error) { next(error); }
 }
 
@@ -30,7 +30,7 @@ export async function rescheduleAppointment(req, res, next) {
     }
     const noticeChoice = req.body?.noticeChoice;
     let noticeOptions = moveNoticeOptions(noticeChoice);
-    const plan = await appointmentReschedule.options(appointment, req.body || {});
+    const plan = await appointmentReschedule.options(appointment, req.body || {}, req.user.id);
     if (plan.isPast) noticeOptions = moveNoticeOptions({ timing: 'none', channel: 'default' });
     plan.noticeOptions = noticeOptions;
     plan.acknowledgedTimeConflicts = Array.isArray(req.body?.acknowledgedTimeConflicts) ? req.body.acknowledgedTimeConflicts : [];
@@ -45,20 +45,20 @@ export async function rescheduleAppointment(req, res, next) {
     }
     if (plan.requiresOfficeRoom) {
       const room = plan.rooms.find(r => r.id === Number(req.body.roomId));
-      if (!room) return res.status(409).json({ error: { message: 'Choose an available room for the new time.' } });
+      if (!room || room.needsRequest) return res.status(409).json({ error: { message: 'Choose a room assigned to the provider for the new time.' } });
       if (!appointment.officeEventId) {
-        if (room.needsRequest) return res.status(409).json({ error: { message: 'Reserve the destination room before moving this session.' } });
         const reservations = (await import('../services/appointmentOfficeReservation.service.js')).default;
         return res.json(await reservations.moveToReservedRoom(req.user, appointment, plan, room));
       }
+      req.appointmentAssignedRoomAgencyId = Number(appointment.agencyId);
       const { rescheduleOfficeEvent } = await import('./officeSlotActions.controller.js');
       const { utcToZonedMysqlWall } = await import('../utils/officeEventDateTime.util.js');
       const OfficeLocation = (await import('../models/OfficeLocation.model.js')).default;
       const office = await OfficeLocation.findById(room.buildingId);
       const zone = office?.timezone || plan.timeZone;
-      req.params = { officeId: String(appointment.officeLocationId), eventId: String(appointment.officeEventId) };
+      req.params = { officeId: String(room.buildingId), eventId: String(appointment.officeEventId) };
       req.body = { startAt: utcToZonedMysqlWall(plan.startAt, zone), endAt: utcToZonedMysqlWall(plan.endAt, zone),
-        roomId: room.id, scope, noticeChoice: plan.isPast ? { timing: 'none', channel: 'default' } : noticeChoice, acknowledgedTimeConflicts, moveClientSeries: scope === 'future', reuseOwnReservations: true, requestRoom: room.needsRequest === true, reason: String(req.body.reason || '') };
+        roomId: room.id, scope, noticeChoice: plan.isPast ? { timing: 'none', channel: 'default' } : noticeChoice, acknowledgedTimeConflicts, moveClientSeries: scope === 'future', reuseOwnReservations: true, requestRoom: false, reason: String(req.body.reason || '') };
       return rescheduleOfficeEvent(req, res, next);
     }
     if (appointment.providerScheduleEventId && !plan.isPast && !appointment.officeEventId) {

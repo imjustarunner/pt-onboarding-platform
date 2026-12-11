@@ -11,6 +11,8 @@ export default {...base,test:{...base.test,fileParallelism:false,include:[
  'src/services/__tests__/scheduling.immediateTutoringOffice.test.js',
  'src/services/__tests__/scheduling.calendarSync.test.js',
  'src/services/__tests__/scheduling.appointmentReschedule.test.js',
+ 'src/services/__tests__/appointmentMoveRooms.test.js',
+ 'src/services/__tests__/appointmentOfficeReservation.test.js',
  'src/services/__tests__/scheduling.officeOccurrenceSeriesMove.test.js',
  'src/services/__tests__/scheduling.officeRoomAllocation.test.js',
  'src/services/__tests__/scheduling.officeMove.test.js',

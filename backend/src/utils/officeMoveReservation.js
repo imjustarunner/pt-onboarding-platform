@@ -11,8 +11,12 @@ export function isOwnEmptyReservation(event, providerId) {
 }
 
 export function ownReservationsCover(events, providerId, startAt, endAt) {
+  return reservationWindowsCover(events.filter(event => isOwnEmptyReservation(event, providerId)), startAt, endAt);
+}
+
+export function reservationWindowsCover(events, startAt, endAt) {
   let through = +parseUtcDate(startAt);
-  for (const event of events.filter(e => isOwnEmptyReservation(e, providerId)).sort((a, b) => +parseUtcDate(a.start_at) - +parseUtcDate(b.start_at))) {
+  for (const event of [...events].sort((a, b) => +parseUtcDate(a.start_at) - +parseUtcDate(b.start_at))) {
     const start = +parseUtcDate(event.start_at), end = +parseUtcDate(event.end_at);
     if (start > through) break;
     if (end > through) through = end;
