@@ -1,6 +1,7 @@
 <template>
  <section class="intake-amendments" aria-label="Intake section amendments">
   <button v-if="!editing" type="button" :disabled="busy" @click="open">Amend intake sections</button>
+  <p v-if="requiresClinicalReview">No confirmed diagnosis remains on this historical intake. Clinical review required.</p>
   <p v-if="error" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
   <form v-if="editing" @submit.prevent="sign">
    <h3>Amend the finalized intake</h3>
@@ -39,6 +40,7 @@ import {useAuthStore} from '../../store/auth';
 const props=defineProps({clientId:[Number,String],intakeDraftId:[Number,String],agencyId:[Number,String],confirmedDiagnoses:{type:Array,default:()=>[]}});
 const emit=defineEmits(['updated']);
 const auth=useAuthStore(),editing=ref(false),busy=ref(false),error=ref(''),notice=ref(''),history=ref([]),fields=ref([]),reason=ref(''),attested=ref(false),sourceHash=ref('');
+const requiresClinicalReview=ref(false);
 const diagnoses=ref([]),loadedDiagnoses=ref(null),diagnosisBaseline=ref('[]'),query=ref('');
 const normalizedDiagnoses=rows=>(rows || []).map(d=>({...d,icd10Code:String(d.icd10Code || d.icd10_code || d.code || '').trim().toUpperCase(),description:d.description || '',justification:d.justification || ''}));
 const diagnosesChanged=computed(()=>JSON.stringify(diagnoses.value)!==diagnosisBaseline.value);
@@ -46,7 +48,7 @@ const validCodeFormat=code=>/^[A-Z][0-9]{2}(?:\.[A-Z0-9]{1,4})?$/.test(code);
 function addDiagnosis(row){if(!diagnoses.value.some(d=>d.icd10Code===row.code))diagnoses.value.push({icd10Code:row.code,description:row.description,justification:''});query.value='';}
 let generation=0;
 const endpoint=()=>`/clients/${props.clientId}/intake-note/${props.intakeDraftId}/amendments`;
-async function load(){const own=++generation;error.value='';try{const {data}=await api.get(endpoint(),{skipGlobalLoading:true});if(own!==generation)return;history.value=data.amendments || [];loadedDiagnoses.value=Array.isArray(data.diagnoses)?normalizedDiagnoses(data.diagnoses):null;fields.value=(data.sections || []).map(section=>({...section}));sourceHash.value=data.sourceHash;}catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not load amendment history.';}}
+async function load(){const own=++generation;error.value='';try{const {data}=await api.get(endpoint(),{skipGlobalLoading:true});if(own!==generation)return;history.value=data.amendments || [];requiresClinicalReview.value=data.requiresClinicalReview===true;loadedDiagnoses.value=Array.isArray(data.diagnoses)?normalizedDiagnoses(data.diagnoses):null;fields.value=(data.sections || []).map(section=>({...section}));sourceHash.value=data.sourceHash;}catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not load amendment history.';}}
 async function open(){const source=endpoint();await load();if(error.value || source!==endpoint())return;editing.value=true;reason.value='';attested.value=false;diagnoses.value=normalizedDiagnoses(loadedDiagnoses.value ?? props.confirmedDiagnoses);diagnosisBaseline.value=JSON.stringify(diagnoses.value);query.value='';}
 async function sign(){
  const own=generation;busy.value=true;error.value='';
@@ -61,7 +63,7 @@ async function approve(amendment){
  catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not approve the amendment.';}
  finally{if(own===generation || own+1===generation)busy.value=false;}
 }
-watch(()=>[props.agencyId,props.clientId,props.intakeDraftId],()=>{busy.value=false;editing.value=false;notice.value='';void load();},{immediate:true});
+watch(()=>[props.agencyId,props.clientId,props.intakeDraftId],()=>{busy.value=false;editing.value=false;notice.value='';history.value=[];requiresClinicalReview.value=false;void load();},{immediate:true});
 onBeforeUnmount(()=>generation++);
 defineExpose({open});
 </script>

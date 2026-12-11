@@ -22,6 +22,7 @@ beforeEach(()=>{
  m.chart.mockResolvedValue({agency_id:4});m.coverage.mockResolvedValue({program:'medicaid'});m.ledger.mockResolvedValue({sourceHash:'original',amendments:[]});
  m.db.execute.mockImplementation(async(sql,args)=>{
    if(sql.startsWith('SELECT *'))return [[row]];
+   if(sql.includes('INTO security_evidence'))return [{insertId:271}];
    if(sql.includes('INTO user_activity_log'))return [{insertId:321}];
    if(sql.includes('INTO client_diagnosis_confirmations')){if(failed)throw Error('audit failure');return [{insertId:4}];}
    if(sql.startsWith('UPDATE client_intake')){stored=args[0];return [{affectedRows:1}];}

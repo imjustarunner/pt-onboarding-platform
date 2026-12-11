@@ -62,6 +62,7 @@ import { accessDebugMiddleware } from './middleware/accessDebug.middleware.js';
 import authRoutes from './routes/auth.routes.js';
 import employmentNoticeRoutes from './routes/employmentNotice.routes.js';
 import codexAssistantMailRoutes from './routes/codexAssistantMail.routes.js';
+import reviewedIntakeAutomationRoutes from './routes/reviewedIntakeAutomation.routes.js';
 import codexAssistantPayrollRoutes from './routes/codexAssistantPayroll.routes.js';
 import { issueSignInNoticeKey, NOTICE_REQUIRED } from './services/employmentNotice.service.js';
 import { verifyClubManagerEmail } from './controllers/auth.controller.js';
@@ -471,6 +472,7 @@ app.use('/api/auricwell-sms', (await import('./routes/notifyreWebhook.routes.js'
 app.use(['/api/communications/drafts', '/api/quick-view/drafts'], express.json({ limit: '36mb' }));
 app.use('/api/noteworthy', express.json({ limit: '128kb' }));
 app.use('/api/plotline', express.json({ limit: '64kb' }));
+app.use('/api/codex-assistant/reviewed-intakes', express.json({ limit: '40kb' }));
 app.use('/api/codex-assistant/mail', express.json({ limit: '24kb' }));
 app.use('/api/public/care',publicCareBodyParser);
 app.use('/api/public/secure-referrals',secureReferralBodyParser);
@@ -492,6 +494,7 @@ app.use('/api/codex-assistant/payroll', codexAssistantPayrollRoutes);
 app.use(assistantGlobalBoundary);
 // Preserve the existing preview boundary on every public clinical entry point.
 app.use('/api', auricwellPreviewBoundary);
+app.use('/api/codex-assistant/reviewed-intakes', reviewedIntakeAutomationRoutes);
 app.use('/api/assistant-work', assistantWorkRouter);
 app.use('/api/assistant-accounts', assistantAccountsRouter);
 app.use('/api/assistant-reviews', assistantReviewsRouter);

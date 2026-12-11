@@ -10,6 +10,7 @@
     <table v-if="results.length"><thead><tr><th>Chart</th><th>Intake</th><th>List</th><th>Result</th></tr></thead>
       <tbody><tr v-for="r in results" :key="r.key"><td>{{ r.clientId }}</td><td>{{ r.draftId }}</td><td>{{ r.source }}</td><td>
         {{ labels[r.disposition] || 'Review required' }}
+        <p v-if="r.requiresClinicalReview">Removing the invalid entries leaves no confirmed diagnosis. This intake requires clinical review.</p>
         <span v-if="r.reason"> · {{ r.reason.replaceAll('_',' ') }}</span>
         <span v-if="r.auditId"> · Audit #{{ r.auditId }}</span>
         <details v-if="r.diagnoses?.length"><summary>Proposed diagnosis order</summary>
