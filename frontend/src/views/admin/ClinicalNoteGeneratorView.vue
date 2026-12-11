@@ -3760,10 +3760,7 @@ const quickSessionServiceCodeValue = computed(() => {
   if (code === '90834' && Number(billingPrimaryUnits.value) >= 2) return EXTENDED_ENCOUNTER_CODE;
   return code;
 });
-const sessionPayerLabel = computed(() => {
-  const c = selectedClient.value || {};
-  return String(c.primary_insurer_name || c.insurance_type_label || c.payer_name || '').trim();
-});
+const sessionPayerLabel = ref('');
 function onQuickSessionServiceCode(code, minutes = null) {
   const raw = String(code || '').trim().toUpperCase();
   if (!raw) return;
@@ -4744,6 +4741,16 @@ const viewingChartNote = ref(null);
 /** Chart note id for read-only signed / chart copy view (independent of draft outputObj). */
 const signedNoteDetail = ref(null);
 const signedNoteViewerId = ref(null);
+let payerLabelRequest=0;
+watch([effectiveClientId,dateOfService,signedNoteViewerId],async ([clientId,serviceDate,signedId])=>{
+  const request=++payerLabelRequest;
+  sessionPayerLabel.value='';
+  if(!clientId || !serviceDate || signedId)return;
+  try {
+    const {data}=await api.get(`/clients/${clientId}/care-insurance-labels`,{params:{serviceDate},skipGlobalLoading:true});
+    if(request===payerLabelRequest)sessionPayerLabel.value=data.primaryPayer || 'No primary payer confirmed for this date';
+  }catch{if(request===payerLabelRequest)sessionPayerLabel.value='Payer unavailable for this date';}
+},{immediate:true});
 const signedNoteViewerAgencyId = ref(null);
 const viewingChartNoteIsSigned = computed(() => Boolean(
   viewingChartNote.value?.providerSignedAt

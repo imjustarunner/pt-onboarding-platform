@@ -11,10 +11,15 @@ test('insurance follow-up and split liabilities stay scoped through real SQL tra
   const [tables]=await db.query('SHOW TABLES');await db.query('SET FOREIGN_KEY_CHECKS=0');for(const t of tables)await db.query(`DROP TABLE \`${Object.values(t)[0]}\``);await db.query('SET FOREIGN_KEY_CHECKS=1');
   // Synthetic fixture only. This guard and local-only database prevent live-data tests.
   let fixture=await readFile(new URL('../../../fixtures/family-billing-security.sql',import.meta.url),'utf8');fixture=fixture.slice(fixture.indexOf('CREATE TABLE agencies'));await db.query(fixture);
-  for(const file of ['613_guardian_insurance_payment.sql','1413_private_family_billing.sql','1414_family_receivables_and_workflows.sql','1832_client_billing_account_setup.sql','1833_guest_invoice_payments.sql','1745_copay_receipts_and_credits.sql','1486_client_coverage_verification.sql','1790_stedi_insurance_discovery.sql','1520_guardian_shared_billing.sql','1640_insurance_followups_and_payer_shares.sql','1687_dependent_portal_access.sql','1688_client_portal_independence.sql'])await db.query(await readFile(new URL(`../../../../database/migrations/${file}`,import.meta.url),'utf8'));
-  await db.query(`ALTER TABLE agencies ADD slug VARCHAR(100),ADD portal_url VARCHAR(100),ADD is_active BOOLEAN DEFAULT 1,ADD is_archived BOOLEAN DEFAULT 0,ADD organization_type VARCHAR(20) DEFAULT 'agency',ADD feature_flags JSON;
+  for(const file of ['613_guardian_insurance_payment.sql','1413_private_family_billing.sql','1414_family_receivables_and_workflows.sql','1832_client_billing_account_setup.sql','1833_guest_invoice_payments.sql','1745_copay_receipts_and_credits.sql','1486_client_coverage_verification.sql','1790_stedi_insurance_discovery.sql','1520_guardian_shared_billing.sql','1640_insurance_followups_and_payer_shares.sql','1687_dependent_portal_access.sql','1688_client_portal_independence.sql','1658_intake_eligibility_jobs.sql','1488_eligibility_automation.sql','1962_insurance_card_review_receipts.sql'])await db.query(await readFile(new URL(`../../../../database/migrations/${file}`,import.meta.url),'utf8'));
+  await db.query(`ALTER TABLE agencies ADD account_owner_user_id INT,ADD slug VARCHAR(100),ADD portal_url VARCHAR(100),ADD is_active BOOLEAN DEFAULT 1,ADD is_archived BOOLEAN DEFAULT 0,ADD organization_type VARCHAR(20) DEFAULT 'agency',ADD feature_flags JSON;
    ALTER TABLE users ADD email VARCHAR(100),ADD status VARCHAR(30) DEFAULT 'ACTIVE',ADD is_active BOOLEAN DEFAULT 1,ADD is_archived BOOLEAN DEFAULT 0,ADD is_demo BOOLEAN DEFAULT 0;
    ALTER TABLE clients ADD date_of_birth DATE,ADD status VARCHAR(30) DEFAULT 'ACTIVE',ADD compliance_archived_at DATETIME,ADD insurance_type_id INT;
+   CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN,has_billing_access BOOLEAN);
+   INSERT INTO user_agencies VALUES(99,1,1,1),(98,1,1,1);
+   CREATE TABLE support_tickets(id INT AUTO_INCREMENT PRIMARY KEY,school_organization_id INT,agency_id INT,created_by_user_id INT,created_by_source_key VARCHAR(64),claimed_by_user_id INT,claimed_at DATETIME,subject VARCHAR(255),question TEXT,status VARCHAR(32),target_scope VARCHAR(20));
+   CREATE TABLE notifications(id INT AUTO_INCREMENT PRIMARY KEY,type VARCHAR(64),severity VARCHAR(16),title VARCHAR(255),message TEXT,user_id INT,agency_id INT,related_entity_type VARCHAR(50),related_entity_id INT,actor_user_id INT,audience_json JSON,actor_source VARCHAR(64));
+   CREATE TABLE medical_payer_setup_requests(id BIGINT PRIMARY KEY,agency_id INT,payer_name VARCHAR(255),created_at DATETIME,archived_at DATETIME);
    CREATE TABLE insurance_types(id INT PRIMARY KEY,insurance_key VARCHAR(64),label VARCHAR(255));
    CREATE TABLE intake_links(id INT PRIMARY KEY,scope_type VARCHAR(32),organization_id INT,form_type VARCHAR(32),master_channel VARCHAR(32));
    CREATE TABLE intake_submissions(id INT PRIMARY KEY,intake_link_id INT,guardian_user_id INT,client_id INT,status VARCHAR(32),submitted_at DATETIME);
@@ -46,12 +51,12 @@ test('insurance follow-up and split liabilities stay scoped through real SQL tra
   await db.execute('DELETE FROM client_billing_payers WHERE guardian_user_id=10');
   assert.equal((await listCardTasks({agencyId:1,userId:10})).length,1);
   const saved=[];const file={mimetype:'application/pdf',buffer:Buffer.from('%PDF-1.7 synthetic'),originalname:'synthetic.pdf'};
-  const deps={storage:{getGCSBucket:async()=>({name:'private-fixture',file:key=>({save:async(...args)=>saved.push({key,args})})})},crypto:{isConfigured:()=>true,encryptBuffer:async()=>({encryptedBuffer:Buffer.from('encrypted'),encryptionKeyId:'synthetic',encryptionWrappedKeyB64:'key',encryptionIvB64:'iv',encryptionAuthTagB64:'tag'})}};
+  const deps={reviewTeam:async()=>[{id:99}],storage:{getGCSBucket:async()=>({name:'private-fixture',file:key=>({save:async(...args)=>saved.push({key,args})})})},crypto:{isConfigured:()=>true,encryptBuffer:async()=>({encryptedBuffer:Buffer.from('encrypted'),encryptionKeyId:'synthetic',encryptionWrappedKeyB64:'key',encryptionIvB64:'iv',encryptionAuthTagB64:'tag'})}};
   const input={agencyId:1,userId:10,profileId,cycle:task.cycle};
   // Real SQL locks, durable review/send key and a personal reminder across sessions.
   const staffTasks=await import('../insuranceCards/staffTasks.js');
   const {INTAKE_COMMUNICATION_VERSION}=await import('../intakeCommunicationChoices.service.js');
-  const staffUser={id:99,role:'super_admin'},staffInput={agencyId:1,profileId,cycle:task.cycle};
+  const staffUser={id:99,role:'support'},staffInput={agencyId:1,profileId,cycle:task.cycle};
   let sends=0;
   // Consent is covered by the policy tests; this fixture exercises SQL locks and delivery deduplication.
   const staffDeps={reviewer:async()=>true,choices:async()=>({version:INTAKE_COMMUNICATION_VERSION,guardianUserId:10,emailPreference:'all',signatureAccepted:true,signedAt:'2026-10-01'}),agencies:async()=>[{id:1}],preferences:async()=>({channels:{email:true}}),sender:async()=>({id:11,from_email:'billing@example.invalid'}),send:async()=>{sends++;return {id:'synthetic-delivery'};}};
@@ -72,12 +77,37 @@ test('insurance follow-up and split liabilities stay scoped through real SQL tra
   await Promise.all(['secondary_front','secondary_back'].map(slot=>uploadCard({...input,slot},file,deps)));
   [task]=await listCardTasks({agencyId:1,userId:10});assert.equal(task.state,'review');assert.equal(task.missingSlots.length,0);assert.equal(saved.length,4);
   assert.ok(saved.every(x=>x.key.startsWith(`insurance-cards/1/${profileId}/`)));
+  assert.equal((await db.execute('SELECT COUNT(*) AS n FROM support_tickets WHERE claimed_by_user_id=99'))[0][0].n,1);
+  assert.equal((await db.execute('SELECT COUNT(*) AS n FROM notifications WHERE user_id=99'))[0][0].n,1);
+  const {cardReconciliation}=await import('../insuranceCards/report.js');
+  const beforeReport=await cardReconciliation(1);
+  assert.deepEqual(await cardReconciliation(1),beforeReport);
+  assert.equal(beforeReport.submissions,1);
+  assert.equal(beforeReport.counts.incompletePayer,1);
+  assert.equal(beforeReport.counts.unassigned,1);
+  await uploadCard({...input,slot:'primary_back'},file,deps);
+  assert.equal((await db.execute("SELECT COUNT(*) AS n FROM insurance_card_review_receipts"))[0][0].n,1);
+  const {reserveEligibilityUsage}=await import('../eligibilityUsage.service.js');
+  await db.execute("INSERT INTO agency_eligibility_automation (agency_id,enabled,monthly_limit,reviewer_user_id,readiness_reference) VALUES (1,1,5,99,'Synthetic QA')");
+  const reservation={agencyId:1,clientId:101,connectionId:'fixture',actorUserId:99,inquiryHash:'a'.repeat(64)};
+  const limits={env:{CLAIM_MD_ELIGIBILITY_ACCOUNT_LIMITS_JSON:'{"fixture":5}'}};
+  const overlap=await Promise.allSettled(['automatic','manual'].map(source=>reserveEligibilityUsage({...reservation,source,requestKey:'fixture-'+source},limits)));
+  assert.equal(overlap.filter(result=>result.status==='fulfilled').length,1);
+  assert.equal(overlap.find(result=>result.status==='rejected')?.reason.status,409);
+  assert.equal((await db.execute('SELECT COUNT(*) AS n FROM claimmd_eligibility_usage'))[0][0].n,1);
+  await db.execute('UPDATE agency_eligibility_automation SET enabled=0 WHERE agency_id=1');
   const fileDeps={storage:{getGCSBucket:async()=>({name:'private-fixture',file:key=>{assert.ok(key.startsWith(`insurance-cards/1/${profileId}/primary_front-`));return {download:async()=>[Buffer.from('encrypted')],getMetadata:async()=>[{metadata:{isEncrypted:'1',originalMimeType:'application/pdf',encryptionKeyId:'synthetic',encryptionWrappedKey:'key',encryptionIv:'iv',encryptionAuthTag:'tag',encryptionAad:'source-aad'}}]};}})},crypto:{decryptBuffer:async input=>{assert.equal(input.aad,'source-aad');assert.equal(input.encryptionWrappedKeyB64,'key');return file.buffer;}}};
   assert.deepEqual((await cardFile(input,'primary_front',fileDeps)).body,file.buffer);
   await assert.rejects(cardFile({...input,userId:20},'primary_front',fileDeps),e=>e.status===404);
   const [[raw]]=await db.execute('SELECT private_payload FROM guardian_insurance_profiles WHERE id=?',[profileId]);assert.ok(!JSON.stringify(raw).includes('gs://'));
   await updateCardTask({...input,staff:true,userId:99,action:'complete',reason:'Both synthetic images readable'});
   assert.equal((await listCardTasks({agencyId:1,userId:10}))[0].state,'complete');
+  await updateCardTask({...input,staff:true,userId:99,action:'complete',reason:'Repeated approval'});
+  assert.equal((await db.execute("SELECT COUNT(*) AS n FROM insurance_card_reviews WHERE action='complete'"))[0][0].n,1);
+  assert.equal((await db.execute('SELECT status FROM support_tickets'))[0][0].status,'closed');
+  const completedReport=await cardReconciliation(1);
+  assert.equal(completedReport.counts.reviewCompleted,1);
+  assert.deepEqual(await cardReconciliation(1),completedReport);
   await updateCardTask({...input,staff:true,userId:99,action:'replace',slots:['primary_back'],reason:'Synthetic glare'});
   [task]=await listCardTasks({agencyId:1,userId:10});assert.deepEqual(task.missingSlots,['primary_back']);
   await updateCardTask({...input,action:'help'});assert.equal((await listCardTasks({agencyId:1,userId:10}))[0].state,'help');
@@ -158,5 +188,36 @@ test('insurance follow-up and split liabilities stay scoped through real SQL tra
   await recordCash({agencyId:1,allocationId:allocations[0].id,payerUserId:10,amountCents:500,idempotencyKey:'synthetic-intervening-payment',actorUserId:99,note:'Synthetic test receipt'});
   assert.equal((await respondToSplit({agencyId:1,requestId:stale.requestId,userId:20,accept:true,signatureName:'Second Synthetic Parent'})).status,'cancelled');
   await db.execute('UPDATE client_guardians SET access_enabled=0 WHERE guardian_user_id=20');assert.deepEqual(await listBalances({agencyId:1,userId:20}),[]);
+  // An independent fictional practice represents records from before receipt tracking.
+  await db.query(await readFile(new URL('../../../../database/migrations/1499_medical_payer_setup_details.sql',import.meta.url),'utf8'));
+  await db.query(`INSERT INTO medical_payer_setup_requests(id,agency_id,payer_name) VALUES(9,2,'Example Health');
+    INSERT INTO medical_payer_setup_details(request_id,directory_status,claimmd_payer_id) VALUES(9,'id_match','TEST');
+    CREATE TABLE clinical_notes(id INT PRIMARY KEY,status VARCHAR(30),signed_content TEXT);
+    INSERT INTO clinical_notes VALUES(3,'signed','Fictional signed text');
+    ALTER TABLE clinical_claims ADD status VARCHAR(30);
+    INSERT INTO clinical_claims(id,agency_id,payer_name,status) VALUES(4,2,'Historical payer','submitted')`);
+  const correct={insurerName:'Example Health',memberId:'HISTORY-A',payerId:'TEST',payerCatalogId:'9'};
+  await writeClientInsurance({agencyId:2,clientId:201,primary:correct,queueEligibility:false});
+  for(const [i,memberId] of ['HISTORY-A','HISTORY-B','HISTORY-C'].entries()){
+    const [row]=await db.execute(`INSERT INTO guardian_insurance_profiles
+      (guardian_user_id,client_id,agency_id,primary_insurer_name,primary_member_id,primary_card_front_url,primary_card_back_url)
+      VALUES(10,201,2,'Example Health',?,'fictional-front','fictional-back')`,[memberId]);
+    if(i===0){
+      const cycle=cardCycle({primary:{insurerName:'Example Health',memberId}});
+      await db.execute("INSERT INTO insurance_card_followups(profile_id,agency_id,cycle_hash,state) VALUES(?,2,?,'complete')",[row.insertId,cycle]);
+      for(let n=0;n<2;n++)await db.execute("INSERT INTO insurance_card_reviews(profile_id,agency_id,actor_user_id,cycle_hash,action,evidence_encrypted) VALUES(?,2,99,?,'complete','fictional audit control')",[row.insertId,cycle]);
+    }else if(i===1)await db.execute("INSERT INTO insurance_card_followups(profile_id,agency_id,cycle_hash,state) VALUES(?,2,'old','review')",[row.insertId]);
+  }
+  const historicalSnapshot=async()=>Promise.all([
+    'SELECT * FROM clinical_notes WHERE id=3','SELECT * FROM clinical_claims WHERE id=4',
+    'SELECT billing_insurance_payload FROM clients WHERE id=201','SELECT * FROM insurance_card_followups WHERE agency_id=2 ORDER BY profile_id',
+    'SELECT * FROM insurance_card_reviews WHERE agency_id=2 ORDER BY id','SELECT * FROM insurance_card_review_receipts WHERE agency_id=2',
+    'SELECT * FROM guardian_insurance_profiles WHERE agency_id=2 ORDER BY id'
+  ].map(async sql=>(await db.query(sql))[0]));
+  const snapshot=await historicalSnapshot(),preview=await cardReconciliation(2);
+  assert.deepEqual(preview,await cardReconciliation(2));
+  assert.deepEqual(await historicalSnapshot(),snapshot);
+  assert.equal(preview.submissions,3);
+  assert.deepEqual(preview.counts,{missingReview:2,staleReview:1,duplicateReview:1,replacement:0,incompletePayer:2,unassigned:2,coverageSaved:1,reviewCompleted:1,incompleteImages:0,unlinked:0});
  }finally{await db.end();await pool.end();await clinicalPool.end();}
 });

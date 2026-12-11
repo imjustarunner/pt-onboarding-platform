@@ -6,13 +6,13 @@
       <li v-for="task in paperTasks" :key="`paper-${task.id}`"><div><strong>Process paper packet enrollment</strong><small>Support queue · Task #{{ task.id }} · Record #{{ clientId }} · {{task.packet_filename || 'Paper packet'}} · Document #{{task.document_id}} · {{dateTime(task.created_at)}} · {{task.status}}</small></div><button @click="openPaperTask(task)">Open packet task →</button></li>
       <li v-for="note in pendingNotes" :key="`note-${note.record_key || note.id}`"><div><strong>{{ note.note_status === 'none' || !note.note_status ? 'Complete session note' : 'Review and sign note' }}</strong><small>Clinical team · {{date(note.service_date)}} · {{note.note_status || 'Not started'}}</small></div><button @click="openNote(note)">Open note →</button></li>
       <template v-for="task in tasks" :key="task.profileId">
-        <li><div><strong>{{task.state==='help'?'Help with insurance card upload':task.state==='review'?'Review uploaded insurance cards':'Optional insurance card upload'}}</strong><small>{{task.state==='review'?'Billing team':'Client / guardian'}} · {{task.ownerName}} · {{task.state==='missing'?`${task.missingSlots.length} optional card side(s) not uploaded`:'Office follow-up needed'}}</small></div><button @click="cardsOpen=!cardsOpen">{{cardsOpen?'Hide':'View'}} card task</button></li>
+        <li><div><strong>{{task.state==='help'?'Help with insurance card upload':task.state==='review'?'Review uploaded insurance cards':'Optional insurance card upload'}}</strong><small>{{task.state==='review'?'Designated insurance review team':'Client / guardian'}} · {{task.ownerName}}<template v-if="task.receivedAt"> · Received {{dateTime(task.receivedAt)}}</template><template v-if="task.ticketId"> · Ticket #{{task.ticketId}}</template> · {{task.state==='missing'?`${task.missingSlots.length} optional card side(s) not uploaded`:'Office follow-up needed'}}</small></div><button @click="cardsOpen=cardsOpen===task.profileId?null:task.profileId">{{cardsOpen===task.profileId?'Hide':'View'}} card task</button></li>
         <li v-if="task.state==='missing'"><div><strong>Review and send insurance email</strong><small>{{task.snoozedUntil?`Your reminder returns ${dateTime(task.snoozedUntil)}`:task.emailBlocked||'Billing team · Ready for your review'}}</small></div><button @click="review=task">Review email →</button></li>
       </template>
     </ul>
     <p v-if="!loading&&!error&&!tasks.length&&!pendingNotes.length&&!paperTasks.length">No pending tasks are available for this client with your access.</p>
     <p v-if="more" class="muted">More policies are available. <button @click="loadMore">Load more</button></p>
-    <InsuranceCardTasks v-if="cardsOpen&&billingEnabled" :agency-id="agencyId" :client-id="clientId" staff />
+    <InsuranceCardTasks v-if="cardsOpen&&billingEnabled" :profile-id="cardsOpen" @updated="load()" :agency-id="agencyId" :client-id="clientId" staff />
     <InsuranceEmailReview v-if="review" :task="review" @done="reviewDone" />
   </section>
 </template>

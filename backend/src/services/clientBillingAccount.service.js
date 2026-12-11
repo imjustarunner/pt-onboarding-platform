@@ -18,16 +18,18 @@ export function normalizeResponsibleParty(input) {
   return { kind: input.kind, userId: input.kind === 'account' ? positiveId(input.userId) : null, contact };
 }
 
-async function billingPartyDetails(agencyId, clientId, db = pool) {
+async function billingPartyDetails(agencyId, clientId, db = pool, staff = false) {
   await requireClient(agencyId, clientId, db);
   const [[party]] = await db.execute('SELECT * FROM client_billing_responsibility_profiles WHERE agency_id=? AND client_id=?', [agencyId, clientId]);
-  const [accounts] = await db.execute(`SELECT u.id,u.first_name,u.last_name,u.email,COALESCE(u.phone_number,u.personal_phone,u.work_phone) AS phone,cg.relationship_type,cg.relationship_title,cg.access_enabled FROM client_guardians cg JOIN users u ON u.id=cg.guardian_user_id WHERE cg.client_id=? AND u.role IN ('client','client_guardian') ORDER BY cg.relationship_type='self' DESC,cg.created_at,u.id`, [clientId]);
+  const [accounts] = await db.execute(`SELECT u.id,u.first_name,u.last_name,u.email,COALESCE(u.phone_number,u.personal_phone,u.work_phone) AS phone,cg.relationship_type,cg.relationship_title,cg.access_enabled
+    ${staff?",CASE WHEN cg.relationship_type='self' THEN c.address_street ELSE u.home_street_address END AS address,CASE WHEN cg.relationship_type='self' THEN c.address_city ELSE u.home_city END AS city,CASE WHEN cg.relationship_type='self' THEN c.address_state ELSE u.home_state END AS state,CASE WHEN cg.relationship_type='self' THEN c.address_zip ELSE u.home_postal_code END AS postalCode":''}
+    FROM client_guardians cg JOIN clients c ON c.id=cg.client_id JOIN users u ON u.id=cg.guardian_user_id WHERE cg.client_id=? AND u.role IN ('client','client_guardian') ORDER BY cg.relationship_type='self' DESC,cg.created_at,u.id`, [clientId]);
   return { responsibleParty: party ? { kind: party.party_kind, userId: party.responsible_user_id, contact: decryptFamilyBilling(party.contact_encrypted, context(agencyId, clientId)), revision: party.revision } : null,
-    needsResponsibleParty: !party, accounts: accounts.map(row => ({ id: row.id, name: [row.first_name, row.last_name].filter(Boolean).join(' '), email: row.email, phone: row.phone, relationship: row.relationship_type === 'self' ? 'Client (self)' : row.relationship_title || 'Guardian', accessEnabled: !!row.access_enabled })) };
+    needsResponsibleParty: !party, accounts: accounts.map(row => ({ id: row.id, name: [row.first_name, row.last_name].filter(Boolean).join(' '), email: row.email, phone: row.phone, relationship: row.relationship_type === 'self' ? 'Client (self)' : row.relationship_title || 'Guardian', ...(staff?{address:row.address,city:row.city,state:row.state,postalCode:row.postalCode}:{}),accessEnabled: !!row.access_enabled })) };
 }
 
 export async function clientBillingAccount(agencyId, clientId, db = pool) {
-  const partyDetails = await billingPartyDetails(agencyId, clientId, db);
+  const partyDetails = await billingPartyDetails(agencyId, clientId, db,true);
   const [rates] = await db.execute('SELECT service_code AS serviceCode,amount_cents AS amountCents,price_basis AS priceBasis,revision FROM client_patient_service_rates WHERE agency_id=? AND client_id=? ORDER BY service_code', [agencyId, clientId]);
   const [services] = await db.execute('SELECT service_code AS code, description FROM agency_medical_service_codes WHERE agency_id=? AND is_active=1 ORDER BY service_code', [agencyId]);
   const proBonoServices = await TenantService.listProBonoRates(agencyId, db);

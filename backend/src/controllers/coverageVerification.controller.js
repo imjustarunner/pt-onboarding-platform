@@ -1,3 +1,4 @@
+import {policyEligibilityReadiness} from '../utils/eligibilityIdentityInputs.js';
 import pool from '../config/database.js';
 import {runMeteredCoverageCheck} from '../services/eligibilityUsage.service.js';
 import ClinicalEligibilityService from '../services/clinicalEligibility.service.js';
@@ -21,7 +22,7 @@ export async function getCoverageEvidence(req,res,next){try{
  let automaticEligibility;
  try {automaticEligibility=await clientAutomaticEligibilityStatus({...s,insurance,serviceDate,checks:evidence.checks});}
  catch {automaticEligibility={status:'unavailable',message:'Automatic verification status could not be loaded. Saved payer evidence remains available.'};}
- res.set('Cache-Control','no-store').json({...evidence,automaticEligibility,syntheticQaReviewAvailable:await syntheticQaCoverageReviewAvailable(s),blockers:coverageReviewBlockers({insurance,...evidence}),insuranceSummary:assignmentInsuranceSummary(insurance),
+ res.set('Cache-Control','no-store').json({...evidence,readiness:policyEligibilityReadiness(insurance),automaticEligibility,syntheticQaReviewAvailable:await syntheticQaCoverageReviewAvailable(s),blockers:coverageReviewBlockers({insurance,...evidence}),insuranceSummary:assignmentInsuranceSummary(insurance),
   reviewToken:coverageReviewToken({...s,...evidence,serviceDate,insurance}),readyForAssignmentReview:!missingAssignmentFields.length,missingAssignmentFields,
   ...(req.query.forAssignment==='true'||req.query.forAssignment===true?{admission:await clientCoverageAdmission(s.clientId)}:{})});
 }catch(e){next(e);}}

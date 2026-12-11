@@ -18,6 +18,7 @@ export function portalReadApi(api,{clientId,userId,agencyId}) {
     if(url==='/clinical-forms/portal' && Number(options.params?.clientId)===Number(clientId))resource='forms';
     const form=url.match(/^\/clinical-forms\/portal\/(\d+)$/);if(form){resource='form';id=form[1];}
     if(url==='/family-billing/tasks' && Number(options.params?.clientId)===Number(clientId))resource='payment-tasks';
+    if(url==='/family-billing/insurance-cards' && Number(options.params?.clientId)===Number(clientId))resource='card-receipts';
     if(url==='/family-billing/balances')resource='balances';
     if(url==='/family-billing/receipts')resource='receipts';
     let match=url.match(/^\/guardian-portal\/clients\/(\d+)\/intake-documents\/(\d+)\/download-url$/);

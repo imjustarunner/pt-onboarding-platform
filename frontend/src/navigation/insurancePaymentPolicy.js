@@ -21,6 +21,7 @@ export function applyConfiguredCarrier(policy, payer) {
     delete result.programType;
     delete result.planType;
   }
+  if(!result.programType && ['commercial','medicaid','medicare','tricare'].includes(payer.programType))result.programType=payer.programType;
   return result;
 }
 // One electronic payer route may handle multiple actual insurance policies.

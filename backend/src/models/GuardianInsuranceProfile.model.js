@@ -7,6 +7,13 @@ const context = row => `insurance:${row.agency_id}:${row.guardian_user_id}`;
 export function decodeInsuranceProfile(row) {
   if (!row) return null;
   const result = { ...row, ...(decryptFamilyBilling(row.private_payload, context(row)) || {}) };
+  // Older intake records stored these fields directly on the profile.
+  for(const slot of ['primary','secondary']){
+    if(result[slot] || !(result[slot+'_insurer_name'] || result[slot+'_member_id']))continue;
+    result[slot]={insurerName:result[slot+'_insurer_name']||'',memberId:result[slot+'_member_id']||'',
+      groupNumber:result[slot+'_group_number']||'',subscriberName:result[slot+'_subscriber_name']||'',
+      isMedicaid:!!Number(result[slot+'_is_medicaid'])};
+  }
   delete result.private_payload;
   return result;
 }
@@ -34,6 +41,12 @@ export default class GuardianInsuranceProfile {
     const previous = decodeInsuranceProfile(existing[0]);
     const payload = insurancePayload(data);
     for (const key of ['primary_card_front_url', 'primary_card_back_url', 'secondary_card_front_url', 'secondary_card_back_url']) if (!payload[key] && previous?.[key] && previous.primary?.memberId === payload.primary?.memberId && previous.primary?.insurerName === payload.primary?.insurerName && previous.secondary?.memberId === payload.secondary?.memberId) payload[key] = previous[key];
+    if(previous?.cardChecksums){
+      payload.cardChecksums=Object.fromEntries(Object.entries(previous.cardChecksums).filter(([slot])=>{
+        const key=slot.replace('_','_card_')+'_url';
+        return payload[key] && payload[key]===previous[key];
+      }));
+    }
     const encrypted = encryptFamilyBilling(payload, `insurance:${agencyId}:${guardianUserId}`);
     if (existing[0]) {
       await db.execute(`UPDATE guardian_insurance_profiles SET private_payload = ?, client_id = ?, intake_submission_id = COALESCE(?, intake_submission_id), ${PRIVATE_INSURANCE_COLUMNS.map(c => `${c} = ${c.endsWith('_is_medicaid') ? '0' : 'NULL'}`).join(', ')} WHERE id = ? AND agency_id = ? AND guardian_user_id = ?`, [encrypted, clientId, intakeSubmissionId, existing[0].id, agencyId, guardianUserId]);

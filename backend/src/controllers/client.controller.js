@@ -129,6 +129,8 @@ function parseGcsPathToKey(gsPath) {
  * Returns the insurance card image for the most recent intake submission where it was provided.
  * This is authenticated (admin/support/provider roles) and decrypts the object if it was stored encrypted in GCS metadata.
  */
+import { isCardReviewer } from '../services/insuranceCards/scope.js';
+import { requireBillingStaff as requireCardBillingStaff } from '../services/familyLedger/policy.js';
 export const getClientInsuranceCard = async (req, res, next) => {
   try {
     const clientId = parseInt(req.params.id, 10);
@@ -140,8 +142,7 @@ export const getClientInsuranceCard = async (req, res, next) => {
     }
 
     const userRole = String(req.user?.role || '').toLowerCase();
-    const allowedRoles = ['super_admin', 'admin', 'support', 'provider', 'provider_plus'];
-    if (!allowedRoles.includes(userRole)) {
+    if (!await isCardReviewer(req.user)) {
       return res.status(403).json({ error: { message: 'Access denied' } });
     }
 
@@ -150,6 +151,7 @@ export const getClientInsuranceCard = async (req, res, next) => {
 
     const [clientRows] = await pool.execute('SELECT agency_id FROM clients WHERE id = ?', [clientId]);
     const agencyId = Number(clientRows[0]?.agency_id);
+    await requireCardBillingStaff(req.user, agencyId);
     if (userRole === 'support') await requireClientAccountSupport(req.user, clientId, agencyId);
     const coverage = await readClientInsurance(clientId, agencyId);
     const profileId = Number(req.query.profileId || coverage?.profileId || 0);
@@ -6385,8 +6387,7 @@ export const getClientClinicalResponses = async (req, res, next) => {
     if (!clientId) return res.status(400).json({ error: { message: 'Invalid client id' } });
 
     const userRole = String(req.user?.role || '').toLowerCase();
-    const allowedRoles = ['super_admin', 'admin', 'support', 'provider', 'provider_plus'];
-    if (!allowedRoles.includes(userRole)) {
+    if (!await isCardReviewer(req.user)) {
       return res.status(403).json({ error: { message: 'Access denied' } });
     }
 

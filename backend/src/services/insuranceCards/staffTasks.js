@@ -11,7 +11,7 @@ import { billingWorkspaceAgencies } from '../claimMdWorkspace.service.js';
 import { requireBillingStaff } from '../familyLedger/policy.js';
 import { billingError, positiveId, auditBilling } from '../familyBillingPolicy.service.js';
 import { isActiveBillingAgency } from '../managedBillingAccess.service.js';
-import { cardContext, refreshCardFollowup } from './service.js';
+import { cardContext, refreshCardFollowup, readCardProgress } from './service.js';
 import { reminderOrdinal } from './policy.js';
 import { scanOrderedReviewPage } from './orderedReviewPage.js';
 import { guardianReminderPreferences } from '../guardianAppointments.service.js';
@@ -50,7 +50,8 @@ async function authorize(user, agencyId, deps, db = deps.db) {
 
 export async function listStaffCardTasks(user, query = {}, overrides = {}) {
   const deps = depsFor(overrides);
-  if (!await deps.reviewer(user, deps.db)) return { rows: [], nextAfter: null };
+  const canReview=await deps.reviewer(user,deps.db);
+  if(!canReview && (!query.agencyId || !query.clientId || query.dueOnly))return {rows:[],nextAfter:null};
   const organizations = await deps.agencies(user);
   const agencyId = query.agencyId ? positiveId(query.agencyId) : null;
   if (agencyId && !organizations.some(a => Number(a.id) === agencyId)) throw billingError(403, 'Billing access is required for this agency.');
@@ -70,9 +71,15 @@ export async function listStaffCardTasks(user, query = {}, overrides = {}) {
   const evaluateProfile = async (profile) => {
     try {
       const context = await deps.context({ agencyId: profile.agency_id, profileId: profile.id, staff: true }, deps.db);
-      if (context.followupEligible !== true || isDemo(context.profile)) return null;
+      if ((!context.followupEligible && !(context.submittedForReview && !dueOnly)) || isDemo(context.profile)) return null;
       if (clientId && !context.clients.some(c => Number(c.id) === clientId)) return null;
-      const p = await deps.refresh(context, deps.db);
+      if(!canReview){
+        await deps.authorize(user,profile.agency_id,deps.db);
+        const p=await readCardProgress(context,deps.db);
+        if(p.state!=='review')return null;
+        return {profileId:profile.id,agencyId:profile.agency_id,state:p.state,receivedAt:p.receivedAt,clients:context.clients.filter(c=>Number(c.id)===clientId).map(c=>({id:c.id,name:c.full_name||c.initials}))};
+      }
+      const p = clientId && !dueOnly ? await (overrides.readProgress || readCardProgress)(context,deps.db) : await deps.refresh(context, deps.db);
       if (!['missing', 'help', 'review'].includes(p.state)) return null;
       const [[deliveries], [[personal]]] = await Promise.all([
         deps.db.execute('SELECT id,status,ordinal,created_at FROM insurance_card_deliveries WHERE profile_id=? AND cycle_hash=? ORDER BY id DESC', [profile.id, p.cycle_hash]),
@@ -100,7 +107,7 @@ export async function listStaffCardTasks(user, query = {}, overrides = {}) {
       const reminderDue = !email.blocked && !snoozed;
       if (dueOnly && !reminderDue) return null;
       return { profileId: profile.id, agencyId: profile.agency_id, organization: agencyById.get(Number(profile.agency_id)),
-        cycle: p.cycle_hash, state: p.state, ownerName: [context.profile.first_name, context.profile.last_name].filter(Boolean).join(' '),
+        cycle: p.cycle_hash, state: p.state, receivedAt:p.receivedAt || null, ticketId:p.ticketId || null, ownerName: [context.profile.first_name, context.profile.last_name].filter(Boolean).join(' '),
         clients: context.clients.map(c => ({ id: c.id, name: c.full_name || c.initials })),
         missingSlots: p.missingSlots, slots: p.slots, delivery: deliveries[0] || null,
         emailBlocked: email.blocked, snoozedUntil: snoozed ? personal.snoozed_until : null, reminderDue };

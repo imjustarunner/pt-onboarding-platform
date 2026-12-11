@@ -25,6 +25,7 @@ export async function clientInsurancePayers(agencyId, db) {
     const colorado = isMedicaid && (row.claimmd_payer_id === 'COCHA' || names.some(name => /colorado|\bccha\b/i.test(name)));
     return {id: row.sharedDirectory?row.id:Number(row.id), sharedDirectory:row.sharedDirectory===true, sourcePayerId: row.source_payer_id || null, name: row.sharedDirectory ? (row.directory_name || snapshot.payer_name || row.payer_name) : (row.payer_name || row.directory_name), names, payerId: row.claimmd_payer_id,
       eligibilityPayerId: colorado ? 'SKCO0' : row.claimmd_payer_id, isMedicaid,
+      programType:['commercial','medicaid','tricare','medicare'].includes(String(snapshot.payer_type||'').toLowerCase())?String(snapshot.payer_type).toLowerCase():isMedicaid?'medicaid':null,
       directoryName:row.directory_name || snapshot.payer_name || row.payer_name,
       directoryCheckedAt:row.directory_checked_at || null,
       claimsSupport:snapshot['1500_claims'] || 'unknown',eligibilitySupport:snapshot.eligibility || 'unknown'};

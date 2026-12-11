@@ -137,7 +137,7 @@ class Notification {
     }
   }
 
-  static async create(notificationData) {
+  static async create(notificationData, db = pool) {
     const {
       type,
       severity = 'warning',
@@ -163,7 +163,7 @@ class Notification {
       );
     }
 
-    const [result] = await pool.execute(
+    const [result] = await db.execute(
       `INSERT INTO notifications 
        (type, severity, title, message, audience_json, user_id, agency_id, related_entity_type, related_entity_id, actor_user_id, actor_source)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -182,11 +182,11 @@ class Notification {
       ]
     );
 
-    return this.findById(result.insertId);
+    return this.findById(result.insertId, db);
   }
 
-  static async findById(id) {
-    const [rows] = await pool.execute(
+  static async findById(id, db = pool) {
+    const [rows] = await db.execute(
       'SELECT * FROM notifications WHERE id = ?',
       [id]
     );

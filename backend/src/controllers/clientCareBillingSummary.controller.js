@@ -1,3 +1,4 @@
+import {primaryPayerOnDate} from '../utils/primaryPayerOnDate.js';
 import pool from '../config/database.js';
 import { readClientInsurance } from '../services/clientInsurance.service.js';
 import { hasMedicaidCoverage, policyIsMedicaid } from '../utils/insurancePaymentPolicy.js';
@@ -23,7 +24,10 @@ export async function getClientCareInsuranceLabels(req,res,next){try{
   return {insurerName:policy.insurerName,programType};
  });
  await logClientAccess(req,client.id,'view_care_insurance_labels');
- res.set('Cache-Control','no-store').json({policies});
+ const serviceDate=req.query?.serviceDate;
+ if(serviceDate && (!/^\d{4}-\d{2}-\d{2}$/.test(serviceDate) || !Number.isFinite(Date.parse(serviceDate)) || new Date(serviceDate).toISOString().slice(0,10)!==serviceDate))return res.status(400).json({error:{message:'Choose a valid service date.'}});
+ const dated=serviceDate?{primaryPayer:primaryPayerOnDate(insurance?.primary,serviceDate,client.primary_insurer_name||client.insurance_type_label)}:{};
+ res.set('Cache-Control','no-store').json({policies,...dated});
 }catch(error){next(error);}}
 export async function getClientCoverageAdmission(req,res,next){try{
  const client=await Client.findById(req.params.id);

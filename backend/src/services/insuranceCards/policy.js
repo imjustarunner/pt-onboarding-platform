@@ -6,6 +6,8 @@ export const cardCycle = profile => crypto.createHash('sha256').update(JSON.stri
   const p=profile[slot] || {};
   return [p.insurerName||'',p.memberId||'',p.groupNumber||'',p.effectiveDate||'',p.terminationDate||'',policyIsMedicaid(p)];
 }))).digest('hex');
+export const reviewVersion = profile => crypto.createHash('sha256')
+  .update(JSON.stringify([cardCycle(profile),...CARD_SLOTS.map(slot=>profile[cardUrlKey(slot)]||'')])).digest('hex');
 // Images help reconciliation but never prevent intake or coverage verification.
 export function requiredCardSlots() { return []; }
 export function encouragedCardSlots(profile, now=new Date()) {
@@ -23,8 +25,9 @@ export function cardProgress(profile, followup={}, now=new Date(), coverageVerif
   const rejected=same?parse(followup.rejected_slots_json,[]):[];
   const encouraged=followupEligible ? encouragedCardSlots(profile,now) : [];
   const missing=encouraged.filter(slot=>!profile[cardUrlKey(slot)] || rejected.includes(slot));
-  const state=coverageVerified||!encouraged.length?'not_required':same&&followup.state==='waived'?'waived':missing.length?(same&&followup.state==='help'?'help':'missing'):same&&followup.state==='complete'?'complete':'review';
-  return {state,coverageVerified,requiredSlots:[],encouragedSlots:encouraged,missingSlots:coverageVerified?[]:missing,slots:Object.fromEntries(CARD_SLOTS.map(slot=>[slot,{received:!!profile[cardUrlKey(slot)],needsReplacement:encouraged.includes(slot)&&!coverageVerified&&rejected.includes(slot),required:false,encouraged:encouraged.includes(slot)}]))};
+  const suppress=(!encouraged.length || coverageVerified && missing.length>0 && !rejected.length);
+  const state=suppress?'not_required':same&&followup.state==='waived'?'waived':missing.length?(same&&followup.state==='help'?'help':'missing'):same&&followup.state==='complete'?'complete':'review';
+  return {state,coverageVerified,requiredSlots:[],encouragedSlots:encouraged,missingSlots:suppress?[]:missing,slots:Object.fromEntries(CARD_SLOTS.map(slot=>[slot,{received:!!profile[cardUrlKey(slot)],needsReplacement:encouraged.includes(slot)&&!suppress&&rejected.includes(slot),required:false,encouraged:encouraged.includes(slot)}]))};
 }
 /** Verification applies only to unchanged coverage, and to every recorded
  * policy. A newer failed/ambiguous check invalidates a previous positive result. */

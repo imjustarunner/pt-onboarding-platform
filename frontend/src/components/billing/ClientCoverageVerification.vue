@@ -3,11 +3,20 @@
   <h4>Insurance verification</h4>
   <p>Verify both policies for the visit date, then resolve payer order. Medicaid eligibility alone does not rule out other insurance or guarantee payment.</p>
   <div class="verification-controls"><label>Date of service <input v-model="reviewDate" type="date" :disabled="busy || !!serviceDate" @change="load" /></label>
+  <p v-if="!reviewDate">Choose the date of service above to check eligibility.</p>
   <p v-if="serviceDate">This verification applies to the claim’s date of service, {{ formatBillingDate(reviewDate) }}.</p>
   <button type="button" :disabled="busy" @click="load">Load verification history</button>
-  <label>Billing office <select v-model="officeId" :disabled="busy || officesLoading"><option value="">Select</option><option v-for="office in offices" :key="office.id" :value="office.id">{{ office.name }} · {{ office.practice_npi }}</option></select></label>
+  <label>Billing office <select v-model="officeId" :disabled="busy || officesLoading"><option value="">Select</option><option v-for="office in offices" :key="office.id" :value="office.id" :disabled="!!office.configuration_error || !office.practice_npi">{{ office.name }} · {{ office.practice_npi }}</option></select></label>
+  <p v-if="!officesLoading && !officeId">Select a configured billing office above. Billing administrators can correct the office’s billing identity in payer setup.</p>
   <label>Lookup method <select v-model="lookupMode" :disabled="busy || officesLoading"><option value="member_id">Saved member ID and identity</option><option value="demographics">Colorado Medicaid: member name and date of birth</option></select></label>
-  <button v-for="slot in ['primary','secondary']" :key="slot" type="button" :disabled="busy || officesLoading || !officeId || automaticPending" @click="check(slot)">Check {{ slot }} eligibility</button></div>
+  <template v-for="item in (evidence.readiness || [])" :key="item.slot"><section :aria-label="`${item.slot} eligibility readiness`">
+    <strong>{{item.slot}} coverage · {{item.fields.length?'Needs details':'Identity ready'}}</strong>
+    <button v-for="field in item.fields" :key="field.key" type="button" @click="editField(field)">Complete {{field.label}}</button>
+  </section></template>
+  <p v-if="lookupMode==='demographics' && evidence.readiness?.some(row=>!row.colorado)">For a non-Colorado Medicaid policy, choose “Saved member ID and identity” above.</p>
+  <p v-if="unsaved || localDirty" role="status">Save your insurance edits before checking eligibility.</p>
+  <button v-for="slot in (evidence.readiness?.map(row=>row.slot) || ['primary','secondary'])" :key="slot" type="button" :disabled="busy || officesLoading || !reviewDate || !officeId || automaticPending || unsaved || localDirty || blocked(slot)" @click="check(slot)">Check {{ slot }} eligibility</button></div>
+  <component :is="CorrectionEditor" v-if="correction" :client-id="clientId" :agency-id="agencyId" :target-field="correction" start-open :show-related-reviews="false" @dirty="localDirty=$event" @saved="load()" />
   <p class="verification-help">Check primary and secondary coverage separately. For Colorado Medicaid, an ID listed under another holder is skipped; the lookup uses the client’s legal name and birth date. Save insurance details before checking. Claim.MD uses this organization’s selected billing identity. A payer may require a separate eligibility route or enrollment. Billing can document payer-portal or phone verification when electronic checks are unavailable.</p>
   <section v-if="evidence.automaticEligibility" class="automatic-status" aria-label="Automatic insurance verification"><strong>Automatic verification</strong><p>{{ evidence.automaticEligibility.message }}</p><ul v-if="evidence.automaticEligibility.missing?.length"><li v-for="item in evidence.automaticEligibility.missing" :key="item.slot">{{ item.slot === 'primary' ? 'Primary' : 'Secondary' }}: {{ item.message }}</li></ul></section>
   <div class="verification-feedback" aria-live="polite"><p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p><p v-if="checkingSlot" role="status">Checking {{ checkingSlot }} coverage through Claim.MD…</p></div>
@@ -44,12 +53,16 @@
  </section>
 </template>
 <script setup>
-import {ref,computed,watch,onMounted,onBeforeUnmount} from 'vue';
+import {defineAsyncComponent,ref,computed,watch,onMounted,onBeforeUnmount} from 'vue';
 import api from '../../services/api.js';
 import { formatBillingDate,formatBillingTimestamp } from '../../utils/billingReviewDisplay.js';
 import EligibilityBenefitsSummary from './EligibilityBenefitsSummary.vue';
-const props=defineProps({clientId:[Number,String],agencyId:[Number,String],serviceDate:String,billingOfficeId:[Number,String]});
-const emit=defineEmits(['saved','checked']);
+const props=defineProps({clientId:[Number,String],agencyId:[Number,String],serviceDate:String,billingOfficeId:[Number,String],canEditPolicy:Boolean,unsaved:Boolean});
+const emit=defineEmits(['saved','checked','edit-field']);
+const CorrectionEditor=defineAsyncComponent(()=>import('./ClientInsuranceEditor.vue'));
+const correction=ref(null),localDirty=ref(false);
+function editField(field){if(props.canEditPolicy)emit('edit-field',field);else correction.value={...field};}
+const blocked=slot=>{const row=evidence.value.readiness?.find(item=>item.slot===slot);return row && (row.fields?.length>0 || lookupMode.value==='demographics' && !row.colorado);};
 const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Denver'});
 const reviewDate=ref(props.serviceDate?.slice(0,10)||today()),officeId=ref(props.billingOfficeId||''),offices=ref([]),error=ref(''),notice=ref(''),evidence=ref({checks:[],blockers:[]});
 const coverageLoading=ref(false),coverageReady=ref(false),hasCoverageData=ref(false),officesLoading=ref(false),saving=ref(false),checkingSlot=ref('');
@@ -88,11 +101,12 @@ async function load({resetReview=false,keepNotice=false,background=false}={}){
  finally{if(g===generation)coverageLoading.value=false;}
 }
 async function check(slot){
- if(busy.value||officesLoading.value||!officeId.value||!coverageReady.value||automaticPending.value)return;
+ if(busy.value||officesLoading.value||!reviewDate.value||!officeId.value||!coverageReady.value||automaticPending.value||props.unsaved||localDirty.value||blocked(slot))return;
  const current=context();clearTimeout(pollTimer);saving.value=true;checkingSlot.value=slot;error.value='';notice.value='';
  try{
   const {data}=await api.post(`${base()}/check`,{agencyId:props.agencyId,billingOfficeId:officeId.value,serviceDate:reviewDate.value,slot,lookupMode:lookupMode.value,requestKey:crypto.randomUUID()},{skipGlobalLoading:true});
   if(current!==context())return;await load();
+  if(current===context())historyOpen.value=true;
   if(current===context())notice.value=data.processingWarning||(data.followUpTaskId?`Billing follow-up task #${data.followUpTaskId} is in the shared insurance verification queue.`:'Payer response saved. Review the coverage findings below.');
  }catch(e){
   if(current!==context())return;
@@ -113,7 +127,7 @@ async function review(){
  finally{if(current===context()){saving.value=false;poll();}}
 }
 defineExpose({refresh:({insuranceChanged=false}={})=>load({resetReview:insuranceChanged})});
-watch(()=>[props.clientId,props.agencyId,props.serviceDate],()=>{generation++;reviewDate.value=props.serviceDate?.slice(0,10)||today();officeId.value=props.billingOfficeId||'';saving.value=false;checkingSlot.value='';loadedContext='';load();});
+watch(()=>[props.clientId,props.agencyId,props.serviceDate],()=>{generation++;correction.value=null;localDirty.value=false;reviewDate.value=props.serviceDate?.slice(0,10)||today();officeId.value=props.billingOfficeId||'';saving.value=false;checkingSlot.value='';loadedContext='';load();});
 watch(()=>props.billingOfficeId,value=>{if(value)officeId.value=value;});
 onMounted(load);onBeforeUnmount(()=>{generation++;officeGeneration++;clearTimeout(pollTimer);});
 </script>

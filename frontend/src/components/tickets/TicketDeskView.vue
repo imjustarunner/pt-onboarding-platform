@@ -222,6 +222,7 @@
               <div v-if="websiteTicket(selected)" class="website-ticket-brand" :style="{borderLeft: `5px solid ${ticketAgencyColor(selected)}`}"><img v-if="ticketAgencyLogo(selected)" :src="ticketAgencyLogo(selected)" alt="" />{{ selected.website_name || selected.agency_name }} · Website inquiry</div>
               <div class="detail-id">Ticket #{{ selected.id }}</div>
               <h3 class="detail-subject">{{ selected.subject || 'Client message' }}</h3>
+              <a v-if="selected.created_by_source_key === 'insurance_card_review'" :href="`/admin/medical-billing?agencyId=${selected.agency_id}&amp;cardTicketId=${selected.id}`">Open insurance card review</a>
               <p v-if="selected.created_by_source_key === 'auricwell_records_request'">Support coordinates follow-up only. Keep medical records and identity evidence in AuricWell.
                 <a v-if="recordsRequestQueueUrl(selected)" :href="recordsRequestQueueUrl(selected)" target="_blank" rel="noopener noreferrer">Open in AuricWell — Records Manager access required</a>
               </p>
@@ -1153,7 +1154,7 @@ const canClaim = computed(() =>
   peopleOpsCanWork.value ?? ['admin','support','super_admin'].includes(role.value)
 );
 const canClose = computed(() =>
-  peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || agencyStore.currentAgency?.id, role.value)
+  selected.value?.created_by_source_key !== 'insurance_card_review' && (peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || agencyStore.currentAgency?.id, role.value))
 );
 const canInternal = computed(() =>
   peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || agencyStore.currentAgency?.id, role.value)
@@ -1162,7 +1163,7 @@ const canSetPriority = computed(() =>
   peopleOpsCanWork.value ?? ['admin', 'support', 'super_admin', 'clinical_practice_assistant'].includes(role.value)
 );
 const canAnswer = computed(() =>
-  peopleOpsCanWork.value ?? ['admin', 'support', 'super_admin'].includes(role.value)
+  selected.value?.created_by_source_key !== 'insurance_card_review' && (peopleOpsCanWork.value ?? ['admin', 'support', 'super_admin'].includes(role.value))
 );
 const canSelectSharedSender = computed(() => peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || props.agencyId || agencyStore.currentAgency?.id, role.value));
 const isEmailTicket = computed(() =>

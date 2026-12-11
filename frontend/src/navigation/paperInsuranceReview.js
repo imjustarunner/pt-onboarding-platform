@@ -74,7 +74,8 @@ export function paperCoverageFromCandidate(parsed, patient) {
 }
 
 export function matchConfiguredPayer(policy, payers = []) {
-  const matches = payers.filter(payer => (payer.names || [payer.name]).some(name => nameKey(name) === nameKey(policy?.insurerName))
+  const terms=[policy?.insurerName,policy?.planName].map(nameKey).filter(term=>term && !['commercial','medicaid','medicare','tricare','insurance','unknown'].includes(term));
+  const matches = payers.filter(payer => !payer.archived_at && payer.active!==false && (!policy?.payerCatalogId||String(payer.id)===String(policy.payerCatalogId)) && [payer.name,...(payer.names || [])].some(name => terms.includes(nameKey(name)))
     && (!policy?.payerId || policy.payerId === payer.payerId));
   return matches.length === 1 ? matches[0] : null;
 }

@@ -316,15 +316,7 @@
                 <div v-for="field in section.fields" :key="field.key" class="ov-row">
                   <div class="ov-row-label">{{ field.label }}</div>
                   <div class="ov-row-value" style="white-space: pre-wrap;">
-                    <button
-                      v-if="isInsuranceCardField(field) && !clinicalEditing"
-                      type="button"
-                      class="cc-btn-soft"
-                      style="width: auto;"
-                      @click="viewInsuranceCard(clientId, insuranceSlotFromFieldKey(field.key))"
-                    >
-                      View card
-                    </button>
+                    <PrivateCardButton v-if="isInsuranceCardField(field) && !clinicalEditing" :key="`${agencyId}:${clientId}:${field.key}`" :client-id="clientId" :slot-name="insuranceSlotFromFieldKey(field.key)" />
                     <textarea
                       v-else-if="clinicalEditing && canEditClinicalField(field)"
                       v-model="clinicalEditForm[field.key]"
@@ -407,6 +399,7 @@
 </template>
 
 <script setup>
+import PrivateCardButton from '../../billing/PrivateCardButton.vue';
 import { formatAuditTimestamp } from '../../../utils/formatDate.js';
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue';
 import { useClientClinicalResponses } from '../../../composables/useClientClinicalResponses.js';
@@ -613,7 +606,6 @@ const {
   goalsPreview,
   clinicalSummaryText,
   riskLevelLabel,
-  viewInsuranceCard,
   insuranceSlotFromFieldKey,
   isInsuranceCardField
 } = clinical;

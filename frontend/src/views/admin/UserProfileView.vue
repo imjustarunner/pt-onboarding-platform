@@ -2805,25 +2805,6 @@ const isInsuranceCardField = (field) => {
   return !!slot && String(field?.value || '').trim().toLowerCase().startsWith('gs://');
 };
 
-const viewInsuranceCard = async (clientId, slot) => {
-  const cid = Number(clientId || 0);
-  if (!cid || !slot) return;
-  try {
-    const r = await api.get(`/clients/${cid}/insurance-card`, {
-      params: { slot },
-      responseType: 'blob'
-    });
-    const contentType = r?.headers?.['content-type'] || 'application/octet-stream';
-    const blob = new Blob([r.data], { type: contentType });
-    const url = URL.createObjectURL(blob);
-    window.open(url, '_blank', 'noopener');
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } catch (e) {
-    // Best-effort: fall back to copying the raw stored path
-    console.error('[guardian insurance] view failed', e?.response?.data?.error?.message || e?.message || e);
-  }
-};
-
 const profilePhotoInput = ref(null);
 const photoUploading = ref(false);
 const photoError = ref('');

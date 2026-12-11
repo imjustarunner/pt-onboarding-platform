@@ -1,4 +1,5 @@
 import { readChartRecord } from '../services/clientChartRecordRead.service.js';
+import {isCardReviewer} from '../services/insuranceCards/scope.js';
 import pool from '../config/database.js';
 import ClientPhiDocument from '../models/ClientPhiDocument.model.js';
 import {coverageInsuranceFingerprint as coverageFingerprint} from '../utils/paperInsuranceReviewGate.js';
@@ -45,7 +46,7 @@ async function getInsurance(req,res,next,support=false) {
     const eligibilityStatus=await paperInsuranceStatus({...c,insurance,findings},pool);
     const insuranceHandoff = support ? null : (await readChartRecord(c, 'insuranceHandoff')).value;
     await auditBilling({...c,userId:req.user.id,action:'staff_view_insurance'});
-    res.set('Cache-Control','no-store').json({insurance:support?supportInsurance(insurance):insurance,policies,demographics,payers,paperCoverage,eligibilityStatus,...(support?{}:{insuranceHandoff,insuranceFingerprint:coverageFingerprint(insurance),missingClaimFields:claimInsuranceIssues(insurance?.primary),eligibilityFindings:findings})});
+    res.set('Cache-Control','no-store').json({canReviewCards:!support && await isCardReviewer(req.user),insurance:support?supportInsurance(insurance):insurance,policies,demographics,payers,paperCoverage,eligibilityStatus,...(support?{}:{insuranceHandoff,insuranceFingerprint:coverageFingerprint(insurance),missingClaimFields:claimInsuranceIssues(insurance?.primary),eligibilityFindings:findings})});
   } catch(e){next(e);}
 }
 async function saveInsurance(req,res,next,support=false) {
@@ -87,7 +88,7 @@ async function saveInsurance(req,res,next,support=false) {
     await auditBilling({...c,userId:req.user.id,action:'staff_update_insurance'});
     if(billingRecheck)await auditBilling({...c,userId:req.user.id,action:'billing_recheck_submitted_paper_insurance',objectId:paperDocumentId});
     const eligibilityQueueWarning=insurance.eligibilityQueueWarning||null,automaticEligibility=insurance.automaticEligibility||(insurance.paperReviewRequired&&!paperInsuranceIsReviewed(insurance)?{status:'awaiting_paper_review'}:null);
-    res.set('Cache-Control','no-store').json({insurance:support?supportInsurance(insurance):insurance,eligibilityQueueWarning,automaticEligibility,...(support?{}:{missingClaimFields:claimInsuranceIssues(insurance.primary)})});
+    res.set('Cache-Control','no-store').json({canReviewCards:!support && await isCardReviewer(req.user),insurance:support?supportInsurance(insurance):insurance,eligibilityQueueWarning,automaticEligibility,...(support?{}:{missingClaimFields:claimInsuranceIssues(insurance.primary)})});
   } catch(e){next(e);}
 }
 

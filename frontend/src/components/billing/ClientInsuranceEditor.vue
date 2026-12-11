@@ -1,8 +1,8 @@
 <template>
-  <section v-if="canSeeBilling || accountSupport" class="client-insurance-editor">
+  <section ref="editorRoot" v-if="canSeeBilling || accountSupport" class="client-insurance-editor">
     <h4>{{ profileLayout ? 'Insurance and benefits' : isPaper ? 'Insurance details' : assignmentReview ? 'Edit saved insurance details' : canSeeBilling ? 'Insurance and claim identity' : 'Insurance information' }}</h4>
     <button v-if="!opened" class="btn btn-secondary" type="button" @click="load">Review private insurance details</button>
-    <p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="error && !opened" role="alert">{{ error }}</p><p v-if="notice && !opened" role="status">{{ notice }}</p>
     <p v-if="insuranceLoading" role="status">Loading insurance and saved verification results…</p>
     <details v-if="opened && canSeeBilling && Object.keys(insuranceHandoff).length" class="insurance-handoff">
       <summary>Insurance sent to Billing from records import</summary>
@@ -20,6 +20,7 @@
       <p>Policy details, a returned coverage response, and billing approval are tracked separately. A successful coverage check does not finish payer-order review.</p>
      </section>
     </template>
+    <ResponsibleBillingParty v-if="reviewProfileId && canSeeBilling" :agency-id="agencyId" :client-id="clientId" staff />
     <form v-if="opened && draft" v-show="!profileLayout || activePanel==='details'" novalidate @submit.prevent="save">
       <fieldset class="insurance-edit-fields" :disabled="busy || insuranceLoading">
       <p class="insurance-help">Save partial information at any time. Review details copied from Demographics against the insurance card.<template v-if="canSeeBilling"> Missing claim fields prevent submission, not saving.</template><template v-else> The billing team reviews coverage before preparing claims.</template></p>
@@ -39,17 +40,31 @@
         <article v-for="policy in policies" :key="policy.id" class="coverage-evidence">
           <strong>{{ policy.submittedBy }} · {{ policy.primary.insurerName || 'Submitted policy' }}</strong>
           <p v-if="policy.secondary">Additional submitted coverage: {{ policy.secondary.insurerName }}</p>
-          <div class="evidence-actions"><button v-for="slot in evidenceSlots(policy)" :key="slot" type="button" class="btn btn-secondary" @click="downloadEvidence(policy.id,slot)">View {{ slot.replaceAll('_',' ') }} card</button></div>
+          <div class="evidence-actions"><button v-for="slot in evidenceSlots(policy)" :key="slot" type="button" class="btn btn-secondary" v-show="canReviewCards" @click="viewEvidence(policy.id,slot)">View {{ slot.replaceAll('_',' ') }} card</button></div>
+          <small v-if="!canReviewCards && evidenceSlots(policy).length">Ask the designated review team to open the images.</small>
           <small v-if="!evidenceSlots(policy).length">Card images have not been uploaded for this submission.</small>
         </article>
+        <aside v-if="preview" class="evidence-preview" aria-label="Private card preview">
+          <header><strong>{{preview.slot.replaceAll('_',' ')}} card</strong> <button type="button" @click="closeEvidence">Close card preview</button></header>
+          <p v-if="preview.error" role="alert">{{preview.error}}</p><p v-else-if="!preview.url" role="status">Loading private card…</p>
+          <img v-else-if="preview.type.startsWith('image/')" :src="preview.url" alt="Submitted insurance card" />
+          <PdfPreview v-else :key="preview.url" :pdf-url="preview.url" @preview-error="preview.error='The PDF could not be displayed. Request a replacement for this side.'" />
+          <button v-if="preview.url" type="button" :disabled="reading" @click="readEvidence">{{reading?'Reading…':'Read this saved card'}}</button>
+        </aside>
+        <section v-if="proposal" aria-label="Proposed insurance details">
+          <h5>{{proposal.source}} · {{proposal.position}} coverage</h5>
+          <dl><template v-for="(value,key) in proposal.fields" :key="key"><dt>{{fieldLabel(key)}}</dt><dd>{{value}} <span v-if="draft[proposal.position]?.[key] && draft[proposal.position][key]!==value">(Current: {{draft[proposal.position][key]}})</span></dd></template></dl>
+          <button type="button" @click="applyProposal">Use submitted insurance details</button>
+          <p>Existing entries stay in place. Review any differences alongside the card.</p>
+        </section>
       </section>
       <details v-if="isPaper && paperCoverage && Object.keys(paperCoverage).length" class="paper-coverage" aria-label="Original insurance reader output">
         <summary>Original reader output — may contain errors</summary><p>Your corrected fields below are used when saving. This original read stays available for comparison with the PDF.</p>
         <article v-for="(policy,slot) in paperCoverage" :key="slot"><strong>{{ slot === 'primary' ? 'Primary' : 'Secondary' }}: {{ policy.insurerName || 'Carrier not read' }}</strong><p>Number read: {{ policy.memberId || 'Not read' }} · Holder written on packet: {{ policy.paperSubscriberName || 'Not read' }}</p></article>
       </details>
-      <details class="insurance-identity" :open="!isPaper && !profileLayout"><summary>Client identity · {{ draft.patient.firstName }} {{ draft.patient.lastName }} · {{ draft.patient.dateOfBirth }}</summary><button type="button" class="btn btn-secondary" @click="useDemographics">Fill missing fields from Demographics</button><div class="identity-fields"><label v-for="field in patientFields" :key="field.key">{{ field.label }}<input v-model="draft.patient[field.key]" :type="field.type || 'text'" maxlength="255" /></label></div></details>
-      <h5>Primary coverage</h5><InsurancePolicyFields :scope-key="`client:${clientId}:primary`" v-model="draft.primary" :payers="payers" :patient="draft.patient" :field-sources="draftDirty ? {} : fieldSources.primary" :organized="profileLayout" :paper-entry="isPaper" :require-complete="false" />
-      <label><input v-model="hasSecondary" type="checkbox" /> Secondary coverage</label><InsurancePolicyFields :scope-key="`client:${clientId}:secondary`" v-if="hasSecondary" v-model="draft.secondary" :payers="payers" :patient="draft.patient" :field-sources="draftDirty ? {} : fieldSources.secondary" :organized="profileLayout" :paper-entry="isPaper" :require-complete="false" />
+      <details class="insurance-identity" :open="!isPaper && !profileLayout"><summary>Client identity · {{ draft.patient.firstName }} {{ draft.patient.lastName }} · {{ draft.patient.dateOfBirth }}</summary><button type="button" class="btn btn-secondary" @click="useDemographics">Fill missing fields from Demographics</button><div class="identity-fields"><label v-for="field in patientFields" :key="field.key">{{ field.label }}<input :data-patient-field="field.key" v-model="draft.patient[field.key]" :type="field.type || 'text'" maxlength="255" /></label></div></details>
+      <h5>Primary coverage</h5><InsurancePolicyFields data-policy="primary" :scope-key="`client:${clientId}:primary`" v-model="draft.primary" :payers="payers" :patient="draft.patient" :field-sources="draftDirty ? {} : fieldSources.primary" :organized="profileLayout" :paper-entry="isPaper" :require-complete="false" />
+      <label><input v-model="hasSecondary" type="checkbox" /> Secondary coverage</label><InsurancePolicyFields data-policy="secondary" :scope-key="`client:${clientId}:secondary`" v-if="hasSecondary" v-model="draft.secondary" :payers="payers" :patient="draft.patient" :field-sources="draftDirty ? {} : fieldSources.secondary" :organized="profileLayout" :paper-entry="isPaper" :require-complete="false" />
       <button v-if="hasSecondary" type="button" class="btn btn-secondary" @click="swapCoverage">Swap primary and secondary</button>
       <section v-if="isPaper && paperEntryIssues.length" aria-label="Insurance details for staff follow-up">
         <p>Some insurance details need follow-up. Enter what is available; do not guess. Staff can look up the remaining information and billing must review coverage separately.</p>
@@ -58,17 +73,20 @@
       </section>
       <EligibilityPolicyFindings v-if="canSeeBilling && eligibilityFindings.length && !profileLayout" :findings="eligibilityFindings" :insurance="draft" :busy="busy" :dirty="draftDirty" @import-details="importDetails" @draft-policy="importReportedPolicy" />
       <ul v-if="issues.length"><li v-for="issue in issues" :key="issue">{{ issue }}</li></ul>
+
+      <p v-if="canSeeBilling && !assignmentReview && !isPaper">Billing records the provider’s decision about receiving insurance payment directly. Confirm the provider or practice agreement before choosing Yes or No. The selection is used on claims.</p>
       <label v-if="canSeeBilling && !assignmentReview && !isPaper">Provider accepts assignment of insurance payment<select v-model="draft.acceptAssignment"><option :value="null">Select</option><option :value="true">Yes</option><option :value="false">No</option></select></label>
       <p v-if="canSeeBilling && !assignmentReview && !isPaper" class="insurance-review-state">{{ verified ? 'Insurance identity review is recorded for these details.' : 'Review the current details and check the confirmation below before saving them as verified.' }}</p>
       <label v-if="canSeeBilling && !assignmentReview && !isPaper"><input v-model="verified" type="checkbox" /> I reviewed this client’s identity and subscriber details against the policy and verified coverage for claim preparation.</label>
       <p v-if="isPaper && paperEntry">Draft saves send no payer request. Submitting the completed packet queues eligibility checks; billing handles missing details and coverage issues.</p>
       <p v-else-if="isPaper && !paperFinalizedAt">Eligibility begins after the completed packet is submitted.</p>
-      <div><button class="btn btn-secondary" :disabled="busy">{{ busy ? 'Saving…' : isPaper ? 'Save draft' : 'Save insurance information' }}</button> <button v-if="isPaper && !paperEntry && canSeeBilling && paperFinalizedAt" class="btn btn-primary" type="button" :disabled="busy" @click="save({checkCoverage:true})">Save corrections &amp; check coverage</button> <button v-if="!paperEntry && !profileLayout" class="btn btn-secondary" type="button" @click="opened=false;draft=null">Close private details</button></div>
+      <div><button class="btn btn-secondary" :disabled="busy">{{ busy ? 'Saving…' : isPaper ? 'Save draft' : 'Save insurance information' }}</button> <button v-if="isPaper && !paperEntry && canSeeBilling && paperFinalizedAt" class="btn btn-primary" type="button" :disabled="busy" @click="save({checkCoverage:true})">Save corrections &amp; check coverage</button> <button v-if="!paperEntry && !profileLayout" class="btn btn-secondary" type="button" @click="closeEvidence();proposal=null;opened=false;draft=null">Close private details</button></div>
+      <p v-if="error" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
       </fieldset>
     </form>
     <EligibilityPolicyFindings v-if="profileLayout && opened && draft && canSeeBilling && activePanel==='benefits'" :findings="eligibilityFindings" :insurance="draft" :busy="busy" :dirty="draftDirty" @import-details="importDetails" @draft-policy="importReportedPolicy" />
     <div v-show="!profileLayout || activePanel==='verification'">
-     <ClientCoverageVerification v-if="opened && canSeeBilling && !assignmentReview && showRelatedReviews" :client-id="clientId" :agency-id="agencyId" :service-date="serviceDate" ref="coveragePanel" @checked="refreshVerification" @saved="refreshVerification();emit('saved')" />
+     <ClientCoverageVerification v-if="opened && canSeeBilling && !assignmentReview && showRelatedReviews" :client-id="clientId" :agency-id="agencyId" :service-date="serviceDate" ref="coveragePanel" :can-edit-policy="true" :unsaved="draftDirty" @edit-field="focusField" @checked="refreshVerification" @saved="refreshVerification();emit('saved')" />
      <details v-if="opened && canSeeBilling && !assignmentReview && [2,6,377].includes(Number(agencyId))"><summary>Find missing insurance or investigate payer order</summary><p>Use these additional searches when the saved eligibility response does not resolve coverage.</p><InsuranceDiscoveryPanel :client-id="clientId" :agency-id="agencyId" :service-date="serviceDate" :current-patient="draft?.patient" @use-policy="useDiscoveredPolicy" @saved="emit('saved')" /><CoordinationOfBenefitsPanel :client-id="clientId" :agency-id="agencyId" :service-date="serviceDate" :current-insurance="draft" @use-policy="useDiscoveredPolicy" @saved="emit('saved')" /></details>
      <details v-if="opened && canSeeBilling && !assignmentReview && showRelatedReviews"><summary>Supporting billing documents</summary><ClientDocumentationReadiness :client-id="clientId" :agency-id="agencyId" :service-date="serviceDate" @saved="emit('saved')" /></details>
     </div>
@@ -76,7 +94,9 @@
 </template>
 <script setup>
 import {automaticEligibilityNotice} from '../../utils/automaticEligibilityNotice.js';
-import {ref,watch,computed,onBeforeUnmount,onMounted} from 'vue';
+import {cardMime} from '../../utils/privateCardMime.js';
+import ResponsibleBillingParty from './ResponsibleBillingParty.vue';
+import {defineAsyncComponent,nextTick,ref,watch,computed,onBeforeUnmount,onMounted} from 'vue';
 import { useAuthStore } from '../../store/auth';
 import { canAccessMedicalBilling } from '../../config/medicalBillingAccess.js';
 const authStore = useAuthStore();
@@ -93,15 +113,17 @@ import { matchConfiguredPayer, withConfiguredPayer } from '../../navigation/pape
 import {preparePacketDraft} from '../../navigation/paperInsuranceDraft.js';
 import {medicaidMemberIdNeedsDiscovery} from '../../navigation/paperInsuranceReview.js';
 import { paperInsuranceCompletionIssues } from '../../navigation/paperInsuranceCompletion.js';
-const props=defineProps({clientId:[String,Number],agencyId:[String,Number],accountSupport:Boolean,assignmentReview:Boolean,startOpen:Boolean,paperEntry:Boolean,paperDocumentId:[String,Number],showRelatedReviews:{type:Boolean,default:true},serviceDate:String,profileLayout:Boolean});
-const emit=defineEmits(['saved']);
+const props=defineProps({targetField:Object,reviewProfileId:[String,Number],clientId:[String,Number],agencyId:[String,Number],accountSupport:Boolean,assignmentReview:Boolean,startOpen:Boolean,paperEntry:Boolean,paperDocumentId:[String,Number],showRelatedReviews:{type:Boolean,default:true},serviceDate:String,profileLayout:Boolean});
+const emit=defineEmits(['saved','dirty']);
 const insurancePath=computed(()=>canSeeBilling.value?`/medical-billing/clients/${props.clientId}/insurance`:`/clients/${props.clientId}/account-support/insurance`);
 const opened=ref(false),draft=ref(null),hasSecondary=ref(false),verified=ref(false),busy=ref(false),error=ref(''),notice=ref(''),issues=ref([]);
 const paperFinalizedAt=ref(null),paperRequired=ref(false),paperSourceDocumentId=ref(null),paperOrderPrepared=ref(false),eligibilityStatus=ref(null),savedSnapshot=ref('');
 const isPaper=computed(()=>props.paperEntry || paperRequired.value);
 const activeSlots=computed(()=>hasSecondary.value?['primary','secondary']:['primary']);
-const draftSnapshot=()=>JSON.stringify(canonical({primary:draft.value?.primary,secondary:hasSecondary.value?draft.value?.secondary:null,patient:draft.value?.patient,profileId:draft.value?.profileId,coverageSources:draft.value?.coverageSources}));
+const draftSnapshot=()=>JSON.stringify(canonical({acceptAssignment:draft.value?.acceptAssignment,primary:draft.value?.primary,secondary:hasSecondary.value?draft.value?.secondary:null,patient:draft.value?.patient,profileId:draft.value?.profileId,coverageSources:draft.value?.coverageSources}));
 const draftDirty=computed(()=>!!draft.value&&draftSnapshot()!==savedSnapshot.value);
+watch(draftDirty,value=>emit('dirty',value));
+watch(()=>props.targetField,field=>{if(field && opened.value)focusField(field);});
 const needsChildLookup=policy=>medicaidMemberIdNeedsDiscovery(policy,draft.value?.patient);
 function verificationLabel(slot){
  if(draftDirty.value)return 'Draft — not sent for verification';
@@ -114,6 +136,9 @@ function verificationLabel(slot){
 const paperEntryIssues=computed(()=>draft.value?paperInsuranceCompletionIssues({...draft.value,secondary:hasSecondary.value?draft.value.secondary:null}):[]);
 const patientFields=[{key:'firstName',label:'Legal first name'},{key:'lastName',label:'Legal last name'},{key:'dateOfBirth',label:'Date of birth',type:'date'},{key:'sex',label:'Sex on claim (M/F/U)'},{key:'addressLine1',label:'Address'},{key:'addressLine2',label:'Apartment/suite'},{key:'city',label:'City'},{key:'state',label:'State'},{key:'postalCode',label:'ZIP code'}];
 const payers=ref([]),paperCoverage=ref(null);
+const PdfPreview=defineAsyncComponent(()=>import('../documents/PDFPreview.vue'));
+const editorRoot=ref(null),canReviewCards=ref(false),proposal=ref(null),preview=ref(null),reading=ref(false);
+let previewSeq=0;
 const policies=ref([]),selectedSources=ref({primary:'',secondary:''}),demographics=ref({});
 const eligibilityFindings=ref([]);
 const insuranceHandoff=ref({});
@@ -141,7 +166,35 @@ const nextAction=computed(()=>{
 const coverageChoices=computed(()=>policies.value.flatMap(policy=>['primary','secondary'].filter(slot=>policy[slot]).map(slot=>({key:`${policy.id}:${slot}`,profileId:policy.id,slot,coverage:policy[slot],label:`${policy.submittedBy} · ${policy[slot].insurerName || 'Policy'}${slot === 'secondary' ? ' (additional submitted policy)' : ''}`}))));
 const evidenceSlots=policy=>Object.entries(policy.cardEvidence || {}).filter(([,present])=>present).map(([slot])=>slot);
 function useDemographics(){if(!draft.value)return;for(const [key,value] of Object.entries(demographics.value))if(!draft.value.patient[key] && value)draft.value.patient[key]=value;verified.value=false;}
-function useSubmittedPolicy(position){const policy=coverageChoices.value.find(p=>p.key===selectedSources.value[position]);draft.value.coverageSources ||= {};if(!policy){delete draft.value.coverageSources[position];if(position==='primary')draft.value.profileId=null;verified.value=false;return;}draft.value[position]={...policy.coverage};draft.value.coverageSources[position]={profileId:policy.profileId,slot:policy.slot};if(position==='primary')draft.value.profileId=policy.profileId;else hasSecondary.value=true;verified.value=false;}
+const fieldLabel=key=>key.replace(/([A-Z])/g,' $1').replace(/^./,c=>c.toUpperCase());
+function useSubmittedPolicy(position){
+ const choice=coverageChoices.value.find(item=>item.key===selectedSources.value[position]);
+ if(!choice){proposal.value=null;return;}
+ proposal.value={position,source:choice.label,profileId:choice.profileId,slot:choice.slot,fields:Object.fromEntries(Object.entries(choice.coverage).filter(([,v])=>v && typeof v!=='object'))};
+}
+function applyProposal(){
+ const {position,fields,profileId,slot}=proposal.value;
+ const current=draft.value[position] || {};
+ const existingSource=draft.value.coverageSources?.[position];
+ if(existingSource && (Number(existingSource.profileId)!==Number(profileId)||existingSource.slot!==slot) ||
+    ['memberId','insurerName'].some(k=>current[k] && fields[k] && current[k]!==fields[k] && !existingSource)){
+   error.value='This billing position already has different coverage. Reconcile the saved policy or choose the other position before copying fields.';return;
+ }
+ const merged={...current};
+ for(const [key,value] of Object.entries(fields))if(merged[key]==null || merged[key]==='')merged[key]=value;
+ const payer=matchConfiguredPayer(merged,payers.value);
+ draft.value[position]=payer?withConfiguredPayer(merged,payer):merged;
+ draft.value.coverageSources ||= {};draft.value.coverageSources[position]={profileId,slot};
+ if(position==='primary')draft.value.profileId=profileId;else hasSecondary.value=true;
+ verified.value=false;proposal.value=null;error.value='';notice.value='Submitted details copied to the draft. Review and save coverage.';
+}
+async function focusField({slot,key,patient}){
+ activePanel.value='details';if(slot==='secondary')hasSecondary.value=true;
+ await nextTick();
+ const field=patient ? editorRoot.value?.querySelector(`[data-patient-field="${key}"]`) : editorRoot.value?.querySelector(`[data-policy="${slot}"] [data-field="${key}"]`);
+ const container=field?.closest('details');if(container)container.open=true;
+ field?.focus();field?.scrollIntoView?.({block:'center'});
+}
 function swapCoverage(){[draft.value.primary,draft.value.secondary]=[draft.value.secondary,draft.value.primary];draft.value.coverageSources ||= {};[draft.value.coverageSources.primary,draft.value.coverageSources.secondary]=[draft.value.coverageSources.secondary,draft.value.coverageSources.primary];[selectedSources.value.primary,selectedSources.value.secondary]=[selectedSources.value.secondary,selectedSources.value.primary];draft.value.profileId=draft.value.coverageSources.primary?.profileId || null;verified.value=false;}
 function useDiscoveredPolicy({policy,slot}){
  if(!draft.value || !['primary','secondary'].includes(slot))return;
@@ -164,12 +217,17 @@ async function load(){
  const n=++seq;clearTimeout(pollTimer);error.value='';notice.value='';insuranceLoading.value=true;
  try{
   const res=await api.get(insurancePath.value,{params:{agencyId:props.agencyId,...(props.paperDocumentId?{paperDocumentId:props.paperDocumentId}:{})},skipGlobalLoading:true});if(n!==seq)return;
-  const data=res.data,v=data.insurance || {};insuranceHandoff.value=data.insuranceHandoff || {};insuranceFingerprint.value=data.insuranceFingerprint||'';fieldSources.value=v.eligibilityFieldSources||{};demographics.value=data.demographics || {};payers.value=data.payers || [];paperCoverage.value=data.paperCoverage || null;policies.value=data.policies || [];eligibilityFindings.value=data.eligibilityFindings || [];eligibilityStatus.value=data.eligibilityStatus || null;paperRequired.value=v.paperReviewRequired===true;paperSourceDocumentId.value=props.paperDocumentId || v.paperSourceDocumentId;paperFinalizedAt.value=v.paperFinalizedAt || null;
+  const data=res.data,v=data.insurance || {};insuranceHandoff.value=data.insuranceHandoff || {};insuranceFingerprint.value=data.insuranceFingerprint||'';fieldSources.value=v.eligibilityFieldSources||{};demographics.value=data.demographics || {};canReviewCards.value=data.canReviewCards===true;payers.value=data.payers || [];paperCoverage.value=data.paperCoverage || null;policies.value=(data.policies || []).filter(policy=>!props.reviewProfileId||Number(policy.id)===Number(props.reviewProfileId));eligibilityFindings.value=data.eligibilityFindings || [];eligibilityStatus.value=data.eligibilityStatus || null;paperRequired.value=v.paperReviewRequired===true;paperSourceDocumentId.value=props.paperDocumentId || v.paperSourceDocumentId;paperFinalizedAt.value=v.paperFinalizedAt || null;
   selectedSources.value=Object.fromEntries(['primary','secondary'].map(slot=>[slot,v.coverageSources?.[slot]?`${v.coverageSources[slot].profileId}:${v.coverageSources[slot].slot}`:'']));
-  installSavedDraft(v);const savedPatient=JSON.stringify(draft.value.patient);useDemographics();let paperAdded=false;
+  installSavedDraft(v);
+  if(props.reviewProfileId && !v.coverageSources?.primary && !v.primary?.memberId && !selectedSources.value.secondary){
+    const submitted=coverageChoices.value.find(choice=>choice.slot==='primary');
+    if(submitted){selectedSources.value.primary=submitted.key;useSubmittedPolicy('primary');}
+  }
+  const savedPatient=JSON.stringify(draft.value.patient);useDemographics();let paperAdded=false;
   if(isPaper.value){const prepared=preparePacketDraft(v,paperCoverage.value,payers.value,draft.value.patient);draft.value.primary=prepared.primary;draft.value.secondary=prepared.secondary || {};hasSecondary.value=!!prepared.secondary;paperOrderPrepared.value=prepared.reordered;if(prepared.reordered){draft.value.profileId=null;draft.value.coverageSources={};selectedSources.value={primary:'',secondary:''};}paperAdded=draftDirty.value;}
   else for(const slot of ['primary','secondary']){const policy=draft.value[slot],payer=matchConfiguredPayer(policy,payers.value);if(payer&&(!policy.payerId||!policy.eligibilityPayerId||!policy.payerCatalogId||payer.isMedicaid&&!policy.isMedicaid)){draft.value[slot]=withConfiguredPayer(policy,payer);paperAdded=true;}}
-  verified.value=!paperAdded&&v.verifiedForClaims===true&&savedPatient===JSON.stringify(draft.value.patient);issues.value=data.missingClaimFields || [];opened.value=true;pollCount=0;
+  verified.value=!paperAdded&&v.verifiedForClaims===true&&savedPatient===JSON.stringify(draft.value.patient);issues.value=data.missingClaimFields || [];opened.value=true;pollCount=0;if(props.targetField)await focusField(props.targetField);
   if(['pending','processing'].includes(eligibilityStatus.value?.jobStatus))scheduleVerificationRefresh();
  }catch(e){if(n===seq)error.value=e.response?.data?.error?.message || 'Insurance could not be loaded';}finally{if(n===seq)insuranceLoading.value=false;}
 }
@@ -193,8 +251,29 @@ async function importSaved(finding,options={}){
 }
 const importDetails=finding=>importSaved(finding);
 const importReportedPolicy=({finding,candidateId,slot})=>importSaved(finding,{mode:'reported_coverage',candidateId,slot});
-async function downloadEvidence(profileId,slot){const n=seq;error.value='';try{const res=await api.get(`/clients/${props.clientId}/insurance-card`,{params:{profileId,slot},responseType:'blob'});if(n!==seq)return;const url=URL.createObjectURL(res.data);const anchor=document.createElement('a');anchor.href=url;anchor.download=`insurance-${slot}.${res.data.type==='application/pdf'?'pdf':res.data.type==='image/png'?'png':'jpg'}`;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){if(n===seq)error.value='This card image could not be downloaded; it may not be on file.';}}
-
+function closeEvidence(){previewSeq++;if(preview.value?.url)URL.revokeObjectURL(preview.value.url);preview.value=null;reading.value=false;}
+async function viewEvidence(profileId,slot){
+ closeEvidence();const own=previewSeq;
+ preview.value={profileId,slot};
+ try{
+  const {data}=await api.get(`/family-billing/insurance-cards/staff/${profileId}/file/${slot}`,{params:{agencyId:props.agencyId,clientId:props.clientId},responseType:'blob',skipGlobalLoading:true});
+  const type=await cardMime(data);
+  if(own===previewSeq)preview.value={profileId,slot,type,url:URL.createObjectURL(data.type===type?data:new Blob([data],{type}))};
+ }catch(e){if(own===previewSeq)preview.value.error=e.response?.status===403?'Ask the designated review team to open this card.':e.response?.status===409?'Ask the office to review storage for this saved card.':'The saved card could not be displayed. Check the upload or request a replacement for this side.';}
+}
+async function readEvidence(){
+ const {profileId,slot}=preview.value,own=previewSeq;reading.value=true;
+ try{
+  const {data}=await api.post(`/family-billing/insurance-cards/staff/${profileId}/read/${slot}`,{agencyId:props.agencyId,clientId:props.clientId});
+  if(own!==previewSeq)return;
+  const fields=Object.fromEntries(Object.entries(data.fields||{}).filter(([,v])=>v));
+  if(!Object.keys(fields).length){notice.value='Card text could not be read. Enter the details alongside the preview.';return;}
+  const sourceSlot=slot.split('_')[0];
+  const position=Object.keys(selectedSources.value).find(k=>selectedSources.value[k]===`${profileId}:${sourceSlot}`)||sourceSlot;
+  proposal.value={position,profileId,slot:sourceSlot,source:'Saved card reader',fields};
+ }catch{if(own===previewSeq)notice.value='Card reading is unavailable. Enter the details alongside the preview.';}
+ finally{if(own===previewSeq)reading.value=false;}
+}
 async function save(options={}){
  if(busy.value||!draft.value)return false;error.value='';notice.value='';
  const checkCoverage=isPaper.value && !props.paperEntry && canSeeBilling.value && !!paperFinalizedAt.value && options.checkCoverage===true;
@@ -205,15 +284,16 @@ async function save(options={}){
   issues.value=res.data.missingClaimFields || [];if(res.data.insurance){installSavedDraft(res.data.insurance);fieldSources.value=res.data.insurance.eligibilityFieldSources||{};}else savedSnapshot.value=draftSnapshot();
   paperOrderPrepared.value=false;verified.value=res.data.insurance?.verifiedForClaims ?? submittedVerification;paperFinalizedAt.value=res.data.insurance?.paperFinalizedAt || null;if(isPaper.value && res.data.insurance && !res.data.insurance.paperReview)eligibilityStatus.value=null;
   notice.value=res.data.eligibilityQueueWarning || automaticEligibilityNotice(res.data.automaticEligibility, paperFinalizedAt.value) || (isPaper.value?'Draft saved. No new payer request was sent.':!canSeeBilling.value?'Insurance information saved for billing review.':issues.value.length?`Insurance saved. ${issues.value.length} missing claim fields still need review before submission.`:'Insurance saved. Claim submission still requires its readiness review and approval.');
-  emit('saved',res.data);if(checkCoverage){pollCount=0;await refreshVerification();if(['queued','already_queued'].includes(res.data.automaticEligibility?.status))scheduleVerificationRefresh();}else if(props.profileLayout&&canSeeBilling.value&&!isPaper.value){await refreshVerification();await coveragePanel.value?.refresh?.();}
+  if(!isPaper.value)notice.value+=(draft.value.primary.insurerName?' Primary: '+draft.value.primary.insurerName+'.':'')+(hasSecondary.value?' Secondary: '+(draft.value.secondary.insurerName || 'partial policy')+'.':'');
+  emit('saved',res.data);if(checkCoverage){pollCount=0;await refreshVerification();if(['queued','already_queued'].includes(res.data.automaticEligibility?.status))scheduleVerificationRefresh();}else if(canSeeBilling.value&&!isPaper.value){if(props.profileLayout)await refreshVerification();await coveragePanel.value?.refresh?.();}
   return options.paperEntry===true?{saved:true,followUpRequired:missing.length>0}:true;
  }catch(e){if(n===seq)error.value=e.response?.data?.error?.message || 'Insurance could not be saved';return false;}finally{if(n===seq)busy.value=false;}
 }
 
-watch(()=>[props.agencyId,props.clientId,canSeeBilling.value,props.accountSupport,props.paperDocumentId],()=>{seq++;clearTimeout(pollTimer);paperFinalizedAt.value=null;paperRequired.value=false;eligibilityStatus.value=null;insuranceFingerprint.value='';fieldSources.value={};activePanel.value='overview';insuranceLoading.value=false;opened.value=false;draft.value=null;policies.value=[];eligibilityFindings.value=[];selectedSources.value={primary:'',secondary:''};error.value='';notice.value='';demographics.value={};payers.value=[];paperCoverage.value=null;insuranceHandoff.value={};busy.value=false;});
+watch(()=>[props.agencyId,props.clientId,canSeeBilling.value,props.accountSupport,props.paperDocumentId],()=>{seq++;closeEvidence();proposal.value=null;clearTimeout(pollTimer);paperFinalizedAt.value=null;paperRequired.value=false;eligibilityStatus.value=null;insuranceFingerprint.value='';fieldSources.value={};activePanel.value='overview';insuranceLoading.value=false;opened.value=false;draft.value=null;policies.value=[];eligibilityFindings.value=[];selectedSources.value={primary:'',secondary:''};error.value='';notice.value='';demographics.value={};payers.value=[];paperCoverage.value=null;insuranceHandoff.value={};busy.value=false;});
 async function refreshPaperCoverage(){const n=seq;try{const {data}=await api.get(insurancePath.value,{params:{agencyId:props.agencyId,...(props.paperDocumentId?{paperDocumentId:props.paperDocumentId}:{})}});if(n===seq){paperCoverage.value=data.paperCoverage || null;notice.value='Packet reading refreshed. Compare the updated proposal with the PDF; your unsaved policy edits are still here.';}}catch(e){if(n===seq)error.value='Packet details could not refresh. Your policy edits are still here.';}}
 defineExpose({ save, isOpen: opened, refreshPaperCoverage });
-onBeforeUnmount(()=>{seq++;clearTimeout(pollTimer);});
+onBeforeUnmount(()=>{seq++;closeEvidence();proposal.value=null;clearTimeout(pollTimer);});
 onMounted(()=>{if(props.startOpen && (canSeeBilling.value || props.accountSupport))load();});
 </script>
 <style scoped>
@@ -225,4 +305,10 @@ onMounted(()=>{if(props.startOpen && (canSeeBilling.value || props.accountSuppor
 
 <style scoped>
 .insurance-edit-fields{border:0;padding:0;margin:0;min-width:0}.insurance-sections{display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--border,#dce5ed);padding-bottom:12px;margin:16px 0}.insurance-sections button,.next-action button{font:inherit;padding:10px 14px;border:1px solid var(--border,#bccbd9);border-radius:8px;background:var(--bg-primary,#fff);color:inherit;cursor:pointer}.insurance-sections [aria-pressed=true]{background:var(--primary,#245878);color:#fff;border-color:transparent}.coverage-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}.coverage-cards article,.next-action{border:1px solid var(--border,#dce5ed);padding:18px;border-radius:10px}.coverage-cards h5,.next-action h5{font-size:1rem;margin:0 0 8px}.coverage-cards p{margin:8px 0;line-height:1.5}.next-action{display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--bg-secondary,#f4f7fb);margin:16px 0}.next-action p{margin:0}summary{cursor:pointer;font-weight:600}@media(max-width:600px){.next-action{align-items:stretch;flex-direction:column}.insurance-sections button{flex:1 1 45%}}
+</style>
+
+<style scoped>
+.evidence-preview{position:sticky;top:1rem;align-self:start;display:grid;gap:.5rem;border:1px solid #b9cad6;padding:.75rem;background:white}
+.evidence-preview img,.evidence-preview iframe{object-fit:contain;width:100%;height:min(55vh,28rem)}
+@media(min-width:1000px){.insurance-edit-fields:has(.evidence-preview){display:flow-root}.coverage-review:has(.evidence-preview){float:right;width:40%;margin:0 0 1rem 1.5rem}.insurance-edit-fields:has(.evidence-preview)>.policy-fields{display:grid}}
 </style>

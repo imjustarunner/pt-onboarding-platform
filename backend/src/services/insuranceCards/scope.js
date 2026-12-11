@@ -1,3 +1,4 @@
+import { requireBillingStaff } from '../familyLedger/policy.js';
 import pool from '../../config/database.js';
 import { encouragedCardSlots } from './policy.js';
 
@@ -14,6 +15,19 @@ export async function isCardReviewer(user, db = pool) {
   const [[row]] = await db.execute(`SELECT first_name,last_name FROM users WHERE id=?
     AND is_active=1 AND COALESCE(is_archived,0)=0 AND status IN ('ACTIVE','ACTIVE_EMPLOYEE')`, [user.id]);
   return row?.first_name === identity[0] && row?.last_name === identity[1];
+}
+
+export async function cardReviewTeam(agencyId, db = pool) {
+  const team = [];
+  for (const id of REVIEWERS.keys()) {
+    const [[user]] = await db.execute(`SELECT id, role, first_name, last_name FROM users WHERE id=? AND is_active=1 AND COALESCE(is_archived,0)=0 AND status IN ('ACTIVE','ACTIVE_EMPLOYEE')`, [id]);
+    const [first, last] = REVIEWERS.get(id);
+    if (!user || user.first_name !== first || user.last_name !== last) continue;
+    try { await requireBillingStaff(user, agencyId, db); }
+    catch (error) { if (error.status === 403) continue; throw error; }
+    team.push({id:user.id, name:[first,last].join(' ')});
+  }
+  return team;
 }
 
 export function cardFollowupEligible({ profile, clients = [] }) {

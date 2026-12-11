@@ -99,6 +99,11 @@ router.get('/clients/:clientId/accounts/:userId/read',run(async(req,res,next)=>{
     const tasks = await listPaymentTasks({agencyId:c.agencyId,userId:user.id,clientId:c.clientId});
     return res.json({ tasks:tasks.map(({id,title,status,clientIds}) => ({id,title,status,clientIds})) });
   }
+  if(resource==='card-receipts'){
+    const {listCardTasks}=await import('../services/insuranceCards/service.js');
+    const tasks=await listCardTasks({agencyId:c.agencyId,userId:user.id,clientId:c.clientId});
+    return res.json({tasks:tasks.map(({profileId,clients,slots,state,receivedAt,coverageVerified,replacementReason})=>({profileId,clients,slots,state,receivedAt,coverageVerified,replacementReason}))});
+  }
   if(resource==='balances')return res.json({balances:await listBalances({agencyId:c.agencyId,userId:user.id,clientId:c.clientId})});
   if(resource==='receipts')return res.json({receipts:await listReceipts({agencyId:c.agencyId,userId:user.id,clientId:c.clientId})});
   return res.status(404).json({error:{message:'This action is not available in read-only portal preview.'}});

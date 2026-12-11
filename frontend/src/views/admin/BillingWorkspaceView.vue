@@ -24,7 +24,8 @@
         <div class="acceptance-note"><span aria-hidden="true">ⓘ</span> <strong>Accepted does not mean paid.</strong> Acknowledgements confirm claim processing; payment requires remittance and reconciliation.</div>
 
         <ClientPendingTasks v-if="!route.meta?.auricwellPreview && scopedOrganization && Number(route.query.clientId)>0" :key="`client-tasks-${scopeId}-${route.query.clientId}`" :agency-id="scopedOrganization.id" :client-id="route.query.clientId" :agency-slug="scopedOrganization.slug" billing-enabled />
-        <InsuranceCardTasks v-if="!route.query.clientId && !route.meta?.auricwellPreview && scopedOrganization && ['workspace','settings'].includes(section)" :key="`insurance-${scopeId}`" :agency-id="scopedOrganization.id" staff collapsed />
+        <InsuranceCardTasks v-if="!route.query.clientId && !route.meta?.auricwellPreview && scopedOrganization && ['workspace','settings'].includes(section)" :key="`insurance-${scopeId}`" :agency-id="scopedOrganization.id" :ticket-id="route.query.cardTicketId" :received-first="!route.query.cardTicketId" staff :collapsed="false" />
+        <a v-if="route.meta?.auricwellPreview && scopedOrganization" :href="`/admin/medical-billing?agencyId=${scopedOrganization.id}`">Open insurance card reviews in Billing Workspace</a>
         <BillingUnitPreview v-if="!route.meta?.auricwellPreview && scopedOrganization && ['workspace','settings'].includes(section)" :key="`units-${scopeId}`" :agency-id="scopedOrganization.id" />
         <template v-if="['workspace', 'claims', 'reports'].includes(section)">
           <section class="metric-grid" aria-label="Claim workload">

@@ -9,3 +9,16 @@ export function eligibilityIdentityInputs(insurance,slot) {
   const dependent=!colorado&&policy.relationshipToSubscriber!=='self'?missing(patient,patientFields):[];
   return {colorado,core,dependent,relationship,missing:[...core,...(relationship?['relationship to subscriber']:[]),...dependent]};
 }
+
+const correctionFields = {
+  'configured payer':'payerId', 'member ID':'memberId', 'subscriber first name':'subscriberFirstName',
+  'subscriber last name':'subscriberLastName', 'subscriber birth date':'subscriberDob',
+  'relationship to subscriber':'relationshipToSubscriber', 'client legal first name':'firstName',
+  'client legal last name':'lastName', 'client birth date':'dateOfBirth'
+};
+export function policyEligibilityReadiness(insurance) {
+  return (insurance?.secondary ? ['primary','secondary'] : ['primary']).map(slot=>{
+    const {missing,colorado}=eligibilityIdentityInputs(insurance,slot);
+    return {slot,colorado,fields:missing.map(label=>({slot,label,key:correctionFields[label],patient:label.startsWith('client ')}))};
+  });
+}

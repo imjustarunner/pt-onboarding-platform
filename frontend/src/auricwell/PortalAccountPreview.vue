@@ -32,6 +32,7 @@
           :documents-available="profile.documents" :learning="profile.branding.learning" read-only @navigate="navigate" />
       </template>
       <template v-else-if="panel === 'documents'">
+        <button v-if="!profile.branding.learning" type="button" @click="navigate('family_billing')">Insurance cards · view receipt</button>
         <FamilyPendingDocuments :client-ids="[client.id]" read-only />
         <PortalSafetyPlans :client-id="client.id" compact read-only />
         <GuardianIntakeDocuments :client-id="client.id" :school="profile.clientType === 'school'" :learning="profile.branding.learning" />
@@ -42,7 +43,7 @@
         read-only family-notifications @help="navigate('help')" />
       <GuardianPlanProgressPanel v-else-if="panel === 'plan'" :client-id="client.id" :agency-id="agency.id" :client-type="profile.clientType" read-only />
       <GuardianProgressRecords v-else-if="['evaluations', 'checkins'].includes(panel)" :client-id="client.id" :client-name="firstName" :kind="panel" @help="navigate('help')" />
-      <FamilyLedgerPanel v-else-if="panel === 'family_billing'" :agency-id="agency.id" :client-id="client.id" read-only />
+      <template v-else-if="panel === 'family_billing'"><InsuranceCardTasks v-if="!profile.branding.learning" :agency-id="agency.id" :client-id="client.id" read-only /><FamilyLedgerPanel :agency-id="agency.id" :client-id="client.id" read-only /></template>
       <GuardianContactCard v-else-if="['notifications','help'].includes(panel)" :agency-id="agency.id" :client-id="client.id"
         :text-controls="panel === 'notifications'" :preferences-only="panel === 'notifications'" hide-messages read-only />
       <p v-else-if="panel === 'family_messages'">Use the client chart’s Messages tab to review communications you have permission to see.</p>
@@ -71,6 +72,7 @@ import GuardianPlanProgressPanel from '../components/guardian/GuardianPlanProgre
 import GuardianContactCard from '../components/guardian/GuardianContactCard.vue';
 import FamilyPendingDocuments from '../components/guardian/FamilyPendingDocuments.vue';
 import FamilyDashboard from '../components/guardian/FamilyDashboard.vue';
+import InsuranceCardTasks from '../components/billing/InsuranceCardTasks.vue';
 import FamilyLedgerPanel from '../components/billing/FamilyLedgerPanel.vue';
 
 const props = defineProps({account:Object, client:Object, agency:Object, showClose:{type:Boolean, default:true}});
@@ -98,7 +100,7 @@ const navigation = computed(() => {
   const careGroup = ft(isPersonal.value ? 'My care' : 'Client care');
   const navigation = [
     ['family', isPersonal.value ? 'My overview' : 'Family overview', 'dashboard', accountGroup],
-    ['family_billing', 'Balances & payments', 'billing', accountGroup],
+    ['family_billing', branding.learning ? 'Balances & payments' : 'Billing & insurance', 'billing', accountGroup],
     ...(showCare ? [['family_messages', 'All secure messages', 'messages', accountGroup], ['notifications', 'Notification setup', 'tasks', accountGroup, true]] : []),
     ['account', 'Settings', 'account', accountGroup],
     ...(!billingOnly && !branding.learning ? [['records', 'Request my records', 'documents', accountGroup]] : []),

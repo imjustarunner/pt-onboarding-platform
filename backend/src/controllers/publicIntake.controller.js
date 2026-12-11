@@ -2111,6 +2111,10 @@ export const persistChildIntakeData = async ({
         const typeId = await resolveInsuranceTypeIdForAgency(agencyId, coverage.primary.insurerName);
         if (typeId) await pool.execute('UPDATE clients SET insurance_type_id = COALESCE(insurance_type_id, ?) WHERE id = ?', [typeId, cid]);
       }
+      if(profileId && coverage.primaryCardFrontUrl && coverage.primaryCardBackUrl) {
+        const {syncSubmittedCardReview}=await import('../services/insuranceCards/service.js');
+        await syncSubmittedCardReview({agencyId,profileId});
+      }
     } else if (agencyId && insuranceInfo?.isSelfPay === true) {
       const { recordIntakeSelfPaySelection } = await import('../services/intakeSelfPaySelection.service.js');
       const choice = await recordIntakeSelfPaySelection({ clientId: cid, agencyId, isSelfPay: true });

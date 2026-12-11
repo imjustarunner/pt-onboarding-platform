@@ -3325,6 +3325,9 @@ export const answerSupportTicket = async (req, res, next) => {
     if (!(await actorCanAccessTicketTopic(req, ticket))) {
       return res.status(403).json({ error: { message: 'This ticket is routed to a different audience' } });
     }
+    if(ticket.created_by_source_key==='insurance_card_review'){
+      return res.status(409).json({error:{message:'Open the linked billing review to approve cards or request a replacement.'}});
+    }
     if (supportsTicketEmailReply(ticket)) {
       const emailReply = await sendSupportTicketEmailReply({
         ticketId, actorUserId: req.user.id, actorRole: req.user.role, body: answer,
@@ -3807,6 +3810,9 @@ export const closeSupportTicket = async (req, res, next) => {
 
     if (!(await actorCanAccessTicketTopic(req, ticket))) {
       return res.status(403).json({ error: { message: 'This ticket is routed to a different audience' } });
+    }
+    if(ticket.created_by_source_key==='insurance_card_review'){
+      return res.status(409).json({error:{message:'Open the linked billing review to approve cards or request a replacement.'}});
     }
     if (req.body?.reason === 'no_reply_needed') {
       await closeTicketWithoutReply({ ticket, user: req.user, expectedLastMessageId: req.body.expectedLastMessageId });

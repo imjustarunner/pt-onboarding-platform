@@ -276,24 +276,6 @@ export function useClientClinicalResponses(client, options = {}) {
     }
   }
 
-  async function viewInsuranceCard(clientId, slot) {
-    const cid = Number(clientId || 0);
-    if (!cid || !slot) return;
-    try {
-      const r = await api.get(`/clients/${cid}/insurance-card`, {
-        params: { slot },
-        responseType: 'blob'
-      });
-      const contentType = r?.headers?.['content-type'] || 'application/octet-stream';
-      const blob = new Blob([r.data], { type: contentType });
-      const url = URL.createObjectURL(blob);
-      window.open(url, '_blank', 'noopener');
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch (e) {
-      console.error('[client insurance] view failed', e?.response?.data?.error?.message || e?.message || e);
-    }
-  }
-
   watch(
     () => [unref(client)?.id, unref(client)?.agency_id, unref(isClinicalLike)],
     () => { void fetchClinicalResponses(true); },
@@ -336,7 +318,6 @@ export function useClientClinicalResponses(client, options = {}) {
     goalsPreview,
     clinicalSummaryText,
     riskLevelLabel,
-    viewInsuranceCard,
     insuranceSlotFromFieldKey,
     isInsuranceCardField
   };
