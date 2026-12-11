@@ -13,19 +13,23 @@
         </select>
       </label>
       <p v-if="scope === 'single' && info.hasSeries">The other recurring sessions keep their usual times.</p>
-      <p v-if="scope === 'future' && roomRequired">The selected room will be used for the sessions you move. Available rooms are reserved automatically.</p>
+      <p v-if="scope === 'future' && roomRequired">The selected room must be assigned to the provider and cover every occurrence you move.</p>
       <p v-if="checking" role="status">{{ roomRequired ? 'Checking the new time and rooms…' : 'Checking the new time…' }}</p>
       <template v-if="checked && roomRequired">
         <p v-if="roomWindowLabel">Offices are reserved on the hour. Your room will be held {{ roomWindowLabel }}, including time around the session.</p>
-        <label>Office room
-          <select v-model.number="roomId" :disabled="busy || saved">
-            <option v-for="room in checked.rooms" :key="room.id" :value="room.id">{{ room.label }} · {{ room.needsRequest ? 'Available room' : 'Your reserved room' }}</option>
-          </select>
-        </label>
-        <p v-if="!checked.rooms.length">{{ checked.requiresReservedRoom
-          ? 'Reserve a room at the new time first, or choose a time when you already have a room.' : 'No rooms are available at that time. Choose another time.' }}</p>
-        <p v-else-if="needsRequest">This room will be reserved automatically if it is still available on every selected date.</p>
-        <p v-else>Your reserved room will be used for {{ scope === 'future' ? 'the selected time. We’ll also check each following date' : 'this session' }}.</p>
+        <template v-if="checked.rooms.length">
+          <label>Office room
+            <select v-model.number="roomId" :disabled="busy || saved">
+              <option v-for="room in checked.rooms" :key="room.id" :value="room.id">{{ room.label }}</option>
+            </select>
+          </label>
+          <p>The selected room is assigned to the provider for this time.<template v-if="scope === 'future'"> We’ll check the assignment for each following date when you save.</template></p>
+        </template>
+        <div v-else role="status">
+          <strong>No assigned room covers this time.</strong>
+          <p>Choose a time within the provider’s assigned office hours or arrange a room before moving the session.</p>
+          <button type="button" :disabled="busy || checking || saved" @click="check">Check assigned rooms again</button>
+        </div>
       </template>
       <fieldset v-if="!saved && !checked?.isPast" :disabled="busy" class="move-notice">
         <legend>Notify the family</legend>
@@ -49,7 +53,7 @@
       <p v-if="checked?.isPast" role="status">Past session correction. No room reservation or family notification is needed.</p>
       <p v-if="result" role="status">{{ result.pendingApproval ? 'Room request submitted. The original session stays in place until approval.' : scope === 'future' ? 'Sessions moved.' : 'Session moved.' }}</p>
       <button v-else type="button" :disabled="busy || checking || !checked || !scope || (roomRequired && !roomId) || uncertain || overlapBlocked" @click="save">
-        {{ busy ? 'Saving…' : needsRequest ? 'Reserve room and move' : 'Move session' }}
+        {{ busy ? 'Saving…' : 'Move session' }}
       </button>
     </template>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -71,9 +75,8 @@ const overlapConfirmed = ref(false);
 const roomRequired = computed(() => checked.value?.requiresOfficeRoom ?? info.value?.requiresOfficeRoom);
 const overlapBlocked = computed(() => checked.value?.conflicts?.length && (!overlapConfirmed.value || checked.value.conflicts.some(c => !c.allowOverlap)));
 const saved = computed(() => !!result.value);
-const needsRequest = computed(() => checked.value?.rooms?.find(r => r.id === roomId.value)?.needsRequest === true);
 const roomWindowLabel = computed(() => {
-  const window = checked.value?.roomWindow;
+  const window = checked.value?.rooms?.find(room => room.id === roomId.value)?.roomWindow || checked.value?.roomWindow;
   if (!window || !checked.value || window.startAt.slice(0,19).replace('T',' ') === checked.value.startAt
     && window.endAt.slice(0,19).replace('T',' ') === checked.value.endAt) return '';
   const format = new Intl.DateTimeFormat('en-US', { timeZone: info.value.timeZone, hour: 'numeric', minute: '2-digit' });
@@ -98,7 +101,7 @@ async function load() {
     await nextTick();
     if (request !== version) return;
     info.value = data;
-    if (props.initialStart) await check();
+    await check();
   } catch (e) { if (request === version) error.value = e.response?.data?.error?.message || 'Could not load this session.'; }
   finally { if (request === version) loading.value = false; }
 }
@@ -106,7 +109,7 @@ async function load() {
 async function check() {
   const request = ++version;
   checked.value = null; roomId.value = null; error.value = ''; overlapConfirmed.value = false;
-  if (!info.value || !start.value || !end.value || saved.value) return;
+  if (!info.value || !start.value || !end.value || saved.value) { checking.value = false; return; }
   checking.value = true;
   try {
     const { data } = await api.post(`/appointments/${props.appointmentId}/reschedule/options`, payload(), { skipGlobalLoading: true });
@@ -125,7 +128,8 @@ watch([start, end, scope], () => { if (info.value && !busy.value && !saved.value
 watch(() => props.appointmentId, load, { immediate: true });
 
 async function save() {
-  if (busy.value || !checked.value || !scope.value || uncertain.value || saved.value || overlapBlocked.value) return;
+  if (busy.value || checking.value || !checked.value || !scope.value || (roomRequired.value && !roomId.value)
+      || uncertain.value || saved.value || overlapBlocked.value) return;
   busy.value = true; emit('busy', true); error.value = '';
   try {
     const { data } = await api.post(`/appointments/${props.appointmentId}/reschedule`, { ...payload(), scope: scope.value, roomId: roomId.value,

@@ -4,7 +4,7 @@ vi.mock('../appointmentStaffTools.service.js',()=>({default:{authorizeEdit:vi.fn
 vi.mock('../clientSchedulingGuard.service.js',()=>({withClientSchedulingLock: (_ids, work) => work()}));
 vi.mock('../appointment.service.js',()=>({updateAppointment:vi.fn()}));
 import { createAppointmentOfficeReservations } from '../appointmentOfficeReservation.service.js';
-let access,update,db,conn,service,options,peers,materialize,readRecord,officeLinks;
+let access,update,db,conn,service,options,peers,materialize,readRecord,officeLinks,moveRooms;
 const appointment={id:12,agencyId:2,providerUserId:7,status:'scheduled',providerScheduleEventId:80,startAt:'2026-11-15 18:00:00',endAt:'2026-11-15 19:00:00',clinicalSessionId:110};
 beforeEach(()=>{
   options=[{id:40,room_id:10,office_location_id:8,room_number:10,office_name:'Main office'}];peers=[{id:12},{id:13}];
@@ -14,7 +14,8 @@ beforeEach(()=>{
   materialize=vi.fn(async()=>{});
   readRecord = vi.fn(async () => ({ data: appointment, fingerprint: 'reviewed' }));
   officeLinks={available:vi.fn(async()=>options.map(row=>({id:row.id,roomId:row.room_id,officeLocationId:row.office_location_id,label:row.office_name}))),assign:vi.fn(async()=>({linked:true,roomId:10}))};
-  service=createAppointmentOfficeReservations({db,access,update,materialize,readRecord,officeLinks,serviceLocations:{listByAgency:async()=>[{id:51,place_of_service:'11',physical_office_location_id:8}]},appointments:{listParticipants:async()=>[{clientId:31}]}});
+  moveRooms = vi.fn();
+  service=createAppointmentOfficeReservations({db,access,update,materialize,readRecord,officeLinks,moveRooms,serviceLocations:{listByAgency:async()=>[{id:51,place_of_service:'11',physical_office_location_id:8}]},appointments:{listParticipants:async()=>[{clientId:31}]}});
 });
 it('adds the reserved room to the existing session without replacing its clinical record or recurrence',async()=>{
   expect(await service.link({id:7},12,{officeEventId:40})).toMatchObject({linkedAppointmentIds:[12],roomId:10});
@@ -60,10 +61,10 @@ it('reports ambiguity instead of picking another reserved room',async()=>{
 const movePlan = { startAt: '2026-11-21 18:00:00', endAt: '2026-11-21 19:00:00', timeZone: 'America/Denver', hasSeries: true };
 const destination = { id: 10, buildingId: 8 };
 it('moves the same school appointment to its reserved office, keeping exact local time and detaching a single occurrence', async () => {
-  conn.execute.mockResolvedValueOnce([[{ acquired: 1 }]]).mockResolvedValueOnce([[
-    { id: 41, status: 'BOOKED', booked_provider_id: 7, start_at: movePlan.startAt, end_at: movePlan.endAt }
-  ]]);
+  conn.execute.mockResolvedValueOnce([[{ acquired: 1 }]]);
+  moveRooms.mockResolvedValue([destination]);
   await expect(service.moveToReservedRoom({ id: 17 }, appointment, movePlan, destination)).resolves.toMatchObject({ appointment: { id: 12 } });
+  expect(moveRooms).toHaveBeenCalledWith(appointment, { startAt: movePlan.startAt, endAt: movePlan.endAt, officeId: 8, roomId: 10, executor: conn });
   expect(update).toHaveBeenCalledExactlyOnceWith(12, {
     startAt: '2026-11-21T18:00:00.000Z', endAt: '2026-11-21T19:00:00.000Z',
     timeZone: 'America/Denver', officeLocationId: 8, roomId: 10, serviceLocationId: 51
@@ -71,7 +72,8 @@ it('moves the same school appointment to its reserved office, keeping exact loca
 });
 
 it('leaves the appointment in place if the destination reservation no longer covers it', async () => {
-  conn.execute.mockResolvedValueOnce([[{ acquired: 1 }]]).mockResolvedValueOnce([[]]);
+  conn.execute.mockResolvedValueOnce([[{ acquired: 1 }]]);
+  moveRooms.mockResolvedValue([]);
   await expect(service.moveToReservedRoom({ id: 7 }, appointment, movePlan, destination)).rejects.toMatchObject({ status: 409 });
   expect(update).not.toHaveBeenCalled();
   expect(conn.execute).toHaveBeenLastCalledWith('SELECT RELEASE_LOCK(?)', [expect.any(String)]);

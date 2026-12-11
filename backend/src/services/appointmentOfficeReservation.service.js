@@ -2,7 +2,7 @@ import pool from '../config/database.js';
 import Appointment from '../models/Appointment.model.js';
 import OfficeEvent from '../models/OfficeEvent.model.js';
 import AgencyServiceLocation from '../models/AgencyServiceLocation.model.js';
-import { ownReservationsCover } from '../utils/officeMoveReservation.js';
+import { readAppointmentMoveRooms } from './appointmentMoveRooms.service.js';
 import { withClientSchedulingLock } from './clientSchedulingGuard.service.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { readAppointmentRecord } from './appointmentRecord.service.js';
@@ -13,7 +13,8 @@ import { createAutomaticOfficeReservations } from './automaticOfficeReservation.
 
 const fail = message => Object.assign(new Error(message), { status: 409 });
 export function createAppointmentOfficeReservations({ db = pool, access = staffTools.authorizeEdit, appointments = Appointment, update = updateAppointment,
-  readRecord = readAppointmentRecord, serviceLocations = AgencyServiceLocation, officeLinks = createAutomaticOfficeReservations({db})
+  readRecord = readAppointmentRecord, serviceLocations = AgencyServiceLocation, officeLinks = createAutomaticOfficeReservations({db}),
+  moveRooms = readAppointmentMoveRooms
 } = {}) {
   const reservations = appointment => officeLinks.available(appointment.id);
   async function series(appointment) {
@@ -94,18 +95,12 @@ export function createAppointmentOfficeReservations({ db = pool, access = staffT
         throw fail('This session changed. Refresh the schedule before moving it.');
       }
 
-      const [events] = await connection.execute(`SELECT e.id,e.start_at,e.end_at,e.status,e.booked_provider_id,e.assigned_provider_id,e.billing_context_id
-        FROM office_events e JOIN office_location_agencies member ON member.office_location_id=e.office_location_id AND member.agency_id=?
-        WHERE e.office_location_id=? AND e.room_id=? AND COALESCE(e.booked_provider_id,e.assigned_provider_id)=?
-          AND e.status='BOOKED' AND COALESCE(e.slot_state,'')<>'COMPANY_HOLD'
-          AND e.client_id IS NULL AND e.clinical_session_id IS NULL AND e.start_at<? AND e.end_at>?
-          AND NOT EXISTS (SELECT 1 FROM appointments occupied WHERE occupied.room_id=e.room_id AND occupied.id<>?
-            AND occupied.start_at<? AND occupied.end_at>? AND occupied.status IN ('scheduled','confirmed','client_confirmed','in_progress'))
-        ORDER BY e.start_at,e.id`, [agencyId, room.buildingId, room.id, providerUserId, plan.endAt, plan.startAt, id, plan.endAt, plan.startAt]);
-      const start = parseUtcDate(plan.startAt), end = parseUtcDate(plan.endAt);
-      if (!ownReservationsCover(events, providerUserId, start, end)) {
+      const eligible = await moveRooms(current, { startAt: plan.startAt, endAt: plan.endAt,
+        officeId: room.buildingId, roomId: room.id, executor: connection });
+      if (!eligible.some(candidate => candidate.id === Number(room.id))) {
         throw fail('Your destination reservation changed or is occupied. Check the available rooms again.');
       }
+      const start = parseUtcDate(plan.startAt), end = parseUtcDate(plan.endAt);
       const officeLocations = (await serviceLocations.listByAgency(agencyId)).filter(location => String(location.place_of_service) === '11');
       const location = officeLocations.find(location => [location.physical_office_location_id, location.billing_office_location_id].map(Number).includes(Number(room.buildingId)))
         || officeLocations.find(location => !location.billing_office_location_id);

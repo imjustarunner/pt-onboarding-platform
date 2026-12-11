@@ -5,10 +5,8 @@ import pool from '../config/database.js';
 import { assertAppointmentWindowAvailable } from './appointmentConflict.service.js';
 import ProviderScheduleEvent from '../models/ProviderScheduleEvent.model.js';
 import OfficeEvent from '../models/OfficeEvent.model.js';
-import ProviderAvailabilityService from './providerAvailability.service.js';
 import { assertAppointmentCanMove } from './appointmentScheduleSync.service.js';
-import { coveringReplacementRooms } from './cancellationFollowUp.service.js';
-import { oneTimeReplacementRoomOptions } from './replacementOfficeRequest.service.js';
+import { readAppointmentMoveRooms } from './appointmentMoveRooms.service.js';
 import { clientScheduleInstantToUtcMysql, utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { resolveAppointmentServiceSetting } from './appointmentServiceSetting.service.js';
@@ -18,8 +16,8 @@ const fail = message => Object.assign(new Error(message), { status: 409 });
 // Rescheduling is independent of cancellation offers: an undocumented past
 // occurrence may have its time corrected without creating a second appointment.
 export function createAppointmentRescheduleService({ appointments = Appointment, events = ProviderScheduleEvent,
-  offices = OfficeEvent, availability = ProviderAvailabilityService, assertMovable = assertAppointmentCanMove,
-  roomOptions = oneTimeReplacementRoomOptions,
+  offices = OfficeEvent, assertMovable = assertAppointmentCanMove,
+  roomOptions = readAppointmentMoveRooms,
   seriesAppointments = async appointment => {
     const event = appointment.providerScheduleEventId ? await events.findById(appointment.providerScheduleEventId) : null;
     if (event?.recurrence_series_id) {
@@ -45,7 +43,7 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     // A school's billing office is not the physical venue for its appointments.
     const requiresOfficeRoom = inPerson && !setting?.isSchool && !!(
       Number(appointment.officeEventId) || Number(appointment.roomId)
-      || setting?.placeOfService === '11' && Number(setting.physicalOfficeLocationId)
+      || setting?.placeOfService === '11' || Number(setting?.physicalOfficeLocationId)
     );
     const officeContext = typeof office?.session_context_json === 'string' ? JSON.parse(office.session_context_json) : office?.session_context_json;
     const ownedSeries = !officeContext?.appointmentMoveDetached && officeContext?.reservedSessionBookingFrequency !== 'ONCE'
@@ -54,12 +52,12 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     const calendarSeries = !!event?.recurrence_series_id;
     return { appointmentId: appointment.id, timeZone: appointment.sourceTimezone || 'America/Denver',
       startAt: parseUtcDate(appointment.startAt).toISOString(), endAt: parseUtcDate(appointment.endAt).toISOString(),
-      inPerson, requiresOfficeRoom,
+      inPerson, requiresOfficeRoom, officeId: Number(office?.office_location_id) || null,
       hasSeries: calendarSeries || requiresOfficeRoom && officeSeries,
       canMoveSeries: requiresOfficeRoom ? !!office && (calendarSeries || officeSeries) : calendarSeries };
   }
 
-  async function options(appointment, input) {
+  async function options(appointment, input, actorUserId = null) {
     const info = await context(appointment);
     const localStart = String(input.startAt || '');
     const localEnd = String(input.endAt || '');
@@ -81,25 +79,18 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     const requiresOfficeRoom = info.requiresOfficeRoom && !isPast;
     const reviewed = { ...info, requiresOfficeRoom, isPast, conflicts };
     if (!requiresOfficeRoom) return { ...reviewed, startAt, endAt, rooms: [], selectedRoomId: null, requiresReservedRoom: false };
-    const week = await availability.computeWeekAvailability({ agencyId: appointment.agencyId, providerId: appointment.providerUserId,
-      weekStartYmd: utcDateToZonedYmd(start, timeZone), intakeOnly: false, includePrivateCalendar: true,
-      includePrivateOffers: true, materializeOfficeEvents: true });
-    // The linked office occurrence is occupied by this appointment, not a competing
-    // booking. Keep its existing room eligible; roomAvailable and the locked move
-    // writer still reject other occupants, assignments, and signed documentation.
-    const reservations = (week.officeReservations || []).map(row =>
-      Number(row.id) === Number(appointment.officeEventId) && Number(row.roomId) === Number(appointment.roomId)
-        ? { ...row, hasAppointment: false } : row);
-    const block = roomBlockForSession(startAt, endAt, timeZone);
-    const owned = coveringReplacementRooms(reservations, parseUtcDate(block.startAt), parseUtcDate(block.endAt)).map(r => ({
-      id: r.roomId, buildingId: r.buildingId, needsRequest: false,
-      label: `${r.buildingName || 'Office'} · ${r.roomLabel || r.roomId}` }));
-    const available = appointment.officeEventId ? await roomOptions(appointment, start, end) : [];
-    const rooms = [...owned, ...available.filter(r => !owned.some(o => o.id === r.id))]
-      .filter(r => !appointment.officeLocationId || Number(r.buildingId) === Number(appointment.officeLocationId));
-    rooms.sort((a, b) => Number(a.needsRequest) - Number(b.needsRequest)
-      || Number(b.id === appointment.roomId) - Number(a.id === appointment.roomId));
-    return { ...reviewed, startAt, endAt, roomWindow: { startAt: parseUtcDate(block.startAt).toISOString(), endAt: parseUtcDate(block.endAt).toISOString() }, rooms, selectedRoomId: rooms[0]?.id || null, requiresReservedRoom: !appointment.officeEventId };
+    // A linked occurrence can move within its actual building. Unlinked visits
+    // match the provider's assignments without using a billing-office ID.
+    const rooms = appointment.officeEventId && !info.officeId ? [] : await roomOptions(appointment, {
+      startAt, endAt, officeId: info.officeId, sourceEventId: appointment.officeEventId || null, actorUserId
+    });
+    rooms.sort((a, b) => Number(b.id === Number(appointment.roomId)) - Number(a.id === Number(appointment.roomId)));
+    let roomWindow = rooms[0]?.roomWindow;
+    if (!roomWindow) {
+      const block = roomBlockForSession(startAt, endAt, timeZone);
+      roomWindow = { startAt: parseUtcDate(block.startAt).toISOString(), endAt: parseUtcDate(block.endAt).toISOString() };
+    }
+    return { ...reviewed, startAt, endAt, roomWindow, rooms, selectedRoomId: rooms[0]?.id || null, requiresReservedRoom: true };
   }
   return { context, options };
 }

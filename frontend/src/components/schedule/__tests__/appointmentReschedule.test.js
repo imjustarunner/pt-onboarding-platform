@@ -24,7 +24,7 @@ afterEach(async () => { wrapper?.unmount(); await flushPromises(); invalidateSch
 it('requires an occurrence choice, uses the destination reservation, and moves the existing appointment', async () => {
   wrapper = mount(Panel, { props: { appointmentId: 18141, initialStart: '2026-11-19T17:00:00', initialEnd: '2026-11-19T18:00:00' } });
   await flushPromises();
-  expect(wrapper.text()).toContain('Your reserved room will be used');
+  expect(wrapper.text()).toContain('The selected room is assigned to the provider');
   expect(wrapper.get('button').element.disabled).toBe(true);
   await wrapper.get('select').setValue('single');
   await wrapper.get('button').trigger('click'); await flushPromises();
@@ -33,15 +33,20 @@ it('requires an occurrence choice, uses the destination reservation, and moves t
   expect(m.post.mock.calls.some(([url]) => url === '/appointments')).toBe(false);
 });
 
-it('preserves the session length when choosing a new start and makes unassigned-room requests explicit', async () => {
-  m.post.mockImplementation(async url => ({ data: url.endsWith('/options') ? { rooms: [{ id: 7, label: 'Original office', needsRequest: true }], selectedRoomId: 7 } : { ok: true, pendingApproval: true } }));
+it('checks a move as soon as the form opens, preserves the duration, and explains missing assigned rooms', async () => {
+  m.post.mockImplementation(async url => ({ data: url.endsWith('/options') ? { rooms: [], selectedRoomId: null } : { ok: true } }));
   wrapper = mount(Panel, { props: { appointmentId: 18141 } }); await flushPromises();
+  expect(m.post).toHaveBeenCalledWith('/appointments/18141/reschedule/options',
+    { startAt: '2026-11-17T17:00:00', endAt: '2026-11-17T18:00:00' }, expect.anything());
   await wrapper.findAll('input')[0].setValue('2026-11-19T17:00'); await flushPromises();
   expect(wrapper.findAll('input')[1].element.value).toBe('2026-11-19T18:00');
-  expect(wrapper.text()).toContain('reserved automatically');
-  await wrapper.get('select').setValue('single');
-  await wrapper.get('button').trigger('click'); await flushPromises();
-  expect(wrapper.emitted('saved')[0][0].pendingApproval).toBe(true);
+  expect(wrapper.text()).toContain('No assigned room covers this time.');
+  expect(wrapper.findAll('select').some(element => element.element.options.length === 0)).toBe(false);
+  expect(wrapper.findAll('button').find(button => button.text() === 'Move session').element.disabled).toBe(true);
+  m.post.mockResolvedValueOnce({ data: { rooms: [{ id: 17, label: 'Assigned office · Room 4' }], selectedRoomId: 17 } });
+  await wrapper.findAll('button').find(button => button.text() === 'Check assigned rooms again').trigger('click');
+  await flushPromises();
+  expect(wrapper.findAll('select').some(element => element.text().includes('Assigned office · Room 4'))).toBe(true);
 });
 
 it('ignores an older room check after the user changes the destination again', async () => {

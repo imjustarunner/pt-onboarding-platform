@@ -27,16 +27,19 @@ beforeEach(() => {
   res = { status: vi.fn().mockReturnThis(), json: vi.fn() }; next = vi.fn();
 });
 it('routes the same appointment’s office occurrence with the chosen reserved room', async () => {
+  appointment.officeLocationId = 99;
   await rescheduleAppointment(req, res, next);
   expect(assertAppointmentChangeAccess).toHaveBeenCalledWith(req, appointment);
   expect(rescheduleOfficeEvent).toHaveBeenCalledWith(req, res, next);
   expect(req.params).toEqual({ officeId: '3', eventId: '20' });
+  expect(req.appointmentAssignedRoomAgencyId).toBe(2);
   expect(req.body).toMatchObject({ startAt: '2026-11-19 17:00:00', scope: 'single', roomId: 10, requestRoom: false });
 });
-it('requests an unassigned room explicitly while leaving the original appointment to the approval flow', async () => {
+it('rejects an unassigned room before opening an office request or moving the appointment', async () => {
   plan.rooms[0].needsRequest = true;
   await rescheduleAppointment(req, res, next);
-  expect(req.body.requestRoom).toBe(true);
+  expect(res.status).toHaveBeenCalledWith(409);
+  expect(rescheduleOfficeEvent).not.toHaveBeenCalled();
   expect(updateAppointmentHandler).not.toHaveBeenCalled();
 });
 it('moves virtual series through the calendar adapter without an office operation', async () => {

@@ -1,0 +1,89 @@
+import pool from '../config/database.js';
+import OfficeLocation from '../models/OfficeLocation.model.js';
+import OfficeScheduleMaterializer from './officeScheduleMaterializer.service.js';
+import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { roomBlockForSession } from '../utils/officeSessionWindow.js';
+import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
+import { officeSessionGapSql } from '../utils/officeSessionGap.js';
+import { isOwnEmptyReservation, reservationWindowsCover } from '../utils/officeMoveReservation.js';
+import { parseMeetingSettings } from './meetingSettingsPolicy.js';
+
+const liveAppointments = "('scheduled','confirmed','client_confirmed','reschedule_requested','checked_in','in_progress','completed')";
+const ownerId = row => Number(row.booked_provider_id || row.assigned_provider_id);
+
+export function isAssignedMoveReservation(row, providerId, agencyId, sourceEventId = null) {
+  const context = parseMeetingSettings(row.session_context_json);
+  if (ownerId(row) !== Number(providerId) || (context.agencyId && Number(context.agencyId) !== Number(agencyId))) return false;
+  if (!['BOOKED', 'RELEASED'].includes(row.status) || ['COMPANY_HOLD', 'FORFEITED'].includes(row.slot_state)
+      || context.officeCancellationDisposition === 'release' || context.roomOccupancy === 'vacant') return false;
+  if (sourceEventId && Number(row.id) === Number(sourceEventId)) return true;
+  if (sourceEventId && (Number(context.officeSessionLeadEventId) === Number(sourceEventId)
+      || Number(context.officeSessionBufferEventId) === Number(sourceEventId))) return !Number(row.has_appointment);
+  return isOwnEmptyReservation(row, providerId);
+}
+
+export function createAppointmentMoveRoomReader({ database = pool, officeLocations = OfficeLocation, materializer = OfficeScheduleMaterializer } = {}) {
+  return async function readAppointmentMoveRooms(appointment, {
+    startAt, endAt, officeId = null, roomId = null, sourceEventId = null, actorUserId = null, executor = database
+  }) {
+    const agencyId = Number(appointment.agencyId);
+    const offices = (await officeLocations.findByAgencyMembership(agencyId, { db: executor }))
+      .filter(office => officeId ? Number(office.id) === Number(officeId) : !office.physical_office_location_id);
+    const eligible = [];
+    for (const office of offices) {
+      const timeZone = office.timezone || appointment.sourceTimezone || 'America/Denver';
+      let block;
+      try {
+        block = roomBlockForSession(startAt, endAt, timeZone);
+      } catch (error) {
+        if (error.status !== 400) throw error;
+        continue;
+      }
+      if (actorUserId) {
+        const weeks = new Set([
+          utcDateToZonedYmd(parseUtcDate(block.startAt), timeZone),
+          utcDateToZonedYmd(new Date(+parseUtcDate(block.endAt) - 1), timeZone)
+        ].map(day => materializer.startOfWeekMonday(day)));
+        for (const week of weeks) {
+          await materializer.materializeWeek({ officeLocationId: office.id, weekStartRaw: week,
+            createdByUserId: Number(actorUserId), useExactWeekStart: true });
+        }
+      }
+      const [rows] = await executor.execute(`SELECT e.id,e.start_at,e.end_at,e.room_id,e.status,e.slot_state,
+        e.booked_provider_id,e.assigned_provider_id,e.client_id,e.clinical_session_id,e.note_context_id,
+        e.billing_context_id,e.status_outcome,e.session_context_json,r.room_number,r.label AS room_label,r.name AS room_name,
+        ${officeSessionGapSql()} AS office_gap_blocked,
+        EXISTS(SELECT 1 FROM appointments a WHERE a.office_event_id=e.id AND a.id<>?) AS has_appointment,
+        EXISTS(SELECT 1 FROM appointments a WHERE a.room_id=e.room_id AND a.id<>?
+          AND a.start_at<? AND a.end_at>? AND a.status IN ${liveAppointments}) AS competing_appointment
+        FROM office_events e JOIN office_rooms r ON r.id=e.room_id AND r.location_id=e.office_location_id AND r.is_active=1
+        WHERE e.office_location_id=? AND e.start_at<? AND e.end_at>?
+          AND COALESCE(UPPER(e.status),'') NOT IN ('CANCELLED','CANCELED')
+          ${roomId ? 'AND e.room_id=?' : ''}
+        ORDER BY e.room_id,e.start_at,e.id`,
+      [appointment.id, appointment.id, block.endAt, block.startAt, office.id, block.endAt, block.startAt, ...(roomId ? [roomId] : [])]);
+      const grouped = new Map();
+      for (const row of rows) {
+        if (!grouped.has(row.room_id)) grouped.set(row.room_id, []);
+        grouped.get(row.room_id).push(row);
+      }
+      for (const group of grouped.values()) {
+        const [row] = group;
+        if (!group.every(event => !Number(event.competing_appointment)
+            && isAssignedMoveReservation(event, appointment.providerUserId, agencyId, sourceEventId))
+            || !reservationWindowsCover(group, block.startAt, block.endAt)) continue;
+        const roomLabel = row.room_number ? `Room ${row.room_number}` : row.room_label || row.room_name || `Room ${row.room_id}`;
+        eligible.push({
+          id: Number(row.room_id), buildingId: Number(office.id), buildingName: office.name,
+          label: `${office.name} · ${roomLabel}`, needsRequest: false,
+          roomWindow: {
+            startAt: parseUtcDate(block.startAt).toISOString(), endAt: parseUtcDate(block.endAt).toISOString()
+          }
+        });
+      }
+    }
+    return eligible;
+  };
+}
+
+export const readAppointmentMoveRooms = createAppointmentMoveRoomReader();
