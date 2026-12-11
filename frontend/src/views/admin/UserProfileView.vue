@@ -97,11 +97,6 @@
         </div>
 
         <div v-if="user.status || headerServiceFocus || headerLanguages" class="ph-panel-col">
-          <PeopleFollowupButton v-if="canOpenHiringApplications && !isViewingGuardian && profileOverviewAgencyId" :user-id="userId" :agency-id="profileOverviewAgencyId" :person-name="headerDisplayName" @changed="fetchUser" />
-          <HiringPersonBar v-if="canOpenHiringApplications && !isViewingGuardian && hiringProfileAgencyId && ['PROSPECTIVE','PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW','ONBOARDING','ACTIVE_EMPLOYEE'].includes(user.status)"
-            :user-id="userId" :agency-id="hiringProfileAgencyId" :company="agencyStore.agencies?.find(a => Number(a.id) === hiringProfileAgencyId)?.name" :name="headerDisplayName"
-            :status="user.status" :view="['documents','training'].includes(activeTab) ? activeTab : 'profile'" />
-          <RouterLink v-if="canOpenHiringApplications && !isViewingGuardian && activeHiringChecklist" :to="activeHiringChecklist" class="btn btn-secondary btn-sm">Open active hiring checklist</RouterLink>
           <div class="ph-panel-item">
             <div class="ph-pl">Employee Status</div>
             <div :class="['ph-pv', user.is_active ? 'ph-pv--active' : '']">
@@ -195,17 +190,25 @@
     <div v-else class="profile-content">
       <nav class="profile-tabs" aria-label="User profile pages" data-tour="user-profile-tabs">
         <button
-          v-for="tab in tabs"
+          v-for="tab in primaryProfileTabs"
           :key="tab.id"
           type="button"
-          @click="selectTab(tab.id)"
-          :class="['profile-tab', { 'profile-tab--active': activeTab === tab.id }]"
-          :aria-current="activeTab === tab.id ? 'page' : undefined"
+          @click="selectTab(tab.destination || tab.id)"
+          :class="['profile-tab', { 'profile-tab--active': (tab.id === activeTab || (tab.id === 'staff_development' && developmentOpen)) }]"
+          :aria-current="(tab.id === activeTab || (tab.id === 'staff_development' && developmentOpen)) ? 'page' : undefined"
           :aria-label="profileTabHints[tab.id] ? `${tab.label}: ${profileTabHints[tab.id]}` : tab.label"
           data-tour="user-profile-tab"
         >
           <span class="profile-tab__label">{{ tab.label }}<ChevronDown v-if="profileTabHints[tab.id]" :size="14" aria-hidden="true" /></span>
           <span v-if="profileTabHints[tab.id]" class="profile-tab__hint">{{ profileTabHints[tab.id] }}</span>
+        </button>
+      </nav>
+
+      <nav v-if="developmentOpen" class="development-pages" aria-label="Staff development">
+        <button v-for="tab in developmentTabs" :key="tab.id" type="button"
+          class="profile-tab" :class="{ 'profile-tab--active': activeTab === tab.id }"
+          :aria-current="activeTab === tab.id ? 'page' : undefined" @click="selectTab(tab.id)">
+          {{ tab.label }}
         </button>
       </nav>
 
@@ -2243,6 +2246,16 @@
           </details>
         </div>
 
+        <section v-if="activeTab === 'hiring' && developmentOpen && canOpenHiringApplications && user" class="tab-panel hiring-profile-section">
+          <h2>Hiring</h2>
+          <PeopleFollowupButton v-if="canOpenHiringApplications && !isViewingGuardian && profileOverviewAgencyId" :user-id="userId" :agency-id="profileOverviewAgencyId" :person-name="headerDisplayName" @changed="fetchUser" />
+          <HiringPersonBar v-if="canOpenHiringApplications && !isViewingGuardian && hiringProfileAgencyId && ['PROSPECTIVE','PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW','ONBOARDING','ACTIVE_EMPLOYEE'].includes(user.status)"
+            :user-id="userId" :agency-id="hiringProfileAgencyId" :company="agencyStore.agencies?.find(a => Number(a.id) === hiringProfileAgencyId)?.name" :name="headerDisplayName"
+            :status="user.status" view="profile" />
+          <RouterLink v-if="canOpenHiringApplications && !isViewingGuardian && activeHiringChecklist" :to="activeHiringChecklist" class="btn btn-secondary btn-sm">Open active hiring checklist</RouterLink>
+          <p v-if="!hiringProfileAgencyId" class="muted">Select an agency to view this employee’s hiring record.</p>
+        </section>
+
         <UserTrainingTab
           v-if="activeTab === 'training'"
           :userId="userId"
@@ -3790,6 +3803,7 @@ const profileTabHints = computed(() => ({
   account: 'Profile · Security',
   assignments: 'Agencies · Offices',
   provider_info: 'Clinical categories',
+  staff_development: developmentTabs.value.map(tab => tab.label).join(' · '),
   lifecycle: 'Onboarding · Offboarding'
 }));
 const tabs = computed(() => {
@@ -3844,6 +3858,7 @@ const tabs = computed(() => {
       : []),
     ...(isProviderLikeUser.value ? [{ id: 'clients', label: 'Clients' }] : []),
     ...(canViewProviderInfo.value ? [{ id: 'schedule_availability', label: 'Schedule & Availability' }] : []),
+    ...(canOpenHiringApplications.value ? [{ id: 'hiring', label: 'Hiring' }] : []),
     { id: 'training', label: 'Training' },
     { id: 'documents', label: 'Documents' },
     { id: 'evaluations', label: 'Evaluations' },
@@ -3868,6 +3883,17 @@ const tabs = computed(() => {
   }
   
   return baseTabs;
+});
+
+const developmentPages = new Set(['hiring', 'training', 'evaluations']);
+const developmentTabs = computed(() => tabs.value.filter(tab => developmentPages.has(tab.id)));
+const developmentOpen = computed(() => developmentTabs.value.some(tab => tab.id === activeTab.value));
+const primaryProfileTabs = computed(() => {
+  const first = developmentTabs.value[0];
+  if (!first) return tabs.value;
+  return tabs.value.filter(tab => tab.id === first.id || !developmentPages.has(tab.id)).map(tab =>
+    tab.id === first.id ? { id: 'staff_development', label: 'Staff development',
+      destination: developmentOpen.value ? activeTab.value : first.id } : tab);
 });
 
 // If the current tab becomes unavailable (e.g., switching to a school_staff user), normalize to first tab.
@@ -7951,11 +7977,12 @@ onUnmounted(() => {
 
 @media (max-width: 900px) {
   .ph-wrap { grid-template-columns: 168px minmax(0, 1fr); }
-  .ph-panel-col { display: none; }
+  .ph-panel-col { grid-column: 1 / -1; width: auto; flex-direction: row; flex-wrap: wrap; gap: 12px 24px; }
 }
 @media (max-width: 640px) {
   .ph-wrap { grid-template-columns: 1fr; }
   .ph-photo-col { flex-direction: row; align-items: center; width: auto; }
+  .ph-photo-col .ph-avatar { width: 72px; height: 72px; }
   .ph-metrics-bar { flex-wrap: wrap; }
 }
 
@@ -8197,6 +8224,16 @@ onUnmounted(() => {
 }
 
 .tabs,
+.development-pages {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  padding: 4px;
+  border-bottom: 1px solid var(--border, #dce5ed);
+}
+.hiring-profile-section { min-width: 0; }
+.hiring-profile-section > h2 { margin-top: 0; }
 .profile-tabs {
   display: flex;
   gap: 4px;
