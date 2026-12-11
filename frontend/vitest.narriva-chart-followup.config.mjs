@@ -7,6 +7,7 @@ export default {
       'src/**/__tests__/ClinicalNoteGeneratorView.smoke.test.js',
       'src/**/__tests__/ClientClinicalContextEditor.test.js',
       'src/**/__tests__/ClinicalDiagnosisFields.test.js',
+      'src/mobile/__tests__/MobileClinicalWorkspace.test.js',
       'src/**/__tests__/ClinicalDictationButton.test.js',
       'src/**/__tests__/TreatmentPlanApprovalPanel.test.js',
       'src/**/__tests__/ClientRecordsOverview.receipts.test.js',
