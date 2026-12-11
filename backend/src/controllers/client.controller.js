@@ -6915,12 +6915,22 @@ export const getClientClinicalResponses = async (req, res, next) => {
 
     // ── 8. Intake insurance info (guardian-entered) ─────────────────────────
     // Private insurance fields and card photo paths are restricted to
-    // designated insurance-card reviewers; assigned clinicians still receive
-    // all clinical enrollment sections above.
+    // designated insurance-card reviewers with billing access for the client's
+    // practice; assigned clinicians still receive all clinical enrollment
+    // sections above.
     const insuranceInfo = chosenSubmissionBag?.insuranceInfo && typeof chosenSubmissionBag.insuranceInfo === 'object'
       ? chosenSubmissionBag.insuranceInfo
       : null;
+    let canViewPrivateInsurance = false;
     if (insuranceInfo && await isCardReviewer(req.user)) {
+      try {
+        await requireCardBillingStaff(req.user, Number(access.client?.agency_id));
+        canViewPrivateInsurance = true;
+      } catch (err) {
+        if (err?.status !== 403) throw err;
+      }
+    }
+    if (canViewPrivateInsurance) {
       const pri = insuranceInfo.primary && typeof insuranceInfo.primary === 'object' ? insuranceInfo.primary : null;
       const sec = insuranceInfo.secondary && typeof insuranceInfo.secondary === 'object' ? insuranceInfo.secondary : null;
       const isMedicaidPrimary = !!insuranceInfo.primaryIsMedicaid;

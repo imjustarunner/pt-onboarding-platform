@@ -131,7 +131,23 @@ describe('clinical responses vs insurance-card reviewer boundary', () => {
     expect(mocks.readObject).not.toHaveBeenCalled();
   });
 
-  it('allows a designated insurance-card reviewer to view insurance details in clinical responses and open the insurance card', async () => {
+  it('omits private insurance details when a designated reviewer lacks billing access for that practice', async () => {
+    mocks.requireBillingStaff.mockRejectedValueOnce(Object.assign(new Error('Billing access required'), { status: 403 }));
+    const res = mockRes();
+    const next = vi.fn();
+    await getClientClinicalResponses(
+      { params: { id: '2304' }, query: {}, user: { id: 501, role: 'admin' } },
+      res,
+      next
+    );
+    expect(next).not.toHaveBeenCalled();
+    const body = res.json.mock.calls[0][0];
+    const allFields = body.sections.flatMap((s) => s.fields || []);
+    expect(allFields.find((f) => f.key === 'presenting_problem')?.value).toBe('Anxiety and school transition support.');
+    expect(body.sections.find((s) => s.title === 'Insurance Information')).toBeUndefined();
+  });
+
+  it('allows a designated insurance-card reviewer with practice billing access to view insurance details and open the card', async () => {
     const resResponses = mockRes();
     await getClientClinicalResponses(
       { params: { id: '2304' }, query: {}, user: { id: 501, role: 'admin' } },
@@ -142,6 +158,7 @@ describe('clinical responses vs insurance-card reviewer boundary', () => {
     const insuranceSection = body.sections.find((s) => s.title === 'Insurance Information');
     expect(insuranceSection).toBeDefined();
     expect(insuranceSection.fields.find((f) => f.key === 'insurance__primary_memberId')?.value).toBe('MEM-998877');
+    expect(mocks.requireBillingStaff).toHaveBeenCalledWith({ id: 501, role: 'admin' }, 450);
 
     const resCard = mockRes();
     const nextCard = vi.fn();
