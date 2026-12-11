@@ -928,7 +928,10 @@
           </div>
           <div v-if="selectedOrgIsSchool" class="form-group">
             <label>School Year</label>
-            <input v-model="newClient.school_year" type="text" placeholder="2025-2026" />
+            <select v-model="newClient.school_year">
+              <option value="">Select school year…</option>
+              <option v-for="sy in newClientSchoolYearOptions" :key="sy" :value="sy">{{ sy }}</option>
+            </select>
             <small>Optional. Format: YYYY-YYYY</small>
           </div>
           <div v-if="selectedOrgIsSchool" class="form-group">
@@ -2910,8 +2913,21 @@ const currentSchoolYear = computed(() => {
   const now = new Date();
   const y = now.getFullYear();
   const m = now.getMonth() + 1;
-  const start = m >= 7 ? y : y - 1;
+  const start = m >= 6 ? y : y - 1;
   return `${start}-${start + 1}`;
+});
+
+const newClientSchoolYearOptions = computed(() => {
+  const cur = String(currentSchoolYear.value);
+  const startYear = parseInt(cur.slice(0, 4), 10);
+  const set = new Set();
+  for (let offset = -2; offset <= 2; offset += 1) {
+    const y = startYear + offset;
+    set.add(`${y}-${y + 1}`);
+  }
+  const existing = String(newClient.value?.school_year || '').trim();
+  if (/^\d{4}-\d{4}$/.test(existing)) set.add(existing);
+  return Array.from(set).sort();
 });
 
 const nextSchoolYear = computed(() => {

@@ -1885,7 +1885,9 @@ export const createClient = async (req, res, next) => {
       ...(recordsImport ? {gender:normalizeAdministrativeSex(req.body.gender || req.body.administrativeSex),date_of_birth:req.body.date_of_birth || null,
         onboarding_docs_json:JSON.stringify({recordsContactClassification:['dependent','independent'].includes(req.body.recordsContactClassification)?req.body.recordsContactClassification:undefined,recordsImport:{status:'pending',revision:0,sections:[],startedAt:new Date().toISOString(),startedByUserId:userId}})} : {}),
       insurance_type_id: insurance_type_id ? parseInt(insurance_type_id, 10) : null,
-      school_year: resolvedClientType === 'school' ? (school_year ? String(school_year).trim() : null) : null,
+      school_year: resolvedClientType === 'school'
+        ? (normalizeSchoolYearLabel(school_year) || computeEnrollmentSchoolYearNow())
+        : null,
       grade: normalizeGradeForSave(grade),
       doc_date: doc_date ? String(doc_date).slice(0, 10) : null,
 
@@ -2441,7 +2443,22 @@ function normalizeSchoolYearLabel(raw) {
   // Tolerate "2025 2026" / en-dash dirty labels
   const m3 = s.match(/^(\d{4})\s*[–—\s]\s*(\d{4})$/);
   if (m3) return `${m3[1]}-${m3[2]}`;
+  // Tolerate "2026-27" short range
+  const mShort = s.match(/^(\d{4})\s*[-/–—]\s*(\d{2})$/);
+  if (mShort) return `${mShort[1]}-${mShort[1].slice(0, 2)}${mShort[2]}`;
+  // Normalize bare 4-digit year (e.g. "2026") to "2026-2027"
+  const mSingle = s.match(/^(\d{4})$/);
+  if (mSingle) {
+    const start = parseInt(mSingle[1], 10);
+    return `${start}-${start + 1}`;
+  }
   return s;
+}
+
+function computeEnrollmentSchoolYearNow(now = new Date()) {
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  return m >= 6 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
 }
 
 function computeNextSchoolYearLabel(fromLabel = null) {

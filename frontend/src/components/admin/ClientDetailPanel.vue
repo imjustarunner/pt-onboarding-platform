@@ -373,7 +373,10 @@
             <div v-if="showSchoolGlance" class="cdp-school-profile-item">
               <span class="cdp-school-profile-kicker">School year</span>
               <template v-if="editingOverview && canEditAccount">
-                <input v-model="overviewForm.school_year" class="cdp-strip-input" placeholder="2025-2026" />
+                <select v-model="overviewForm.school_year" class="cdp-strip-input">
+                  <option value="">Select school year…</option>
+                  <option v-for="sy in overviewSchoolYearOptions" :key="sy" :value="sy">{{ sy }}</option>
+                </select>
               </template>
               <strong v-else>{{ client.school_year || '—' }}</strong>
             </div>
@@ -978,7 +981,10 @@
                   <div class="ov-row-label">School Year</div>
                   <div class="ov-row-value">
                     <template v-if="editingOverview">
-                      <input v-model="overviewForm.school_year" class="inline-input" placeholder="2025-2026" />
+                      <select v-model="overviewForm.school_year" class="inline-input">
+                        <option value="">Select school year…</option>
+                        <option v-for="sy in overviewSchoolYearOptions" :key="sy" :value="sy">{{ sy }}</option>
+                      </select>
                     </template>
                     <template v-else>{{ client.school_year || '-' }}</template>
                   </div>
@@ -2911,6 +2917,7 @@ import { openEnrollmentReceipt, openOperationalDocument } from '../../utils/open
 import { canAccessMedicalBilling, canAccessClientAccountSupport } from '../../config/medicalBillingAccess';
 import ClientChartTodoMenu from './clientChart/ClientChartTodoMenu.vue';
 import {isPaperPacketClient, isPaperPacketProcessed, isPaperPacketChartLocked} from '../../utils/paperPacketClient.js';
+import { buildSchoolYearOptions, normalizeSchoolYearLabel } from '../../navigation/schoolLifecycle/schoolYear.js';
 import ClientInsuranceEditor from '../billing/ClientInsuranceEditor.vue';
 import ClientCareCoverageSummary from '../billing/ClientCareCoverageSummary.vue';
 import ClientPaymentFollowup from '../billing/ClientPaymentFollowup.vue';
@@ -5376,6 +5383,9 @@ const isClientTerminated = computed(() => {
   const label = String(props.client?.client_status_label || '').toLowerCase();
   return key === 'terminated' || label.includes('terminated');
 });
+const overviewSchoolYearOptions = computed(() =>
+  buildSchoolYearOptions(overviewForm.value.school_year || props.client?.school_year)
+);
 const terminatedStatusId = computed(() => {
   const s = (overviewClientStatuses.value || []).find((x) => String(x?.status_key || x?.statusKey || '').toLowerCase() === 'terminated');
   return s ? String(s.id) : '';
@@ -5621,7 +5631,7 @@ const hydrateOverviewForm = () => {
     if (pick?.id) overviewForm.value.insurance_type_id = String(pick.id);
   }
   overviewForm.value.doc_date = props.client?.doc_date ? String(props.client.doc_date).slice(0, 10) : '';
-  overviewForm.value.school_year = String(props.client?.school_year || '');
+  overviewForm.value.school_year = normalizeSchoolYearLabel(props.client?.school_year) || '';
   overviewForm.value.grade = (() => {
     const raw = String(props.client?.grade || '').trim();
     if (!raw) return '';
@@ -5756,7 +5766,7 @@ const saveOverview = async () => {
       submission_date: overviewForm.value.submission_date ? String(overviewForm.value.submission_date) : null,
       insurance_type_id: overviewForm.value.insurance_type_id ? Number(overviewForm.value.insurance_type_id) : null,
       doc_date: overviewForm.value.doc_date ? String(overviewForm.value.doc_date) : null,
-      school_year: String(overviewForm.value.school_year || '').trim() || null,
+      school_year: normalizeSchoolYearLabel(overviewForm.value.school_year) || null,
       grade: normalizeGradeForSave(overviewForm.value.grade),
       primary_client_language: String(overviewForm.value.primary_client_language || '').trim() || null,
       primary_parent_language: String(overviewForm.value.primary_parent_language || '').trim() || null,

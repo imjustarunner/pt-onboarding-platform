@@ -15,7 +15,47 @@ export function normalizeSchoolYearLabel(raw) {
   // Tolerate "2025 2026" / "2025–2026" dirty labels from imports
   const m3 = s.match(/^(\d{4})\s*[–—\s]\s*(\d{4})$/);
   if (m3) return `${m3[1]}-${m3[2]}`;
+  // Tolerate "2026-27" short range
+  const mShort = s.match(/^(\d{4})\s*[-/–—]\s*(\d{2})$/);
+  if (mShort) return `${mShort[1]}-${mShort[1].slice(0, 2)}${mShort[2]}`;
+  // Normalize bare 4-digit year (e.g. "2026") to "2026-2027"
+  const mSingle = s.match(/^(\d{4})$/);
+  if (mSingle) {
+    const start = parseInt(mSingle[1], 10);
+    return `${start}-${start + 1}`;
+  }
   return s;
+}
+
+/**
+ * Enrollment school year (June–May):
+ * - June through December of year Y -> "Y-(Y+1)" (e.g. Dec 10, 2026 -> "2026-2027", June 2027 -> "2027-2028")
+ * - January through May of year Y   -> "(Y-1)-Y" (e.g. May 2027 -> "2026-2027")
+ */
+export function computeEnrollmentSchoolYearLabel(now = new Date()) {
+  const d = now instanceof Date && Number.isFinite(now.getTime()) ? now : new Date();
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  return m >= 6 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+}
+
+/**
+ * Fixed dropdown options for school_year (YYYY-YYYY), centered around the
+ * current June–May enrollment school year.
+ */
+export function buildSchoolYearOptions(currentValue = null, now = new Date()) {
+  const current = computeEnrollmentSchoolYearLabel(now);
+  const startYear = parseInt(String(current).slice(0, 4), 10);
+  const set = new Set();
+  for (let offset = -2; offset <= 2; offset += 1) {
+    const y = startYear + offset;
+    set.add(`${y}-${y + 1}`);
+  }
+  const normalized = normalizeSchoolYearLabel(currentValue);
+  if (normalized && /^\d{4}-\d{4}$/.test(normalized)) {
+    set.add(normalized);
+  }
+  return Array.from(set).sort();
 }
 
 function ymdLocal(d) {
