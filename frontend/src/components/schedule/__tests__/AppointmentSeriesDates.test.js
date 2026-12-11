@@ -27,8 +27,10 @@ it('waits for cancellation completion before claiming that dates are free',async
  api.get.mockResolvedValueOnce({data:{...current,untilDate:'2027-01-01',operation:{id:'op-1',appointmentId:5,status:'queued',completed:0}}});
  await button(w,'Save recurring').trigger('click');await flushPromises();
  expect(w.text()).toContain('Releasing future visits');expect(w.text()).not.toContain('available for rebooking');
+ expect(w.emitted('changed')).toEqual([[{ pending: true }]]);
  api.get.mockResolvedValueOnce({data:{...current,untilDate:'2027-01-01',operation:{id:'op-1',appointmentId:5,status:'completed',completed:22}}});
  await vi.advanceTimersByTimeAsync(3000);await flushPromises();expect(w.text()).toContain('available for rebooking');
+ expect(w.emitted('changed')).toEqual([[{ pending: true }], [{ pending: false }]]);
 });
 it('continues signed extension batches automatically after one confirmation',async()=>{
  const w=render();await flushPromises();await button(w,'Review end-date').trigger('click');await flushPromises();await w.find('input[type=checkbox]').setValue(true);

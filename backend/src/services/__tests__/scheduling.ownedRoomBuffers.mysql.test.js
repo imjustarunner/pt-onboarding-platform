@@ -4,13 +4,17 @@ import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { removeCancelledAppointmentOfficeCopies } from '../appointmentGoogleCancellation.service.js';
 import { markOfficeCopyForRemoval } from '../../utils/officeGoogleCancellation.js';
 import { bookSessionInOwnedOffice, reviewOwnedOfficeRoom } from '../ownedOfficeSession.service.js';
+import { bindOfficeEventToAppointment } from '../officeAppointmentBinding.service.js';
+import { ensureAppointmentClinicalLink } from '../appointmentClinicalLink.service.js';
+import { scheduleSessionNotifications } from '../sessionNotification.service.js';
 
 const state = vi.hoisted(() => ({ db: null }));
 vi.mock('../../config/database.js', () => ({ default: {
   execute: (...args) => state.db.execute(...args), getConnection: () => state.db.getConnection()
 }, onTableWrite: vi.fn() }));
 vi.mock('../officeScheduleMaterializer.service.js', () => ({ default: { invalidateOffice: vi.fn(), materializeWeek: vi.fn() } }));
-vi.mock('../clientSchedulingGuard.service.js', () => ({ withClientSchedulingLock: (_, work) => work() }));
+vi.mock('../clientSchedulingGuard.service.js', () => ({ withClientSchedulingLock: (_, work) => work(), assertClientNotTerminated: vi.fn() }));
+vi.mock('../../config/clinicalDatabase.js', () => ({ default: { execute: vi.fn(async () => [[]]) } }));
 vi.mock('../appointmentConflict.service.js', () => ({ assertAppointmentWindowAvailable: vi.fn() }));
 vi.mock('../appointmentClinicalLink.service.js', () => ({ ensureAppointmentClinicalLink: vi.fn(), assertAppointmentClients: vi.fn() }));
 vi.mock('../sessionNotification.service.js', () => ({ scheduleSessionNotifications: vi.fn() }));
@@ -18,13 +22,23 @@ vi.mock('../appointmentScheduleNotice.service.js', () => ({ appointmentScheduleN
 vi.mock('../providerAssignmentGoogleSync.service.js', () => ({ queueOfficeEventGoogleSync: vi.fn() }));
 vi.mock('../appointmentNotificationCustomization.service.js', () => ({ normalizeCustomSessionReminders: () => [], validateCustomReminderChannels: vi.fn() }));
 vi.mock('../../models/OfficeEvent.model.js', () => ({ default: { lockNameForSlot: () => 'fixture-owned-room', findById: async id => ({ id }) } }));
-vi.mock('../../models/Appointment.model.js', () => ({ default: { findByOfficeEventId: async id => (await state.db.execute(
-  'SELECT id,office_event_id AS officeEventId,agency_id AS agencyId,provider_user_id AS providerUserId,source,status FROM appointments WHERE office_event_id=?', [id]))[0][0] } }));
+vi.mock('../../models/Appointment.model.js', () => ({
+  default: {
+    findByOfficeEventId: async id => (await state.db.execute(
+      'SELECT id,office_event_id AS officeEventId,agency_id AS agencyId,provider_user_id AS providerUserId,source,status FROM appointments WHERE office_event_id=?', [id]))[0][0],
+    findById: async id => (await state.db.execute(`SELECT id,office_event_id AS officeEventId,agency_id AS agencyId,room_id AS roomId,
+      office_location_id AS officeLocationId,provider_user_id AS providerUserId,start_at AS startAt,end_at AS endAt,status FROM appointments WHERE id=?`, [id]))[0][0],
+    listParticipants: async id => (await state.db.execute('SELECT client_id AS clientId FROM appointment_participants WHERE appointment_id=?', [id]))[0],
+    update: (id, update) => state.db.execute('UPDATE appointments SET office_event_id=?,office_location_id=?,room_id=? WHERE id=?',
+      [update.officeEventId, update.officeLocationId, update.roomId, id])
+  }
+}));
 vi.mock('../appointment.service.js', () => ({
   createAppointment: async input => {
     const time = value => value.replace('T', ' ').slice(0,19);
     const [row] = await state.db.execute('INSERT INTO appointments (office_event_id,agency_id,provider_user_id,office_location_id,room_id,start_at,end_at,status,source,service_code) VALUES (?,?,?,?,?,?,?,"scheduled",?,?)',
       [input.officeEventId,input.agencyId,input.providerUserId,input.officeLocationId,input.roomId,time(input.startAt),time(input.endAt),input.source,input.serviceCode]);
+    await state.db.execute('INSERT INTO appointment_participants VALUES (?,?)', [row.insertId, input.participants[0].clientId]);
     return { id: row.insertId, officeEventId: input.officeEventId };
   },
   getAppointmentBundle: async id => ({ id })
@@ -51,6 +65,7 @@ describe.skipIf(!socketPath && !ciPort)('owned room buffers in disposable MySQL'
         service_code VARCHAR(20),modality VARCHAR(20),service_location_id INT,notes TEXT, UNIQUE KEY slot(room_id,start_at,status));
       CREATE TABLE appointments (id INT AUTO_INCREMENT PRIMARY KEY,office_event_id INT UNIQUE,agency_id INT,provider_user_id INT,office_location_id INT,
         room_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(30),source VARCHAR(100),service_code VARCHAR(20));
+      CREATE TABLE appointment_participants (appointment_id INT, client_id INT);
     `);
   });
   afterAll(async () => {
@@ -85,6 +100,42 @@ describe.skipIf(!socketPath && !ciPort)('owned room buffers in disposable MySQL'
     expect(parts[1].session_context_json.officeSessionLeadEventId).toBe(101);
     expect(parts[3].session_context_json.officeSessionLeadEventId).toBe(visits[1].office_event_id);
     expect(parts[4].session_context_json.officeSessionBufferEventId).toBe(visits[1].office_event_id);
+  });
+  it('recovers the same partially saved clinical series using the exact room segments', async () => {
+    const date = new Date(Date.now() + 24 * 86400000);
+    const next = new Date(+date + 7 * 86400000);
+    const days = [date, next].map(value => value.toISOString().slice(0, 10));
+    for (const day of days) {
+      await state.db.execute(`INSERT INTO office_events (office_location_id,room_id,start_at,end_at,status,slot_state,assigned_provider_id,booked_provider_id)
+        VALUES (1,11,?,?,'BOOKED','ASSIGNED_BOOKED',9,9),(1,11,?,?,'BOOKED','ASSIGNED_BOOKED',9,9)`,
+      [day+' 16:00:00', day+' 17:00:00', day+' 17:00:00', day+' 18:00:00']);
+    }
+    scheduleSessionNotifications.mockClear();
+    const link = async appointmentId => {
+      const [[event]] = await state.db.execute('SELECT e.* FROM office_events e JOIN appointments a ON a.office_event_id=e.id WHERE a.id=?', [appointmentId]);
+      return bindOfficeEventToAppointment({ event, context: event.session_context_json, agencyId: 2, clientId: 22 });
+    };
+    ensureAppointmentClinicalLink.mockImplementationOnce(async id => {
+      // Reproduce the old binder seeing the lead without the adjoining segment.
+      const [[lead]] = await state.db.execute('SELECT office_event_id FROM appointments WHERE id=?', [id]);
+      const [[part]] = await state.db.execute(`SELECT id FROM office_events
+        WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(session_context_json,'$.officeSessionLeadEventId')) AS UNSIGNED)=?`, [lead.office_event_id]);
+      await state.db.execute('UPDATE office_events SET booked_provider_id=99 WHERE id=?', [part.id]);
+      try { return await link(id); }
+      finally { await state.db.execute('UPDATE office_events SET booked_provider_id=9 WHERE id=?', [part.id]); }
+    }).mockImplementation(link);
+
+    const input = { office:{id:1,timezone:'UTC'},roomId:11,providerId:9,actorUserId:9,clientId:22,agencyId:2,
+      startAt:days[0]+' 16:30:00',endAt:days[0]+' 17:30:00',serviceCode:'90837',recurrence:'WEEKLY',occurrenceCount:2,modality:'IN_PERSON' };
+    await expect(bookSessionInOwnedOffice(input)).rejects.toThrow('The room reservation must cover the saved session time');
+    const [[first]] = await state.db.query('SELECT id FROM appointments WHERE room_id=11');
+    expect(first.id).toBeGreaterThan(0);
+    expect(scheduleSessionNotifications).not.toHaveBeenCalled();
+    const resumed = await bookSessionInOwnedOffice(input);
+    expect(resumed.appointmentIds).toEqual([first.id, expect.any(Number)]);
+    const [visits] = await state.db.query('SELECT start_at,end_at FROM appointments WHERE room_id=11 ORDER BY start_at');
+    expect(visits).toEqual(days.map(day => ({start_at:day+' 16:30:00',end_at:day+' 17:30:00'})));
+    expect(scheduleSessionNotifications).toHaveBeenCalledTimes(2);
   });
   it('quietly removes only explicitly canceled linked copies and preserves failed and active copies', async () => {
     await state.db.execute("INSERT INTO office_events (id,room_id,status,google_provider_event_id,google_provider_calendar_id) VALUES (501,20,'BOOKED','old','fixture@example.test'),(502,21,'BOOKED','retained','fixture@example.test'),(503,22,'CANCELLED','historical','fixture@example.test'),(504,23,'BOOKED','retained','fixture@example.test')");

@@ -16,15 +16,17 @@ const appointmentReceipt = (saved, input, key, recurring) => ({
 });
 const describe = row => ({ id: row.id, status: row.status, phase: row.phase,
   completed: Number(row.completed_count), total: Number(row.total_count),
-  error: row.error_message || null, result: parse(row.result_json) || null });
+  error: row.error_message || null, result: parse(row.result_json) || null,
+  canRetry: row.status === 'failed' && (Number(row.has_retry_input) === 1 || !!row.input_json) });
 
 export async function readOwnedOfficeSessionJob(id, actorUserId) {
-  const [[row]] = await pool.execute('SELECT * FROM owned_office_session_jobs WHERE id=? AND created_by_user_id=?', [id, actorUserId]);
+  const [[row]] = await pool.execute(`SELECT id,status,phase,completed_count,total_count,error_message,result_json,input_json IS NOT NULL AS has_retry_input
+    FROM owned_office_session_jobs WHERE id=? AND created_by_user_id=?`, [id, actorUserId]);
   return row ? describe(row) : null;
 }
 
 export async function listOwnedOfficeSessionJobs(actorUserId) {
-  const [rows] = await pool.execute(`SELECT id,status,phase,completed_count,total_count,error_message,result_json
+  const [rows] = await pool.execute(`SELECT id,status,phase,completed_count,total_count,error_message,result_json,input_json IS NOT NULL AS has_retry_input
     FROM owned_office_session_jobs WHERE created_by_user_id=?
       AND (status IN ('queued','processing') OR (status='failed' AND updated_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 7 DAY)))
     ORDER BY created_at DESC LIMIT 50`, [actorUserId]);
@@ -54,12 +56,25 @@ export async function queueOwnedOfficeSession(input) {
     error_message=NULL,input_json=?,available_at=UTC_TIMESTAMP() WHERE agency_id=? AND created_by_user_id=? AND booking_key=? AND status='failed'`,
   [JSON.stringify(input), input.agencyId, input.actorUserId, key]);
   const [[row]] = await pool.execute('SELECT * FROM owned_office_session_jobs WHERE agency_id=? AND created_by_user_id=? AND booking_key=?', [input.agencyId, input.actorUserId, key]);
-  if (row.status === 'queued') setImmediate(async () => {
+  if (row.status === 'queued') dispatchOwnedOfficeSessionJobs();
+  return { ok: true, kind: 'booking_job', job: describe(row) };
+}
+
+export async function retryOwnedOfficeSessionJob(id, actorUserId) {
+  await pool.execute(`UPDATE owned_office_session_jobs
+    SET status='queued',phase='preparing',completed_count=0,attempts=0,error_message=NULL,available_at=UTC_TIMESTAMP()
+    WHERE id=? AND created_by_user_id=? AND status='failed' AND input_json IS NOT NULL`, [id, actorUserId]);
+  const job = await readOwnedOfficeSessionJob(id, actorUserId);
+  if (job?.status === 'queued') dispatchOwnedOfficeSessionJobs();
+  return job;
+}
+
+function dispatchOwnedOfficeSessionJobs() {
+  setImmediate(async () => {
     try {
       if (await canRunSchedulingMaintenance()) await processOwnedOfficeSessionJobs();
     } catch (error) { console.warn('[owned-office-session-job] dispatch pending', error.code || 'error'); }
   });
-  return { ok: true, kind: 'booking_job', job: describe(row) };
 }
 
 let running = false;
@@ -101,8 +116,11 @@ export async function processOwnedOfficeSessionJobs() {
     } catch (error) {
       const retry = !error.status && Number(job.attempts) < 3;
       const message = error.status && error.status < 500 ? error.message : 'Scheduling paused. Retry the same booking to continue safely.';
+      const savedIds = (error.createdAppointmentIds || []).map(Number).filter(id => id > 0);
       await pool.execute(`UPDATE owned_office_session_jobs SET status=?,error_message=?,available_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 MINUTE),
-        lease_token=NULL,lease_until=NULL WHERE lease_token=?`, [retry ? 'queued' : 'failed', String(message).slice(0,500), token]);
+        lease_token=NULL,lease_until=NULL
+        ${savedIds.length ? ",result_json=JSON_SET(COALESCE(result_json,JSON_OBJECT()),'$.incompleteAppointmentIds',CAST(? AS JSON))" : ''}
+        WHERE lease_token=?`, [retry ? 'queued' : 'failed', String(message).slice(0,500), ...(savedIds.length ? [JSON.stringify(savedIds)] : []), token]);
       console.warn('[owned-office-session-job]', job.id, retry ? 'retry queued' : 'failed', error.code || error.status || 'error');
     }
   } finally { running = false; }

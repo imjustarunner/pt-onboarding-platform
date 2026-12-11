@@ -6,7 +6,7 @@ import express from 'express';
 import * as officePolicy from '../controllers/officeSchedulingPolicy.controller.js';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { requirePhysicalOffice } from '../middleware/physicalOffice.middleware.js';
-import { readOwnedOfficeSessionJob, listOwnedOfficeSessionJobs } from '../services/ownedOfficeSessionJobs.service.js';
+import { readOwnedOfficeSessionJob, listOwnedOfficeSessionJobs, retryOwnedOfficeSessionJob } from '../services/ownedOfficeSessionJobs.service.js';
 import {
   listLocations,
   getLocation,
@@ -71,6 +71,14 @@ router.get('/booking-jobs/:jobId', async (req,res,next) => {
     const job = await readOwnedOfficeSessionJob(req.params.jobId, req.user.id);
     if (!job) return res.status(404).json({ error: { message: 'Booking progress not found.' } });
     res.json({ job });
+  } catch (error) { next(error); }
+});
+router.post('/booking-jobs/:jobId/retry', async (req, res, next) => {
+  try {
+    const job = await retryOwnedOfficeSessionJob(req.params.jobId, req.user.id);
+    if (!job) return res.status(404).json({ error: { message: 'Booking progress not found.' } });
+    if (job.status === 'failed') return res.status(409).json({ error: { message: 'This booking can no longer be resumed. Review its saved visits.' } });
+    res.status(job.status === 'completed' ? 200 : 202).json({ job });
   } catch (error) { next(error); }
 });
 router.param('locationId', requirePhysicalOffice);

@@ -76,3 +76,37 @@ describe('room approval binds an existing appointment', () => {
     expect(Appointment.update).toHaveBeenCalledWith(10, { officeBookingRequestId: 6 });
   });
 });
+
+describe('a saved appointment spanning adjoining room segments', () => {
+  const saved = { ...appointment, officeEventId: 20, officeLocationId: 3, roomId: 4 };
+  const lead = { ...event, end_at: '2099-01-05 17:15:00', session_context_json: {
+    reservationSegment: true, sessionStartAt: saved.startAt, sessionEndAt: saved.endAt
+  } };
+  const bind = () => bindOfficeEventToAppointment({ event: lead, context, agencyId: 1, clientId: 8 });
+  let connection;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Appointment.findById.mockResolvedValue(saved);
+    Appointment.listParticipants.mockResolvedValue([{ clientId: 8 }]);
+    clinicalPool.execute.mockResolvedValue([[]]);
+    connection = { execute: vi.fn(async sql => sql.includes('GET_LOCK') ? [[{ acquired: 1 }]]
+      : sql.includes('FROM office_events') ? [[{ start_at: lead.end_at, end_at: saved.endAt }]] : [[]]), release: vi.fn() };
+    pool.getConnection.mockResolvedValue(connection);
+  });
+  it('confirms the exact appointment when its owned continuation fills the rest', async () => {
+    await expect(bind()).resolves.toMatchObject({ id: 10, officeEventId: 20 });
+    expect(connection.execute).toHaveBeenCalledWith(expect.stringContaining('officeSessionLeadEventId'),
+      [4, 3, 9, 20, saved.endAt, lead.end_at]);
+  });
+  it('rejects even a one-minute gap rather than updating the clinical association', async () => {
+    connection.execute.mockImplementation(async sql => sql.includes('GET_LOCK') ? [[{ acquired: 1 }]]
+      : sql.includes('FROM office_events') ? [[{ start_at: '2099-01-05 17:16:00', end_at: saved.endAt }]] : [[]]);
+    await expect(bind()).rejects.toThrow('must cover the saved session time');
+    expect(Appointment.update).not.toHaveBeenCalled();
+  });
+  it('cannot use segmented coverage to attach a different appointment to the lead', async () => {
+    Appointment.findById.mockResolvedValue({ ...saved, officeEventId: 42 });
+    await expect(bind()).rejects.toThrow('must cover the saved session time');
+    expect(Appointment.update).not.toHaveBeenCalled();
+  });
+});

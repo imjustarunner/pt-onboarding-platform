@@ -8,9 +8,42 @@ import OfficeEvent from '../models/OfficeEvent.model.js';
 import OfficeScheduleMaterializer from './officeScheduleMaterializer.service.js';
 import { roomBlockForSession } from '../utils/officeSessionWindow.js';
 import { utcMysqlToIso } from '../utils/zonedWallTime.util.js';
+import { toMysqlUtcDateTime } from '../utils/officeEventDateTime.util.js';
 
 const instant = (value) => value instanceof Date ? value.getTime() : Date.parse(String(value).replace(' ', 'T').replace(/Z?$/, 'Z'));
 const fail = (message) => Object.assign(new Error(message), { status: 409 });
+
+// An owned-room booking starts in its lead segment and can use one or more
+// adjoining rows. Only a canonical appointment already bound to the lead can
+// use those segments as proof of coverage.
+async function matchesSegmentedSession(db, event, appointment, start, end) {
+  const context = typeof event.session_context_json === 'string'
+    ? JSON.parse(event.session_context_json) : event.session_context_json;
+  const leadEnd = instant(event.end_at);
+  if (context?.reservationSegment !== true || Number(appointment.officeEventId) !== Number(event.id)
+    || Number(appointment.roomId) !== Number(event.room_id)
+    || Number(appointment.officeLocationId) !== Number(event.office_location_id)
+    || start !== instant(event.start_at) || start !== instant(context.sessionStartAt) || end !== instant(context.sessionEndAt)
+    || !(start < leadEnd && leadEnd < end)) return false;
+  const [rows] = await db.execute(`SELECT e.start_at,e.end_at FROM office_events e
+    WHERE e.room_id=? AND e.office_location_id=? AND e.booked_provider_id=? AND e.status='BOOKED'
+      AND e.slot_state='ASSIGNED_BOOKED' AND e.client_id IS NULL AND e.clinical_session_id IS NULL
+      AND e.billing_context_id IS NULL AND e.note_context_id IS NULL AND e.status_outcome IS NULL
+      AND CAST(JSON_UNQUOTE(JSON_EXTRACT(e.session_context_json,'$.officeSessionLeadEventId')) AS UNSIGNED)=?
+      AND e.start_at<? AND e.end_at>?
+      AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.office_event_id=e.id)
+    ORDER BY e.start_at,e.id`,
+  [event.room_id, event.office_location_id, appointment.providerUserId, event.id,
+    toMysqlUtcDateTime(appointment.endAt), toMysqlUtcDateTime(event.end_at)]);
+  let coveredThrough = leadEnd;
+  for (const row of rows) {
+    const segmentStart = instant(row.start_at);
+    const segmentEnd = instant(row.end_at);
+    if (segmentStart !== coveredThrough || !(segmentEnd > segmentStart && segmentEnd <= end)) return false;
+    coveredThrough = segmentEnd;
+  }
+  return coveredThrough === end;
+}
 
 /** A room request decorates the existing appointment; it must not create a second session/debit. */
 export async function bindOfficeEventToAppointment({ event, context, agencyId, clientId }) {
@@ -40,7 +73,9 @@ export async function bindOfficeEventToAppointment({ event, context, agencyId, c
     const matchesRoom = start === instant(event.start_at) && end === instant(event.end_at);
     const matchesRequestedSession = start === instant(context.sessionStartAt) && end === instant(context.sessionEndAt)
       && start >= instant(event.start_at) && end <= instant(event.end_at);
-    if (!matchesRoom && !matchesRequestedSession) throw fail('The room reservation must cover the saved session time');
+    if (!matchesRoom && !matchesRequestedSession && !await matchesSegmentedSession(lockConnection, event, appointment, start, end)) {
+      throw fail('The room reservation must cover the saved session time');
+    }
     if (appointment.officeEventId && Number(appointment.officeEventId) !== Number(event.id)) throw fail('This session already has an office reservation');
     if (!appointment.officeEventId) {
       if (!['scheduled', 'confirmed'].includes(appointment.status)) throw fail('Only upcoming appointments can acquire an office reservation');

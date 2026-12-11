@@ -2305,7 +2305,7 @@
             />
           </template>
 
-          <template #saved-recurrence><AppointmentVirtualRoom v-if="editorIsClinical && ['google_meet','doxy','external'].includes(editorAppointmentBaseline?.videoRoomMode)" editable :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /><AppointmentSeriesDates editable v-if="editorWorkspaceTab === 'edit' && editorIsClinical && Number(editorAppointmentId)>0" embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
+          <template #saved-recurrence><AppointmentVirtualRoom v-if="editorIsClinical && ['google_meet','doxy','external'].includes(editorAppointmentBaseline?.videoRoomMode)" editable :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /><AppointmentSeriesDates editable v-if="editorWorkspaceTab === 'edit' && editorIsClinical && Number(editorAppointmentId)>0" embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="onSessionSeriesUpdated" /></template>
           <template #provider>
             <PersonSearchSelect
               v-if="canSelectBookingProvider && !isAppointmentEditMode"
@@ -15562,6 +15562,7 @@ async function recordEditorCadence() {
     if (editorCadence.value !== state) return;
     editorSavedSchedule.value = { ...editorSavedSchedule.value, ...data };
     state.message = 'Repeat frequency saved for the existing series.';
+    confirmScheduleUpdate('Your session series');
     await load({ forceRefresh: true });
   } catch (error) {
     if (editorCadence.value !== state) return;
@@ -19501,6 +19502,7 @@ const saveBookingStripEdits = async () => {
       startTime: editorStartTime.value, endTime: editorEndTime.value,
       day: modalDay.value, agencyId
     };
+    confirmScheduleUpdate('Your room reservation');
     bookingStripMessage.value = 'Reservation saved. Refreshing the calendar…';
     // Saving finished. Calendar refresh is separate from the write spinner.
     bookingStripSaving.value = false;
@@ -24562,10 +24564,6 @@ const submitRequest = async () => {
   if(editorOutcomeReadOnly.value){modalError.value='This appointment has a final or pending attendance outcome. Its schedule is read-only.';return;}
   if (editorIsOpenSlot.value && openingServiceIssue.value) { modalError.value = openingServiceIssue.value; return; }
   bookingSubmitAttempted.value = true;
-  if (uncoveredReservationDates.value.length) {
-    modalError.value = 'Choose appointment dates covered by the room reservation.';
-    return;
-  }
   if (CLIENT_SESSION_CREATE_ACTIONS.has(requestType.value) && !providerSessionBookingEnabled.value) {
     modalError.value = bookingAccessReason.value || 'Booking access could not be verified for this provider. Try scheduling again.';
     return;
@@ -25384,7 +25382,9 @@ const submitRequest = async () => {
       }
       forceRefreshSummary = true;
       const linkedRoomLabel = linkedRoomId && existingBooking ? officeEventRoomLabel(existingBooking) : '';
-      if (attachOffice && existingBooking && linkedRoomId) {
+      if (editingOpenSlot.value?.virtualHoursId && !attachOffice && !linkedRoomId) {
+        confirmScheduleUpdate('Your availability');
+      } else if (attachOffice && existingBooking && linkedRoomId) {
         officeReminderToast.value = `Open slot published and linked to your existing office booking (${linkedRoomLabel}).`;
       } else if (attachOffice) {
         officeReminderToast.value = 'Open slot published and office request attached for the same series.';
@@ -27449,7 +27449,7 @@ const saveSupvSession = async ({ closeScheduleShell = false, scope = null, pastC
       inviteAudienceGroupSupport: !!supervisionInviteAudienceGroupSupport.value,
       ...(scope ? { scope } : {})
     });
-    reportScheduleChangeDelivery(changeResponse.data);
+    confirmScheduleUpdate('Your supervision session', changeResponse.data);
     await load({ forceRefresh: true });
     closeSupvModal();
     if (closeScheduleShell) requestCloseModal();
@@ -27495,6 +27495,15 @@ const scheduleChangeNotice = ref('');
 const reportScheduleChangeDelivery = (data) => {
   scheduleChangeNotice.value = data?.notificationDelivery?.failed ? 'The schedule change was saved, but some email notices could not be delivered. Contact support to review delivery before sending another notice.' : '';
 };
+function confirmScheduleUpdate(subject = 'Your session', data = null) {
+  if (data?.warnings?.length) scheduleChangeNotice.value = data.warnings.join(' ');
+  else reportScheduleChangeDelivery(data);
+  flashScheduleToast(`${subject} has been successfully updated.`, 8000);
+}
+function onSessionSeriesUpdated(result) {
+  if (!result?.pending) confirmScheduleUpdate('Your session series');
+  refreshScheduleSummaryInBackground();
+}
 const cancelSupvNotify = ref(true);
 const cancelSupvReason = ref('');
 const cancelSupvAttribution = ref('');
@@ -27592,9 +27601,14 @@ const onSessionMoved = async (result) => {
   appointmentMoveDraft.value = null;
   const afterSave = appointmentMoveAfterSave; appointmentMoveAfterSave = null;
   if (!result.pendingApproval) window.dispatchEvent(new Event('appointment-schedule-saved'));
-  if (!result.pendingApproval && afterSave) await afterSave();
-  if (result.pendingApproval && afterSave) { closeStackDetailsModal(); closeModal(); }
-  flashScheduleToast(result.pendingApproval ? 'Room request submitted. Your original session stays in place until approval.' : 'Session moved.');
+  if (result.pendingApproval) {
+    if (afterSave) { closeStackDetailsModal(); closeModal(); }
+    flashScheduleToast('Room request submitted. Your original session stays in place until approval.', 8000);
+  } else if (afterSave && !await afterSave()) {
+    flashScheduleToast('The new session time was saved. Review the remaining changes in the session editor.', 8000);
+  } else {
+    confirmScheduleUpdate('Your session', result);
+  }
   invalidateScheduleSummaryCacheForUser(props.userId);
   void load({ forceRefresh: true });
 };
@@ -28029,6 +28043,7 @@ const applyAppointmentMove = async (scope = null, { pastConfirmed = false } = {}
   try {
     appointmentMoveBusy.value = true;
     appointmentMoveError.value = '';
+    let changeData;
     if (isPortal) {
       const newStart = parseLocalDateTime(draft.newStartAt);
       const newEnd = parseLocalDateTime(draft.newEndAt);
@@ -28047,29 +28062,39 @@ const applyAppointmentMove = async (scope = null, { pastConfirmed = false } = {}
       const { data } = await api.post(`/office-slots/${draft.officeLocationId}/events/${draft.eventId}/reschedule`, {
         startAt: draft.newStartAt, endAt: draft.newEndAt, roomId: draft.roomId, scope: scope || 'single'
       }, { skipGlobalLoading: true });
-      if (data.warnings?.length) flashScheduleToast(data.warnings.join(' '));
-      await loadSelectedOfficeGrid();
+      if (data.pendingApproval) {
+        flashScheduleToast(data.message || 'Room request submitted. The reservation stays in place until approval.', 8000);
+        showAppointmentMoveModal.value = false;
+        appointmentMoveDraft.value = null;
+        return;
+      }
+      changeData = data;
+      void loadSelectedOfficeGrid();
     } else if (draft.kind === 'supv') {
-      await api.patch(`/supervision/sessions/${draft.eventId}`, {
+      const response = await api.patch(`/supervision/sessions/${draft.eventId}`, {
         changeReason:String(draft.changeReason || '').trim(),
         startAt: draft.newStartAt,
         endAt: draft.newEndAt,
         timeZone: scheduleMeetingTimeZone(),
         ...(scope ? { scope } : {})
       }, { skipGlobalLoading: true });
+      changeData = response.data;
     } else {
       const uid = Number(draft.providerId || props.userId || authStore.user?.id || 0);
       if (!uid) throw new Error('Unable to resolve host for move.');
       const isMeeting = ['TEAM_MEETING', 'HUDDLE'].includes(String(draft.eventKind || '').toUpperCase());
       const moveTz = isMeeting ? teamMeetingTimeZone() : scheduleMeetingTimeZone();
-      await api.patch(`/users/${uid}/schedule-events/${draft.eventId}`, {
+      const response = await api.patch(`/users/${uid}/schedule-events/${draft.eventId}`, {
         startAt: draft.newStartAt,
         endAt: draft.newEndAt,
         timeZone: moveTz,
         ...(isMeeting ? {notifyChanges: draft.notifyChanges !== false} : {}),
         ...(scope ? { scope } : {})
       }, { skipGlobalLoading: true });
+      changeData = response.data;
     }
+    confirmScheduleUpdate(isPortal ? 'Your availability' : draft.kind === 'ob' ? 'Your room reservation'
+      : draft.kind === 'supv' ? 'Your supervision session' : 'Your schedule item', changeData);
     showAppointmentMoveModal.value = false;
     appointmentMoveDraft.value = null;
     invalidateScheduleSummaryCacheForUser(props.userId);
@@ -28869,6 +28894,7 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
     });
     return;
   }
+  let appointmentFieldsSaved = false;
   try {
     scheduleEventSaving.value = true;
     scheduleEventEditError.value = '';
@@ -28899,18 +28925,29 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
         applyAppointmentDeliveryEdits(clinicalPatch, baseline);
       }
       const saveFields = async () => {
+        let sessionSaved = false;
+        scheduleEventSaving.value = true;
+        scheduleEventEditError.value = '';
         try {
           await api.patch(`/appointments/${canonicalAppointmentId}`, clinicalPatch, { skipGlobalLoading: true });
+          sessionSaved = true;
           if (eid > 0) await api.patch(`/users/${uid}/schedule-events/${eid}`, { title, description, isPrivate }, { skipGlobalLoading: true });
-          scheduleEventEditId.value = 0; closeStackDetailsModal(); closeModal();
-        } catch (e) { modalError.value = e.response?.data?.error?.message || 'Could not save these session edits. Reopen the session to review.'; }
+          scheduleEventEditId.value = 0;
+          closeStackDetailsModal();
+          closeModal();
+          return true;
+        } catch (e) {
+          const message = e.response?.data?.error?.message || 'Could not finish saving these session edits. Refresh the schedule to review.';
+          scheduleEventEditError.value = sessionSaved ? `The session was saved, but its calendar copy could not be updated. ${message}` : message;
+          return false;
+        } finally { scheduleEventSaving.value = false; }
       };
       if (timeChanged) {
         appointmentMoveDraft.value = { appointmentId: canonicalAppointmentId, newStartAt: wallStartAt, newEndAt: wallEndAt, timeZone: saveTimeZone };
         appointmentMoveAfterSave = saveFields;
         appointmentMoveError.value = ''; showAppointmentMoveModal.value = true;
-      } else {
-        await saveFields();
+      } else if (await saveFields()) {
+        confirmScheduleUpdate();
         invalidateScheduleSummaryCacheForUser(props.userId); void load({ forceRefresh: true });
       }
       return;
@@ -28972,12 +29009,14 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
       }
       if(Object.keys(clinicalPatch).length){
         await api.patch(`/appointments/${Number(editorAppointmentId.value)}`,clinicalPatch,{skipGlobalLoading:true});
+        appointmentFieldsSaved = true;
         editorStatusBaseline.value=editorStatus.value;
         if(baseline)editorAppointmentBaseline.value={...baseline,...clinicalPatch,...(clinicalPatch.customReminders ? {customReminders:JSON.stringify(clinicalPatch.customReminders)} : {})};
       }
     }
     const patchResp = await api.patch(`/users/${uid}/schedule-events/${eid}`, patchBody, { skipGlobalLoading: true });
     const savedEvent = patchResp?.data?.event || {};
+    confirmScheduleUpdate(isMeeting ? 'Your meeting' : canonicalAppointmentId ? 'Your session' : 'Your schedule item', patchResp?.data);
     patchScheduleEventInSummary({
       eventId: eid,
       title: savedEvent.title || title,
@@ -29045,7 +29084,8 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
       closeModal();
     }
   } catch (e) {
-    scheduleEventEditError.value = e?.response?.data?.error?.message || e?.message || 'Failed to save changes';
+    const message = e?.response?.data?.error?.message || e?.message || 'Failed to save changes';
+    scheduleEventEditError.value = appointmentFieldsSaved ? `The session details were saved, but its calendar copy could not be updated. ${message}` : message;
     if (scope) throw e;
   } finally {
     scheduleEventSaving.value = false;
@@ -29642,6 +29682,7 @@ const saveGoogleEvent = async () => {
       selectedGoogleEvent.value = { ...ev, ...updated };
     }
     googleEventEditMode.value = false;
+    confirmScheduleUpdate('Your Google Calendar event', resp?.data);
     await load();
   } catch (e) {
     googleEventSaveError.value = e?.response?.data?.error?.message || e?.message || 'Failed to save event';

@@ -195,6 +195,13 @@ export async function bookSessionInOwnedOffice(input) {
       await assertAppointmentClients(input.agencyId, [{ clientId: input.clientId }]);
       const key = ownedOfficeSessionBookingKey(input);
       bookingSource = `reserved_office_session:${key.slice(0, 32)}`;
+      const [savedVisits] = await db.execute(`SELECT id,start_at,end_at FROM appointments
+        WHERE agency_id=? AND provider_user_id=? AND source=?`, [input.agencyId, input.providerId, bookingSource]);
+      const starts = new Map(occurrences.map(row => [row.startAt, row.endAt]));
+      if (savedVisits.some(visit => starts.get(sqlTime(visit.start_at)) !== sqlTime(visit.end_at))) {
+        throw fail('A saved session was moved or changed after this booking began. Review the existing visits before booking the remaining dates.');
+      }
+      const savedByStart = new Map(savedVisits.map(visit => [sqlTime(visit.start_at), Number(visit.id)]));
       await progress('checking');
       // Check every requested date before creating any appointment or modifying a reservation.
       for (const occurrence of occurrences) {
@@ -202,6 +209,10 @@ export async function bookSessionInOwnedOffice(input) {
         if (!owned(event, input.providerId)) throw fail(`Your room reservation does not cover ${occurrence.date}. Choose dates and times reserved to you.`, { blockedDate: occurrence.date });
         const context = parse(event.session_context_json);
         const appointment = event.reservationRemainder ? null : await Appointment.findByOfficeEventId(event.id);
+        const savedId = savedByStart.get(occurrence.startAt);
+        if (savedId && savedId !== Number(appointment?.id)) {
+          throw fail('A saved session’s room or status changed. Review that session before retrying the series.', { blockedDate: occurrence.date });
+        }
         const resume = context.reservedSessionBookingKey === key || appointment?.source === bookingSource;
         await input.checkReservation?.({ db, event, resume });
         if (!resume && (event.client_id || event.clinical_session_id || appointment)) {
@@ -247,8 +258,7 @@ export async function bookSessionInOwnedOffice(input) {
           reservedSessionBookingKey: key, reservedSessionBookingFrequency: input.recurrence || 'ONCE', schedulingNotes: input.notes || null, notificationMode: input.notificationMode || 'default', customReminders,
           tenantServiceId: input.tenantServiceId || null, packageEntitlementId: input.packageEntitlementId || null,
           ...(event.parts.length > 1 || event.extension ? {officeBlockStartAt:occurrence.startAt,officeBlockEndAt:occurrence.endAt} : {}),
-          ...(sqlTime(event.start_at) !== occurrence.startAt || sqlTime(event.end_at) !== occurrence.endAt
-            ? { sessionStartAt: occurrence.startAt, sessionEndAt: occurrence.endAt, reservationSegment: true } : {}),
+          sessionStartAt: occurrence.startAt, sessionEndAt: occurrence.endAt, reservationSegment: true,
           othersPresentNames: input.othersPresentNames || null };
         let appointment = row.appointment;
         if (!appointment && !row.context.reservedSessionBookingKey) {
@@ -286,8 +296,8 @@ export async function bookSessionInOwnedOffice(input) {
           appointment_type_code='SESSION',service_code=?,modality=?,service_location_id=?,notes=?,session_context_json=?
           WHERE id=? AND (client_id IS NULL OR client_id=?)`,
         [input.clientId, input.providerId, input.serviceCode, input.modality, input.serviceLocationId || null, input.notes || null, JSON.stringify(context), event.id, input.clientId]);
-        await ensureAppointmentClinicalLink(appointment.id, input.actorUserId);
         await progress('saving', linked.length, linked);
+        await ensureAppointmentClinicalLink(appointment.id, input.actorUserId);
       }
       // An interrupted series is retryable; notices are released only after every session is linked.
       await progress('finishing');

@@ -461,6 +461,7 @@ it('opens an existing external appointment and saves an added link to that same 
  expect(s.editorAppointmentId).toBe(821);expect(s.editorVideoRoomMode).toBe('external');expect(s.editorExternalMeetingUrl).toBe('');
  s.editorExternalMeetingUrl='https://video.example.test/added';await nextTick();await s.saveScheduleStackItem(event,{scope:'single'});await flushPromises();
  expect(s.scheduleEventEditError).toBe('');expect(mocks.patch).toHaveBeenCalledWith('/appointments/821',expect.objectContaining({videoRoomMode:'external',externalMeetingUrl:'https://video.example.test/added'}),expect.any(Object));
+ expect(s.officeReminderToast).toBe('Your session has been successfully updated.');
  expect(mocks.post.mock.calls.some(([path])=>path==='/appointments')).toBe(false);
 });
 it('does not offer external links for the scheduled SSO provider when booking staff have a different login policy',async()=>{

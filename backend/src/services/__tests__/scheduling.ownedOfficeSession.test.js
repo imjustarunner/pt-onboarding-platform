@@ -24,6 +24,11 @@ beforeEach(()=>{
  m.create.mockImplementation(async data=>{const a={...data,id:100+appointments.length,officeEventId:data.officeEventId,status:'scheduled'};appointments.push(a);return a;});
  m.execute.mockImplementation(async(sql,args=[])=>{
   if(sql.includes('GET_LOCK'))return [[{acquired:1}]];
+  if (sql.startsWith('SELECT id,start_at,end_at FROM appointments')) {
+    const [agencyId, providerId, source] = args;
+    return [appointments.filter(a => a.agencyId === agencyId && a.providerUserId === providerId && a.source === source)
+      .map(a => ({ id: a.id, start_at: a.startAt, end_at: a.endAt }))];
+  }
   if (sql.startsWith('SELECT id FROM appointments WHERE room_id=')) {
     const [roomId, endAt, startAt, excludedId] = args;
     const time = value => value.replace('T', ' ').replace('Z', '');
@@ -278,4 +283,14 @@ it('leaves a room-only opening outside the held time in the ordinary request wor
   await expect(bookSessionInOwnedOffice(request)).resolves.toBeNull();
   expect(m.canExtend).not.toHaveBeenCalled();
   expect(m.create).not.toHaveBeenCalled();
+});
+
+it('does not duplicate the first visit if its time was changed after a partial series save', async () => {
+  m.clinical.mockRejectedValueOnce(Object.assign(new Error('Link interrupted'), { status: 409 }));
+  await expect(bookSessionInOwnedOffice(input)).rejects.toMatchObject({ createdAppointmentIds: [100] });
+  appointments[0].startAt = '2026-11-26T22:15:00Z';
+  appointments[0].endAt = '2026-11-26T23:15:00Z';
+  await expect(bookSessionInOwnedOffice(input)).rejects.toThrow('A saved session was moved or changed');
+  expect(m.create).toHaveBeenCalledTimes(1);
+  expect(m.notice).not.toHaveBeenCalled();
 });

@@ -179,3 +179,18 @@ it('highlights only active appointment overlaps and clears the warning once time
  s.summary={weekStart:'2026-11-16',scheduleEvents:[event,{...event,id:89,appointmentId:89,startAt:event.endAt,endAt:'2026-11-18T02:00:00Z'}]};await flushPromises();
  expect(s.cellBlocks('Tuesday',17,0).filter(b=>b.kind==='sevt').every(b=>!b.scheduleOverlap)).toBe(true);
 });
+
+it('keeps a rejected session edit visible and confirms only after a successful save', async () => {
+  const { s, event } = await grid();
+  const item = s.buildScheduleStackItemFromEvent(event);
+  await s.openAppointmentEditInScheduleModal({ item, dayName: 'Tuesday', hour: 17 });
+  await flushPromises();
+  m.patch.mockRejectedValueOnce({ response: { data: { error: { message: 'The session changed. Reopen it to review.' } } } });
+  await s.saveScheduleStackItem(item, { pastConfirmed: true });
+  expect(s.scheduleEventEditError).toContain('The session changed');
+  expect(s.showRequestModal).toBe(true);
+  expect(s.officeReminderToast).not.toContain('successfully updated');
+  await s.saveScheduleStackItem(item, { pastConfirmed: true });
+  expect(s.officeReminderToast).toBe('Your session has been successfully updated.');
+  expect(s.showRequestModal).toBe(false);
+});

@@ -23,7 +23,7 @@ async function load({poll=false}={}) {
     current.value=data;
     if(!poll)untilDate.value=data.untilDate||'';
     if(data.operation&&['queued','processing'].includes(data.operation.status))pollTimer=setTimeout(()=>load({poll:true}),3000);
-    if(wasPending&&data.operation?.status==='completed'){message.value='The end date is updated. Removed dates are available for rebooking.';emit('changed');}
+    if(wasPending&&data.operation?.status==='completed'){message.value='The end date is updated. Removed dates are available for rebooking.';emit('changed', { pending: false });}
   }catch(e){if(version===generation)error.value=problem(e);}
 }
 async function preview() {
@@ -43,7 +43,9 @@ async function save() {
       if(result.hasMore){message.value=`${result.completedCount} of ${result.totalCount} new dates prepared. Keep this appointment open.`;reviewToken=result.continuationToken;}
     }while(result.hasMore);
     message.value=result.queued?'The end-date change is queued. Future dates are being released; progress appears below.':'The recurring end date is updated.';
-    clearReview();await load();emit('changed');
+    clearReview();
+    await load();
+    if (version === generation) emit('changed', { pending: result.queued === true && current.value?.operation?.status !== 'completed' });
   }catch(e){if(version===generation){error.value=`${problem(e)} Saved changes are retained; reload and review before retrying.`;clearReview();}}
   finally{if(version===generation)busy.value=false;}
 }

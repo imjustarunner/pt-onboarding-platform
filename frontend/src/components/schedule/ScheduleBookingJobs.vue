@@ -58,6 +58,20 @@ async function reviewBooking(job, choice) {
     if (current === generation) reviewing.value = new Set([...reviewing.value].filter(id => id !== job.id));
   }
 }
+async function resumeBooking(job) {
+  if (!job.canRetry || reviewing.value.has(job.id)) return;
+  const current = generation;
+  reviewing.value = new Set([...reviewing.value, job.id]);
+  reviewErrors.value[job.id] = '';
+  try {
+    const { data } = await api.post(`/office-schedule/booking-jobs/${encodeURIComponent(job.id)}/retry`, {}, { skipGlobalLoading: true });
+    if (current === generation) track(data.job);
+  } catch (e) {
+    if (current === generation) reviewErrors.value[job.id] = e.response?.data?.error?.message || 'Could not resume this booking. Check progress before trying again.';
+  } finally {
+    if (current === generation) reviewing.value = new Set([...reviewing.value].filter(id => id !== job.id));
+  }
+}
 async function check() {
   if (busy || !props.actorUserId || !active.value.length) return;
   const current = generation; busy = true;
@@ -93,6 +107,10 @@ defineExpose({ track });
     <p v-else-if="job.status === 'needs_review'">{{ job.result.review.message }} No sessions have been saved yet.</p>
     <p v-else-if="job.status !== 'completed'">{{ officeBookingProgressText(job) }} You can keep using your schedule.</p>
    </div>
+   <div v-if="job.canRetry" class="booking-review">
+    <button type="button" :disabled="reviewing.has(job.id)" @click="resumeBooking(job)">Resume booking</button>
+    <p v-if="reviewErrors[job.id]" role="alert">{{ reviewErrors[job.id] }}</p>
+   </div>
    <div v-if="job.status === 'needs_review'" class="booking-review">
     <ul><li v-for="item in job.result.review.conflicts" :key="item.date">{{ item.date }} · {{ item.reasons.join(', ') }}</li>
       <li v-for="date in job.result.review.dates" :key="date">{{ date }}</li>
@@ -115,7 +133,15 @@ defineExpose({ track });
   </article>
   <details v-if="previousFailures.length" class="booking-job booking-job--failed">
     <summary>{{ previousFailures.length }} earlier booking {{ previousFailures.length === 1 ? 'request needs' : 'requests need' }} review</summary>
-    <div v-for="job in previousFailures" :key="job.id"><p><strong>{{ labels.get(job.id) || job.result?.appointment?.clientName || 'Earlier booking request' }}</strong> · {{ job.id }}</p><p>{{ job.error }}</p><button type="button" @click="dismiss(job.id)" aria-label="Dismiss earlier booking result">Dismiss</button></div>
+    <div v-for="job in previousFailures" :key="job.id">
+      <p><strong>{{ labels.get(job.id) || job.result?.appointment?.clientName || 'Earlier booking request' }}</strong> · {{ job.id }}</p>
+      <p>{{ job.error }}</p>
+      <div class="booking-review">
+        <button v-if="job.canRetry" type="button" :disabled="reviewing.has(job.id)" @click="resumeBooking(job)">Resume booking</button>
+        <button type="button" @click="dismiss(job.id)" aria-label="Dismiss earlier booking result">Dismiss</button>
+        <p v-if="reviewErrors[job.id]" role="alert">{{ reviewErrors[job.id] }}</p>
+      </div>
+    </div>
   </details>
   <p v-if="error" role="status" class="booking-job-error">{{ error }} <button type="button" @click="check">Check progress</button></p>
  </section>

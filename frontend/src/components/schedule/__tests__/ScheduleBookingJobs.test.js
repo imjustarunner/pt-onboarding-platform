@@ -67,3 +67,20 @@ it('reports pending office approval without claiming that sessions were schedule
  expect(wrapper.text()).toContain('Office request awaiting approval');expect(wrapper.text()).toContain('Office request #91');expect(wrapper.text()).not.toContain('sessions scheduled');
  await vi.advanceTimersByTimeAsync(11000);expect(wrapper.text()).toContain('Office request #91');
 });
+
+it('resumes the same partially saved room booking from the progress card', async () => {
+  const failed = { ...job, status: 'failed', canRetry: true, error: 'Only the first date was saved',
+    result: { incompleteAppointmentIds: [81] } };
+  m.get.mockResolvedValue({ data: { jobs: [] } });
+  m.post.mockResolvedValue({ data: { job: { ...job, status: 'queued', completed: 0 } } });
+  wrapper = mount(Jobs, { props: { actorUserId: 501 } });
+  await flushPromises();
+  wrapper.vm.track(failed);
+  await flushPromises();
+  expect(wrapper.text()).toContain('#81');
+  await wrapper.findAll('button').find(button => button.text() === 'Resume booking').trigger('click');
+  await flushPromises();
+  expect(m.post).toHaveBeenCalledExactlyOnceWith('/office-schedule/booking-jobs/job-1/retry', {}, { skipGlobalLoading: true });
+  expect(wrapper.text()).toContain('Scheduling 26 sessions');
+  expect(wrapper.emitted('completed')).toBeUndefined();
+});
