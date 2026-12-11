@@ -1,12 +1,12 @@
 <template>
-  <main class="records-requests" :class="{ 'public-records': !base }">
-    <header class="records-header">
+  <component :is="embedded ? 'div' : 'main'" class="records-requests" :class="{ 'public-records': !base }">
+    <header v-if="!embedded" class="records-header">
       <a class="records-brand" href="/auricwell" aria-label="AuricWell home"><span class="brand-mark"><img :src="AURICWELL_MARK_URL" alt="" width="48" height="48" /></span><span>AuricWell</span></a>
       <span class="header-label">Records center</span>
       <RouterLink v-if="!base" class="sign-in" to="/my-records">Sign in <span aria-hidden="true">↗</span></RouterLink>
     </header>
     <div class="records-layout">
-    <div class="records-intro">
+    <div v-if="!embedded" class="records-intro">
       <p class="eyebrow">YOUR CARE. YOUR RECORDS.</p>
       <h1>{{ manage ? 'Records requests' : 'Request my records' }}</h1>
       <p class="lead">Request a copy of your records or records for someone you are authorized to represent. Your practice reviews every request before release.</p>
@@ -23,33 +23,33 @@
     <div class="records-content">
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <p v-if="loading" role="status">Loading…</p>
+    <p v-if="loading" role="status">{{ ft('Loading…') }}</p>
     <template v-else>
       <template v-if="!manage">
         <form v-if="!submitted" class="card request-form" @submit.prevent="submit">
-          <div class="form-heading"><span class="eyebrow">RECORDS REQUEST</span><h2>How can we help?</h2><p>Complete the details below to get started.</p></div>
+          <div v-if="!embedded" class="form-heading"><span class="eyebrow">RECORDS REQUEST</span><h2>How can we help?</h2><p>Complete the details below to get started.</p></div>
           <PracticePicker v-if="!base" v-model="slug" :practices="practices" :disabled="busy" />
           <div v-if="selectedPractice" class="destination" :style="{borderColor:selectedPractice.brandColor}" role="status">
             <PracticeLogo :practice="selectedPractice" /><div><span>SUBMITTING TO</span><strong>{{ selectedPractice.name }}</strong><p>Your request goes to this practice’s records team through AuricWell.</p></div>
           </div>
           <p v-if="!base && !practices.length">No practices are currently accepting online requests here. Contact your practice directly.</p>
-          <label v-if="base">Patient<select v-model="form.patientId" required @change="selectPatient"><option value="">Choose patient</option><option v-for="p in patients" :key="p.id" :value="p.id">{{ p.data.name }}</option></select></label>
-          <label>Your full name<input v-model="form.requesterName" required maxlength="200" autocomplete="name" /></label>
+          <label v-if="base">{{ ft('Patient') }}<select v-model="form.patientId" required @change="selectPatient"><option value="">{{ ft('Choose patient') }}</option><option v-for="p in patients" :key="p.id" :value="p.id">{{ p.data.name }}</option></select></label>
+          <label>{{ ft('Your full name') }}<input v-model="form.requesterName" required maxlength="200" autocomplete="name" /></label>
           <label v-if="!base">Patient’s full name<input v-model="form.patientName" required maxlength="200" /></label>
-          <label>Relationship<select v-model="form.relationship" required><option value="self">My own records</option><option value="parent">Parent</option><option value="guardian">Legal guardian</option><option value="representative">Authorized representative</option></select></label>
-          <label>Email<input v-model="form.email" type="email" required maxlength="254" autocomplete="email" /></label>
-          <label>Phone<input v-model="form.phone" type="tel" required maxlength="50" autocomplete="tel" /></label>
-          <label>Which records and dates would you like?<textarea v-model="form.scope" required maxlength="2000" placeholder="For example: visit summaries from January through June 2026, or all available records." /></label>
-          <p>Please do not include diagnoses, treatment details, or identification documents. Staff will arrange delivery after review.</p>
-          <label class="attestation"><input v-model="form.attested" type="checkbox" required /> I am the patient or am authorized to request records for this patient.</label>
-          <button :disabled="busy || (!base && !slug)">{{ busy ? 'Submitting…' : 'Submit records request' }}</button>
+          <label v-if="!selfOnly">{{ ft('Relationship') }}<select v-model="form.relationship" required><option value="self">{{ ft('My own records') }}</option><option value="parent">{{ ft('Parent') }}</option><option value="guardian">{{ ft('Legal guardian') }}</option><option value="representative">{{ ft('Authorized representative') }}</option></select></label>
+          <label>{{ ft('Email') }}<input v-model="form.email" type="email" required maxlength="254" autocomplete="email" /></label>
+          <label>{{ ft('Phone') }}<input v-model="form.phone" type="tel" required maxlength="50" autocomplete="tel" /></label>
+          <label>{{ ft('Which records and dates would you like?') }}<textarea v-model="form.scope" required maxlength="2000" :placeholder="ft('For example: visit summaries from January through June 2026, or all available records.')" /></label>
+          <p>{{ ft('Please do not include diagnoses, treatment details, or identification documents. Staff will arrange delivery after review.') }}</p>
+          <label class="attestation"><input v-model="form.attested" type="checkbox" required /> {{ ft(selfOnly ? "I am requesting my own records." : "I am the patient or am authorized to request records for this patient.") }}</label>
+          <button :disabled="busy || (!base && !slug)">{{ ft(busy ? 'Submitting…' : 'Submit records request') }}</button>
         </form>
       </template>
       <section v-if="base">
-        <h2>{{ manage ? 'Records Manager queue' : 'My requests' }}</h2>
+        <h2>{{ manage ? 'Records Manager queue' : ft('My requests') }}</h2>
         <p v-if="manage">Support coordinates follow-up in a separate ticket. Identity checks, authority review, and release decisions stay here.</p>
-        <button class="outline" :disabled="busy" @click="load">Refresh requests</button>
-        <p v-if="!rows.length">No records requests yet.</p>
+        <button class="outline" :disabled="busy" @click="load">{{ ft('Refresh requests') }}</button>
+        <p v-if="!rows.length">{{ ft('No records requests yet.') }}</p>
         <article v-for="r in rows" :key="r.id" class="card" :class="{ focused: r.id === requestId }">
           <h3>{{ r.data.patientName }}</h3><p>{{ label(r.data.status) }} · {{ new Date(r.createdAt).toLocaleDateString() }}</p>
           <p>{{ r.data.scope }}</p><p v-if="r.data.response">{{ r.data.response }}</p>
@@ -87,7 +87,7 @@
     </div>
     </div>
     <footer v-if="!base" class="records-footer"><span>AuricWell</span><span>Thoughtful tools for the work of care.</span><a href="/auricwell">About AuricWell ↗</a></footer>
-  </main>
+  </component>
 </template>
 <script setup>
 import { AURICWELL_MARK_URL } from '../../constants/auricwellBrand';
@@ -95,7 +95,9 @@ import { ref, computed, onMounted } from 'vue';
 import PracticePicker from './PracticePicker.vue';
 import PracticeLogo from './PracticeLogo.vue';
 import { api } from './api.js';
-const props = defineProps({ base: { type: String, default: '' }, manage: Boolean, requestId: { type: String, default: '' }, patients: { type: Array, default: () => [] } });
+import { useFamilyLocale } from '../../composables/useFamilyLocale';
+const { ft } = useFamilyLocale();
+const props = defineProps({ base: { type: String, default: '' }, manage: Boolean, embedded: Boolean, selfOnly: Boolean, requestId: { type: String, default: '' }, patients: { type: Array, default: () => [] } });
 const managers = ref([]), assignments = ref({});
 const practices = ref([]), rows = ref([]), edits = ref({}), slug = ref(''), error = ref(''), notice = ref(''), busy = ref(false), loading = ref(true), submitted = ref(false);
 const selectedPractice=computed(()=>practices.value.find(p=>String(p.id)===String(slug.value)));

@@ -1662,6 +1662,9 @@
           </details>
         </section>
         <ClientPortalOverview :portal-setup="chartTypes?.portalSetup" :can-edit-contact="canEditClientEmail" @edit-contact="goChartSub('demographics')" @account-updated="loadChartTypes" ref="portalOverviewRef"  :dependent="showDependentFields" :show-actions="false" v-if="chartHub==='portal' && canViewGuardians" :key="client.id" :client="client" :agency="{id:Number(selectedAgencyId||client.agency_id),name:primaryAgencyDisplayName}" :actor="authStore.user" @share-documents="goChartSub('documents')" @share-assessments="goChartSub('assessments')" @manage-access="showDependentFields ? goChartSub('guardians') : onHubChange('portal')" :personal-login-available="clientIsMinor" />
+        <ClientReminderTextConsent v-if="chartHub === 'portal' && canReviewRecipientConsent && clientChartClientId && !showDependentFields"
+          :key="`portal-consent:${clientChartClientId}:${recipientConsentAgencyId}`"
+          :client-id="Number(clientChartClientId)" :agency-id="recipientConsentAgencyId" />
 
         <!-- Guardians Tab -->
         <div v-if="showPanel('guardians')" class="detail-section">

@@ -228,7 +228,10 @@ const anySelected = computed(() => anyUpdates.value || needsAuthority.value);
 const includeUpdateEmail = computed(() => anyUpdates.value);
 const chosenReleaseContact = computed(() => releaseContacts.value.find(entry => entry.id === releaseContactId.value)?.contact);
 const typedForms = computed(() => [
-  ...(enabled.value && props.clinicalMode === 'full' ? [{group:'smart',id:'smart-disclosure',title:'Assigned provider disclosure'}] : []),
+  ...(enabled.value && props.clinicalMode === 'full' ? [
+    {group:'smart',id:'smart-disclosure',title:'Assigned provider disclosure'},
+    {group:'smart',id:'agency-roster-disclosure',title:'Agency provider disclosure'}
+  ] : []),
   ...(enabled.value && schoolClient.value && props.clinicalMode === 'full' ? [
     {group:'smart',id:'school-city-disclosure',title:'School disclosure · ' + (schoolCity.value || schoolName.value || 'Client’s school')},
     {group:'smart',id:'smart-school-roi',title:'Smart School ROI · ' + (schoolName.value || 'Client’s school')}
@@ -592,7 +595,7 @@ async function send({ directDisclosure = false } = {}) {
       const {data}=await api.get(`/clients/${clientId}/updates/preview/smart/${key}`,{params:{locale:requestContext.locale}});
       const previewHash=previewedSmart.get(key+':'+requestContext.locale);
       if(previewHash && previewHash!==data.context?.contentHash){
-        if(current===generation)error.value='The disclosure changed. Open its preview again before assigning.';
+        if(current===generation)error.value='The form changed. Open its preview again before assigning.';
         return;
       }
       reviewedSmartForms.push({key,contentHash:data.context?.contentHash});
@@ -628,7 +631,7 @@ async function send({ directDisclosure = false } = {}) {
     }
     if(paymentSelected.value){
       attemptedDelivery.value=true;
-      const {data}=await api.post('/family-billing/staff/tasks',{agencyId,guardianUserId:recipient.id,clientIds:[clientId],fromPortal:true,requireCard:selected.portalSteps.includes('payment') && recipient.cardAllowed!==false && !authorizationOnlyPackage.value});
+      const {data}=await api.post('/family-billing/staff/tasks',{agencyId,guardianUserId:recipient.id,clientIds:[clientId],fromPortal:true,locale:requestContext.locale,requireCard:selected.portalSteps.includes('payment') && recipient.cardAllowed!==false && !authorizationOnlyPackage.value});
       if(current!==generation)return;
       if(paymentOnly.value){
         const notice=await api.post(`/family-billing/staff/notices/${data.noticeId}/send`,{agencyId});

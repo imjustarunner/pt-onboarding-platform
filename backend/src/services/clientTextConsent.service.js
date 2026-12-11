@@ -22,7 +22,7 @@ const sources = ['portal_preferences', 'email_confirmation', 'enrollment'];
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value || {};
 const time = value => value instanceof Date ? +value : Date.parse(utcMysqlToIso(value) || value);
 const fail = message => Object.assign(new Error(message), { status: 409 });
-const scopeFor = (agencyId, purpose) => `agency:${agencyId}:affirmative-${purpose}`;
+export const clientTextAgreementScope = (agencyId, purpose) => `agency:${agencyId}:affirmative-${purpose}`;
 
 // Only the agency's configured lines participate. A care line is never guessed
 // from another agency or an arbitrary registered number.
@@ -125,7 +125,7 @@ export async function recordAffirmativeClientTexts(input, {
         throw fail('This phone has an existing permission for these texts. Review its current status before making changes.');
       }
       const reference = createHash('sha256').update(`${input.source}:${input.reference}:${input.clientId}:${context.recipientUserId}:${purpose}`).digest('hex');
-      const eventScope = scopeFor(input.agencyId, purpose);
+      const eventScope = clientTextAgreementScope(input.agencyId, purpose);
       const [[existing]] = await connection.execute('SELECT id,evidence_json FROM sms_permission_events WHERE scope_key=? AND phone=? AND purpose=? AND provider_message_id=?', [eventScope, phone, purpose, reference]);
       if (existing) {
         const saved = parse(existing.evidence_json);
@@ -165,7 +165,7 @@ export async function recordAffirmativeClientTexts(input, {
     try {
       const result = await sendConfirmation({ to: phone, from: programs[purpose].phone_number, agencyId: input.agencyId, clientId: input.clientId,
         recipientUserId: context.recipientUserId, purpose, body: purposes.length === 2 ? clientCampaignConfirmation(purpose, programs, input.entryPurpose)
-          : verbalTextConfirmation(purpose, programs[purpose].registration.brandName) });
+          : verbalTextConfirmation(purpose, programs[purpose].registration.brandName, input.locale) });
       receipt = result?.sid || result?.id || null;
     } catch { /* Unknown delivery is reported for review, never blindly resent. */ }
     outcome.confirmation = receipt ? 'accepted' : 'review';
@@ -210,7 +210,7 @@ export async function affirmativeClientTextGrant({ evidence, sender, phone, purp
         (recipientUserId != null && Number(grant.recipientUserId) !== Number(recipientUserId))) continue;
     const grantAgencyId = grant.guardianAccountScope ? Number(grant.agencyId) : Number(sender.agency_id);
     const [[event]] = await db.execute('SELECT evidence_json FROM sms_permission_events WHERE id=? AND scope_key=? AND phone=? AND purpose=? AND status=\'opted_in\'',
-      [grant.consentEventId, scopeFor(grantAgencyId, purpose), normalizeSmsPhone(phone), purpose]);
+      [grant.consentEventId, clientTextAgreementScope(grantAgencyId, purpose), normalizeSmsPhone(phone), purpose]);
     const saved = parse(event?.evidence_json);
     if (!sources.includes(saved.source) || !saved.version || !saved.disclosure || !saved.reference || saved.campaignId !== sender.campaign_id
         || Number(saved.agencyId) !== grantAgencyId || Number(saved.clientId) !== Number(grant.clientId)
@@ -353,7 +353,7 @@ export async function confirmClientStartPrograms({ sender, phone, messageId, new
 // email, billing and insurance choices; run inside the consent transaction.
 export async function enableCampaignReminderPreferences({agencyId,clientId,recipientUserId,phone,source,reference,defaultEmail=true},db) {
   const key=createHash('sha256').update(`${source}:${reference}:${clientId}:${recipientUserId}:reminders`).digest('hex');
-  const [[existing]]=await db.execute('SELECT id FROM sms_permission_events WHERE scope_key=? AND phone=? AND purpose=? AND provider_message_id=?',[scopeFor(agencyId,'reminders'),phone,'reminders',key]);
+  const [[existing]]=await db.execute('SELECT id FROM sms_permission_events WHERE scope_key=? AND phone=? AND purpose=? AND provider_message_id=?',[clientTextAgreementScope(agencyId,'reminders'),phone,'reminders',key]);
   if(existing)return;
   const [[prior]]=await db.execute('SELECT channels_json FROM client_session_notification_preferences WHERE agency_id=? AND client_id=? AND guardian_user_id=? FOR UPDATE',[agencyId,clientId,recipientUserId]);
   const channels={in_app:true,email:defaultEmail,phone:false,...parse(prior?.channels_json),sms:true};

@@ -24,7 +24,7 @@ import {retryHeldReceipt} from '../services/familyLedger/receiptDeliveryRetry.js
 import { listBalances,listReceipts,receiptFor,renderReceiptPdf } from '../services/familyLedger/views.js';
 import { proposePlan,acceptPlan,cancelPlan,runDuePlans,PLAN_TERMS_VERSION } from '../services/familyLedger/plans.js';
 import { setStatementSharing,requestSplit,respondToSplit,listSplitRequests } from '../services/familyLedger/sharing.js';
-import { createPaymentTask,getPaymentTask,listPaymentTasks,authorizePaymentTask,completePaymentTask,cancelPaymentTask } from '../services/familyLedger/tasks.js';
+import { createPaymentTask,getPaymentTask,listPaymentTasks,renderSignedPaymentTask,authorizePaymentTask,completePaymentTask,cancelPaymentTask } from '../services/familyLedger/tasks.js';
 import { aging,remindPaymentTask,draftNotice,listNotices,previewNotice,sendNotice } from '../services/familyLedger/collections.js';
 import { seedBillingSenders,provisionBillingSenders } from '../services/familyLedger/senders.js';
 import { handoffWorkspace,transferToCollections,collectionCaseDetail,collectionOrganizations } from '../services/familyLedger/collectionHandoff.js';
@@ -76,6 +76,12 @@ router.get('/tasks',run(async(req,res)=>{
   const clientId = req.query.clientId == null ? null : positiveId(req.query.clientId);
   res.json({tasks:await listPaymentTasks({...context(req),clientId})});
 }));
+const paymentCopy = async (res,input) => {
+  const pdf=await renderSignedPaymentTask(input);
+  res.type('pdf').set({'Cache-Control':'private, no-store','Content-Disposition':'attachment; filename="signed-payment-authorization.pdf"'}).send(pdf);
+};
+router.get('/tasks/:id/signed.pdf',limited,run(async(req,res)=>paymentCopy(res,{...context(req),taskId:positiveId(req.params.id)})));
+router.get('/task-link/:token/signed.pdf',limited,run(async(req,res)=>paymentCopy(res,{userId:req.user.id,token:req.params.token})));
 router.get('/tasks/:id',run(async(req,res)=>res.json(await getPaymentTask({...context(req),taskId:positiveId(req.params.id)}))));
 router.get('/task-link/:token',limited,run(async(req,res)=>res.json(await getPaymentTask({userId:req.user.id,token:req.params.token}))));
 for(const action of ['authorize','complete']){const fn=action==='authorize'?authorizePaymentTask:completePaymentTask;router.post(`/task-link/:token/${action}`,limited,run(async(req,res)=>res.json(await fn({...req.body,userId:req.user.id,token:req.params.token,ip:req.ip,userAgent:req.get('user-agent')}))));router.post(`/tasks/:id/${action}`,limited,run(async(req,res)=>res.json(await fn({...req.body,...context(req),taskId:positiveId(req.params.id)}))));}

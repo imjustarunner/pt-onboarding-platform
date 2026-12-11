@@ -81,7 +81,8 @@ class ClientSchoolRoiSigningLink {
     publicKey,
     issuedByUserId = null,
     preserveCompleted = false,
-    recipientGuardianUserId = 0
+    recipientGuardianUserId = 0,
+    staffAssignment = null
   }) {
     const cid = Number(clientId || 0);
     const sid = Number(schoolOrganizationId || 0);
@@ -95,15 +96,25 @@ class ClientSchoolRoiSigningLink {
     const replacements={intake_link_id:'VALUES(intake_link_id)',public_key:'VALUES(public_key)',
       issued_by_user_id:'VALUES(issued_by_user_id)',issued_at:'CURRENT_TIMESTAMP',latest_intake_submission_id:'NULL',
       signed_at:'NULL',completed_client_phi_document_id:'NULL',roi_context_json:'NULL',roi_response_json:'NULL',
-      access_applied_at:'NULL',updated_at:'CURRENT_TIMESTAMP',status:"'issued'"};
+      access_applied_at:'NULL',updated_at:'CURRENT_TIMESTAMP'};
+    if (staffAssignment) {
+      replacements.roi_context_json = 'VALUES(roi_context_json)';
+      replacements.staff_requested_at = 'VALUES(staff_requested_at)';
+      replacements.staff_requested_by_user_id = 'VALUES(staff_requested_by_user_id)';
+    }
+    replacements.status = "'issued'";
     const assignments=Object.entries(replacements).map(([column,value])=>`${column} = IF(${keep}, ${column}, ${value})`).join(', ');
     await pool.execute(
       `INSERT INTO client_school_roi_signing_links
          (client_id, school_organization_id, recipient_guardian_user_id, intake_link_id, public_key, status, issued_by_user_id, issued_at,
-          latest_intake_submission_id, signed_at, completed_client_phi_document_id, roi_context_json, roi_response_json, access_applied_at)
-       VALUES (?, ?, ?, ?, ?, 'issued', ?, CURRENT_TIMESTAMP, NULL, NULL, NULL, NULL, NULL, NULL)
+          latest_intake_submission_id, signed_at, completed_client_phi_document_id, roi_context_json, roi_response_json, access_applied_at,
+          staff_requested_at, staff_requested_by_user_id)
+       VALUES (?, ?, ?, ?, ?, 'issued', ?, CURRENT_TIMESTAMP, NULL, NULL, NULL, ?, NULL, NULL,
+         IF(? IS NULL, NULL, CURRENT_TIMESTAMP), ?)
        ON DUPLICATE KEY UPDATE ${assignments}`,
-      [cid, sid, Number(recipientGuardianUserId) || 0, linkId, key, actorId]
+      [cid, sid, Number(recipientGuardianUserId) || 0, linkId, key, actorId,
+        staffAssignment ? JSON.stringify({ issuedConfig: staffAssignment }) : null,
+        staffAssignment ? actorId : null, staffAssignment ? actorId : null]
     );
     return this.findForClient({ clientId: cid, schoolOrganizationId: sid, recipientGuardianUserId });
   }

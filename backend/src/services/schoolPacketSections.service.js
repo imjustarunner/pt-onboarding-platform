@@ -93,6 +93,10 @@ const SECTION_HEADING_MAP = {
       'SchoolCareBridge acknowledgment',
       'Reconocimiento de AuricWell',
       'Insurance and payment information',
+      'School release guidelines',
+      'Pautas de autorización escolar',
+      'Payment authorization',
+      'Autorización de pago',
       'Packet acknowledgment and receipt'
     ]
   }
@@ -301,6 +305,9 @@ export async function buildPacketSectionContext({
     const schoolName = String(ctx?.organization?.name || '').trim();
     const schoolAddress = String(ctx?.organization?.address || '').trim();
     mergeTokens = {
+      AGENCY_NAME: ctx?.agency?.name || '',
+      AGENCY_ADDRESS: ctx?.agency?.address || '',
+      AGENCY_PHONE: ctx?.agency?.phone || '',
       SCHOOL_NAME: schoolName,
       SCHOOL_ADDRESS: schoolAddress,
       SCHOOL_STAFF_TABLE: '',
@@ -312,7 +319,7 @@ export async function buildPacketSectionContext({
     packetVersion = Number(template?.version || 1);
   }
 
-  if (resolvedAgencyId) {
+  if (resolvedAgencyId && (office || !orgId)) {
     const { applyEnrollmentFoundationOverrides } = await import('./enrollmentFoundations.service.js');
     templateHtml = await applyEnrollmentFoundationOverrides({ agencyId: resolvedAgencyId, channel: office ? 'office' : 'school', audience: normalizeOfficePacketVariant(variant) === 'parent' ? 'guardian' : 'self', locale: loc, html: templateHtml });
   }

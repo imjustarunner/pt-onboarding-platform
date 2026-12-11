@@ -21,6 +21,7 @@ const headingText=html=>sanitizeHtml(html,{allowedTags:[],allowedAttributes:{}})
 const slug=text=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,100);
 function keyFor(title){
  const s=slug(title);
+ if(/^(school-release-guidelines|pautas-de-autorizacion-escolar)$/.test(s))return 'school-roi-guidelines';
  if(/intake-questionnaire|cuestionario-de-(admision|ingreso)|enrollment-questionnaire/.test(s))return 'intake-questionnaire';
  if(/consent-to-release|consentimiento-para-(divulgar|liberar|la-divulgacion)|release-of-information/.test(s))return 'school-roi';
  if(/acknowledgement-and-consent-summary|acknowledgment-and-consent-summary|resumen-de-(reconocimiento|consentimiento)/.test(s))return 'consent-summary';

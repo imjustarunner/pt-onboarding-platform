@@ -14,7 +14,7 @@
         :aria-selected="mode === 'type'"
         @click="mode = 'type'"
       >
-        Type Signature
+        {{ ft("Type Signature") }}
       </button>
       <button
         type="button"
@@ -24,25 +24,25 @@
         :aria-selected="mode === 'draw'"
         @click="mode = 'draw'"
       >
-        Draw Signature
+        {{ ft("Draw Signature") }}
       </button>
     </div>
 
     <div v-if="mode === 'type'">
-      <label class="sr-only" :for="typedSignatureId">Typed signature</label>
+      <label class="sr-only" :for="typedSignatureId">{{ ft("Typed signature") }}</label>
       <input
         :id="typedSignatureId"
         v-model="typedName"
         class="ai-signature-type-input"
         type="text"
-        :placeholder="placeholder"
+        :placeholder="ft(placeholder)"
         autocomplete="name"
         @input="invalidateTyped"
       />
-      <div v-if="typedName.trim()" class="signature-preview" aria-label="Signature preview">{{ typedName }}</div>
+      <div v-if="typedName.trim()" class="signature-preview" :aria-label="ft('Signature preview')">{{ typedName }}</div>
       <div class="ai-consent-card-actions" style="margin-top: 0.65rem;">
         <button type="button" class="df-btn df-btn-secondary" style="padding: 0.4rem 0.75rem; font-size: 0.82rem;" @click="clearTyped">
-          Clear
+          {{ ft("Clear") }}
         </button>
         <button
           type="button"
@@ -51,14 +51,14 @@
           :disabled="!typedName.trim()"
           @click="emitTyped"
         >
-          Capture Signature
+          {{ ft("Capture Signature") }}
         </button>
       </div>
-      <div v-if="captured && mode === 'type'" class="ai-signature-captured">✓ Signature captured</div>
+      <div v-if="captured && mode === 'type'" class="ai-signature-captured">✓ {{ ft("Signature captured") }}</div>
     </div>
 
     <div v-else>
-      <SignaturePad compact @signed="onDrawn" />
+      <SignaturePad compact :locale="locale" @signed="onDrawn" />
     </div>
 
     <p class="ai-signature-legal">{{ legalNotice }}</p>
@@ -66,10 +66,12 @@
 </template>
 
 <script setup>
-import { ref, useId, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import SignaturePad from '../SignaturePad.vue';
+import { familyTranslator } from '../../composables/useFamilyLocale';
 
 const props = defineProps({
+  locale: { type: String, default: 'en' },
   title: { type: String, default: 'Digital Signature' },
   subtitle: { type: String, default: '' },
   placeholder: { type: String, default: 'Type your full legal name' },
@@ -84,6 +86,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'signed']);
 
+const ft=familyTranslator(computed(()=>props.locale));
 const typedSignatureId = useId();
 const mode = ref('type');
 const typedName = ref(props.signerName || '');

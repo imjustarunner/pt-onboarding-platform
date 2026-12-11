@@ -3,20 +3,29 @@
     <p v-if="loading" role="status">{{ ft("Loading your notification choices…") }}</p>
     <p v-if="error" role="alert">{{ ft(error) }} <button type="button" @click="load">{{ ft("Try again") }}</button></p>
     <form v-if="data" @submit.prevent="save">
-      <p>{{ ft(targets.length > 1 ? "Choose updates once for all profiles linked to your account." : "Choose your account updates.") }} {{ ft(learning?'Texts are optional.':'Texts are optional; insurance-card requests use email only.') }}</p>
-      <div class="choice-table"><table><thead><tr><th scope="col">{{ ft("Update") }}</th><th v-for="channel in channels" :key="channel.key" scope="col">{{ ft(channel.label) }}</th></tr></thead><tbody><tr v-for="category in visibleCategories" :key="category.key"><th scope="row">{{ ft(category.label) }}<small>{{ ft(category.detail) }}</small></th><td v-for="channel in channels" :key="channel.key"><input v-if="!category.emailOnly || ['email','off'].includes(channel.key)" v-model="choices[category.key]" type="radio" :name="category.key" :value="channel.key" :aria-label="`${category.label}: ${channel.label}`" :disabled="busy" required/><span v-else :aria-label="ft('Unavailable')">—</span></td></tr></tbody></table></div>
+      <h2>{{ ft("Notification choices") }}</h2>
+      <div class="channel-choices">
+        <label v-for="category in visibleCategories" :key="category.key">
+          <span>{{ ft(category.label) }}<small v-if="category.emailOnly">{{ ft("Email only") }}</small></span>
+          <select v-model="choices[category.key]" :name="category.key" :disabled="busy" required>
+            <option value="" disabled>{{ ft("Choose a channel") }}</option>
+            <option v-for="channel in channels.filter(option => !category.emailOnly || ['email','off'].includes(option.key))"
+              :key="channel.key" :value="channel.key">{{ ft(channel.label) }}</option>
+          </select>
+        </label>
+      </div>
       <fieldset v-for="entry in appointmentTextAgencies" :key="entry.agencyId" :disabled="busy">
         <legend>{{ ft('Appointment response texts') }}<span v-if="appointmentTextAgencies.length > 1"> · {{ entry.name }}</span></legend>
         <label><input v-model="entry.draft.confirm" type="checkbox" /> {{ ft('Confirmation texts') }}</label>
         <label><input v-model="entry.draft.cancel" type="checkbox" /> {{ ft('Cancellation texts') }}</label>
       </fieldset>
-      <p v-if="wantsTexts" class="text-disclosure">{{ ft("You are requesting text updates for the choices above. Texts remain off until your number and text permission are verified. Message and data rates may apply. STOP stops texts; HELP requests help; START requests a restart where supported.") }}</p>
+      <p v-if="wantsTexts && !separateTextControls" class="text-disclosure">{{ ft("You are requesting text updates for the choices above. Texts remain off until your number and text permission are verified. Message and data rates may apply. STOP stops texts; HELP requests help; START requests a restart where supported.") }}</p>
       <p v-if="mixed">{{ ft("Some profiles had different preferences. Choose a channel for each marked row to apply one set of choices across your family.") }}</p><details><summary>{{ ft("About these choices") }}</summary><p>{{ ft(data.disclosure) }}</p></details>
       <label class="confirm"><input v-model="confirmed" type="checkbox" required :disabled="busy"/> {{ ft("I confirm these notification choices.") }}</label>
       <button type="submit" :disabled="busy">{{ busy ? ft("Saving…") : ft("Confirm my choices") }}</button>
       <p v-if="saved" role="status">{{ ft('Your choices are saved.') }} {{ wantsTexts ? ft('Text preferences will apply when enrollment is active.') : '' }}</p>
     </form>
-    <section v-if="saved && wantsTexts" class="text-disclosure"><h3>{{ ft("Text enrollment") }}</h3>
+    <section v-if="saved && wantsTexts && !separateTextControls" class="text-disclosure"><h3>{{ ft("Text enrollment") }}</h3>
       <article v-for="entry in smsEntries" :key="entry.agencyId"><h4>{{ entry.name }}</h4><p>{{ smsMessage(entry.setup?.smsStatus) }}</p>
         <GuardianSmsFailureEmailPreference v-if="typeof entry.setup?.failureEmailEnabled === 'boolean'"
           :client-id="entry.clientId" :agency-id="entry.agencyId" :enabled="entry.setup.failureEmailEnabled"
@@ -42,7 +51,7 @@ import FamilyAccountSettings from './FamilyAccountSettings.vue';
 import GuardianSmsFailureEmailPreference from './GuardianSmsFailureEmailPreference.vue';
 import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import api from '../../services/api';
-const props=defineProps({agencyId:[Number,String],clientId:[Number,String],profiles:{type:Array,default:()=>[]},learning:Boolean});
+const props=defineProps({agencyId:[Number,String],clientId:[Number,String],profiles:{type:Array,default:()=>[]},learning:Boolean,separateTextControls:Boolean});
 const emit=defineEmits(['saved']);
 const channels=[{key:'email',label:'Email'},{key:'sms',label:'Text'},{key:'both',label:'Both'},{key:'off',label:'Off'}];
 const targets=computed(()=>props.profiles.length ? [...new Map(props.profiles.flatMap(p=>(p.care_contexts?.length?p.care_contexts:[p]).map(c=>[`${c.agency_id}:${p.client_id}`,{agencyId:c.agency_id,clientId:p.client_id,name:c.agency_name||p.organization_name||'Care team'}]))).values()] : props.agencyId&&props.clientId ? [{agencyId:props.agencyId,clientId:props.clientId,name:'Your care team'}] : []);
@@ -98,12 +107,27 @@ async function save(){if(busy.value||!confirmed.value||data.value.categories.som
  if (appointmentTextChanges.has(entry)) entry.appointmentReplyTexts = {...entry.draft};
  return r;}));
  if(own!==seq)return;const failed=results.filter(r=>r.status==='rejected').length;if(failed){error.value=`${failed} profile(s) could not be updated. The other profiles were saved. Reload preferences before trying again.`;confirmed.value=false;return;}
- saved.value=true;mixed.value=false;if(wantsTexts.value)await checkSms();else emit('saved');
+ saved.value=true;mixed.value=false;if(wantsTexts.value && !props.separateTextControls)await checkSms();else emit('saved');
  }finally{busy.value=false;}}
 watch(()=>targets.value.map(t=>`${t.agencyId}:${t.clientId}`).join(','),load,{immediate:true});
 onBeforeUnmount(()=>{seq++;});
 </script>
 <style scoped>
-.family-notification-choices{padding:18px;border:1px solid #d6e3ef;border-radius:12px;background:white;color:#173451}.choice-table{max-width:100%;overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:12px 5px;border-bottom:1px solid #dfe7ef;text-align:center}th:first-child{text-align:left}th small{display:block;font-weight:400;color:#52647c;font-size:11px;margin-top:4px}input[type=radio],input[type=checkbox]{width:18px;height:18px;accent-color:#16457c}.confirm{display:flex;gap:10px;align-items:center;margin:20px 0}button{padding:12px 16px;background:#16457c;color:white;border:0;border-radius:8px;font:600 14px system-ui;cursor:pointer}p{line-height:1.6}details{margin-top:16px}p[role=alert]{color:#a12727}.text-disclosure{padding:14px;background:#f2f6fc;border-radius:8px}@media(max-width:440px){.family-notification-choices{padding:12px}table{font-size:12px}th small{display:none}th:first-child{width:42%}}
+.family-notification-choices { padding: 18px; border: 1px solid #d6e3ef; border-radius: 12px; background: white; color: #173451; }
+.channel-choices { display: grid; gap: 12px; margin-bottom: 16px; }
+.channel-choices label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 1fr); gap: 12px; align-items: center; }
+.channel-choices small { display: block; margin-top: 2px; color: #52647c; }
+.channel-choices select { min-height: 44px; min-width: 0; width: 100%; padding: 8px; border: 1px solid #aebed2; border-radius: 8px; background: white; color: inherit; font: inherit; }
+fieldset { margin-bottom: 12px; }
+fieldset label, .confirm { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
+input[type=checkbox] { width: 18px; height: 18px; flex: none; accent-color: #16457c; }
+.confirm, details { margin-top: 16px; }
+button { padding: 12px 16px; background: #16457c; color: white; border: 0; border-radius: 8px; font: 600 14px system-ui; cursor: pointer; }
+p { line-height: 1.6; }
+p[role=alert] { color: #a12727; }
+.text-disclosure { padding: 14px; background: #f2f6fc; border-radius: 8px; }
+@media (max-width: 440px) {
+  .family-notification-choices { padding: 12px; }
+  .channel-choices label { grid-template-columns: 1fr; gap: 4px; }
+}
 </style>
-<style scoped>.channel-option{display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;gap:10px;cursor:pointer}.channel-option input{width:22px;height:22px;border:2px solid #627e71;accent-color:#17634f}.mobile-channel{display:none}@media(max-width:600px){.choice-table{overflow:visible}table,tbody{display:block}thead{display:none}tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:16px 0;border-bottom:1px solid #cddbd3}th[scope=row]{grid-column:1/-1;padding:0 0 8px;text-align:left}th small{display:block!important;font-size:13px!important}td{display:block;padding:0;border:1px solid #bdcec4;border-radius:8px}.mobile-channel{display:inline}.channel-option{justify-content:flex-start;padding:4px 12px;box-sizing:border-box;min-height:48px}}</style>

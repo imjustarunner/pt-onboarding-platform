@@ -39,7 +39,7 @@ export function isGuardianAccountDocument(template) {
     && GUARDIAN_ACCOUNT_DOCUMENT_TYPES.includes(template.document_type) && isCurrentFamilyDocument(template);
 }
 
-const enrollmentOnly = new Set(['enrollment-form', 'intake-questionnaire', 'consent-summary', 'signatures', 'school-roi', 'disclosure', 'schoolcarebridge-acknowledgment', 'packet-acknowledgment', 'insurance-information', 'communications-preferences', 'screening-questionnaires']);
+const enrollmentOnly = new Set(['enrollment-form', 'intake-questionnaire', 'consent-summary', 'signatures', 'school-roi', 'school-roi-guidelines', 'disclosure', 'schoolcarebridge-acknowledgment', 'packet-acknowledgment', 'payment-authorization', 'communications-preferences', 'screening-questionnaires']);
 
 export function isStandaloneEnrollmentForm(key) {
   return !enrollmentOnly.has(key) && !/^(?:intake-|(?:counseling|tutoring)-(?:enrollment|intake)|.*-disclosure|school-roi-|agency-document-|communication[s]?-preferences)/.test(key);

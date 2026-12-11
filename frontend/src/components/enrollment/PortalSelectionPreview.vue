@@ -137,7 +137,7 @@ async function load(){
       const {data}=await api.get(base+'portalSteps/'+selected.id);
       if(run===sequence)step.value=data;
     }else if(payment.value && props.recipient){
-      const {data}=await api.get(base+'portalSteps/'+selected.id,{params:{recipientId:props.recipient.id}});
+      const {data}=await api.get(base+'portalSteps/'+selected.id,{params:{recipientId:props.recipient.id,locale:props.context?.locale || 'en'}});
       if(run===sequence)terms.value=data.terms;
     }
   }catch(e){if(run===sequence)error.value=e.response?.data?.error?.message || 'This preview could not be loaded.';}
