@@ -10,8 +10,8 @@ import { parseMeetingSettings } from './meetingSettingsPolicy.js';
 import { validateOfficeSlotSeries } from './officeSlotSeries.service.js';
 import { hasPendingSoftHoldAt } from './officeRequestSoftHold.service.js';
 import { withinOfficeRecordWindow } from '../utils/officeRecordWindow.js';
+import { activeOfficeAppointmentStatuses, officeReservationVisitSql, projectOwnedOfficeRemainder } from '../utils/officeReservationRemainder.js';
 
-const liveAppointments = "('scheduled','confirmed','client_confirmed','reschedule_requested','checked_in','in_progress','completed')";
 const ownerId = row => Number(row.booked_provider_id || row.assigned_provider_id);
 
 export function isAssignedMoveReservation(row, providerId, agencyId, sourceEventId = null) {
@@ -22,15 +22,19 @@ export function isAssignedMoveReservation(row, providerId, agencyId, sourceEvent
   if (sourceEventId && Number(row.id) === Number(sourceEventId)) return true;
   if (sourceEventId && (Number(context.officeSessionLeadEventId) === Number(sourceEventId)
       || Number(context.officeSessionBufferEventId) === Number(sourceEventId))) return !Number(row.has_appointment);
-  return isOwnEmptyReservation(row, providerId);
+  return isOwnEmptyReservation(row, providerId, { forClientAppointment: true });
 }
 
-async function canReserveExtension(executor, { officeId, roomId, providerId, timeZone, extension }) {
+async function canReserveExtension(executor, { officeId, roomId, providerId, appointmentId, timeZone, extension }) {
   const wall = utcToZonedMysqlWall(extension.startAt, timeZone);
   const date = wall.slice(0, 10);
   const hour = Number(wall.slice(11, 13));
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
   if (!withinOfficeRecordWindow(date, timeZone)) return false;
+  const [[visit]] = await executor.execute(`SELECT id FROM appointments WHERE room_id=? AND id<>?
+    AND start_at<? AND end_at>? AND status IN ${activeOfficeAppointmentStatuses} LIMIT 1`,
+  [roomId, appointmentId, extension.endAt, extension.startAt]);
+  if (visit) return false;
   // A row may not have been generated yet for a standing assignment. Check
   // legacy and standing assignments and pending requests before taking the hour.
   const slot = await validateOfficeSlotSeries({
@@ -43,14 +47,14 @@ async function canReserveExtension(executor, { officeId, roomId, providerId, tim
   });
 }
 
-function adjacentOfficeHour(group, block, startAt, endAt, timeZone) {
+function adjacentOfficeHour(group, overlapping, block, startAt, endAt, timeZone) {
   const wall = utcToZonedMysqlWall(block.startAt, timeZone);
   const localEnd = utcToZonedMysqlWall(block.endAt, timeZone);
   const finalHour = wall.slice(0, 10) === localEnd.slice(0, 10) ? Number(localEnd.slice(11, 13)) - 1 : 23;
   const start = mysqlDateTimeForDateHour(wall.slice(0, 10), finalHour, timeZone);
   if (!start || start <= startAt || start >= endAt || start <= block.startAt) return null;
   if (group.some(row => +parseUtcDate(row.end_at) > +parseUtcDate(start))
-      || !reservationWindowsCover(group, block.startAt, start)) return null;
+      || !reservationWindowsCover(overlapping, startAt, start)) return null;
   return { startAt: start, endAt: block.endAt };
 }
 
@@ -58,7 +62,7 @@ export function createAppointmentMoveRoomReader({
   database = pool, officeLocations = OfficeLocation, materializer = OfficeScheduleMaterializer, canExtend = canReserveExtension
 } = {}) {
   return async function readAppointmentMoveRooms(appointment, {
-    startAt, endAt, officeId = null, roomId = null, sourceEventId = null, actorUserId = null, allowExtension = false, executor = database
+    startAt, endAt, officeId = null, roomId = null, sourceEventId = null, actorUserId = null, allowExtension = false, includeRemainders = false, executor = database
   }) {
     const agencyId = Number(appointment.agencyId);
     const offices = (await officeLocations.findByAgencyMembership(agencyId, { db: executor }))
@@ -85,31 +89,36 @@ export function createAppointmentMoveRoomReader({
       }
       const [rows] = await executor.execute(`SELECT e.id,e.start_at,e.end_at,e.room_id,e.status,e.slot_state,
         e.booked_provider_id,e.assigned_provider_id,e.client_id,e.clinical_session_id,e.note_context_id,
-        e.billing_context_id,e.status_outcome,e.session_context_json,r.room_number,r.label AS room_label,r.name AS room_name,
+        e.billing_context_id,e.status_outcome,e.session_context_json,e.office_location_id,e.standing_assignment_id,e.booking_plan_id,e.source,
+        ${officeReservationVisitSql},r.room_number,r.label AS room_label,r.name AS room_name,
         ${officeSessionGapSql()} AS office_gap_blocked,
         EXISTS(SELECT 1 FROM appointments a WHERE a.office_event_id=e.id AND a.id<>?) AS has_appointment,
         EXISTS(SELECT 1 FROM appointments a WHERE a.room_id=e.room_id AND a.id<>?
-          AND a.start_at<? AND a.end_at>? AND a.status IN ${liveAppointments}) AS competing_appointment
+          AND a.start_at<? AND a.end_at>? AND a.status IN ${activeOfficeAppointmentStatuses}) AS competing_appointment
         FROM office_events e JOIN office_rooms r ON r.id=e.room_id AND r.location_id=e.office_location_id AND r.is_active=1
         WHERE e.office_location_id=? AND e.start_at<? AND e.end_at>?
           AND COALESCE(UPPER(e.status),'') NOT IN ('CANCELLED','CANCELED')
           ${roomId ? 'AND e.room_id=?' : ''}
         ORDER BY e.room_id,e.start_at,e.id`,
-      [appointment.id, appointment.id, block.endAt, block.startAt, office.id, block.endAt, block.startAt, ...(roomId ? [roomId] : [])]);
+      [appointment.id, appointment.id, endAt, startAt, office.id, block.endAt, block.startAt, ...(roomId ? [roomId] : [])]);
       const grouped = new Map();
       for (const row of rows) {
         if (!grouped.has(row.room_id)) grouped.set(row.room_id, []);
         grouped.get(row.room_id).push(row);
       }
       for (const group of grouped.values()) {
-        const [row] = group;
-        if (!group.every(event => !Number(event.competing_appointment)
+        const overlapping = group.map(row => Number(row.id) === Number(sourceEventId) ? row
+          : projectOwnedOfficeRemainder(row, appointment.providerUserId, { startAt, endAt }))
+          .filter(row => +parseUtcDate(row.start_at) < +parseUtcDate(endAt) && +parseUtcDate(row.end_at) > +parseUtcDate(startAt));
+        const [row] = overlapping;
+        if (!row || !overlapping.every(event => !Number(event.competing_appointment)
             && isAssignedMoveReservation(event, appointment.providerUserId, agencyId, sourceEventId))) continue;
         let extension = null;
-        if (!reservationWindowsCover(group, block.startAt, block.endAt)) {
-          extension = allowExtension ? adjacentOfficeHour(group, block, startAt, endAt, timeZone) : null;
+        if (!reservationWindowsCover(overlapping, startAt, endAt)) {
+          extension = allowExtension ? adjacentOfficeHour(group, overlapping, block, startAt, endAt, timeZone) : null;
           if (!extension || !await canExtend(executor, {
-            roomId: Number(row.room_id), officeId: Number(office.id), providerId: appointment.providerUserId, timeZone, extension
+            roomId: Number(row.room_id), officeId: Number(office.id), providerId: appointment.providerUserId,
+            appointmentId: appointment.id, timeZone, extension
           })) continue;
         }
         const roomLabel = row.room_number ? `Room ${row.room_number}` : row.room_label || row.room_name || `Room ${row.room_id}`;
@@ -120,8 +129,9 @@ export function createAppointmentMoveRoomReader({
             startAt: parseUtcDate(extension.startAt).toISOString(), endAt: parseUtcDate(extension.endAt).toISOString()
           } }),
           roomWindow: {
-            startAt: parseUtcDate(block.startAt).toISOString(), endAt: parseUtcDate(block.endAt).toISOString()
-          }
+            startAt: parseUtcDate(startAt).toISOString(), endAt: parseUtcDate(extension?.endAt || endAt).toISOString()
+          },
+          ...(includeRemainders && { remainders: overlapping.map(event => event.reservationRemainder).filter(Boolean) })
         });
       }
     }

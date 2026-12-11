@@ -23,13 +23,21 @@ beforeEach(()=>{
  m.create.mockImplementation(async data=>{const a={...data,id:100+appointments.length,officeEventId:data.officeEventId,status:'scheduled'};appointments.push(a);return a;});
  m.execute.mockImplementation(async(sql,args=[])=>{
   if(sql.includes('GET_LOCK'))return [[{acquired:1}]];
-  if(sql.startsWith('SELECT id FROM office_events e')){
-    const [end,start,owner,visitStart,visitEnd]=args.slice(-5);
-    const ids=args.slice(1,-5);
-    return [events.filter(e=>e.room_id===args[0]&&!ids.includes(e.id)&&e.start_at<end&&e.end_at>start&&e.status==='BOOKED'
-      && !(Number(e.booked_provider_id||e.assigned_provider_id)===owner && e.slot_state!=='COMPANY_HOLD' && (e.end_at<=visitStart||e.start_at>=visitEnd)))];
+  if (sql.startsWith('SELECT id FROM appointments WHERE room_id=')) {
+    const [roomId, endAt, startAt, excludedId] = args;
+    const time = value => value.replace('T', ' ').replace('Z', '');
+    return [appointments.filter(a => a.roomId === roomId && a.id !== excludedId && time(a.startAt) < endAt && time(a.endAt) > startAt)];
   }
-  if(sql.startsWith('SELECT e.*,'))return [events.filter(e=>e.room_id===args[1]&&e.end_at>args[2]&&e.start_at<args[3]&&e.status!=='CANCELLED').sort((a,b)=>a.start_at.localeCompare(b.start_at))];
+  if (sql.startsWith('SELECT e.*,')) {
+    return [events.filter(e => e.room_id === args[1] && e.end_at > args[2] && e.start_at < args[3] && e.status !== 'CANCELLED')
+      .sort((a,b) => a.start_at.localeCompare(b.start_at))
+      .map(e => {
+        const leadId = e.session_context_json?.officeSessionLeadEventId || e.id;
+        const visit = appointments.find(a => a.officeEventId === leadId && a.roomId === e.room_id
+          && a.providerUserId === (e.booked_provider_id || e.assigned_provider_id));
+        return { ...e, reservation_visit: visit && { startAt: visit.startAt, endAt: visit.endAt } };
+      })];
+  }
   if(sql.startsWith("UPDATE office_events SET status='BOOKED'")){const e=events.find(e=>e.id===args[2]);e.status='BOOKED';e.booked_provider_id=args[0];e.session_context_json={...e.session_context_json,officeSessionLeadEventId:args[1]};}
   if(sql.startsWith('UPDATE office_events SET start_at=')){const e=events.find(e=>e.id===args[2]);e.start_at=args[0];e.end_at=args[1];}
  if(sql.startsWith('INSERT INTO office_events'))events.push({id:18510+events.length,office_location_id:args[0],room_id:args[1],start_at:args[2],end_at:args[3],standing_assignment_id:args[4],assigned_provider_id:args[6],session_context_json:JSON.parse(args[9])});
@@ -123,9 +131,13 @@ it('keeps both room buffers assigned to the provider and tied to the exact clien
   expect(m.create).toHaveBeenCalledWith(expect.objectContaining({ startAt: '2026-11-26T22:15:00Z', endAt: '2026-11-26T22:45:00Z' }));
 });
 
-it('rechecks the buffer under the room lock before using a longer owned reservation', async () => {
-  events.push({ id: 18512, room_id: 10, start_at: '2026-11-26 22:45:00', end_at: '2026-11-26 23:00:00',
-    booked_provider_id: 999, status: 'BOOKED' });
+it('protects another provider’s overlapping room reservation under the room lock', async () => {
+  const execute = m.execute.getMockImplementation();
+  m.execute.mockImplementation(async (sql, args) => {
+    if (sql.includes('GET_LOCK')) events.push({ id: 18512, room_id: 10,
+      start_at: '2026-11-26 22:44:00', end_at: '2026-11-26 23:00:00', booked_provider_id: 999, status: 'BOOKED' });
+    return execute(sql, args);
+  });
   await expect(bookSessionInOwnedOffice({
     ...input, recurrence: 'ONCE', occurrenceCount: 1, startAt: '2026-11-26 22:15:00', endAt: '2026-11-26 22:45:00'
   })).rejects.toMatchObject({ code: 'RESERVED_OFFICE_SESSION_CONFLICT' });
@@ -180,4 +192,35 @@ it.each(['22:59:00', '23:01:00'])('does not claim ambiguous or incomplete room c
   events[1] = { ...events[0], id: 18511, start_at: '2026-11-26 ' + start, end_at: '2026-11-27 00:00:00' };
   await expect(bookSessionInOwnedOffice({ ...input, recurrence: 'ONCE', startAt: '2026-11-26 22:30:00', endAt: '2026-11-26 23:30:00' })).resolves.toBeNull();
   expect(m.create).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['22:00:00', '22:15:00'],
+  ['23:15:00', '23:45:00']
+])('books unused minutes %s–%s from an older rounded room reservation marked occupied', async (start, end) => {
+  const day = '2026-11-26';
+  const appointment = {
+    id: 80, officeEventId: 18510, roomId: 10, providerUserId: 501,
+    startAt: day + 'T22:15:00Z', endAt: day + 'T23:15:00Z', status: 'scheduled'
+  };
+  appointments.push(appointment);
+  events[0].end_at = day + ' 23:59:00';
+  events[0].client_id = 99;
+  events[0].session_context_json.roomOccupancy = 'occupied';
+  const result = await bookSessionInOwnedOffice({
+    ...input, recurrence: 'ONCE', occurrenceCount: 1, startAt: day + ' ' + start, endAt: day + ' ' + end
+  });
+  expect(result.appointmentIds).toEqual([101]);
+  expect(appointments[0]).toEqual(appointment);
+  expect(events[0]).toMatchObject({ client_id: 99, start_at: day + ' 22:15:00', end_at: day + ' 23:15:00' });
+});
+
+it('books into a provider’s empty assignment marked occupied while rejecting an actual room overlap', async () => {
+  events[0].session_context_json.roomOccupancy = 'occupied';
+  const booking = { ...input, recurrence: 'ONCE', occurrenceCount: 1 };
+  appointments.push({ id: 80, roomId: 10, providerUserId: 9, startAt: '2026-11-26T22:30:00Z', endAt: '2026-11-26T23:30:00Z' });
+  await expect(bookSessionInOwnedOffice(booking)).rejects.toThrow('Another appointment occupies this room');
+  expect(m.create).not.toHaveBeenCalled();
+  appointments.length = 0;
+  await expect(bookSessionInOwnedOffice(booking)).resolves.toMatchObject({ appointmentIds: [100] });
 });

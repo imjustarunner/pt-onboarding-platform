@@ -711,7 +711,7 @@ it('shows an assigned-client selector when Book session opens directly from the 
  expect(mocks.post).not.toHaveBeenCalled();
 });
 
-it('shows the 5:15–6:15 client session and separate occupied room edges inside a 5–7 reservation',async()=>{
+it('shows the 5:15–6:15 client session and usable room edges inside a 5–7 reservation',async()=>{
  mocks.user={id:7,role:'provider'};
  wrapper=shallowMount(Grid,{props:{userId:7,agencyId:2,weekStartYmd:'2026-12-07'},global:{stubs:{Teleport:true,RouterLink:true,ClinicalWorkspaceFrame:{template:'<div><slot /></div>'}}}});await flushPromises();
  const s=wrapper.vm.$.setupState;
@@ -720,13 +720,19 @@ it('shows the 5:15–6:15 client session and separate occupied room edges inside
  s.summary={providerId:7,scheduleAgencyIds:[2],weekStart:'2026-12-07',scheduleEvents:[visit],officeEvents:[room]};s.selectedOfficeLocationId=8;await flushPromises();
  const before=s.buildCellBlocks('Wednesday',17,0,false,true).find(b=>b.isOfficeBuffer);
  const after=s.buildCellBlocks('Wednesday',18,0,false,true).find(b=>b.isOfficeBuffer);
- expect(before).toMatchObject({kind:'oa',officeStatus:'occupied',startAt:'2026-12-10T00:00:00.000Z',endAt:'2026-12-10T00:15:00.000Z',roomQuickContext:null});
- expect(after).toMatchObject({kind:'oa',officeStatus:'occupied',startAt:'2026-12-10T01:15:00.000Z',endAt:'2026-12-10T02:00:00.000Z'});
+ expect(before).toMatchObject({kind:'oa',officeStatus:'reserved',startAt:'2026-12-10T00:00:00.000Z',endAt:'2026-12-10T00:15:00.000Z',roomQuickContext:null});
+ expect(after).toMatchObject({kind:'oa',officeStatus:'reserved',startAt:'2026-12-10T01:15:00.000Z',endAt:'2026-12-10T02:00:00.000Z'});
  expect(before.timedSlice).toMatchObject({topPct:0,heightPct:25});expect(after.timedSlice).toMatchObject({topPct:25,heightPct:75});
  const client=s.buildCellBlocks('Wednesday',17,0,false,true).find(b=>b.appointmentId===821);
  expect(client).toMatchObject({startAt:visit.startAt,endAt:visit.endAt});
- mocks.post.mockClear();s.onCellBlockClick({preventDefault(){},stopPropagation(){}},before,'Wednesday',17,0);await flushPromises();
- expect(s.showRequestModal).toBe(false);expect(mocks.post).not.toHaveBeenCalled();
+ mocks.post.mockClear();s.onCellBlockClick({preventDefault(){},stopPropagation(){}},after,'Wednesday',18,0);await flushPromises();
+ expect(s.showRequestModal).toBe(true);
+ expect(s.modalContext).toMatchObject({ roomId:10, officeLocationId:8 });
+ expect(s.sessionReservationContext).toMatchObject({ roomId:10, officeLocationId:8 });
+ expect(s.editorModality).toBe('IN_PERSON');
+ expect(s.effectiveModalStartHour).toBe(18);
+ expect(s.modalStartMinute).toBe(15);
+ expect(mocks.post).not.toHaveBeenCalled();
  s.setScheduleSpanMode('agenda');s.focusedDays=['Wednesday'];await flushPromises();
  expect(s.agendaItems.filter(b=>b.isOfficeBuffer)).toHaveLength(2);
  expect(s.agendaItems.find(b=>b.appointmentId===821)).toMatchObject({startAt:visit.startAt,endAt:visit.endAt});

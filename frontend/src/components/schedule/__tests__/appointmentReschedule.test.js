@@ -40,7 +40,7 @@ it('checks a move as soon as the form opens, preserves the duration, and explain
     { startAt: '2026-11-17T17:00:00', endAt: '2026-11-17T18:00:00' }, expect.anything());
   await wrapper.findAll('input')[0].setValue('2026-11-19T17:00'); await flushPromises();
   expect(wrapper.findAll('input')[1].element.value).toBe('2026-11-19T18:00');
-  expect(wrapper.text()).toContain('No assigned room covers the full room window.');
+  expect(wrapper.text()).toContain('No assigned room covers the appointment time.');
   expect(wrapper.findAll('select').some(element => element.element.options.length === 0)).toBe(false);
   expect(wrapper.findAll('button').find(button => button.text() === 'Move session').element.disabled).toBe(true);
   m.post.mockResolvedValueOnce({ data: { rooms: [{ id: 17, label: 'Assigned office · Room 4' }], selectedRoomId: 17 } });

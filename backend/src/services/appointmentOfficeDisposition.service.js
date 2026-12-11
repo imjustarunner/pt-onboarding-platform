@@ -1,8 +1,9 @@
 import { markOfficeCopyForRemoval } from '../utils/officeGoogleCancellation.js';
-import { settleOfficeSessionContinuation } from './officeReservationSegments.service.js';
+import { isolateOfficeVisit, settleOfficeSessionContinuation } from './officeReservationSegments.service.js';
 import pool from '../config/database.js';
 import OfficeEvent from '../models/OfficeEvent.model.js';
 import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
+import { activeOfficeAppointmentStatuses } from '../utils/officeReservationRemainder.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
 
@@ -26,7 +27,7 @@ export function createAppointmentOfficeDisposition({ db=pool, roomLock=(input,wo
     const event=await reservation(appointment,executor);
     if (!event) return null;
     const [other]=await executor.execute(`SELECT id FROM appointments WHERE id<>? AND room_id=? AND start_at<? AND end_at>?
-      AND status IN ('scheduled','confirmed','client_confirmed','checked_in') LIMIT 1`,[appointment.id,event.room_id,event.end_at,event.start_at]);
+      AND status IN ${activeOfficeAppointmentStatuses} LIMIT 1`,[appointment.id,event.room_id,appointment.endAt || event.end_at,appointment.startAt || event.start_at]);
     if (other.length) throw fail('Another active appointment uses this office time. Keep that appointment and review the shared reservation first.');
     if (Number(event.booked_provider_id||event.assigned_provider_id)!==Number(appointment.providerUserId)) throw fail('The office reservation belongs to another provider. Refresh before canceling.');
     return event;
@@ -44,8 +45,11 @@ export function createAppointmentOfficeDisposition({ db=pool, roomLock=(input,wo
           return result;
         }
       }
-      const event=await check(appointment,choice,conn);
-      if (!event) return {choice,officeEventId:null};
+      const candidate=await check(appointment,choice,conn);
+      if (!candidate) return {choice,officeEventId:null};
+      const event = choice === 'release' || appointment.officeEventId
+        ? await isolateOfficeVisit(conn, candidate, appointment, actorUserId)
+        : candidate;
       const [[office]]=await conn.execute('SELECT timezone FROM office_locations WHERE id=?',[event.office_location_id]);
       if (event.booking_plan_id && choice==='release') {
         const [[plan]]=await conn.execute('SELECT skipped_dates_json FROM office_booking_plans WHERE id=? FOR UPDATE',[event.booking_plan_id]);
@@ -77,7 +81,7 @@ export function createAppointmentOfficeDisposition({ db=pool, roomLock=(input,wo
         replacementId=Number(created.insertId);
       }
       }
-      await settleOfficeSessionContinuation(conn, event, choice);
+      await settleOfficeSessionContinuation(conn, event, choice, appointment, actorUserId);
       for (const table of ['provider_virtual_slot_availability','provider_in_person_slot_availability']) {
         await conn.execute(`UPDATE ${table} SET is_active=FALSE,updated_at=CURRENT_TIMESTAMP WHERE source_event_id=?`,[event.id]);
       }

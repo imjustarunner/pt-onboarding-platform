@@ -16,7 +16,6 @@
       <p v-if="scope === 'future' && roomRequired">The selected room must be assigned to the provider and cover every occurrence you move.</p>
       <p v-if="checking" role="status">{{ roomRequired ? 'Checking the new time and rooms…' : 'Checking the new time…' }}</p>
       <template v-if="checked && roomRequired">
-        <p v-if="roomWindowLabel">Offices are reserved on the hour. Your room will be held {{ roomWindowLabel }}, including time around the session.</p>
         <template v-if="checked.rooms.length">
           <label>Office room
             <select v-model.number="roomId" :disabled="busy || saved">
@@ -27,8 +26,8 @@
           <p v-else>The selected room is assigned to the provider for this time.<template v-if="scope === 'future'"> We’ll check the assignment for each following date when you save.</template></p>
         </template>
         <div v-else role="status">
-          <strong>No assigned room covers the full room window.</strong>
-          <p>An assigned room can be used if it covers the window, or if its next hour is open and can be added for this session. Choose another time or arrange the remaining room time.</p>
+          <strong>No assigned room covers the appointment time.</strong>
+          <p>Choose a time within the provider’s room reservations. If the next hour is open, you can add it when moving a single appointment.</p>
           <button type="button" :disabled="busy || checking || saved" @click="check">Check assigned rooms again</button>
         </div>
       </template>
@@ -82,12 +81,6 @@ function formatRoomWindow(window) {
   return `${format.format(new Date(window.startAt))} to ${format.format(new Date(window.endAt))}`;
 }
 const extensionLabel = computed(() => selectedRoom.value?.extensionWindow ? formatRoomWindow(selectedRoom.value.extensionWindow) : '');
-const roomWindowLabel = computed(() => {
-  const window = selectedRoom.value?.roomWindow || checked.value?.roomWindow;
-  if (!window || !checked.value || window.startAt.slice(0,19).replace('T',' ') === checked.value.startAt
-    && window.endAt.slice(0,19).replace('T',' ') === checked.value.endAt) return '';
-  return formatRoomWindow(window);
-});
 let version = 0;
 const initialValue = (wall, instant, zone) => wall
   ? props.initialTimeZone ? toZonedDatetimeLocalValue(wallDatetimeLocalToSummaryIso(wall, props.initialTimeZone), zone) : wall.slice(0, 16)

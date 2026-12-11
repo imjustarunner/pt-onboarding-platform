@@ -21,7 +21,7 @@ function setup(rows) {
 }
 
 describe('assigned rooms for an appointment move', () => {
-  it('provides only rooms assigned to the provider for the entire rounded window, without a building selection', async () => {
+  it('provides only rooms assigned to the provider for the exact session window, without a building selection', async () => {
     const { read, database, officeLocations, materializer } = setup([
       slot(1, 10, 0, 1), slot(2, 10, 1, 2),
       slot(3, 11, 0, 1),
@@ -31,18 +31,20 @@ describe('assigned rooms for an appointment move', () => {
       slot(7, 15, 0, 2, { office_gap_blocked: 1 }),
       slot(8, 16, 0, 2, { slot_state: 'COMPANY_HOLD' }),
       slot(9, 17, 0, 2, { session_context_json: { roomOccupancy: 'vacant' } }),
-      slot(10, 18, 0, 2, { status: 'BOOKED', booked_provider_id: 72, assigned_provider_id: null })
+      slot(10, 18, 0, 2, { status: 'BOOKED', booked_provider_id: 72, assigned_provider_id: null, session_context_json: { roomOccupancy: 'occupied' } }),
+      slot(11, 19, 0, 2, { session_context_json: { roomOccupancy: 'staff' } }),
+      slot(12, 20, 0, 2, { session_context_json: { roomOccupancy: 'borrowed' } })
     ]);
     const result = await read(appointment, { ...destination, actorUserId: 22 });
     expect(officeLocations.findByAgencyMembership).toHaveBeenCalledWith(2, { db: database });
     expect(materializer.materializeWeek).toHaveBeenCalledExactlyOnceWith({
       officeLocationId: 8, weekStartRaw: '2026-12-21', createdByUserId: 22, useExactWeekStart: true
     });
-    expect(result.map(room => room.id)).toEqual([10, 18]);
+    expect(result.map(room => room.id)).toEqual([10, 15, 18]);
     expect(result[0]).toMatchObject({ buildingId: 8, roomWindow: {
-      startAt: '2026-12-22T00:00:00.000Z', endAt: '2026-12-22T02:00:00.000Z'
+      startAt: '2026-12-22T00:15:00.000Z', endAt: '2026-12-22T01:15:00.000Z'
     } });
-    expect(database.execute.mock.calls[0][1]).toEqual([18, 18, '2026-12-22 02:00:00', '2026-12-22 00:00:00', 8, '2026-12-22 02:00:00', '2026-12-22 00:00:00']);
+    expect(database.execute.mock.calls[0][1]).toEqual([18, 18, destination.endAt, destination.startAt, 8, '2026-12-22 02:00:00', '2026-12-22 00:00:00']);
   });
 
   it('starts in the provider’s 5 PM assignment and offers just the open 6 PM hour', async () => {
@@ -51,10 +53,10 @@ describe('assigned rooms for an appointment move', () => {
     expect(result).toEqual([expect.objectContaining({
       id: 10,
       extensionWindow: { startAt: '2026-12-22T01:00:00.000Z', endAt: '2026-12-22T02:00:00.000Z' },
-      roomWindow: { startAt: '2026-12-22T00:00:00.000Z', endAt: '2026-12-22T02:00:00.000Z' }
+      roomWindow: { startAt: '2026-12-22T00:15:00.000Z', endAt: '2026-12-22T02:00:00.000Z' }
     })]);
     expect(canExtend).toHaveBeenCalledWith(database, {
-      officeId: 8, roomId: 10, providerId: 72, timeZone: 'America/Denver',
+      officeId: 8, roomId: 10, providerId: 72, appointmentId: 18, timeZone: 'America/Denver',
       extension: { startAt: '2026-12-22 01:00:00', endAt: '2026-12-22 02:00:00' }
     });
     canExtend.mockResolvedValue(false);

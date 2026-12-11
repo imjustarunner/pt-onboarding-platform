@@ -44,7 +44,7 @@ describe.skipIf(!socketPath && (process.env.CI !== 'true' || !process.env.SCHEDU
       active_start DATETIME GENERATED ALWAYS AS (IF(status<>'CANCELLED',start_at,NULL)) STORED,
       active_end DATETIME GENERATED ALWAYS AS (IF(status<>'CANCELLED',end_at,NULL)) STORED,
       UNIQUE KEY active_slot(active_room,active_start,active_end))`);
-    await db.query(`CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT DEFAULT 2,provider_user_id INT,room_id INT,office_event_id INT,
+    await db.query(`CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT DEFAULT 2,provider_user_id INT,room_id INT,office_location_id INT DEFAULT 1,office_event_id INT,
       start_at DATETIME,end_at DATETIME,status VARCHAR(30),business_type VARCHAR(30),updated_by_user_id INT,updated_at DATETIME)`);
     await db.query(`CREATE TABLE provider_schedule_events(id INT,provider_id INT,start_at DATETIME,end_at DATETIME,
       recurrence_series_id VARCHAR(80),recurrence_frequency VARCHAR(30),recurrence_policy JSON,recurrence_index INT,updated_at DATETIME)`);
@@ -93,6 +93,44 @@ describe.skipIf(!socketPath && (process.env.CI !== 'true' || !process.env.SCHEDU
     expect(holds.at(-1).end_at).toBe('2026-12-08 02:00:00');
   });
 
+  it('moves into the unused end of a legacy room booking and the next occupied assignment', async () => {
+    await db.query(`UPDATE office_events SET start_at='2026-12-10 02:00:00', end_at='2026-12-10 03:00:00',
+      room_id=7, session_context_json=JSON_OBJECT('roomOccupancy','occupied') WHERE id=2`);
+    await db.query(`INSERT INTO office_events(id,office_location_id,room_id,start_at,end_at,status,slot_state,assigned_provider_id,booked_provider_id,client_id)
+      VALUES (4,1,6,'2026-12-11 00:00:00','2026-12-11 01:00:00','BOOKED','ASSIGNED_BOOKED',7,7,82)`);
+    await db.query(`INSERT INTO appointments(id,provider_user_id,room_id,office_event_id,start_at,end_at,status,business_type)
+      VALUES (2543,7,6,4,'2026-12-11 00:00:00','2026-12-11 01:00:00','scheduled','mental_health')`);
+    const move = { ...input, eventId: 4, newRoomId: 7, assignedRoomAgencyId: 2,
+      startAt: '2026-12-10 01:15:00', endAt: '2026-12-10 02:15:00' };
+    await expect(moveOfficeSessionOccurrence({ ...move, startAt: '2026-12-10 01:14:00' }))
+      .rejects.toThrow('Your destination reservation changed or is occupied.');
+    await expect(moveOfficeSessionOccurrence(move)).resolves.toEqual([4]);
+    const [appointments] = await db.query('SELECT id,room_id,start_at,end_at FROM appointments ORDER BY id');
+    expect(appointments).toEqual([
+      { id: 2542, room_id: 7, start_at: '2026-12-10 00:15:00', end_at: '2026-12-10 01:15:00' },
+      { id: 2543, room_id: 7, start_at: move.startAt, end_at: move.endAt }
+    ]);
+    const [room] = await db.query("SELECT start_at,end_at,booked_provider_id FROM office_events WHERE room_id=7 AND status='BOOKED' ORDER BY start_at");
+    expect(room).toEqual([
+      { start_at: '2026-12-10 00:00:00', end_at: '2026-12-10 00:15:00', booked_provider_id: 7 },
+      { start_at: '2026-12-10 00:15:00', end_at: move.startAt, booked_provider_id: 7 },
+      { start_at: move.startAt, end_at: move.endAt, booked_provider_id: 7 },
+      { start_at: move.endAt, end_at: '2026-12-10 03:00:00', booked_provider_id: 7 }
+    ]);
+  });
+
+  it('keeps the reserved room edges when correcting the time in the same room', async () => {
+    await expect(moveOfficeSessionOccurrence({ ...input, newRoomId: 7, assignedRoomAgencyId: 2,
+      startAt: '2026-12-10 00:30:00', endAt: '2026-12-10 01:30:00' })).resolves.toEqual([1]);
+    const [room] = await db.query("SELECT start_at,end_at,booked_provider_id FROM office_events WHERE room_id=7 AND status='BOOKED' ORDER BY start_at");
+    expect(room).toEqual([
+      { start_at: '2026-12-10 00:00:00', end_at: '2026-12-10 00:15:00', booked_provider_id: 7 },
+      { start_at: '2026-12-10 00:15:00', end_at: '2026-12-10 00:30:00', booked_provider_id: 7 },
+      { start_at: '2026-12-10 00:30:00', end_at: '2026-12-10 01:30:00', booked_provider_id: 7 },
+      { start_at: '2026-12-10 01:30:00', end_at: '2026-12-10 02:00:00', booked_provider_id: 7 }
+    ]);
+  });
+
   it('keeps the original session when the provider loses a destination assignment before saving', async () => {
     await db.query('DELETE FROM office_events WHERE id=3');
     await expect(moveOfficeSessionOccurrence({ ...input, assignedRoomAgencyId: 2 }))
@@ -118,8 +156,12 @@ describe.skipIf(!socketPath && (process.env.CI !== 'true' || !process.env.SCHEDU
     await expect(moveOfficeSessionOccurrence({ ...extensionMove, roomExtension: extensionWindow })).resolves.toEqual([1]);
     const [appointments] = await db.query('SELECT id,room_id,start_at,end_at FROM appointments');
     expect(appointments).toEqual([{ id: 2542, room_id: 6, start_at: extensionMove.startAt, end_at: extensionMove.endAt }]);
-    const [rooms] = await db.query("SELECT start_at,end_at,booked_provider_id FROM office_events WHERE room_id=6 AND status='BOOKED'");
-    expect(rooms).toEqual([{ start_at: '2026-12-22 00:00:00', end_at: '2026-12-22 02:00:00', booked_provider_id: 7 }]);
+    const [rooms] = await db.query("SELECT start_at,end_at,booked_provider_id FROM office_events WHERE room_id=6 AND status='BOOKED' ORDER BY start_at");
+    expect(rooms).toEqual([
+      { start_at: '2026-12-22 00:00:00', end_at: extensionMove.startAt, booked_provider_id: 7 },
+      { start_at: extensionMove.startAt, end_at: extensionMove.endAt, booked_provider_id: 7 },
+      { start_at: extensionMove.endAt, end_at: '2026-12-22 02:00:00', booked_provider_id: 7 }
+    ]);
   });
 
   it.each([
@@ -177,7 +219,7 @@ describe.skipIf(!socketPath && (process.env.CI !== 'true' || !process.env.SCHEDU
     const [events] = await db.query("SELECT start_at,end_at,status,assigned_provider_id FROM office_events WHERE room_id=7 AND status<>'CANCELLED' ORDER BY start_at");
     expect(events).toEqual([
       { start_at: '2026-12-10 00:00:00', end_at: '2026-12-10 02:00:00', status: 'BOOKED', assigned_provider_id: 7 },
-      { start_at: '2026-12-10 02:00:00', end_at: '2026-12-10 03:00:00', status: 'RELEASED', assigned_provider_id: 7 }
+      { start_at: '2026-12-10 02:00:00', end_at: '2026-12-10 03:00:00', status: 'BOOKED', assigned_provider_id: 7 }
     ]);
   });
 
@@ -196,9 +238,9 @@ describe.skipIf(!socketPath && (process.env.CI !== 'true' || !process.env.SCHEDU
     const [buffers] = await db.query("SELECT start_at,end_at,assigned_provider_id,session_context_json FROM office_events WHERE room_id=7 AND id<>1 ORDER BY start_at");
     expect(buffers).toEqual([
       { start_at: '2026-12-10 00:00:00', end_at: '2026-12-10 00:15:00', assigned_provider_id: 7,
-        session_context_json: { reservationSegment: true, officeSessionBufferEventId: 1 } },
+        session_context_json: { reservationSegment: true, officeSessionBufferEventId: 1, agencyId: 2 } },
       { start_at: '2026-12-10 01:15:00', end_at: '2026-12-10 02:00:00', assigned_provider_id: 7,
-        session_context_json: { reservationSegment: true, officeSessionBufferEventId: 1 } }
+        session_context_json: { reservationSegment: true, officeSessionBufferEventId: 1, agencyId: 2 } }
     ]);
   });
 
