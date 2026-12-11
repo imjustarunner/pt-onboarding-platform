@@ -5,13 +5,18 @@
     <template v-else-if="note">
       <p v-if="amendmentNotice" role="status" class="cndf-notice">{{ amendmentNotice }}</p>
       <ClinicalRecordDownloads v-if="note.providerSignedAt && note.agencyId" :note-id="note.id" :agency-id="note.agencyId" />
-      <ClinicalNoteReadOnlyView ref="readOnlyView" :note="note" :compact="compact" :linked-review-id="linkedReviewId" @amended="onAmended" />
+      <button v-if="note.canSuperviseReview && note.needsSupervisorCosign && note.providerSignedAt && !note.supervisorCosignedAt && !reviewing"
+        type="button" class="btn btn-secondary" @click="reviewing = true">Review and cosign this note</button>
+      <ClinicalNoteSupervisorReview v-if="reviewing" :note-id="note.id" :agency-id="note.agencyId"
+        full-page @close="reviewing = false" @signed="finishReview" @returned="finishReview" />
+      <ClinicalNoteReadOnlyView v-else ref="readOnlyView" :note="note" :compact="compact" :linked-review-id="linkedReviewId" @amended="onAmended" />
     </template>
   </div>
 </template>
 
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue';
+import ClinicalNoteSupervisorReview from './ClinicalNoteSupervisorReview.vue';
 import api from '../../services/api.js';
 import ClinicalNoteReadOnlyView from './ClinicalNoteReadOnlyView.vue';
 import ClinicalRecordDownloads from './ClinicalRecordDownloads.vue';
@@ -24,6 +29,11 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['amended']);
+const reviewing = ref(false);
+async function finishReview(result) {
+  reviewing.value = false;
+  await onAmended(result);
+}
 const readOnlyView = ref(null);
 defineExpose({ refresh:()=>load(),openRevision: revisionId => readOnlyView.value?.openRevision(revisionId), openCorrection: () => readOnlyView.value?.openCorrection() });
 const amendmentNotice = ref('');
@@ -85,7 +95,7 @@ async function load() {
   }
 }
 
-watch(() => [props.noteId, props.agencyId], () => { amendmentNotice.value = ''; return load(); }, { immediate: true });
+watch(() => [props.noteId, props.agencyId], () => { reviewing.value = false; amendmentNotice.value = ''; return load(); }, { immediate: true });
 </script>
 
 <style scoped>

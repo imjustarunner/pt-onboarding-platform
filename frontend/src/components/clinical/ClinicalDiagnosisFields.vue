@@ -8,7 +8,7 @@
         <input :value="diagnosis.onsetMonth || ''" :max="dateOfService?.slice(0,7)" :disabled="disabled" type="month" @input="update(index,'onsetMonth',$event.target.value)" />
       </label>
       <label v-if="/^F43\.2/.test(diagnosisCode(diagnosis)) && (!disabled || eventMonthEditable || diagnosisEventMonth(diagnosis))" class="diagnosis-timing"><span>Precipitating event month and year</span>
-        <input :value="diagnosisEventMonth(diagnosis)" :max="dateOfService?.slice(0,7)" :disabled="disabled && !eventMonthEditable" :aria-invalid="(!disabled || eventMonthEditable) && needsMonth(diagnosis)" type="month" @input="update(index,'stressorEventMonth',$event.target.value)" />
+        <ClinicalEventMonth :model-value="diagnosisEventMonth(diagnosis)" :max="dateOfService?.slice(0,7)" :disabled="disabled && !eventMonthEditable" :aria-invalid="(!disabled || eventMonthEditable) && needsMonth(diagnosis)" @update:model-value="update(index,'stressorEventMonth',$event)" />
         <small v-if="(!disabled || eventMonthEditable) && needsMonth(diagnosis)" class="diagnosis-field-error">Enter the documented event month and year before signing.</small>
       </label>
       <label v-if="!disabled"><span>Clinical justification <span aria-hidden="true">*</span></span>
@@ -19,6 +19,7 @@
   </div>
 </template>
 <script setup>
+import ClinicalEventMonth from './ClinicalEventMonth.vue';
 import { diagnosisEventMonth, diagnosesMissingEventMonth } from '../../utils/noteAidIntakeIntegration.js';
 import NarrivaDiagnosticCriteria from './NarrivaDiagnosticCriteria.vue';
 const props=defineProps({modelValue:{type:Array,default:()=>[]},disabled:Boolean,eventMonthEditable:Boolean,criteriaContext:Object,dateOfService:String});

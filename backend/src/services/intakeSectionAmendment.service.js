@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { clientPrimaryCoverage } from './clientPrimaryCoverage.service.js';
 import { proposeImportedIntakeRepair } from './importedIntakeDiagnosisRepair.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
+import SupervisorAssignment from '../models/SupervisorAssignment.model.js';
 import ClientIntakeNoteDraft from '../models/ClientIntakeNoteDraft.model.js';
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
 import { intakeDraftContext, intakeDraftChartSummary, isImportedIntake, intakeDiagnoses } from './intakeDraftReview.service.js';
@@ -48,8 +49,21 @@ export async function readIntakeAmendments({agencyId,clientId,intakeDraftId,sour
   original,sections,diagnoses,amendments:amendments.map(({changes_enc,...row})=>row)};
 }
 async function sourceFor(user,agencyId,clientId,intakeDraftId) {
- await requireNarrivaClient(user,agencyId,clientId);
- const source=await ClientIntakeNoteDraft.findForClient({agencyId,clientId,draftId:intakeDraftId});
+ // Only this record's amendment workflow may use the linked clinician's supervision relationship.
+ let source;
+ const loadSelected = async () => {
+  if (source === undefined) source = await ClientIntakeNoteDraft.findForClient({agencyId,clientId,draftId:intakeDraftId}) || null;
+  return source;
+ };
+ await requireNarrivaClient(user,agencyId,clientId,{canReviewSelectedRecord:async () => {
+  const selected = await loadSelected();
+  const providerId = Number(selected?.provider_user_id);
+  if (!providerId || providerId === Number(user.id) || selected.status !== 'final' || intakeDraftContext(selected).removedImport) return false;
+  const assignments = await SupervisorAssignment.findBySupervisee(providerId,agencyId);
+  return assignments.some(row => row.supervisor_type === 'clinical' && Number(row.agency_id) === Number(agencyId)
+   && Number(row.supervisee_id) === providerId && Number(row.supervisor_id) === Number(user.id));
+ }});
+ await loadSelected();
  if(!source || source.status!=='final' || intakeDraftContext(source).removedImport)throw fail('Open the finalized intake record before amending a section.',404);
  return source;
 }

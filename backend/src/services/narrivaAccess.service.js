@@ -32,7 +32,7 @@ export async function requireNarrivaAgency(user,agencyId) {
 
  return user;
 }
-export async function requireNarrivaClient(user,agencyId,clientId,{authorizedNoteReviewer=false}={}) {
+export async function requireNarrivaClient(user,agencyId,clientId,{authorizedNoteReviewer=false,canReviewSelectedRecord}={}) {
  await requireNarrivaAgency(user,agencyId);
  const client=await Client.findById(clientId);
  if(!client || !(await listClientAgencyMembershipIds(clientId)).includes(Number(agencyId)))throw narrivaError(404,'Client is not available in this workspace.');
@@ -40,7 +40,7 @@ export async function requireNarrivaClient(user,agencyId,clientId,{authorizedNot
  if(authorizedNoteReviewer || ['admin','agency_admin','super_admin','superadmin','clinical_practice_assistant','provider_plus'].includes(String(user.role).toLowerCase()))return client;
  const assignment=clinicalClientAssignmentSql({providerId:user.id,agencyId});
  const [[assigned]]=await pool.execute(`SELECT c.id FROM clients c WHERE c.id=? AND ${assignment.sql} LIMIT 1`,[clientId,...assignment.params]);
- if(!assigned)throw narrivaError(403,'Access to this client requires an active care assignment.');
+ if (!assigned && !(canReviewSelectedRecord && await canReviewSelectedRecord())) throw narrivaError(403,'Access to this client requires an active care assignment.');
  return client;
 }
 export function maskMobileClientName(client) {

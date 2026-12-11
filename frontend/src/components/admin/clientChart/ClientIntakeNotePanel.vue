@@ -49,7 +49,7 @@
       </div>
     </header>
 
-    <IntakeSectionAmendments v-if="draft?.status === 'final'" ref="sectionAmendments" :client-id="clientId" :intake-draft-id="draft.id" :agency-id="client?.agency_id || agencyStore.currentAgency?.id" :confirmed-diagnoses="activeDiagnosis?.diagnoses?.length ? activeDiagnosis.diagnoses : activeDiagnosis ? [activeDiagnosis] : []" @updated="load({draftId:draft.id})" />
+    <IntakeSectionAmendments v-if="draft?.status === 'final'" ref="sectionAmendments" :date-of-service="draft.dateOfService" :client-id="clientId" :intake-draft-id="draft.id" :agency-id="client?.agency_id || agencyStore.currentAgency?.id" :confirmed-diagnoses="activeDiagnosis?.diagnoses?.length ? activeDiagnosis.diagnoses : activeDiagnosis ? [activeDiagnosis] : []" @updated="load({draftId:draft.id})" />
     <ClientClinicalContextEditor v-if="draft?.status === 'final' && client?.agency_id" :agency-id="client.agency_id" :client-id="clientId" :presenting-problem="draft.sections?.find(section=>/presenting[ _]problem/i.test(section.key))?.body" />
     <div v-if="phiBanner" class="phi-warning cin-phi">
       <strong>PHI access</strong>
@@ -89,16 +89,16 @@
     </div>
 
     <p v-if="draft?.recordsImport" class="hint">Imported intake record · nonbillable · no appointment link. The original source is retained here; use a separate note for a new service.</p>
-    <div v-if="loading" class="muted cin-loading">Loading intake note…</div>
+    <div v-if="loading && !draft" class="muted cin-loading">Loading intake note…</div>
     <div v-if="error" class="error" role="alert">{{ error }}</div>
 
-    <template v-if="!loading">
-      <p v-if="draft && !assignedProvider" class="cin-callout">No clinician is assigned. An authorized clinician must review this record before using it for current care.</p>
-      <div v-if="!assignedProvider && !draft" class="cin-callout">
+    <template v-if="!loading || draft">
+      <p v-if="draft && assignedProvider === false" class="cin-callout">No clinician is assigned. An authorized clinician must review this record before using it for current care.</p>
+      <div v-if="assignedProvider === false && !draft" class="cin-callout">
         Assign a clinician to generate an intake note (credential selects 90791 vs H0031).
       </div>
 
-      <div v-else-if="!draft" class="cin-empty">
+      <div v-else-if="!draft && !error && assignedProvider === true" class="cin-empty">
         <p class="muted">No intake note on file yet.</p>
         <button
           type="button"
@@ -110,14 +110,15 @@
         </button>
       </div>
 
-      <div v-else class="cin-body">
+      <div v-else-if="draft" class="cin-body">
         <!-- Main column -->
         <main class="cin-main">
           <!-- Diagnosis -->
           <section v-if="activeDiagnosis || draft.recordsImport || diagnosisDisplay.excluded.length" ref="diagnosisAnchor" class="cin-panel cin-dx">
             <div class="cin-panel__head">
               <h4>Diagnosis</h4>
-              <span v-if="diagnosisConfirmed" class="cin-chip cin-chip--ok" role="status">Diagnosis confirmed</span>
+              <button v-if="draft.status === 'final'" type="button" class="cdp-btn-soft" @click="sectionAmendments?.open('diagnoses')">Amend diagnoses on this intake</button>
+              <span v-if="diagnosisConfirmed" class="cin-chip cin-chip--ok" role="status">Diagnosis confirmed on this intake</span>
               <span v-else-if="diagnosisPending && draft.status !== 'final'" class="cin-chip cin-chip--warn">Review diagnosis</span>
             </div>
             <aside v-if="guidedReview && reviewStep === 'diagnosis' && activeDiagnosis?.code" class="cin-review-guide" aria-label="Review imported diagnosis">
@@ -135,7 +136,7 @@
             </ul>
             <label v-for="dx in (showDxEdit ? [] : intakeAdjustmentDiagnoses)" :key="dx.code" class="cin-review-check">
               {{ dx.code }} · Precipitating event month and year
-              <input v-model="eventMonths[dx.code]" type="month" :max="eventMonthLimit" :disabled="busy" required />
+              <ClinicalEventMonth v-model="eventMonths[dx.code]" :max="eventMonthLimit" :disabled="busy" required />
             </label>
             <p v-if="diagnosisUnsupported" class="cin-dx-rationale">Check this code against the source before confirming it.</p>
             <button v-if="activeDiagnosis?.justification" type="button" class="cin-rationale-toggle cdp-text-link" @click="showRationale = !showRationale">
@@ -155,7 +156,7 @@
               <input v-model="dxEdit.code" class="filters-input" placeholder="ICD-10 code" />
               <input v-model="dxEdit.description" class="filters-input" placeholder="Description" />
               <label v-if="isAdjustmentCode(dxEdit.code)">Precipitating event month and year
-                <input v-model="eventMonths[normalizedDxCode(dxEdit.code)]" type="month" :max="eventMonthLimit" required />
+                <ClinicalEventMonth v-model="eventMonths[normalizedDxCode(dxEdit.code)]" :max="eventMonthLimit" required />
               </label>
               <textarea
                 v-model="dxEdit.justification"
@@ -329,6 +330,7 @@
 </template>
 
 <script setup>
+import ClinicalEventMonth from '../../clinical/ClinicalEventMonth.vue';
 import {reviewedDiagnosisRows} from '../../../utils/diagnosisContent.js';
 import IntakeSectionAmendments from '../../clinical/IntakeSectionAmendments.vue';
 import ClientClinicalContextEditor from '../../clinical/ClientClinicalContextEditor.vue';
@@ -345,7 +347,7 @@ import ClientChartAvatar from './ClientChartAvatar.vue';
 const props = defineProps({
   initialDraftId: {type:[Number,String],default:null},
   clientId: { type: [Number, String], required: true },
-  assignedProvider: { type: Boolean, default: false },
+  assignedProvider: { type: Boolean, default: null },
   suggestedCode: { type: String, default: '' },
   phiBanner: { type: Boolean, default: false },
   client: { type: Object, default: null }
@@ -440,7 +442,12 @@ const isHistoricalView = computed(() => {
   return Number(viewingHistoryId.value) !== Number(latestDraftId.value);
 });
 
-const clientName = computed(() => String(props.client?.full_name || '').trim());
+const clientName = computed(() => {
+  const client = props.client;
+  return String(client?.full_name || '').trim()
+    || [client?.first_name, client?.last_name].filter(Boolean).join(' ').trim()
+    || String(client?.initials || '').trim();
+});
 const clientInitials = computed(() => String(props.client?.initials || '').trim());
 const clientPhotoPath = computed(() => (
   props.client?.chart_photo_path || props.client?.chartPhotoPath || null
@@ -553,7 +560,9 @@ function syncDxEditFromDraft() {
   };
 }
 
+let intakeLoadSequence = 0;
 async function load(opts = {}) {
+  const sequence = ++intakeLoadSequence;
   const id = Number(props.clientId || 0);
   if (!id) return;
   loading.value = true;
@@ -562,6 +571,7 @@ async function load(opts = {}) {
   try {
     const params = draftId ? { draftId } : {};
     const r = await api.get(`/clients/${id}/intake-note`, { params, skipGlobalLoading: true });
+    if (sequence !== intakeLoadSequence) return;
     draft.value = r.data?.draft || null;
     treatmentPlan.value = r.data?.treatmentPlan || null;
     history.value = r.data?.history || [];
@@ -589,6 +599,7 @@ async function load(opts = {}) {
       latestDraftId.value = history.value[0]?.id || null;
     }
   } catch (e) {
+    if (sequence !== intakeLoadSequence) return;
     if (e.response?.status === 404) {
       draft.value = null;
       history.value = e.response?.data?.history || history.value;
@@ -596,6 +607,7 @@ async function load(opts = {}) {
       error.value = e.response?.data?.error?.message || 'Failed to load intake note';
     }
   } finally {
+    if (sequence !== intakeLoadSequence) return;
     loading.value = false;
     if (guidedReview.value && reviewStep.value) {
       await nextTick();
@@ -671,9 +683,11 @@ async function confirmDx(action) {
       ? [normalizedDxCode(dxEdit.value.code)].filter(isAdjustmentCode)
       : intakeAdjustmentDiagnoses.value.map(row => row.code);
     if (codes.some(code => !validEventMonth(eventMonths.value[code]))) {
-      error.value = 'Enter the documented precipitating event month and year before confirming the diagnosis.';
+      error.value = codes.some(code => eventMonths.value[code] > eventMonthLimit.value)
+        ? 'The event month is after this intake. Check the event date and the date of service.'
+        : 'Enter the documented precipitating event month and year before confirming the diagnosis.';
       await nextTick();
-      diagnosisAnchor.value?.querySelector('input[type="month"]')?.focus();
+      diagnosisAnchor.value?.querySelector('select[aria-label="Event month"]')?.focus();
       return;
     }
     const body = { action, ...(codes.length ? {
@@ -762,8 +776,28 @@ function openNoteAidPlan() {
 function formatGoal(goal) {
   if (!goal) return '';
   if (typeof goal === 'string') return goal;
-  const parts = [goal.goal || goal.text || goal.title || goal.goal_text, goal.objectives, goal.interventions].filter(Boolean);
-  return parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p))).join('\n');
+  const asList = value => Array.isArray(value) ? value : value ? [value] : [];
+  const text = value => typeof value === 'string' ? value.trim() : '';
+  const interventions = value => asList(value).map(item => text(item) || text(item?.label) || text(item?.name)).filter(Boolean).join(', ');
+  const lines = [text(goal.goal_text || goal.goalText || goal.goal || goal.text || goal.title)];
+  for (const objective of asList(goal.objectives)) {
+    if (!objective) continue;
+    const description = text(objective) || text(objective.objective_text || objective.objectiveText || objective.text);
+    if (description) lines.push(description);
+    const scale = [
+      ['Start', objective.scale_start ?? objective.scaleStart],
+      ['Current', objective.scale_current ?? objective.scaleCurrent],
+      ['Target', objective.scale_target ?? objective.scaleTarget]
+    ].filter(([, value]) => value != null && value !== '');
+    if (scale.length) lines.push(scale.map(([label, value]) => label + ' ' + value).join(' · '));
+    const measure = text(objective.measurement_method || objective.measurementMethod);
+    if (measure) lines.push(measure);
+    const linked = interventions(objective.interventions);
+    if (linked) lines.push('Interventions: ' + linked);
+  }
+  const linked = interventions(goal.interventions);
+  if (linked) lines.push('Interventions: ' + linked);
+  return lines.filter(Boolean).join('\n');
 }
 
 async function onIntakeImported(result) {
@@ -843,9 +877,13 @@ onMounted(() => {
   document.addEventListener('click', onDocumentClick);
 });
 onBeforeUnmount(() => {
+  intakeLoadSequence++;
   document.removeEventListener('click', onDocumentClick);
 });
 watch(() => [props.clientId,props.initialDraftId], () => {
+  draft.value = null;
+  history.value = [];
+  treatmentPlan.value = null;
   viewingHistoryId.value = null;
   latestDraftId.value = null;
   load();

@@ -15,7 +15,7 @@
         <details v-if="!readOnly && diagnosis.id" class="diagnosis-support">
           <summary>Supporting records and clinician evaluation</summary>
           <form @submit.prevent="save(diagnosis)">
-          <label v-if="/^F43\.2/.test(diagnosis.icd10_code)">Precipitating event month<input v-model="drafts[diagnosis.id].stressorEventMonth" type="month" required /></label>
+          <label v-if="/^F43\.2/.test(diagnosis.icd10_code)">Precipitating event month<ClinicalEventMonth v-model="drafts[diagnosis.id].stressorEventMonth" required /></label>
           <label>Supporting medical records<select v-model="drafts[diagnosis.id].evidenceDocumentIds" multiple><option v-for="document in documents" :key="document.id" :value="document.id">{{ document.original_name || `Document ${document.id}` }}</option></select></label>
           <p v-if="!documents.length">Upload outside medical records to the client's supporting documents, then refresh this review.</p>
           <details v-if="diagnosis.review?.evaluation_note"><summary>Recorded clinician evaluation</summary><p>{{ diagnosis.review.evaluation_note }}</p><small>Clinician #{{ diagnosis.review.qualified_evaluator_user_id }} · {{ new Date(diagnosis.review.evaluation_authored_at || diagnosis.review.reviewed_at).toLocaleDateString() }}</small></details>
@@ -58,6 +58,7 @@
   </section>
 </template>
 <script setup>
+import ClinicalEventMonth from './ClinicalEventMonth.vue';
 import {computed,ref,watch} from 'vue';
 const props=defineProps({agencyId:{type:[String,Number],required:true},clientId:{type:[String,Number],required:true},providerUserId:{type:[String,Number],default:null},pendingDiagnoses:{type:Array,default:()=>[]},transport:Object,readOnly:Boolean,embedded:Boolean,policyOnly:Boolean});
 const emit=defineEmits(['changed']);

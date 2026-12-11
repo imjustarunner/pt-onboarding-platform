@@ -96,8 +96,37 @@ it('requests the event month when confirming an imported adjustment diagnosis', 
  await confirm().trigger('click');await flushPromises();
  expect(mocks.post).not.toHaveBeenCalled();
  expect(wrapper.text()).toContain('Enter the documented precipitating event month and year');
- await wrapper.get('input[type="month"]').setValue('2026-10');await confirm().trigger('click');await flushPromises();
+ await wrapper.get('select[aria-label="Event year"]').setValue('2026');
+ await wrapper.get('select[aria-label="Event month"]').setValue('10');await confirm().trigger('click');await flushPromises();
  expect(mocks.post).toHaveBeenCalledWith('/clients/2304/intake-note/1/diagnosis',
    {action:'confirmed',stressorEventMonths:{'F43.22':'2026-10'}});
  expect(wrapper.text()).toContain('Diagnosis confirmed');
+});
+
+it('renders readable plan objectives alongside legacy text without displaying storage fields', async () => {
+  const goal = { goal_text: 'Practice one strategy', objectives: [
+    { objective_text: 'Describe the strategy', content_fingerprint: 'internal sentinel', goal_id: 12,
+      scale_start: 0, scale_target: 4, measurement_method: 'Weekly self-report', interventions: ['Practice'] },
+    { objectiveText: 'Try it independently' }
+  ] };
+  mocks.get.mockResolvedValue({data:{draft, treatmentPlan: {goals: [goal, 'Plain text plan']}}});
+  mountPanel(); await flushPromises();
+  const plan = wrapper.get('.cin-tp').text();
+  for (const value of ['Practice one strategy', 'Describe the strategy', 'Start 0', 'Target 4', 'Weekly self-report', 'Practice', 'Try it independently', 'Plain text plan']) expect(plan).toContain(value);
+  for (const field of ['internal sentinel', 'goal_id', 'content_fingerprint', '[object Object]']) expect(plan).not.toContain(field);
+});
+it('does not infer an unassigned clinician from missing context or display a stale intake after navigation', async () => {
+  let finish;
+  mocks.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue({data:{draft:{...draft,sections:[{key:'note',label:'Note',body:'Second record'}]}}});
+  mountPanel();
+  await wrapper.setProps({clientId:2305, client:{full_name:'Fictional Second'},assignedProvider:null});
+  await flushPromises();
+  finish({data:{draft:{...draft,sections:[{key:'note',label:'Note',body:'Earlier record'}]}}});
+  await flushPromises();
+  expect(wrapper.text()).toContain('Second record');
+  expect(wrapper.text()).not.toContain('Earlier record');
+  expect(wrapper.text()).not.toContain('No clinician is assigned');
+  await wrapper.setProps({assignedProvider:false});
+  expect(wrapper.text()).toContain('No clinician is assigned');
 });

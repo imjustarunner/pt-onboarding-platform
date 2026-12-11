@@ -2083,3 +2083,25 @@ h3 {
     box-shadow: 0 0 0 6px rgba(184, 0, 22, 0);
   }
 }
+
+/* Note surfaces also render outside the branded shell, including embedded chart notes. */
+@media screen {
+  [data-theme="dark"] :is(.cin, .ccnf, .ccn-view, .na-app, .supervisor-review) {
+    --na-canvas: var(--bg);
+    color: var(--text-primary);
+  }
+  [data-theme="dark"] :is(.cin-main, .cin-client-bar, .cin-panel, .ccnf, .ccnf-row, .ccnf-workspace,
+    .ccnf-contact-paper, .ccn-view, .ccn-head, .ccn-block, .ccn-section, .na-shell, .na-main,
+    .na-session-card, .intake-amendments, .conf-entry, .supervisor-review, .review-footer, .review-summary) {
+    background: var(--bg-card) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border) !important;
+  }
+  [data-theme="dark"] :is(.cin, .ccnf, .ccn-view, .conf-entry, .supervisor-review)
+      :is(h2, h3, h4, h5, dt, dd, .ccn-prose, .cin-section__body, .ccnf-row-open) {
+    color: var(--text-primary);
+  }
+  [data-theme="dark"] :is(.conf-entry p, .ccn-field-hint, .ccn-muted, .cin .hint, .ccnf-muted) {
+    color: var(--text-secondary);
+  }
+}

@@ -20,3 +20,11 @@ describe('Narriva authorization uses current exact-workspace role',()=>{
  it('does not keep broad client access from a stale admin role after a provider downgrade',async()=>{await expect(requireNarrivaClient(staleAdmin,2,10)).rejects.toMatchObject({status:403});});
  it('uses the effective provider role when selecting masked mobile client cards',async()=>{await authorizedMobileClientCards(staleAdmin,2,[10]);const query=m.execute.mock.calls.find(([sql])=>sql.includes('FROM clients'));expect(query[0]).toContain('client_provider_assignments');expect(query[0]).toContain('client_service_enrollments');expect(query[1].slice(-5)).toEqual([7,7,7,2,'counseling']);});
 });
+it('accepts a verified selected-record relationship only after current client and workspace checks',async()=>{
+ const canReviewSelectedRecord=vi.fn().mockResolvedValue(true);
+ await expect(requireNarrivaClient({...staleAdmin},2,10,{canReviewSelectedRecord})).resolves.toMatchObject({id:10});
+ expect(canReviewSelectedRecord).toHaveBeenCalledTimes(1);
+ m.memberships.mockResolvedValue([]);
+ await expect(requireNarrivaClient({...staleAdmin},2,10,{canReviewSelectedRecord})).rejects.toMatchObject({status:404});
+ expect(canReviewSelectedRecord).toHaveBeenCalledTimes(1);
+});

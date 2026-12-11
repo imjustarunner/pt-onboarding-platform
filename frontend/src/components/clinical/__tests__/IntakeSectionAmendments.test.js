@@ -52,3 +52,17 @@ it('lets the clinician add a diagnosis when the frozen intake has no structured 
  w.findComponent({name:'ClinicalDiagnosisSearch'}).vm.$emit('select',{code:'F41.1',description:'Selected diagnosis'});await flushPromises();
  expect(w.get('[data-diagnosis-code="F41.1"] textarea').element.value).toBe('');w.unmount();
 });
+
+it('opens the diagnosis section directly, retains edits, and renders approved diagnosis history in reading order',async()=>{
+ const row={icd10Code:'F43.23',description:'Synthetic diagnosis',justification:'Reviewed wording'};
+ api.get.mockResolvedValue({data:{...data,diagnoses:[row],amendments:[{id:1,approved_at:'2026-12-01',changes:[{key:'__diagnoses',label:'Reviewed diagnoses',before:'[]',after:JSON.stringify([row])}]}]}});
+ const w=await setup();
+ await w.vm.open('diagnoses');await flushPromises();
+ expect(w.get('form details').element.open).toBe(true);
+ await w.get('textarea').setValue('In-progress correction');
+ await w.vm.open('diagnoses');await flushPromises();
+ expect(w.get('textarea').element.value).toBe('In-progress correction');
+ expect(w.text()).toContain('Primary · F43.23 · Synthetic diagnosis');
+ expect(w.text()).not.toContain('"icd10Code"');
+ w.unmount();
+});

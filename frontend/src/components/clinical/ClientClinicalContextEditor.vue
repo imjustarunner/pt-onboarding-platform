@@ -22,7 +22,7 @@
           <span v-else>Primary</span>
           <button type="button" :disabled="disabled || busy" @click="removeDiagnosis(index)">Remove</button>
           <label v-if="/^F43\.2/.test(diagnosis.icd10Code)">Precipitating event month and year
-            <input v-model="diagnosis.stressorEventMonth" type="month" :disabled="disabled || busy" /></label>
+            <ClinicalEventMonth :max="dateOfService?.slice(0,7)" v-model="diagnosis.stressorEventMonth" :disabled="disabled || busy" /></label>
           <label>Clinical justification<textarea v-model="diagnosis.justification" required rows="3" maxlength="16000" :disabled="disabled || busy" /></label>
         </article>
         <div v-for="item in removals" :key="item.row.icd10Code">
@@ -48,6 +48,7 @@
 </template>
 
 <script setup>
+import ClinicalEventMonth from './ClinicalEventMonth.vue';
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import { Pill } from '@lucide/vue';
 import api from '../../services/api';

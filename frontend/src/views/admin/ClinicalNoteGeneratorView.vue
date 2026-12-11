@@ -447,7 +447,7 @@
           <p v-if="draftSaveFailure" role="alert">{{ draftSaveFailure }} <button type="button" class="na-btn-outline" :disabled="autosaveState === 'Saving…' || !!draftSaveConflict" @click="saveDraftNow">Try saving again</button></p>
           <p v-if="pendingTextRestore" role="status" data-testid="draft-restore-review">Restored text is open for review and has not been saved to the server. Review the note, then <button type="button" class="na-btn-outline" :disabled="autosaveState === 'Saving…'" @click="saveDraftNow">Save restored text</button>.</p>
           <p v-if="recoveryStatus" role="status" data-testid="draft-recovery-status">{{ recoveryStatus }}</p>
-          <p v-if="recoveryError" role="alert" data-testid="draft-recovery-error">{{ recoveryError }}</p>
+          <p v-if="recoveryError" role="alert" data-testid="draft-recovery-error"><strong>Device recovery</strong> · {{ recoveryError }}</p>
           <section v-if="recoveryEntries.length" class="na-recovery-offer" data-testid="draft-recovery-offer">
             <strong>Unsaved text is available from this browser</strong>
             <p>Connect and sign in to review a recovery copy. It is not a server-saved or signed note.</p>
@@ -4197,7 +4197,8 @@ async function addInteractiveComplexitySentence() {
 
 const notePathway = ref('standard'); // Retained identifiers keep older drafts compatible.
 const narrivaDefaultMode = ref('manual');
-const narrivaFeatures = ref({writing:true,compliance:true,quickSign:true,recording:true});
+const defaultNarrivaFeatures = {writing:true,compliance:true,quickSign:true,recording:true};
+const narrivaFeatures = ref({...defaultNarrivaFeatures});
 const narrivaPreferenceSaving = ref(false), narrivaPreferenceError = ref('');
 let narrivaModeTouched = false;
 const narrivaConsentConfirmed = ref(false), narrivaModality = ref('');
@@ -4317,19 +4318,21 @@ function applyNarrivaMode(mode) {
   notePathway.value = target === 'smart_notes' && showCsNoteBuildPathway.value ? 'csNoteBuild' : 'standard';
   invalidateNarrivaReview();
 }
+let narrivaPreferenceRequest = 0;
 async function loadNarrivaDefault() {
+  const request = ++narrivaPreferenceRequest;
   const agencyId = Number(noteAidAgencyId.value || currentAgencyId.value);
   if (!agencyId) return;
   narrivaPreferenceError.value = '';
   try {
     const { data } = await api.get('/narriva/preferences', { params: { agencyId }, skipGlobalLoading:true });
-    if (agencyId !== Number(noteAidAgencyId.value || currentAgencyId.value)) return;
-    narrivaFeatures.value={...narrivaFeatures.value,...(data.features || data.preferences?.features || {})};
+    if (request !== narrivaPreferenceRequest || agencyId !== Number(noteAidAgencyId.value || currentAgencyId.value)) return;
+    narrivaFeatures.value={...defaultNarrivaFeatures,...(data.features || data.preferences?.features || {})};
     const mode = data?.defaultMode || data?.preferences?.defaultMode;
     narrivaDefaultMode.value = ['manual','narriva','smart_notes'].includes(mode) ? mode : 'manual';
     if (!narrivaModeTouched && !draftId.value && !String(inputText.value || '').trim() && !Object.values(outputObj.value?.sections || {}).some(value=>String(value || '').trim() && !/^Write this section/.test(String(value)))) applyNarrivaMode(narrivaDefaultMode.value);
   } catch {
-    if (agencyId === Number(noteAidAgencyId.value || currentAgencyId.value)) {
+    if (request === narrivaPreferenceRequest && agencyId === Number(noteAidAgencyId.value || currentAgencyId.value)) {
       narrivaPreferenceError.value = 'Your saved default could not be loaded. You can still choose a writing method.';
     }
   }
@@ -11803,7 +11806,7 @@ onMounted(async () => {
     window.addEventListener('focus', refreshVisibleWorkQueue);
     workQueueTimer = window.setInterval(refreshVisibleWorkQueue, 30_000);
   }
-  await Promise.all([loadNoteAidWriterPrefs(), loadNarrivaDefault(), loadClinicalCosignSupervisor()]);
+  await Promise.all([loadNoteAidWriterPrefs(), loadClinicalCosignSupervisor()]);
   // One request establishes capability and rows together; no false empty interval.
   void loadCosignQueue();
   void loadNoteReviewWork();
@@ -12329,6 +12332,7 @@ watch(
 
 watch(recordingSourceContext, loadNarrivaRecording, { immediate: true });
 watch([sessionClinicalSessionId,noteAidAgencyId,effectiveClientId],loadNarrivaEncounterService);
+watch(() => Number(noteAidAgencyId.value || currentAgencyId.value), loadNarrivaDefault, { immediate: true });
 watch([noteAidAgencyId, currentAgencyId], loadNarrivaGeneratorMappings);
 watch([actualServiceCode, selectedProgramId, narrivaUnderlyingCode], syncMappedNarrivaTool);
 watch(narrivaReview, review => {

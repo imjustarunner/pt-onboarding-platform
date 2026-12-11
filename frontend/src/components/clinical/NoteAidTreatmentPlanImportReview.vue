@@ -190,7 +190,7 @@
               <span v-if="inPage && !d.justification.trim()" class="na-field-error">Add the findings that support this diagnosis.</span>
             </label>
             <label v-if="/^F43\.2/.test(d.icd10Code)" class="na-label">Precipitating event month and year for {{ d.icd10Code }}
-              <input v-model="d.stressorEventMonth" type="month" :max="model.effectiveDate?.slice(0,7)" :id="sectionId(`month-${d.icd10Code}`)" />
+              <ClinicalEventMonth v-model="d.stressorEventMonth" :max="model.effectiveDate?.slice(0,7)" :id="sectionId(`month-${d.icd10Code}`)" />
             </label>
             <PlanDiagnosisJustification v-if="inPage && !manualOnly" :agency-id="agencyId" :client-id="clientId"
               :code="d.icd10Code" :effective-date="model.effectiveDate" @apply="d.justification = $event; aiContentUsed = true" />
@@ -484,7 +484,7 @@
           <template v-for="row in model.diagnoses.filter(d => /^F43\.2/.test(d.icd10Code))" :key="row.icd10Code">
             <p v-if="!row.stressorEventMonth"><strong>{{ row.icd10Code }} · {{ row.description }}</strong><br>Missing the month and year of the event that precipitated this adjustment disorder.</p>
             <label v-if="enteringMonths">{{ row.icd10Code }} · Precipitating event month and year
-              <input v-model="row.stressorEventMonth" type="month" :max="model.effectiveDate?.slice(0,7)" />
+              <ClinicalEventMonth v-model="row.stressorEventMonth" :max="model.effectiveDate?.slice(0,7)" />
             </label>
           </template>
           <button v-if="!enteringMonths" type="button" class="na-btn-outline" @click="openMonthInputs">Enter month and year</button>
@@ -536,6 +536,7 @@
 </template>
 
 <script setup>
+import ClinicalEventMonth from './ClinicalEventMonth.vue';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import api from '../../services/api';
 import addGoalArt from '../../assets/narriva/plan-add-goal.png';

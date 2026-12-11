@@ -1369,6 +1369,8 @@
         <div v-if="showPanel('clinical-notes')" class="detail-section">
           <ClientClinicalNotesFeed
             ref="clinicalNotesFeedRef"
+            :assigned-provider="intakeAssignedProvider"
+            :client="client"
             :client-id="client.id"
             :agency-id="client.agency_id || selectedAgencyId"
             :client-type="effectiveClientType"
@@ -1423,6 +1425,7 @@
         <!-- Medical Record Tab (clinical clients only — chronological record) -->
         <div v-if="showPanel('medical-record') && canViewMedicalRecord" class="detail-section">
           <ClientMedicalRecordsTab ref="medicalRecordsRef"
+            :assigned-provider="intakeAssignedProvider"
             :agency-id="Number(selectedAgencyId || props.client?.agency_id || 0) || null"
             :client-id="Number(props.client?.id || 0) || null"
             :client="client"
@@ -2726,7 +2729,7 @@
           <ClientIntakeNotePanel
             :client-id="client.id"
             :client="client"
-            :assigned-provider="Boolean(primaryProviderLabel && primaryProviderLabel !== 'Not assigned' && primaryProviderLabel !== '—')"
+            :assigned-provider="intakeAssignedProvider"
             :phi-banner="['admin', 'super_admin', 'support', 'staff'].includes(roleNorm)"
             @review-updated="loadCareSummary"
             @navigate="goChartSub"
@@ -3822,6 +3825,11 @@ const primaryInsuranceLabel = computed(() => {
 
 const primaryOverviewProvider = computed(() => effectiveOverviewProviders.value.find(provider => provider?.is_primary)
   || effectiveOverviewProviders.value[0]);
+const intakeAssignedProvider = computed(() => {
+  if (primaryOverviewProvider.value?.provider_user_id) return true;
+  if (Object.hasOwn(servicesByAgency.value, String(activeChartAgencyId.value))) return false;
+  return null;
+});
 const primaryProviderLabel = computed(() => {
   const primary = primaryOverviewProvider.value;
   if (primary) {

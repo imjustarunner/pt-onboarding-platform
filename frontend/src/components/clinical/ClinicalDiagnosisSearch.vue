@@ -1,9 +1,9 @@
 <template>
  <div class="cds">
   <label :for="inputId">{{ label }}</label>
-  <input :id="inputId" :value="query" type="search" role="combobox" aria-autocomplete="list" :aria-expanded="open && items.length>0" :aria-controls="inputId+'-results'" :aria-activedescendant="active>=0?inputId+'-'+active:undefined" :disabled="disabled" autocomplete="off" maxlength="100" placeholder="Search diagnosis or ICD-10-CM code…" @input="change($event.target.value)" @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="acceptActive" @keydown.esc="open=false" @focus="open=true" @blur="closeSoon" />
-  <span v-if="loading" role="status">Searching diagnoses…</span><p v-if="error" role="alert">{{ error }}</p>
-  <ul v-if="open && items.length" :id="inputId+'-results'" role="listbox"><li v-for="(item,index) in items" :id="inputId+'-'+index" :key="item.code" role="option" :aria-selected="active===index" @mousedown.prevent="select(item)"><button type="button" tabindex="-1" @click="select(item)"><strong>{{ item.code }}</strong> — {{ item.description }}<small v-if="item.clinicalTerm" class="cds-clinical-term">{{ item.clinicalTerm }}</small></button></li></ul>
+  <input :id="inputId" :value="query" type="search" role="combobox" aria-autocomplete="list" :aria-expanded="open && choices.length>0" :aria-controls="inputId+'-results'" :aria-activedescendant="active>=0?inputId+'-'+active:undefined" :disabled="disabled" autocomplete="off" maxlength="100" placeholder="Search diagnosis or ICD-10-CM code…" @input="change($event.target.value)" @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="acceptActive" @keydown.esc="open=false" @focus="openSearch" @blur="closeSoon" />
+  <span v-if="loading || (open && showingCommon && commonLoading)" role="status">Searching diagnoses…</span><p v-if="error || (open && showingCommon && commonError)" role="alert">{{ error || commonError }}</p>
+  <ul v-if="open && choices.length" :id="inputId+'-results'" role="listbox"><li v-for="(item,index) in choices" :id="inputId+'-'+index" :key="item.code" role="option" :aria-selected="active===index" @mousedown.prevent="select(item)"><button type="button" tabindex="-1" @click="select(item)"><strong>{{ item.code }}</strong> — {{ item.description }}<small v-if="item.clinicalTerm" class="cds-clinical-term">{{ item.clinicalTerm }}</small></button></li></ul>
   <details v-if="showCommon && !disabled" ref="commonMenu" class="cds-common" @toggle="browseCommon($event.target.open)">
    <summary>Browse common diagnoses and R/Z codes</summary>
    <p v-if="commonLoading" role="status">Loading common codes…</p>
@@ -34,6 +34,13 @@ const commonGroups = computed(() => [
  { prefix:'Z', label:'Encounter and psychosocial context' }
 ].map(group => ({...group, items:common.value.filter(item => item.code.startsWith(group.prefix)
  && (!props.filterResults || props.filterResults(item)))})));
+const showingCommon = computed(() => props.showCommon && !query.value.trim());
+const choices = computed(() => showingCommon.value ? commonGroups.value.flatMap(group => group.items) : items.value);
+function openSearch() {
+ clearTimeout(blurTimer);
+ open.value = true;
+ if (showingCommon.value) void browseCommon(true);
+}
 async function browseCommon(opened) {
  if (!opened || common.value.length || commonLoading.value) return;
  const current = ++commonRequest;
@@ -56,12 +63,12 @@ watch(()=>props.modelValue,value=>{if(!value && props.modelValue!==query.value)q
 watch(()=>[props.agencyId,props.dateOfService],()=>{
  cancel();items.value=[];searched.value=false;
  common.value=[];commonRequest++;commonLoading.value=false;
- void browseCommon(commonMenu.value?.open);
+ void browseCommon(commonMenu.value?.open || (open.value && showingCommon.value));
 });
 function cancel(){sequence++;clearTimeout(timer);controller?.abort();loading.value=false;}
 function change(value) {
  cancel();query.value=value;items.value=[];active.value=-1;error.value='';searched.value=false;open.value=true;emit('update:modelValue',value);
- if(value.trim().length<2)return;
+ if(value.trim().length<2){if(showingCommon.value)void browseCommon(true);return;}
  const current=sequence;
  timer=setTimeout(async()=>{
   controller=new AbortController();loading.value=true;
@@ -75,8 +82,12 @@ function change(value) {
  },250);
 }
 function select(item){if(props.filterResults && !props.filterResults(item))return;cancel();query.value=`${item.code} — ${item.clinicalTerm || item.description}`;items.value=[];active.value=-1;open.value=false;emit('update:modelValue',item.code);emit('select',item);}
-function move(step){open.value=true;if(items.value.length)active.value=active.value<0?(step>0?0:items.value.length-1):(active.value+step+items.value.length)%items.value.length;}
-function acceptActive(){if(active.value>=0&&items.value[active.value])select(items.value[active.value]);}
+function move(step) {
+ openSearch();
+ const size = choices.value.length;
+ if (size) active.value = active.value < 0 ? (step > 0 ? 0 : size-1) : (active.value + step + size) % size;
+}
+function acceptActive(){if(active.value>=0&&choices.value[active.value])select(choices.value[active.value]);}
 function closeSoon(){blurTimer=setTimeout(()=>{open.value=false;},150);}
 onBeforeUnmount(()=>{commonRequest++;cancel();clearTimeout(blurTimer);});
 </script>

@@ -85,7 +85,7 @@
         </ul>
       </div>
 
-      <ClientIntakeNotePanel v-else-if="workspace.mode==='intake'" :key="workspace.intakeDraftId" :client-id="clientId" :initial-draft-id="workspace.intakeDraftId" @removed="closeWorkspace" @review-updated="$emit('review-updated')" />
+      <ClientIntakeNotePanel v-else-if="workspace.mode==='intake'" :key="workspace.intakeDraftId" :client="client" :assigned-provider="assignedProvider" :client-id="clientId" :initial-draft-id="workspace.intakeDraftId" @removed="closeWorkspace" @review-updated="$emit('review-updated')" />
       <ClientChartCompletedNote
         v-else-if="workspace.mode === 'view'"
         :note-id="workspace.clinicalNoteId"
@@ -115,7 +115,7 @@
       <p class="ccnf-sub">Choose the actual session to open its note in Note Workspace.</p>
       <NoteAidDocumentationQueue :agency-id="agencyId" :client-id="clientId" session-only @select="openSessionFromTodo" />
     </section>
-    <div v-if="loading" class="ccnf-muted">Loading notes…</div>
+    <div v-if="loading && !rows.length" class="ccnf-muted">Loading notes…</div>
     <div v-else-if="error" class="ccnf-error">{{ error }}</div>
     <div v-else-if="!filteredRows.length" class="ccnf-muted">
       No notes on file yet.
@@ -183,7 +183,7 @@ import InternalDiagnosticCriteriaReview from '../../clinical/InternalDiagnosticC
 import EnrollmentAssessmentHistory from '../../clinical/EnrollmentAssessmentHistory.vue';
 import ConfidentialClinicalEntries from '../../clinical/ConfidentialClinicalEntries.vue';
 import ClientIntakeNotePanel from './ClientIntakeNotePanel.vue';
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import api from '../../../services/api.js';
 import { useRouter } from 'vue-router';
 import NoteAidDocumentationQueue from '../../clinical/NoteAidDocumentationQueue.vue';
@@ -199,6 +199,8 @@ const ClinicalNoteGeneratorView = defineAsyncComponent(() =>
 );
 
 const props = defineProps({
+  assignedProvider: { type: Boolean, default: null },
+  client: { type: Object, default: null },
   clientId: { type: [Number, String], required: true },
   agencyId: { type: [Number, String], default: null },
   clientType: { type: String, default: 'clinical' },
@@ -216,7 +218,7 @@ const selfPayBusyKey = ref('');
 const selfPayNoteIds = ref(new Set());
 const recentAppointments = ref([]);
 const appointmentChange = useAppointmentChange();
-const chart = ref({
+const emptyChart = () => ({
   notes: [],
   plans: [],
   noteAidDrafts: [],
@@ -226,6 +228,7 @@ const chart = ref({
   diagnoses: [],
   contactNotes: []
 });
+const chart = ref(emptyChart());
 
 const isLearning = computed(() => String(props.clientType || '').toLowerCase() === 'learning');
 
@@ -507,7 +510,9 @@ const filteredRows = computed(() => {
   return rows.value.filter((r) => r.kind === kindFilter.value);
 });
 
+let feedSequence = 0;
 async function load() {
+  const sequence = ++feedSequence;
   const cid = Number(props.clientId || 0);
   const aid = Number(props.agencyId || 0);
   if (!cid || !aid) return;
@@ -518,6 +523,7 @@ async function load() {
       params: { agencyId: aid },
       skipGlobalLoading: true
     });
+    if (sequence !== feedSequence) return;
     chart.value = {
       notes: res?.data?.notes || [],
       plans: res?.data?.plans || [],
@@ -534,6 +540,7 @@ async function load() {
           params: { agencyId: aid },
           skipGlobalLoading: true
         });
+        if (sequence !== feedSequence) return;
         const next = new Set();
         for (const c of ledgerRes?.data?.ledger || []) {
           let meta = c.metadata_json;
@@ -545,15 +552,16 @@ async function load() {
         }
         selfPayNoteIds.value = next;
       } catch {
+        if (sequence !== feedSequence) return;
         selfPayNoteIds.value = new Set();
       }
     } else {
       selfPayNoteIds.value = new Set();
     }
   } catch (e) {
-    error.value = e.response?.data?.error?.message || e.message || 'Failed to load notes';
+    if (sequence === feedSequence) error.value = e.response?.data?.error?.message || e.message || 'Failed to load notes';
   } finally {
-    loading.value = false;
+    if (sequence === feedSequence) loading.value = false;
   }
 }
 
@@ -724,7 +732,13 @@ function openRow(row) {
 }
 
 onMounted(load);
-watch(() => [props.clientId, props.agencyId], load);
+onBeforeUnmount(() => { feedSequence++; });
+watch(() => [props.clientId, props.agencyId], () => {
+  workspace.value = null;
+  chart.value = emptyChart();
+  selfPayNoteIds.value = new Set();
+  void load();
+});
 
 defineExpose({
   reload: load,

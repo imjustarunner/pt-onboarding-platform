@@ -54,3 +54,13 @@ it('shows the clinical terminology alongside the ICD descriptor for F43.9 and ke
  expect(wrapper.emitted('update:modelValue').at(-1)[0]).toBe('F43.9');
  wrapper.unmount();
 });
+
+it('offers common codes when the empty field opens and accepts a keyboard choice', async () => {
+ const w=mount(Search,{props:{agencyId:2,modelValue:'',showCommon:true}});
+ const input=w.get('[role="combobox"]');
+ await input.trigger('focus'); await flushPromises();
+ expect(w.get('[role="listbox"]').text()).toContain('F41.1');
+ await input.trigger('keydown',{key:'ArrowDown'});await input.trigger('keydown',{key:'Enter'});
+ expect(w.emitted('select')[0][0].code).toBe('F41.1');
+ w.unmount();
+});

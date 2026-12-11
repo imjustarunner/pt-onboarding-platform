@@ -108,8 +108,9 @@
     </div>
     <template v-if="!revisionId && note && review && !loading">
       <footer v-if="!amendmentEditing && !hasPendingVersion" class="review-footer">
+        <p v-if="quickSignRequested && canSign" role="status">{{ narrivaReview?.quickSignEligible && narrivaReview.status === 'passed' ? 'Quick Sign: review the note, check the attestation, then select Quick Sign.' : 'Quick Sign is unavailable for this version. Review the signing options below.' }}</p>
         <template v-if="canSign">
-          <label class="check-line"><input v-model="attested" data-testid="supervisor-attestation" type="checkbox" :disabled="busy || missingDetails.length > 0 || hasChangesNeeded || (hasUnfinishedAction && !canSignWithRequest)" /> {{ isBillable ? 'I reviewed this note, its service details and all amendments, and approve this documentation for billing review under my supervisory responsibility.' : 'I reviewed this note and all amendments, and approve this clinical documentation under my supervisory responsibility.' }}</label>
+          <label class="check-line"><input ref="attestationInput" v-model="attested" data-testid="supervisor-attestation" type="checkbox" :disabled="busy || missingDetails.length > 0 || hasChangesNeeded || (hasUnfinishedAction && !canSignWithRequest)" /> {{ isBillable ? 'I reviewed this note, its service details and all amendments, and approve this documentation for billing review under my supervisory responsibility.' : 'I reviewed this note and all amendments, and approve this clinical documentation under my supervisory responsibility.' }}</label>
           <p v-if="hasChangesNeeded" class="missing">Changes have been requested. Review the author's correction before approving.</p>
           <p v-if="hasUnfinishedAction" class="missing" role="status">{{ amendmentEditing ? 'Submit or cancel the amendment before approving this note.' : 'Send or cancel your request or feedback before approving this note.' }}</p>
           <label v-if="!showFeedback" class="cosign-comment">Optional comment for note author
@@ -233,6 +234,10 @@ const actionLabel = action => ({ changes_needed: 'Changes needed', review_acknow
 const entryLabel = kind => ({ correction: 'Amendment / correction', late_entry: 'Late entry', addendum: 'Addendum' }[kind] || 'Signed entry');
 const errorMessage = (e, fallback) => e.response?.data?.error?.message || e.message || fallback;
 
+const attestationInput = ref(null);
+watch([() => props.quickSignRequested, attestationInput], ([requested, input]) => {
+  if (requested && input && !input.disabled) input.focus();
+}, { flush: 'post' });
 watch(showFeedback, async value => { if (value) await focusForm('.feedback-form'); });
 watch(hasUnfinishedAction, value => { if (value) attested.value = false; });
 watch(() => `${Number(props.agencyId)}:${Number(props.noteId)}:${Number(props.revisionId || 0)}`, () => {

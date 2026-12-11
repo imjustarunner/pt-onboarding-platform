@@ -6,7 +6,7 @@
       <SafetyPlansPanel ref="clinicalDocumentsRef" :key="openedForm.record_key" record-only
         :initial-record-id="openedForm.sourceId" :initial-version="openedForm.version" :client-id="clientId" :agency-id="agencyId" />
     </section>
-    <section v-else-if="openedIntake" aria-label="Imported intake record"><button type="button" class="btn btn-secondary" @click="openedIntake=null">← Medical record</button><ClientIntakeNotePanel :key="openedIntake.intake_draft_id" :client-id="openedIntake.source_client_id || clientId" :initial-draft-id="openedIntake.intake_draft_id" :client="client" @removed="openedIntake=null;load()" /></section>
+    <section v-else-if="openedIntake" aria-label="Imported intake record"><button type="button" class="btn btn-secondary" @click="openedIntake=null">← Medical record</button><ClientIntakeNotePanel :key="openedIntake.intake_draft_id" :client-id="openedIntake.source_client_id || clientId" :initial-draft-id="openedIntake.intake_draft_id" :client="intakeInCurrentChart ? client : null" :assigned-provider="intakeInCurrentChart ? assignedProvider : null" @removed="openedIntake=null;load()" /></section>
     <template v-else>
     <SchoolAbsenceRecords :client-id="clientId" />
     <nav v-if="clientId" class="medical-document-tabs" aria-label="Medical documents"><button v-for="tab in documentTabs" :key="tab.key" :aria-pressed="documentTab===tab.key" @click="selectDocumentTab(tab.key)">{{ tab.label }}</button></nav>
@@ -265,6 +265,7 @@ const openedIntake=ref(null),openedForm=ref(null);
 const draftReviewAuth=useAuthStore();
 const reviewDraftId=ref(null);
 const props = defineProps({
+  assignedProvider: { type: Boolean, default: null },
   agencyId: { type: Number, default: null },
   clientId: { type: Number, default: null },
   client: { type: Object, default: null },
@@ -294,6 +295,7 @@ const {
   load
 } = useClientEncounters(agencyRef, clientRef, { medicalOnly: true });
 
+const intakeInCurrentChart = computed(() => Number(openedIntake.value?.source_client_id || props.clientId) === Number(props.clientId));
 const { openingId, openClinicalNote } = useClientEncounterNote();
 function closeFiledForm(){if(prepareToLeave()){openedForm.value=null;history.load();}}
 function openHistoryEntry(row){

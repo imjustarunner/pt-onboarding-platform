@@ -137,12 +137,13 @@ export function createClinicalDraftRecovery({ api, crypto = globalThis.crypto, i
       const pending = (async () => {
         let response;
         try {
-          response = data(await api.post('/clinical-notes/recovery/key', { agencyId: scope.agencyId, scope }));
+          response = data(await api.post('/clinical-notes/recovery/key', { agencyId: scope.agencyId, scope }, { skipGlobalLoading: true }));
         } catch (error) {
           const code = error?.response?.data?.error?.code || error?.code;
           const status = Number(error?.response?.status || error?.status || 0);
           if (status === 503 && code === 'CLINICAL_RECOVERY_UNAVAILABLE') {
             deploymentUnavailableUntil.set(api, now() + UNAVAILABLE_COOLDOWN_MS);
+            throw recoveryError(code, 'Encrypted device recovery is unavailable. Keep this note open until the server confirms it is saved.', status);
           }
           throw error;
         }

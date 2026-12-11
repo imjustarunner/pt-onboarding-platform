@@ -8,8 +8,11 @@ import api from '../services/api';
 import App from './App.vue';
 import {usesSharedScheduleApi,fullSuiteDestination} from './sharedWorkspace';
 import { auricwellAppBase } from './paths';
+import { applyStoredDarkMode } from '../utils/darkMode.js';
 import '../style.css';
 import './style.css';
+
+applyStoredDarkMode();
 
 // A separate entry and router; EHR views are imported from the shared frontend code.
 const router = createRouter({ history: createWebHistory(auricwellAppBase()), routes: [

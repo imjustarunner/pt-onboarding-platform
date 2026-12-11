@@ -214,3 +214,79 @@ it('compares the new committed list when save is rejected after a successful aut
   expect(wrapper.get('.detailtable textarea').element.value).toBe('Edited before the commit');
   expect(button('Keep this tab’s edits as my draft')).toBeUndefined();
 });
+
+it('reviews six entries on a historical intake, preserves copied sources and reopens each selected list', async () => {
+  const originalText = 'Fictional justification from intake entry one.';
+  const entries = ['R69', 'R69', 'F41.9', 'F32.9', 'F43.9', 'F40.9'].map((code, i) => ({
+    ...row(i === 0 ? originalText : ''), id: 'entry-' + (i + 1), code, description: 'Fictional entry ' + (i + 1)
+  }));
+  Object.assign(first, {entries, canonical: entries, sources: entries, draft: null,
+    capabilities: {saveDraft:true, flagFollowup:true, proposeAmendment:true, confirmCopy:true}});
+  Object.assign(second, {clientId:first.clientId, key:'1:101:chart_current:101', kind:'chart_current', type:'Current chart'});
+  const currentEntries = copy(second.entries);
+  const expectedPositions = [3, 4, 5, 6].map(n => 'entry-' + n);
+  // The fake transport stores each list separately. Signed amendment persistence is covered in MySQL.
+  api.post.mockImplementation(async (url, input) => {
+    const rec = url.includes(encodeURIComponent(first.key)) ? first : second;
+    if (input.action === 'draft') rec.draft = {before:rec.entries, after:copy(input.entries), sources:rec.sources,
+      revision:rec.revision, sourceHash:rec.sourceHash};
+    else {
+      rec.entries = copy(input.entries);
+      rec.canonical = copy(input.entries);
+      rec.status = input.action === 'save' ? 'done' : 'follow';
+      rec.draft = null;
+    }
+    return {data:{draftVersion:++rec.draftVersion}};
+  });
+  await setup();
+  await press('Client table');
+  expect(wrapper.get('.matrix').text()).toContain('Justification 6');
+  expect(wrapper.findAll('.matrix tbody tr')[0].findAll('.dxcell')).toHaveLength(6);
+  await wrapper.findAll('.matrix tbody .source')[0].trigger('click');
+  await flushPromises();
+  await press('Remove'); await press('Remove');
+  expect(wrapper.findAll('.detailtable .role').map(n => n.text())).toEqual(['Primary','Secondary','Secondary','Secondary']);
+  expect(wrapper.get('.detailtable .dxlabel').text()).toBe('Fictional entry 3');
+  await press('Fill blank justifications');
+  const fields = () => wrapper.findAll('.detailtable textarea');
+  expect(fields().map(n => n.element.value)).toEqual(Array(4).fill(originalText));
+  await fields()[0].setValue('Independent reviewed wording.');
+  expect(fields().slice(1).map(n => n.element.value)).toEqual(Array(3).fill(originalText));
+  await press('Save & Next');
+  for (const checkbox of wrapper.findAll('dialog input[type=checkbox]')) await checkbox.setValue(true);
+  await wrapper.get('dialog textarea').setValue('Correct fictional intake.');
+  await press('Confirm and save');
+  expect(first.status).toBe('done');
+  expect(first.entries.map(r => r.id)).toEqual(expectedPositions);
+  expect(first.entries.every(r => r.copiedFrom === 'entry-1')).toBe(true);
+  expect(wrapper.get('.meta').text()).toContain('Current chart');
+  expect(second.entries).toEqual(currentEntries);
+  expect(api.post.mock.calls.every(([path]) => path.includes('/diagnosis-review/'))).toBe(true);
+  await wrapper.findAll('.queuebutton')[0].trigger('click'); await flushPromises();
+  expect(fields().map(n => n.element.value)).toEqual(['Independent reviewed wording.', ...Array(3).fill(originalText)]);
+  expect(wrapper.get('.cardtitle .pill').text()).toBe('Reviewed');
+});
+
+it('offers distinct full source texts, supports undo, and can save an empty list for follow-up', async () => {
+  const source = [row('First fictional wording.'), {...row('Second fictional wording.'), id:'entry-2', code:'F41.9'}, {...row(''), id:'entry-3'}];
+  Object.assign(first, {canonical:source, entries:source, sources:source, draft:null});
+  const originalPost = api.post.getMockImplementation();
+  api.post.mockImplementation(async (path, input) => {
+    if (input.action === 'follow') { first.status='follow'; first.entries=[]; first.draft=null; }
+    return originalPost(path, input);
+  });
+  await setup(); await press('Fill blank justifications');
+  const choices = wrapper.findAll('dialog button.choice');
+  expect(choices.map(n => n.text())).toEqual([expect.stringContaining('First fictional wording.'), expect.stringContaining('Second fictional wording.')]);
+  await choices[1].trigger('click'); await flushPromises();
+  expect(wrapper.findAll('.detailtable textarea')[2].element.value).toBe('Second fictional wording.');
+  await press('Remove'); await press('Undo');
+  expect(wrapper.findAll('.detailtable tbody tr')).toHaveLength(3);
+  await press('Remove'); await press('Remove'); await press('Remove');
+  expect(wrapper.text()).toContain('No diagnoses remaining');
+  await press('Needs follow-up'); await press('Save for follow-up');
+  await wrapper.get('[aria-label="Filter worklist"]').setValue('follow'); await flushPromises();
+  expect(wrapper.findAll('.queuebutton')).toHaveLength(1);
+  expect(wrapper.get('.cardtitle .pill').text()).toBe('Needs follow-up');
+  expect(wrapper.text()).toContain('No diagnoses remaining');
+});
