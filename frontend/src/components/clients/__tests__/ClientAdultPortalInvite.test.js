@@ -10,6 +10,15 @@ const recipient={key:'2:50',snapshot:'confirmed-own',agencyId:2,guardianUserId:5
 function fixture(links=[]){api.get.mockImplementation(url=>Promise.resolve({data:url.endsWith('/guardians')?links:client}));}
 const button=w=>w.findAll('button').find(b=>b.text()==='Invite client to their own portal');
 beforeEach(()=>{vi.resetAllMocks();fixture();});
+it.each([['sent','Invitation sent'],['pending','Invitation pending delivery'],['failed','Invitation delivery failed'],['redirected','Invitation redirected']])('restores %s receipt only for the linked client on reopen',async(status,label)=>{
+ fixture([{...own,guardian_user_id:99,relationship_type:'guardian',invitation_receipt:{status:'delivered',at:'2026-10-08T18:00:00Z'}},{...own,invitation_receipt:{status,at:'2026-12-11T19:00:00Z'}}]);
+ for(let visit=0;visit<2;visit++){
+   const w=mount(OwnPortal,{props:{clientId:12,agencyId:2}});await flushPromises();
+   expect(w.text()).toContain(label);expect(w.text()).toContain('2026');expect(w.text()).not.toContain('Invitation delivered');
+   expect(w.text()).toContain('Resend client invitation');w.unmount();
+ }
+ expect(api.post).not.toHaveBeenCalled();
+});
 it('shows saved email without sending, then prepares and invites only the explicitly confirmed adult',async()=>{
  api.post.mockResolvedValueOnce({data:{guardianUser:{id:50}}}).mockResolvedValueOnce({data:{recipients:[{...recipient,guardianUserId:77},recipient]}}).mockResolvedValueOnce({data:{status:'sent'}});
  const w=mount(OwnPortal,{props:{clientId:12,agencyId:2}});await flushPromises();expect(w.text()).toContain(client.email);expect(api.post).not.toHaveBeenCalled();expect(button(w).attributes('disabled')).toBeDefined();

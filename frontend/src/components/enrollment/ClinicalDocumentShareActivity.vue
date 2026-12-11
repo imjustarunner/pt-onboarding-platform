@@ -2,7 +2,7 @@
   <section class="activity" aria-label="Sharing activity">
     <header><h4>Sharing activity</h4><button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="load">Refresh</button></header>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-else-if="!requests.length && !busy">No sharing requests yet.</p>
+    <p v-else-if="!requests.length && !busy">No sharing requests yet. Portal updates and enrollment assignments appear in Assigned items.</p>
     <ul v-else class="requests">
       <li v-for="request in requests" :key="request.id">
         <div><strong>{{ request.recipient || 'Recipient' }}</strong><span> · {{ date(request.createdAt) }}</span></div>

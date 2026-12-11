@@ -83,9 +83,16 @@
               </tbody></table></div>
             </section>
           </div>
+          <section v-if="retry" aria-label="Unfinished portal update">
+            <h4>Unfinished portal update</h4>
+            <p v-for="item in retry.completed" :key="item.group+item.id">Assigned · {{ [...typedForms,...clinical.foundations.value].find(i=>i.group===item.group && i.id===item.id)?.title || item.id }}</p>
+            <p>Remaining items appear in Review selection. Retry uses the same recipient and request.</p>
+            <p v-if="!busyLoading && !retryMatches" role="alert">The recipient or available items changed. Review assignment history before starting another share.</p>
+            <button type="button" :disabled="saving" @click="dismissCheckpoint">Clear unfinished selection</button>
+          </section>
           <section v-if="picker" ref="pickerPanel" class="picker-panel" tabindex="-1">
             <header><h4>{{ picker==='packages'?'Agency packages':picker==='create'?'Create an agency package':'Select items to assign' }}</h4><button type="button" :disabled="saving" @click="picker=''">Close selection</button></header>
-            <fieldset :disabled="saving || attemptedDelivery">
+            <fieldset :disabled="saving || attemptedDelivery || !!retry">
               <template v-if="picker==='packages'"><label>Filter <select v-model="packageFilter"><option value="">All packages</option><option value="school">School packages</option></select></label>
                 <button class="package-link" v-for="pkg in visiblePackages" type="button" :key="pkg.id" @click="usePackage(pkg)">{{ pkg.name }} <small>{{ packageSize(pkg) }} items</small></button>
                 <p v-if="!visiblePackages.length">No matching packages in this agency.</p></template>
@@ -143,12 +150,12 @@
               </footer>
             </template>
             <template v-else>
-            <label>Portal recipient <select v-model="chosenId" :disabled="saving || attemptedDelivery"><option value="">Select a linked account</option><option v-for="r in eligible" :value="r.id" :key="r.id">{{ r.name }}{{ r.email?' · '+r.email:'' }}</option></select></label>
+            <label>Portal recipient <select v-model="chosenId" :disabled="saving || attemptedDelivery || !!retry"><option value="">Select a linked account</option><option v-for="r in eligible" :value="r.id" :key="r.id">{{ r.name }}{{ r.email?' · '+r.email:'' }}</option></select></label>
             <p v-if="assessmentRespondents.length > 1" class="hint">Assign client self-reports and parent reports separately so each person answers their own questionnaire.</p>
             <p v-else-if="assessmentRespondents.length" class="hint">{{ assessmentRespondents[0] === 'self' ? 'The client completes this selection in their own portal account.' : 'A parent or guardian completes this selection about the client.' }}</p>
             <p v-if="!eligible.length" class="hint">No linked account has access to this selection. Review portal access or the responsible payer in Billing.</p>
             <template v-if="needsAuthority">
-              <label v-if="clinicalSelection.length">Recipient action <select v-model="clinicalAction" :disabled="saving || !!selectedScreen"><option value="complete">Complete forms and sign</option><option value="sign">Review and sign</option></select></label>
+              <label v-if="clinicalSelection.length">Recipient action <select v-model="clinicalAction" :disabled="saving || !!selectedScreen || !!retry"><option value="complete">Complete forms and sign</option><option value="sign">Review and sign</option></select></label>
               <label v-if="chosen?.kind==='guardian'"><input type="checkbox" v-model="authority" :disabled="saving" /> I verified this guardian is authorized to sign the selected documents.</label>
             </template>
             <p v-if="clinicalSelection.length>30" role="alert">Select up to 30 enrollment forms and saved documents at once.</p>
@@ -193,7 +200,10 @@ const emit = defineEmits(['close', 'sent', 'created']);
 
 const catalog = reactive({ documents: [], assessments: [], portalSteps: [] });
 const previewedSmart = new Map();
-function rememberSmartPreview({key,locale,contentHash}) { previewedSmart.set(key+':'+locale, contentHash); }
+function rememberSmartPreview({key,locale,contentHash}) {
+  previewedSmart.set(key+':'+locale, contentHash);
+  if(retry.value){retry.value.previews=[...previewedSmart]; saveCheckpoint();}
+}
 const smartKeys = ref([]), releaseSelected = ref(false), authorizationOnlyPackage = ref(false);
 const releaseContactId = ref(null), releaseContacts = ref([]), contactError = ref(''), savingContact = ref(false);
 const newContact = reactive({fullName:'',email:'',phone:''});
@@ -299,7 +309,7 @@ const contextOptions=[
   {key:'locale',label:'Form language',options:[['en','English'],['es','Spanish']]}
 ];
 async function openPicker(value){
-  if(saving.value)return;
+  if(saving.value || retry.value)return;
   if(attemptedDelivery.value){
     if(error.value && !window.confirm('Delivery was not confirmed. Check assignment history before starting another selection. Start a new selection?'))return;
     clearSelection();attemptedDelivery.value=false;requestId.value=null;error.value='';success.value='';
@@ -361,7 +371,7 @@ const eligible = computed(() => props.recipientGuardianId
 const chosen=computed(()=>eligible.value.find(r=>Number(r.id)===Number(chosenId.value)));
 watch(eligible,rows=>{if(!rows.some(r=>Number(r.id)===Number(chosenId.value)))chosenId.value=!saving.value && rows.length===1?rows[0].id:'';},{flush:'sync'});
 watch(chosenId,()=>{authority.value=false;},{flush:'sync'});
-const canSend=computed(()=>anySelected.value && chosen.value && !saving.value && !attemptedDelivery.value && clinicalSelection.value.length+Number(releaseSelected.value)<=30 && (!needsAuthority.value || chosen.value.kind!=='guardian' || authority.value));
+const canSend=computed(()=>anySelected.value && retryMatches.value && chosen.value && !saving.value && !attemptedDelivery.value && clinicalSelection.value.length+Number(releaseSelected.value)<=30 && (!needsAuthority.value || chosen.value.kind!=='guardian' || authority.value));
 
 async function assignProviderDisclosure() {
   const item = typedForms.value.find(form => form.id === 'smart-disclosure');
@@ -577,6 +587,52 @@ async function createShell() {
 }
 
 let lastClinicalRequest=null;
+const retry = ref(null);
+function checkpointKey() {
+  try {
+    const actor = Number(JSON.parse(localStorage.getItem('user') || 'null')?.id);
+    return actor && activeClientId.value && props.agencyId
+      ? ['portal-share',actor,props.agencyId,activeClientId.value,props.recipientGuardianId || 'all'].join(':') : null;
+  } catch { return null; }
+}
+function saveCheckpoint() {
+  const key = checkpointKey();
+  if (!key) return;
+  if (retry.value) sessionStorage.setItem(key, JSON.stringify(retry.value));
+  else sessionStorage.removeItem(key);
+}
+function clearCheckpoint() { retry.value=null; saveCheckpoint(); }
+function dismissCheckpoint() {
+  if (!window.confirm('Clear this unfinished selection? Review assigned items before starting another share.')) return;
+  clearCheckpoint(); clearSelection(); attemptedDelivery.value=false; error.value=''; success.value='';
+}
+async function restoreCheckpoint(current) {
+  const key=checkpointKey();
+  if (!key) return;
+  let draft;
+  try { draft=JSON.parse(sessionStorage.getItem(key)); } catch { return; }
+  if (!draft) return;
+  retry.value=draft;
+  Object.assign(context,draft.context);
+  await nextTick();
+  await clinical.whenLoaded();
+  if(current!==generation)return;
+  for (const group of Object.keys(selected)) selected[group]=[...draft.selected[group]];
+  clinical.foundationKeys.value=[...draft.foundations];
+  smartKeys.value=[...draft.smart];
+  for (const [key,hash] of draft.previews) previewedSmart.set(key,hash);
+  clinicalAction.value=draft.action;
+  chosenId.value=draft.recipient.id;
+  picker.value='items';
+}
+const retryMatches = computed(() => {
+  const draft=retry.value;
+  if (!draft) return true;
+  if (draft.recipient.id!==chosen.value?.id || draft.recipient.kind!==chosen.value?.kind) return false;
+  const visible=new Set(selectedItems.value.map(item=>item.group+':'+item.id));
+  return Object.entries(draft.selected).every(([group,ids])=>ids.every(id=>visible.has(group+':'+id)))
+    && draft.foundations.every(id=>visible.has('foundation:'+id)) && draft.smart.every(id=>visible.has('smart:'+id));
+});
 async function send({ directDisclosure = false } = {}) {
   const useRecordedAuthority = directDisclosure && chosen.value?.kind === 'guardian' && chosen.value?.recordedSigningAuthority === true;
   if (!canSend.value && !(useRecordedAuthority && !saving.value && !attemptedDelivery.value && smartKeys.value.length === 1
@@ -590,6 +646,13 @@ async function send({ directDisclosure = false } = {}) {
   try {
     const requestContext={...context};
     const signerAuthority=authority.value;
+    if (!retry.value && checkpointKey() && includeUpdates && smartKeys.value.length && !paymentSelected.value && !releaseSelected.value && !clinical.recordIds.value.length) {
+      retry.value={requestKey:crypto.randomUUID(),clinicalKey:crypto.randomUUID(),planDate:new Date().toLocaleDateString('en-CA'),
+        recipient:{id:recipient.id,kind:recipient.kind},context:requestContext,action:clinicalAction.value,
+        selected:Object.fromEntries(Object.entries(selected).map(([group,ids])=>[group,[...ids]])),
+        foundations:[...clinical.foundationKeys.value],smart:[...smartKeys.value],previews:[...previewedSmart],completed:[]};
+      saveCheckpoint();
+    }
     const reviewedSmartForms = [];
     for(const key of smartKeys.value){
       const {data}=await api.get(`/clients/${clientId}/updates/preview/smart/${key}`,{params:{locale:requestContext.locale}});
@@ -599,6 +662,7 @@ async function send({ directDisclosure = false } = {}) {
         return;
       }
       reviewedSmartForms.push({key,contentHash:data.context?.contentHash});
+      if (retry.value) { previewedSmart.set(key+':'+requestContext.locale,data.context?.contentHash); retry.value.previews=[...previewedSmart]; saveCheckpoint(); }
     }
     if(current!==generation)return;
     if(clinicalSelection.value.length || releaseSelected.value){
@@ -607,8 +671,12 @@ async function send({ directDisclosure = false } = {}) {
       const payload={agencyId,recipient:{id:recipient.id,kind:recipient.kind},authorityConfirmed:signerAuthority,action:clinicalAction.value,context:requestContext,documents};
       const fingerprint=JSON.stringify([clientId,payload]);
       if(lastClinicalRequest?.fingerprint!==fingerprint)lastClinicalRequest={fingerprint,requestKey:crypto.randomUUID(),planDate:new Date().toLocaleDateString('en-CA')};
-      const {data}=await api.post('/enrollment-portal/clients/'+clientId+'/assignments',{...payload,requestKey:lastClinicalRequest.requestKey,planDate:lastClinicalRequest.planDate});
+      const {data}=await api.post('/enrollment-portal/clients/'+clientId+'/assignments',{...payload,requestKey:retry.value?.clinicalKey || lastClinicalRequest.requestKey,planDate:retry.value?.planDate || lastClinicalRequest.planDate});
       if(current!==generation)return;
+      if (retry.value) {
+        retry.value.completed.push(...retry.value.foundations.map(id=>({group:'foundation',id})));
+        retry.value.foundations=[]; saveCheckpoint();
+      }
       assignedClinical=true;lastClinicalRequest=null;
       success.value=data.assignedCount ? data.assignedCount+' document(s) assigned. A portal notification is queued.' : 'Selected documents are already assigned.';
       clinical.recordIds.value=[];
@@ -621,6 +689,9 @@ async function send({ directDisclosure = false } = {}) {
       const {data} = await api.post(`/clients/${clientId}/updates/smart-form`,{...reviewed,locale:requestContext.locale,recipient:{id:recipient.id,kind:recipient.kind},authorityConfirmed:signerAuthority,...(useRecordedAuthority ? {useRecordedAuthority:true} : {})});
       if(current!==generation)return;
       smartKeys.value=smartKeys.value.filter(key=>key!==reviewed.key);
+      if (retry.value) {
+        retry.value.completed.push({group:'smart',id:reviewed.key}); retry.value.smart=[...smartKeys.value]; saveCheckpoint();
+      }
       success.value=directDisclosure
         ? (data?.reused ? 'The provider disclosure is already assigned in the portal.' : 'Provider disclosure assigned in the portal.')
         : 'Current forms are assigned in the portal.';
@@ -643,6 +714,7 @@ async function send({ directDisclosure = false } = {}) {
     const created=await api.post(`/clients/${clientId}/updates`, {
       agencyId: Number(props.agencyId),
       send: false,
+      ...(retry.value ? {shareRequestKey:retry.value.requestKey} : {}),
       documents: selected.documents,
       assessments: selected.assessments,
       portalSteps: selected.portalSteps.filter(key=>!['payment','authorization'].includes(key)),
@@ -655,15 +727,22 @@ async function send({ directDisclosure = false } = {}) {
     requestId.value=created.data?.request?.id;
     if(!requestId.value)throw new Error('The update request could not be saved.');
     attemptedDelivery.value=true;
+    if (retry.value && created.data.request.status && created.data.request.status!=='draft') {
+      clearCheckpoint();
+      success.value='This update was already processed. Review the assignment and email history for its delivery status.';
+      return;
+    }
     const {data}=await api.post(`/clients/${clientId}/updates/${requestId.value}/send`,{guardianEmail:recipient.email});
     if(current!==generation)return;
     success.value=({sent:'Portal update sent.',queued:'The update email is queued for approval. No delivery has been confirmed.',skipped:'The update email was not sent. Review notification preferences and email history.',redirected:'The update email went to the configured test inbox.',unconfirmed:'Delivery could not be confirmed. Check email history before creating another update.'})[data.deliveryStatus]||'Delivery could not be confirmed. Check email history.';
     if (Array.isArray(data.deliveries)) success.value = data.deliveries.map(row => `${row.name || row.email || 'Guardian'}: ${row.deliveryStatus.replaceAll('_', ' ')}`).join(' · ');
+    if(retry.value)clearCheckpoint();
     if(data.deliveryStatus==='sent')emit('sent');
   } catch (err) {
     if(assignedClinical && current===generation)success.value='Enrollment documents were assigned. Review the remaining items below.';
+    if(current===generation && retry.value) attemptedDelivery.value=false;
     if(current===generation && paymentOnly.value && err.response?.status>=400 && err.response?.status<500)attemptedDelivery.value=false;
-    if(current===generation)error.value = err.response?.data?.error?.message || (attemptedDelivery.value?'Delivery could not be confirmed. Check email history before creating another update.':'The update could not be saved.');
+    if(current===generation)error.value = err.response?.data?.error?.message || (retry.value?'The remaining items could not be confirmed. Review the selection and retry.':attemptedDelivery.value?'Delivery could not be confirmed. Check email history before creating another update.':'The update could not be saved.');
   } finally {
     if(current===generation){
       if(includeUpdates && props.inline && attemptedDelivery.value){
@@ -676,7 +755,7 @@ async function send({ directDisclosure = false } = {}) {
 
 watch(() => [props.open,props.clientId,props.agencyId,props.canUpdate], async ([open]) => {
   const current=++generation;
-  previewedSmart.clear();
+  retry.value=null;previewedSmart.clear();
   historyError.value=false;lastClinicalRequest=null;previewItems.value=[];authority.value=false;picker.value=props.inline?'':'items';catalogSearch.value='';catalogLoading.value=false;
   if (!open) return;
   error.value = '';
@@ -704,7 +783,7 @@ watch(() => [props.open,props.clientId,props.agencyId,props.canUpdate], async ([
   shell.guardianLastName = names.last;
   shell.guardianEmail = props.guardianEmail || '';
   if (activeClientId.value) {
-    try { await loadCatalog(); } catch (err) { if(current===generation)error.value = err.response?.data?.error?.message || 'The update list could not be loaded.'; }
+    try { await loadCatalog(); if(current===generation)await restoreCheckpoint(current); } catch (err) { if(current===generation)error.value = err.response?.data?.error?.message || 'The update list could not be loaded.'; }
   } else {
     await loadShellOptions();
   }

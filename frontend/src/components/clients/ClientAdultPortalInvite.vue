@@ -6,6 +6,10 @@
     <p v-if="notice" role="status">{{ notice }}</p>
     <template v-if="client && !loading">
       <p><strong>{{ client.full_name || client.initials }}</strong> · {{ recipientEmail || 'Client email not recorded' }}</p>
+      <div v-if="self && !prepareOnly" aria-label="Most recent invitation">
+        <p>{{ receiptLabel }}<template v-if="receipt?.at"> · {{ receiptTime }}</template></p>
+        <p>Account setup {{ established ? 'complete' : 'pending' }}<template v-if="self.enrollment_status==='expired'"> · Enrollment invitation expired</template>.</p>
+      </div>
       <button v-if="patientInfoPending" type="button" @click="$emit('edit-contact')">Review and import Patient info</button>
       <button v-else-if="!recipientEmail" type="button" @click="$emit('edit-contact')">{{ prepareOnly ? 'Review Patient info' : 'Add client email in Demographics' }}</button>
       <p v-else-if="restricted">This client’s account has disabled or restricted access. Review the existing relationship before sending an invitation.</p>
@@ -15,7 +19,7 @@
         <p>{{ prepareOnly ? 'Prepare the client’s account for the transition invitation.' : self ? 'Send a setup invitation for the linked account.' : 'Invite this client to their own account.' }}</p>
         <label><input v-model="confirmed" type="checkbox" :disabled="busy || delivered" /> I verified that this is the client’s own email and that the client should receive their own portal access.</label>
         <label v-if="pendingRecovery"><input v-model="recoverPending" type="checkbox" :disabled="busy" /> I recognize this unfinished account from the previous setup attempt.</label>
-        <button type="button" :disabled="!confirmed || (pendingRecovery && !recoverPending) || busy || delivered" @click="invite">{{ busy ? 'Preparing account…' : prepareOnly ? 'Prepare client account' : 'Invite client to their own portal' }}</button>
+        <button type="button" :disabled="!confirmed || (pendingRecovery && !recoverPending) || busy || delivered" @click="invite">{{ busy ? 'Preparing account…' : prepareOnly ? 'Prepare client account' : receipt ? 'Resend client invitation' : 'Invite client to their own portal' }}</button>
       </template>
     </template>
   </section>
@@ -30,6 +34,9 @@ const pendingRecovery=ref(false),recoverPending=ref(false);
 const config=()=>({skipGlobalLoading:true,headers:{'X-Agency-Id':String(props.agencyId)}});
 const recipientEmail=computed(()=>self.value?.email||client.value?.email||'');
 const self=computed(()=>accounts.value.find(row=>row.relationship_type==='self'));
+const receipt=computed(()=>self.value?.invitation_receipt || null);
+const receiptTime=computed(()=>receipt.value?.at ? new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(new Date(receipt.value.at)) : '');
+const receiptLabel=computed(()=>({pending:'Invitation pending delivery',queued:'Invitation queued',sending:'Invitation send in progress',sent:'Invitation sent',delivered:'Invitation delivered',failed:'Invitation delivery failed',bounced:'Invitation bounced',undelivered:'Invitation undelivered',flagged:'Invitation held for review',skipped:'Invitation skipped',cancelled:'Invitation cancelled',redirected:'Invitation redirected to the test inbox'})[receipt.value?.status] || (receipt.value ? 'Invitation outcome unconfirmed' : 'No confirmed invitation receipt on file'));
 const established = computed(() => !props.prepareOnly && self.value?.password_setup_complete === true);
 const restricted=computed(()=>self.value && (Number(self.value.access_enabled)!==1 || ['relationshipRevoked','pendingGuardianVerification','noView','noViewOtherGuardian','dependentSelfAccess','billingOnly'].some(key=>self.value.permissions_json?.[key])));
 async function load(){const run=++generation;client.value=null;accounts.value=[];confirmed.value=false;delivered.value=false;error.value='';notice.value='';pendingRecovery.value=false;recoverPending.value=false;loading.value=true;
@@ -55,6 +62,8 @@ async function invite(){if(props.patientInfoPending){emit('edit-contact');return
     delivered.value=true;
     notice.value=({sent:'Invitation sent to the client’s own account.',queued:'Invitation queued for email approval.',failed:'Delivery failed. Review invitation history before retrying.',skipped:'Email delivery was skipped. Review invitation history.',redirected:'Invitation redirected to the configured test inbox.',unconfirmed:'Delivery could not be confirmed. Check email history before retrying.'})[data.status]||'Delivery could not be confirmed. Check email history before retrying.';
     emit('updated');
+    const refreshed=await api.get(`/clients/${id}/guardians`,request).catch(()=>null);
+    if(run===generation && Array.isArray(refreshed?.data) && refreshed.data.some(row=>Number(row.guardian_user_id)===userId))accounts.value=refreshed.data;
   }catch(e){if(run===generation){if(e.response?.data?.error?.code==='PERSONAL_PORTAL_PENDING_RECOVERY')pendingRecovery.value=true;error.value=e.response?.data?.error?.message||e.message||'The invitation could not be confirmed. Check email history before retrying.';if(sendStarted && e.response?.status!==409){delivered.value=true;error.value+=' Check invitation history before retrying.';}
     if(!e.response && !e.message?.startsWith('The client’s own invitation') && !e.message?.startsWith('Save the client'))delivered.value=true;}}
   finally{busy.value=false;emit('busy',false);}}

@@ -196,23 +196,43 @@ export async function createClientUpdate({ agencyId, clientId, body = {}, actorU
     })
   ];
   const connection = await pool.getConnection();
+  const shareKey = body.shareRequestKey;
   let requestId;
   try {
     await connection.beginTransaction();
-    const [result] = await connection.execute(
-      `INSERT INTO client_update_requests (agency_id, client_id, status, created_by_user_id, guardian_user_id)
-       VALUES (?, ?, 'draft', ?, ?)`,
-      [Number(client.agency_id), Number(client.id), actorUserId ? Number(actorUserId) : null,recipientId]
-    );
-    requestId = result.insertId;
-    for (const [itemType, referenceKey, title] of inserts) {
-      await connection.execute(
-        `INSERT INTO client_update_items (request_id, item_type, reference_key, title)
-         VALUES (?, ?, ?, ?)`,
-        [requestId, itemType, referenceKey, title]
-      );
+    if (shareKey != null) {
+      if (!actorUserId || !recipientId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(shareKey)) throw fail(400, 'Invalid sharing request.');
+      await connection.execute('SELECT id FROM clients WHERE id=? AND agency_id=? FOR UPDATE', [clientId, agencyId]);
+      const [[prior]] = await connection.execute(
+        'SELECT id,guardian_user_id FROM client_update_requests WHERE agency_id=? AND client_id=? AND created_by_user_id=? AND share_request_key=?',
+        [agencyId, clientId, actorUserId, shareKey]);
+      if (prior) {
+        const [priorItems] = await connection.execute('SELECT item_type,reference_key FROM client_update_items WHERE request_id=?', [prior.id]);
+        const keys = pairs => JSON.stringify(pairs.map(([type,key]) => JSON.stringify([type,String(key)])).sort());
+        if (Number(prior.guardian_user_id) !== recipientId || keys(inserts) !== keys(priorItems.map(item => [item.item_type,item.reference_key]))) {
+          throw fail(409, 'This saved request has different items or a different recipient. Review assignment history.');
+        }
+        await connection.commit();
+        requestId = prior.id;
+      }
     }
-    await connection.commit();
+    if (!requestId) {
+      const [result] = await connection.execute(
+        `INSERT INTO client_update_requests (agency_id, client_id, status, created_by_user_id, guardian_user_id)
+         VALUES (?, ?, 'draft', ?, ?)`,
+        [Number(client.agency_id), Number(client.id), actorUserId ? Number(actorUserId) : null,recipientId]
+      );
+      requestId = result.insertId;
+      if (shareKey) await connection.execute('UPDATE client_update_requests SET share_request_key=? WHERE id=?', [shareKey, requestId]);
+      for (const [itemType, referenceKey, title] of inserts) {
+        await connection.execute(
+          `INSERT INTO client_update_items (request_id, item_type, reference_key, title)
+           VALUES (?, ?, ?, ?)`,
+          [requestId, itemType, referenceKey, title]
+        );
+      }
+      await connection.commit();
+    }
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -453,9 +473,9 @@ export async function assignSmartDisclosureToPortal({agencyId,clientId,guardianU
     const [items]=await connection.execute(`SELECT r.id AS request_id,r.packet_public_key,i.reference_key,i.title,i.item_type,i.status,
       JSON_EXTRACT(packet.custom_messages,'$.disclosureSchoolCityId') AS disclosure_school_city_id,
       JSON_UNQUOTE(JSON_EXTRACT(packet.custom_messages,'$.disclosureAgencyRoster')) AS disclosure_agency_roster,
-      EXISTS(SELECT 1 FROM intake_submissions s JOIN intake_links l ON l.id=s.intake_link_id WHERE l.public_key=r.packet_public_key AND s.submitted_at IS NOT NULL) AS submitted
+      EXISTS(SELECT 1 FROM intake_submissions s JOIN intake_links l ON l.id=s.intake_link_id WHERE l.public_key=CAST(r.packet_public_key AS BINARY) AND s.submitted_at IS NOT NULL) AS submitted
       FROM client_update_requests r JOIN client_update_items i ON i.request_id=r.id
-      LEFT JOIN intake_links packet ON packet.public_key=r.packet_public_key
+      LEFT JOIN intake_links packet ON packet.public_key=CAST(r.packet_public_key AS BINARY)
       WHERE r.agency_id=? AND r.client_id=? AND r.guardian_user_id=? AND r.status IN ('sent','in_progress')`,[agencyId,clientId,guardianUserId]);
     const disclosureItem=item=>item.item_type==='document'&&Boolean(Number(item.disclosure_school_city_id))===Boolean(school)
       && (item.disclosure_agency_roster === 'true') === agencyWide

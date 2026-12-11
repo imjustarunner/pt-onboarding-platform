@@ -14,7 +14,7 @@
             <tr v-for="contact in context.recipients" :key="contact.id">
               <th scope="row">{{ contact.name }} <small>{{ contact.relationship === 'self' ? 'Client' : 'Guardian' }}</small></th>
               <td>{{ channelLabel(contact.reminderPreferences?.email) }}</td>
-              <td>{{ contact.textChoices?.reminders?.state === 'pending' ? textState(contact.textChoices.reminders) : channelLabel(contact.reminderPreferences?.sms) }}</td>
+              <td>{{ contact.textChoices?.reminders ? textState(contact.textChoices.reminders) + ' · Delivery ' + channelLabel(contact.reminderPreferences?.sms) : channelLabel(contact.reminderPreferences?.sms) }}</td>
               <td>{{ textState(contact.textChoices?.care || {state:'no_consent'}) }}</td>
             </tr>
           </tbody>
@@ -58,6 +58,7 @@
             <button type="button" class="btn btn-secondary" :disabled="busy || (!person.reminderPreferences.email && !emailRequested)" @click="saveEmailChoice(!person.reminderPreferences.email)">{{person.reminderPreferences.email?'Turn reminder emails off':'Turn reminder emails on'}}</button>
           </section>
           <p><strong>Phone</strong> {{ person.phone || 'No valid phone saved' }}</p>
+          <p v-if="!person.phone"><a :href="person.id ? guardianAccountPath(person.id) : '/admin/clients/'+clientId+'?tab=demographics'">{{ person.id ? 'Edit this recipient’s account contact' : 'Edit this client’s chart contact' }}</a></p>
           <p v-if="person.stopped" class="pending">This number selected STOP. Staff cannot turn texts back on. The recipient must restart through the registered program.</p>
           <article v-for="program in programs" :key="program.purpose" class="text-program">
             <div class="program-heading">
@@ -74,6 +75,8 @@
             </p>
             <p v-if="program.choice.confirmation === 'accepted'">Welcome text accepted for sending.</p>
             <p v-else-if="program.choice.confirmation === 'review'" class="pending">Welcome text needs delivery review.</p>
+            <p v-else-if="program.choice.confirmation === 'not_repeated'">Already active. A second confirmation was unnecessary.</p>
+            <p v-else-if="program.choice.lastConsent">No welcome text submission confirmed for this consent.</p>
             <GuardianSmsDeliveryStatus v-if="program.choice.lastDelivery" :delivery="program.choice.lastDelivery" />
             <p v-if="useCurrentDisclosure && program.choice.state === 'pending'" class="pending">
               Consent is saved under an earlier script. Read the current approved disclosure and record a new agreement to turn on these texts.
@@ -147,6 +150,7 @@
 import GuardianSmsDeliveryStatus from './GuardianSmsDeliveryStatus.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import api from '../../services/api';
+import { guardianAccountPath } from '../../utils/guardianDirectory.js';
 import { textConsentStateLabel } from '../../utils/textConsentState.js';
 
 const props = defineProps({
