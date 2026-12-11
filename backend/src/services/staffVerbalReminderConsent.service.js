@@ -468,7 +468,11 @@ export async function recordStaffCombinedTextConsent(options) {
         ...options, input: { ...options.input, purpose }
       });
     } catch (error) {
-      if (error.status === 403 || error.status === 404) throw error;
+      if (error.status === 403 || error.status === 404) {
+        if (!Object.keys(outcomes).length) throw error;
+        outcomes[purpose]={error:'Authorization changed for this recipient. Review their account permissions before retrying.'};
+        break;
+      }
       outcomes[purpose] = { error: error.status && error.status < 500
         ? error.message : 'The request could not be confirmed. Check its status before retrying.' };
     }

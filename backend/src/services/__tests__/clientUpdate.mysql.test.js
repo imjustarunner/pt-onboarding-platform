@@ -40,6 +40,9 @@ describe.skipIf(!recoveryMysqlEnabled)('saved client updates on isolated MySQL',
     fixture = await isolatedWorkflowMysql('client_updates_test'); m.db = fixture.db;
     migration = await fs.readFile(new URL('../../../../database/migrations/1752_client_update_workflows.sql', import.meta.url), 'utf8');
     await install(); await install();
+    await m.db.query(await fs.readFile(new URL('../../../../database/migrations/1963_client_update_share_key.sql', import.meta.url), 'utf8'));
+    await m.db.query('CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT)');
+    await m.db.query('INSERT INTO clients VALUES(5,2)');
     await m.db.query('CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(40),last_name VARCHAR(40))');
     await m.db.query('CREATE TABLE fixture_clients(id INT PRIMARY KEY,agency_id INT,organization_id INT,client_type VARCHAR(30),status VARCHAR(30),initials VARCHAR(12))');
     await m.db.query('CREATE TABLE fixture_guardians(client_id INT,agency_id INT,guardian_user_id INT,email VARCHAR(100),role VARCHAR(30),status VARCHAR(30),access_enabled BOOLEAN,is_active BOOLEAN,clinical_grant BOOLEAN,permissions_json JSON)');
@@ -55,6 +58,16 @@ describe.skipIf(!recoveryMysqlEnabled)('saved client updates on isolated MySQL',
   });
   const create = () => createClientUpdate({ agencyId: 2, clientId: 5, body: { portalSteps: ['information'] }, actorUserId: 1 });
   const deliver = id => sendClientUpdate(id, { actorUserId: 1, guardianEmail: 'caregiver@example.invalid' });
+
+  it('reuses a scoped mixed-share draft after a lost response and rejects changed items', async () => {
+    const body={portalSteps:['insurance'],guardianUserId:8,guardianEmail:'caregiver@example.invalid',shareRequestKey:'e90640ad-f36a-43b1-963a-aa684b044d50'};
+    const persist=body=>createClientUpdate({agencyId:2,clientId:5,body,actorUserId:1});
+    const [first,second]=await Promise.all([persist(body),persist(body)]);
+    expect(second.id).toBe(first.id);
+    await expect(persist({...body,portalSteps:['information']})).rejects.toMatchObject({status:409});
+    const [[count]]=await m.db.query('SELECT COUNT(*) n FROM client_update_items');
+    expect(count.n).toBe(1);
+  });
 
   it('reapplies migration1752 without changing saved requests, items or share history', async () => {
     const request = await create();

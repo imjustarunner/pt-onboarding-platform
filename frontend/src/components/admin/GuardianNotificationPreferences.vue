@@ -16,7 +16,7 @@
    <p v-for="(choice,purpose) in textStatus[client.client_id]?.textChoices||{}" :key="purpose" class="text-status"><strong>{{purpose==='reminders'?'Appointment reminder texts':'Provider texts'}}:</strong> {{textConsentStateLabel(choice)}}<span v-if="choice.at"> · {{new Date(choice.at).toLocaleString()}}</span>
      <GuardianSmsDeliveryStatus v-if="choice.lastDelivery" :delivery="choice.lastDelivery" />
    </p>
-   <details><summary>Review text consent and enrollment</summary><ClientReminderTextConsent :client-id="Number(client.client_id)" :recipient-id="Number(guardianId)" @consent-updated="textStatus[client.client_id] = $event" /></details>
+   <details v-if="choices[client.client_id]"><summary>Review text consent and enrollment</summary><ClientReminderTextConsent :client-id="Number(client.client_id)" :recipient-id="Number(guardianId)" :agency-id="clientAgencies[client.client_id]" @consent-updated="textStatus[client.client_id] = $event" /></details>
   </article>
   <button class="btn btn-primary" type="button" :disabled="!canEdit || busy || loading || !masterReady" @click="save">{{busy?'Saving…':'Save notification preferences'}}</button>
  </section>
@@ -48,7 +48,9 @@ function smsLabel(id, category) {
 }
 async function load(){const own=++generation;loading.value=true;busy.value=false;masterReady.value=false;error.value='';choices.value={};originalChoices={};clientAgencies={};schedulingEmailChoice.value='';clientSms.value={};textStatus.value={};clientErrors.value={};try{const {data}=await api.get(`/users/${props.guardianId}/preferences`,{skipGlobalLoading:true});if(own!==generation)return;master.value=guardianNotificationDelivery(data);savedSmsMaster.value=master.value.sms_enabled;masterReady.value=true;}catch(e){if(own===generation)error.value='Account delivery preferences could not be loaded.';}
  if(own!==generation)return;
- await Promise.all(props.clients.map(async client=>{const id=client.client_id;try{const [{data:preferences},{data:consent}]=await Promise.all([api.get(`/users/${props.guardianId}/guardian-session-preferences/${id}`,{skipGlobalLoading:true}),api.get(`/clients/${id}/reminder-text-consent`,{skipGlobalLoading:true,params:{guardianId:props.guardianId}})]);if(own!==generation)return;clientSms.value[id]=preferences.channels?.sms;clientAgencies[id]=Number(preferences.agencyId)||null;choices.value[id]=Object.fromEntries(categories.map(c=>[c.key,preferences[c.key]!==false]));originalChoices[id]={...choices.value[id]};textStatus.value[id]??=consent.recipients?.find(r=>Number(r.id)===props.guardianId)||null;}catch(e){if(own===generation)clientErrors.value[id]=e.response?.data?.error?.message||'Client notification choices could not be loaded.';}}));if(own===generation)loading.value=false;}
+ await Promise.all(props.clients.map(async client=>{const id=client.client_id;try{const {data:preferences}=await api.get(`/users/${props.guardianId}/guardian-session-preferences/${id}`,{skipGlobalLoading:true});if(own!==generation)return;
+ const practice=Number(preferences.agencyId || client.agency_id);
+ const {data:consent}=await api.get(`/clients/${id}/reminder-text-consent`,{skipGlobalLoading:true,params:{guardianId:props.guardianId,...(practice ? {agencyId:practice} : {})}});if(own!==generation)return;clientSms.value[id]=preferences.channels?.sms;clientAgencies[id]=practice||null;choices.value[id]=Object.fromEntries(categories.map(c=>[c.key,preferences[c.key]!==false]));originalChoices[id]={...choices.value[id]};textStatus.value[id]??=consent.recipients?.find(r=>Number(r.id)===props.guardianId)||null;}catch(e){if(own===generation)clientErrors.value[id]=e.response?.data?.error?.message||'Client notification choices could not be loaded.';}}));if(own===generation)loading.value=false;}
 async function save(){
  if(busy.value||!props.canEdit||!masterReady.value)return;
  const own=generation,target=props.guardianId,clients=props.clients.map(c=>c.client_id);

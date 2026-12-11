@@ -8,7 +8,39 @@ vi.mock('../../../services/api',()=>({default:{get:vi.fn(),post:vi.fn()}}));
 let wrapper;
 const props={open:true,clientId:5,agencyId:2,guardianEmail:'caregiver@example.invalid',guardianName:'Care Giver'};
 beforeEach(()=>{vi.clearAllMocks();api.get.mockImplementation(async url=>({data:url==='/client-updates/status'?{enabled:true}:{documents:[{id:1,name:'Current consent'}],assessments:[],portalSteps:[],recipients:[{id:3,name:"Care Giver",email:props.guardianEmail,forms:true,billing:true}]}}));api.post.mockImplementation(async url=>({data:url.endsWith('/send')?{deliveryStatus:'queued'}:{request:{id:7}}}));});
-afterEach(()=>wrapper?.unmount());
+afterEach(()=>{wrapper?.unmount();localStorage.clear();sessionStorage.clear();});
+it('recovers a four-item self share after the disclosure fails and the chart reopens',async()=>{
+  localStorage.setItem('user',JSON.stringify({id:41}));
+  const person={id:3,kind:'client',name:'QA Client',email:'self@example.invalid',forms:true};
+  const forms=[{key:'phq9',title:'PHQ-9 client self-report',instrumentId:'phq9'},{key:'gad7',title:'GAD-7 client self-report',instrumentId:'gad7'}];
+  api.get.mockImplementation(async url=>({data:url==='/client-updates/status'?{enabled:true}:
+    url.includes('/preview/smart/')?{context:{contentHash:'same'}}:url.includes('/enrollment-portal/')?{recipients:[person],documents:forms}:
+    url.endsWith('/updates/catalog')?{recipients:[person],portalSteps:[{key:'insurance',title:'Insurance card'}]}:{}}));
+  let interrupted=true;
+  api.post.mockImplementation(async url=>{
+    if(url.endsWith('/smart-form') && interrupted){interrupted=false;throw new Error('fixture interruption');}
+    return {data:url.endsWith('/send')?{deliveryStatus:'queued'}:url.endsWith('/updates')?{request:{id:23,status:'draft'}}:{assignedCount:2}};
+  });
+  const open=async()=>{wrapper=mount(Modal,{props:{...props,clinicalMode:'full'}});await flushPromises();};
+  await open();
+  await wrapper.findAll('.context-options select')[1].setValue('self');await flushPromises();
+  for(const title of ['Assigned provider disclosure',...forms.map(f=>f.title),'Insurance card']){
+    await wrapper.findAll('.pick-row label').find(row=>row.text()===title).get('input').setValue(true);
+  }
+  await sendButton().trigger('click');await flushPromises();
+  expect(wrapper.text()).toContain('Unfinished portal update');
+  wrapper.unmount();await open();
+  expect(wrapper.text()).toContain('Assigned · PHQ-9 client self-report');
+  expect(wrapper.text()).toContain('Assigned · GAD-7 client self-report');
+  expect(wrapper.get('.review-selection').text()).toContain('Insurance card');
+  await sendButton().trigger('click');await flushPromises();
+  const calls=api.post.mock.calls.map(([url])=>url);
+  expect(calls.filter(url=>url.endsWith('/assignments'))).toHaveLength(1);
+  expect(calls.filter(url=>url.endsWith('/smart-form'))).toHaveLength(2);
+  expect(calls.filter(url=>url.endsWith('/send'))).toHaveLength(1);
+  expect(wrapper.text()).toContain('queued for approval');
+  expect(sessionStorage.length).toBe(0);
+});
 async function selectDocument(){await flushPromises();await wrapper.get('.cu-grid input[type=checkbox]').setValue(true);}
 const sendButton=()=>wrapper.findAll('button').find(b=>b.text()==='Send portal update');
 it('shows an honest rollout hold without creating a client, assigning forms or sending',async()=>{api.get.mockResolvedValue({data:{enabled:false}});wrapper=mount(Modal,{props});await flushPromises();expect(wrapper.text()).toContain('on hold');expect(wrapper.find('input').exists()).toBe(false);expect(api.get).toHaveBeenCalledTimes(1);expect(api.post).not.toHaveBeenCalled();});
