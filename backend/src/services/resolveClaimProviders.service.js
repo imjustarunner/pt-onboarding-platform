@@ -14,7 +14,7 @@ import SupervisorAssignment from '../models/SupervisorAssignment.model.js';
 import User from '../models/User.model.js';
 import { providerBillingNpi } from './providerBillingNpi.service.js';
 
-export async function getProviderClaimBillingMode({ agencyId, providerUserId }) {
+export async function getProviderClaimBillingMode({ agencyId, providerUserId, requireStoredSetting = false }) {
   const aid = Number(agencyId || 0);
   const uid = Number(providerUserId || 0);
   if (!aid || !uid) {
@@ -30,11 +30,17 @@ export async function getProviderClaimBillingMode({ agencyId, providerUserId }) 
        LIMIT 1`,
       [aid, uid]
     );
+    if (requireStoredSetting && !rows.length) {
+      throw Object.assign(new Error('Provider is not affiliated with this practice.'), { status: 404 });
+    }
     mode = String(rows?.[0]?.claim_billing_mode || 'self').toLowerCase() === 'billing_supervisor'
       ? 'billing_supervisor'
       : 'self';
     preferredSupervisorUserId = Number(rows?.[0]?.claim_billing_supervisor_user_id || 0) || null;
   } catch (e) {
+    if (e?.code === 'ER_BAD_FIELD_ERROR' && requireStoredSetting) {
+      throw Object.assign(new Error('Provider billing preferences are unavailable until the billing settings migrations are applied.'), { status: 503 });
+    }
     if (e?.code === 'ER_BAD_FIELD_ERROR') {
       try {
         const [rows] = await pool.execute(
@@ -58,7 +64,8 @@ export async function getProviderClaimBillingMode({ agencyId, providerUserId }) 
   let supervisors = [];
   try {
     supervisors = await SupervisorAssignment.listClaimBillingSupervisorOptions(uid, aid);
-  } catch {
+  } catch (cause) {
+    if (requireStoredSetting) throw cause;
     supervisors = [];
   }
 
@@ -147,7 +154,7 @@ export async function setProviderClaimBillingMode({
       throw e;
     }
   }
-  return getProviderClaimBillingMode({ agencyId: aid, providerUserId: uid });
+  return getProviderClaimBillingMode({ agencyId: aid, providerUserId: uid, requireStoredSetting: true });
 }
 
 function npiFromUser(user) {

@@ -10,8 +10,8 @@ import {loadBillingWorkItems} from '../billingWorkItems.service.js';
 import {loadClinicalBillingApproval} from '../billingClinicalApproval.service.js';
 import {createClaimResubmission} from '../claimResubmission.service.js';
 
-it.skipIf(!process.env.BILLING_TEST_MYSQL_SOCKET && process.env.BILLING_FOLLOWUP_MYSQL_TEST!=='1' && process.env.FEE_SCHEDULE_MYSQL_TEST!=='1')('MySQL work queue and immutable follow-up claims retain source records and exact tenant/encounter links',async()=>{
- const db=await mysql.createConnection(process.env.BILLING_TEST_MYSQL_SOCKET?{socketPath:process.env.BILLING_TEST_MYSQL_SOCKET,user:'root',timezone:'+00:00'}:{host:'127.0.0.1',port:process.env.FEE_SCHEDULE_MYSQL_TEST==='1'?33317:33316,user:'root',password:'synthetic-root-only',timezone:'+00:00'});
+it.skipIf(process.env.BILLING_WORKLIST_LOCAL_MYSQL_TEST!=='1' && !process.env.BILLING_TEST_MYSQL_SOCKET && process.env.BILLING_FOLLOWUP_MYSQL_TEST!=='1' && process.env.FEE_SCHEDULE_MYSQL_TEST!=='1')('MySQL work queue and immutable follow-up claims retain source records and exact tenant/encounter links',async()=>{
+ const db=await mysql.createConnection(process.env.BILLING_WORKLIST_LOCAL_MYSQL_TEST==='1'?{host:'127.0.0.1',port:33319,user:'root',timezone:'+00:00'}:process.env.BILLING_TEST_MYSQL_SOCKET?{socketPath:process.env.BILLING_TEST_MYSQL_SOCKET,user:'root',timezone:'+00:00'}:{host:'127.0.0.1',port:process.env.FEE_SCHEDULE_MYSQL_TEST==='1'?33317:33316,user:'root',password:'synthetic-root-only',timezone:'+00:00'});
  const schema=`billing_work_${randomUUID().replaceAll('-','')}`;
  try{
   await db.query(`CREATE DATABASE ${schema}`);await db.query(`USE ${schema}`);
@@ -30,7 +30,8 @@ it.skipIf(!process.env.BILLING_TEST_MYSQL_SOCKET && process.env.BILLING_FOLLOWUP
    `CREATE TABLE appointments(id INT,agency_id INT,clinical_session_id INT,office_event_id INT,provider_user_id INT,service_code VARCHAR(10),start_at DATETIME,end_at DATETIME,source_timezone VARCHAR(64),updated_at DATETIME,status VARCHAR(20))`,
    `CREATE TABLE appointment_participants(appointment_id INT,client_id INT,role VARCHAR(20))`,
    `CREATE TABLE clients(id INT,agency_id INT,full_name VARCHAR(100),initials VARCHAR(10),is_demo INT DEFAULT 0,billing_insurance_payload TEXT)`,
-   `CREATE TABLE users(id INT,first_name VARCHAR(40),last_name VARCHAR(40))`,
+   `CREATE TABLE users(id INT,first_name VARCHAR(40),last_name VARCHAR(40),is_active TINYINT DEFAULT 1,is_archived TINYINT DEFAULT 0,status VARCHAR(40))`,
+   `CREATE TABLE supervisor_assignments(id INT PRIMARY KEY,agency_id INT,supervisee_id INT,supervisor_id INT,supervisor_type VARCHAR(30),is_primary INT)`,
    `CREATE TABLE agency_service_locations(id INT PRIMARY KEY,agency_id INT,name VARCHAR(100))`,
    `CREATE TABLE test_events(agency_id INT,claim_id INT,event_type VARCHAR(40))`
   ])await db.query(ddl);
@@ -39,7 +40,9 @@ it.skipIf(!process.env.BILLING_TEST_MYSQL_SOCKET && process.env.BILLING_FOLLOWUP
   const referencesSql=await fs.readFile(new URL('../../../../database/clinical_migrations/029_claim_display_references.sql',import.meta.url),'utf8');
   for(const statement of splitSqlStatements(stripSqlLineComments(referencesSql)))await db.query(statement);
   await db.query(`INSERT INTO clients(id,agency_id,full_name) VALUES(10,1,'DEMO One'),(20,2,'DEMO Other')`);
-  await db.query(`INSERT INTO users VALUES(90,'DEMO','Provider'),(91,'DEMO','Supervisor')`);
+  await db.query(`INSERT INTO users(id,first_name,last_name) VALUES(90,'DEMO','Provider'),(91,'DEMO','Supervisor'),(92,'Avery','Mentor'),(93,'Riley','Mentor'),(94,'Inactive','Mentor')`);
+  await db.query("UPDATE users SET is_archived=1 WHERE id=94");
+  await db.query(`INSERT INTO supervisor_assignments VALUES (1,1,90,92,'clinical',1),(2,1,90,93,'clinical',0),(3,1,90,94,'clinical',0),(4,2,90,91,'clinical',1),(5,1,90,91,'billing',1),(6,1,90,90,'clinical',1)`);
   await db.query(`INSERT INTO agency_service_locations VALUES(12,1,'Synthetic service location')`);
   await db.query(`INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,service_code,scheduled_start_at,scheduled_end_at,encounter_status) VALUES(1,1,10,90,'H0002','2025-01-02','2025-01-02 01:00','completed'),(2,1,10,90,'90834','2025-01-03','2025-01-03 01:00','completed'),(3,1,10,90,'90834','2099-01-03','2099-01-03 01:00','scheduled'),(4,2,20,90,'H0002','2025-01-02','2025-01-02 01:00','completed')`);
   await db.query(`INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id,provider_signed_at,supervisor_cosigned_at,supervisor_cosigned_by_user_id,is_billable) VALUES(11,1,10,1,'2025-01-02','2025-01-02',91,1),(14,2,20,4,'2025-01-02','2025-01-02',91,1)`);
@@ -50,7 +53,12 @@ it.skipIf(!process.env.BILLING_TEST_MYSQL_SOCKET && process.env.BILLING_FOLLOWUP
   const deps={clinical:db,main:db};let result=await loadBillingWorkItems([1],deps);
   expect(result.items).toHaveLength(2);expect(result.items.find(r=>r.clinical_note_id===11)).toMatchObject({stage:'ready_to_submit',canPrepareClaim:true,client_name:'DEMO One',supervisor_name:'DEMO Supervisor',place_of_service:'10'});
   expect(result.items.find(r=>r.clinical_note_id===11)).toMatchObject({note_addendum_count:1,diagnosis_codes:['R69'],duration_minutes:60,service_location_id:12,clinical_place_of_service:'10'});
+  expect(result.items.find(r=>r.clinical_note_id===11)).toMatchObject({assigned_supervisor_names:'Avery Mentor, Riley Mentor',supervisor_name:'DEMO Supervisor'});
+  expect(result.items.find(r=>r.stage==='draft')).toMatchObject({assigned_supervisor_names:'Avery Mentor, Riley Mentor',billing_provider_user_id:null,supervisor_name:null});
   expect(result.items.filter(r=>r.stage==='draft')).toHaveLength(1);expect(result.items.some(r=>r.clinical_session_id===3)).toBe(false);expect(result.items.some(r=>r.draft_id===22)).toBe(false);
+  await db.query("INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,service_code,encounter_status,scheduled_start_at,scheduled_end_at) VALUES(18,1,10,90,'H0004','completed','2025-01-04 12:00','2025-01-04 13:00')");
+  result=await loadBillingWorkItems([1],deps);
+  expect(result.items.find(r=>r.clinical_session_id===18)).toMatchObject({stage:'note_needed',assigned_supervisor_names:'Avery Mentor, Riley Mentor',billing_provider_user_id:null,claimId:null});
   // Recovery and the queue must agree on a legacy-observed, author-only H0002.
   await db.query(`INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,service_code,encounter_status) VALUES(5,1,10,90,'H0002','completed')`);
   await db.query(`INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id,provider_signed_at,is_billable) VALUES(15,1,10,5,'2025-01-03',1)`);

@@ -878,7 +878,8 @@ export const getClaimBillingMode = async (req, res, next) => {
     const { getProviderClaimBillingMode } = await import('../services/resolveClaimProviders.service.js');
     const data = await getProviderClaimBillingMode({
       agencyId,
-      providerUserId: Number(req.query.userId || req.user.id)
+      providerUserId: Number(req.query.userId || req.user.id),
+      requireStoredSetting: true
     });
     return res.json({
       mode: data.mode,

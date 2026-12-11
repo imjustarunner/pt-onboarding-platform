@@ -86,7 +86,7 @@ export function normalizeBillingWorkItem(row) {
     clinical_place_of_service: context.placeOfService || null,
     diagnosis_codes: Array.isArray(codes) ? codes.map(code => typeof code === 'string' ? code : code.code || code.icd10_code || code.icd10Code || code.diagnosisCode).filter(Boolean) : [], service_lines: Array.isArray(lines) ? lines : [],
     provider_user_id: id(row.provider_user_id),
-    billing_provider_user_id: id(metadata.billingUserId || row.billing_provider_user_id || row.provider_user_id),
+    billing_provider_user_id: id(metadata.billingUserId || row.billing_provider_user_id),
     rendering_provider_user_id: id(metadata.renderingUserId || row.provider_user_id),
     supervisor_user_id: id(row.supervisor_user_id),
     amount_cents: row.amount_cents == null ? null : Number(row.amount_cents), currency_code: row.currency_code || 'USD' };
@@ -169,9 +169,38 @@ export async function loadBillingWorkItems(agencyIds, deps) {
   for (const item of items) if (item.administrativeArchive) {
     item.canPrepareClaim = false; item.canReviewClaim = false; item.canSubmit = false; item.readOnly = true;
   }
+  await attachAssignedClinicalSupervisors(items, agencyIds, deps.main);
   await enrichBillingWorkNames(items, agencyIds, deps);
   await attachClaimReferences(items, deps.clinical);
   return { items:collapseClaimAttempts(items.filter(item => item.client_id && item.client_link_verified)), draftsAvailable, appointmentsAvailable };
+}
+
+// The live care-team assignment and the supervisor recorded on a signed note are separate facts.
+export async function attachAssignedClinicalSupervisors(items, agencyIds, db) {
+  if (!agencyIds.length) return;
+  const ids = [...new Set(items.map(row => id(row.provider_user_id)).filter(Boolean))];
+  const names = new Map();
+  for (let start = 0; start < ids.length; start += 500) {
+    const batch = ids.slice(start, start + 500);
+    const [rows] = await db.execute(`SELECT sa.agency_id, sa.supervisee_id, sa.supervisor_id,
+      CONCAT_WS(' ', u.first_name, u.last_name) AS name
+      FROM supervisor_assignments sa JOIN users u ON u.id=sa.supervisor_id
+      WHERE sa.agency_id IN (${marks(agencyIds)}) AND sa.supervisee_id IN (${marks(batch)})
+        AND COALESCE(sa.supervisor_type,'clinical')='clinical' AND sa.supervisor_id<>sa.supervisee_id
+        AND COALESCE(u.is_active,1)=1 AND COALESCE(u.is_archived,0)=0
+        AND UPPER(COALESCE(u.status,'ACTIVE_EMPLOYEE')) NOT IN
+        ('ARCHIVED','PROSPECTIVE','INACTIVE_EMPLOYEE','TERMINATED_PENDING','PREHIRE_OPEN','PREHIRE_CLOSED','DENIED','WITHDRAWN')
+      ORDER BY sa.is_primary DESC, u.last_name, u.first_name, sa.id`, [...agencyIds, ...batch]);
+    for (const assignment of rows) {
+      const key = assignment.agency_id + ':' + assignment.supervisee_id;
+      if (!names.has(key)) names.set(key, new Map());
+      names.get(key).set(Number(assignment.supervisor_id), assignment.name || 'Assigned supervisor');
+    }
+  }
+  for (const item of items) {
+    const assigned = names.get(item.agency_id + ':' + item.provider_user_id);
+    item.assigned_supervisor_names = assigned ? [...assigned.values()].join(', ') : null;
+  }
 }
 
 export async function enrichBillingWorkNames(items, agencyIds, deps) {
@@ -235,8 +264,8 @@ export function filterBillingWorkItems(items, query = {}, organizations = []) {
     (!serviceFrom || (row.date_of_service && row.date_of_service>=serviceFrom)) &&
     (!serviceTo || (row.date_of_service && row.date_of_service<=serviceTo)) &&
     matchesClaimQueue(row,status) &&
-    (!search || [row.key,row.claim_reference,row.claim_number,row.claimId,row.client_id,row.clinical_note_id,row.draft_id,row.clinical_session_id,row.appointment_id,worklistClientLabel(row,query.clientDisplay),row.client_initials,row.provider_name,row.billing_provider_name,row.supervisor_name,row.payer_name,row.service_code,org.get(row.agency_id),...(row.claim_aliases||[]),...(row.diagnosis_codes || [])].some(value => String(value || '').toLowerCase().includes(search))));
-  const allowed = ['organization','date_of_service','claimmd_submitted_at','client_name','service_code','provider_name','billing_provider_name','supervisor_name','payer_name','amount_cents','place_of_service','diagnosis_codes','units','stage','submission_type'];
+    (!search || [row.key,row.claim_reference,row.claim_number,row.claimId,row.client_id,row.clinical_note_id,row.draft_id,row.clinical_session_id,row.appointment_id,worklistClientLabel(row,query.clientDisplay),row.client_initials,row.provider_name,row.billing_provider_name,row.assigned_supervisor_names,row.supervisor_name,row.payer_name,row.service_code,org.get(row.agency_id),...(row.claim_aliases||[]),...(row.diagnosis_codes || [])].some(value => String(value || '').toLowerCase().includes(search))));
+  const allowed = ['organization','date_of_service','claimmd_submitted_at','client_name','service_code','provider_name','billing_provider_name','supervisor_name','assigned_supervisor_names','payer_name','amount_cents','place_of_service','diagnosis_codes','units','stage','submission_type'];
   const sort = query.sortBy || 'date_of_service', direction = query.direction === 'asc' ? 1 : -1;
   if (!allowed.includes(sort)) throw Object.assign(new Error('Invalid claim sort column.'), { status: 400 });
   rows.sort((a,b) => {

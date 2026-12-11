@@ -380,43 +380,9 @@
       </div>
       <div class="section-content">
         <div class="prefs-grid">
-          <div v-if="canSeeClaimBillingPreferences" class="card">
-            <h3 class="card-title">Claim billing default (all payers)</h3>
-            <label class="field">
-              <span>Bill claims under</span>
-              <select v-model="prefs.claim_billing_mode" :disabled="viewOnly" @change="saveClaimBillingMode">
-                <option value="self">My NPI (rendering provider)</option>
-                <option value="billing_supervisor">Supervisor NPI</option>
-              </select>
-            </label>
-            <label
-              v-if="prefs.claim_billing_mode === 'billing_supervisor'"
-              class="field"
-              style="margin-top: 10px;"
-            >
-              <span>Which supervisor</span>
-              <select
-                v-model="prefs.claim_billing_supervisor_user_id"
-                :disabled="viewOnly || !claimBillingSupervisors.length"
-                @change="saveClaimBillingMode"
-              >
-                <option :value="0" disabled>
-                  {{ claimBillingSupervisors.length ? 'Select supervisor…' : 'No clinical supervisors assigned' }}
-                </option>
-                <option
-                  v-for="s in claimBillingSupervisors"
-                  :key="`claim-sup-${s.id}`"
-                  :value="Number(s.id)"
-                >
-                  {{ s.name }}{{ s.isPrimary ? ' (primary)' : '' }}{{ s.supervisorType === 'billing' ? ' · billing' : '' }}
-                </option>
-              </select>
-            </label>
-            <div class="field-help">
-              Applies to ClaimMD submissions for this tenant. When you have multiple clinical supervisors, any of them can be the billing provider NPI. Rendering provider is still listed on the claim when available.
-            </div>
-            <p v-if="claimBillingModeMessage" class="field-help">{{ claimBillingModeMessage }}</p>
-          </div>
+          <ProviderClaimBillingDefault v-if="canSeeClaimBillingPreferences" class="card"
+            :agency-id="agencyStore.currentAgency?.id" :user-id="userId" :view-only="viewOnly"
+            :provider-name="[identity?.first_name, identity?.last_name].filter(Boolean).join(' ')" />
           <div class="card">
             <h3 class="card-title">Writer options</h3>
             <label class="field checkbox">
@@ -808,6 +774,7 @@ import { useAuthStore } from '../store/auth';
 import { useAgencyStore } from '../store/agency';
 import { useUserPreferencesStore } from '../store/userPreferences';
 import api from '../services/api';
+import ProviderClaimBillingDefault from './billing/ProviderClaimBillingDefault.vue';
 import ProviderSmsRelaySettings from './messages/ProviderSmsRelaySettings.vue';
 import PersonalMessageDeliverySettings from './messages/PersonalMessageDeliverySettings.vue';
 import NotificationTypeSettingsPanel from './notifications/NotificationTypeSettingsPanel.vue';
@@ -863,8 +830,6 @@ const agencyNotificationSettings = ref({
   enforceDefaults: false
 });
 const vapidPublicKey = ref('');
-const claimBillingModeMessage = ref('');
-const claimBillingSupervisors = ref([]);
 
 const dayOptions = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
@@ -943,8 +908,6 @@ const prefs = ref({
   default_landing_page: 'dashboard',
   note_aid_allow_manual_write: true,
   note_aid_autosign_after_review: false,
-  claim_billing_mode: 'self',
-  claim_billing_supervisor_user_id: 0,
 
   // Kiosk PIN (for clock in/out at kiosks)
   kiosk_pin_set: false
@@ -1555,61 +1518,9 @@ const loadClubSummitContext = async () => {
   }
 };
 
-const loadClaimBillingMode = async () => {
-  if (!canSeeClaimBillingPreferences.value) return;
-  claimBillingModeMessage.value = '';
-  claimBillingSupervisors.value = [];
-  const agencyId = Number(agencyStore.currentAgency?.id || 0);
-  if (!agencyId) return;
-  try {
-    const { data } = await api.get('/medical-billing/claim-billing-mode', {
-      params: { agencyId },
-      skipGlobalLoading: true
-    });
-    prefs.value.claim_billing_mode = data?.mode === 'billing_supervisor' ? 'billing_supervisor' : 'self';
-    claimBillingSupervisors.value = Array.isArray(data?.supervisors) ? data.supervisors : [];
-    const preferred = Number(data?.preferredSupervisorUserId || data?.billingSupervisorUserId || 0);
-    prefs.value.claim_billing_supervisor_user_id = preferred > 0 ? preferred : 0;
-  } catch {
-    /* column or access may be missing until migration */
-  }
-};
-
-const saveClaimBillingMode = async () => {
-  if (!canSeeClaimBillingPreferences.value) return;
-  claimBillingModeMessage.value = '';
-  const agencyId = Number(agencyStore.currentAgency?.id || 0);
-  if (!agencyId) {
-    claimBillingModeMessage.value = 'Select a tenant first.';
-    return;
-  }
-  try {
-    const payload = {
-      agencyId,
-      mode: prefs.value.claim_billing_mode
-    };
-    if (prefs.value.claim_billing_mode === 'billing_supervisor') {
-      payload.billingSupervisorUserId = Number(prefs.value.claim_billing_supervisor_user_id || 0) || null;
-    }
-    const { data } = await api.patch(
-      '/medical-billing/claim-billing-mode',
-      payload,
-      { skipGlobalLoading: true }
-    );
-    prefs.value.claim_billing_mode = data?.mode === 'billing_supervisor' ? 'billing_supervisor' : 'self';
-    claimBillingSupervisors.value = Array.isArray(data?.supervisors) ? data.supervisors : claimBillingSupervisors.value;
-    const preferred = Number(data?.preferredSupervisorUserId || data?.billingSupervisorUserId || 0);
-    prefs.value.claim_billing_supervisor_user_id = preferred > 0 ? preferred : 0;
-    claimBillingModeMessage.value = 'Claim billing default saved.';
-  } catch (e) {
-    claimBillingModeMessage.value = e?.response?.data?.error?.message || 'Could not save claim billing default.';
-  }
-};
-
 onMounted(async () => {
   await load();
   await loadClubSummitContext();
-  await loadClaimBillingMode();
   if (window.location.hash === '#prefs-enrollment') scrollToSection('prefs-enrollment');
 });
 

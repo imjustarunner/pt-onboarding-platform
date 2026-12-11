@@ -133,7 +133,15 @@
       <p v-if="Number(selectedClaim.note_addendum_count) > 0" class="panel-note" role="status">The source note includes {{ selectedClaim.note_addendum_count }} addendum or additional {{ Number(selectedClaim.note_addendum_count) === 1 ? 'entry' : 'entries' }}. Review the clinical note and its version history when assessing this claim.</p>
       <p v-if="selectedClaim.clinical_place_of_service && selectedClaim.place_of_service && String(selectedClaim.clinical_place_of_service) !== String(selectedClaim.place_of_service)" class="error-banner" role="status">The saved claim uses place of service {{ selectedClaim.place_of_service }}; the approved clinical version uses {{ selectedClaim.clinical_place_of_service }}. Review the signed correction and reconcile billing before submission.</p>
       <p v-if="!selectedClaimId" class="panel-note">A claim has not been prepared for this clinical work item. Charges, billing NPIs, and a claim-form preview become available after billing prepares the claim. Missing values here do not change the signed note.</p>
-      <dl class="claim-facts"><div><dt>Provider</dt><dd>{{ selectedClaim.provider_name || 'Not recorded' }}</dd></div><div><dt>Billed as provider</dt><dd>{{ selectedClaim.billing_provider_name || selectedClaim.provider_name || 'Not recorded' }}</dd></div><div><dt>Supervisor</dt><dd>{{ selectedClaim.supervisor_name || '—' }}</dd></div><div><dt>Charge</dt><dd>{{ selectedClaim.amount_cents == null ? 'Not set' : money(selectedClaim.amount_cents, selectedClaim.currency_code) }}</dd></div><div><dt>Recorded minutes</dt><dd>{{ selectedClaim.recorded_minutes ?? selectedClaim.duration_minutes ?? 'Not recorded' }}</dd></div><div><dt>Service location</dt><dd>{{ selectedClaim.service_location_name || (selectedClaim.service_location_id ? 'Saved location unavailable' : 'Not recorded on the encounter') }}</dd></div><div><dt>Units</dt><dd>{{ selectedClaim.units ?? 'Not recorded' }}</dd></div><div><dt>Place of service</dt><dd>{{ selectedClaim.place_of_service || 'Not recorded' }}</dd></div><div><dt>Diagnoses</dt><dd>{{ diagnosisList(selectedClaim.diagnosis_codes) || 'Not recorded' }}</dd></div><div><dt>Submitted date</dt><dd>{{ selectedClaim.claimmd_submitted_at ? formatBillingTimestamp(selectedClaim.claimmd_submitted_at) : 'Not submitted' }}</dd></div><div><dt>Billing NPI</dt><dd>{{ selectedClaim.billing_npi || 'Not recorded' }}</dd></div><div><dt>Claim rendering NPI</dt><dd>{{ selectedClaim.rendering_npi || 'Not recorded' }}</dd></div></dl>
+      <dl class="claim-facts"><div><dt>Provider</dt><dd>{{ selectedClaim.provider_name || 'Not recorded' }}</dd></div><div><dt>Billed as provider</dt><dd>{{ selectedClaim.billing_provider_name || (selectedClaimId ? 'Not recorded' : 'Claim not prepared') }}</dd></div><div><dt>Assigned clinical supervisor</dt><dd>{{ selectedClaim.assigned_supervisor_names || 'No current assignment found' }}</dd></div><div><dt>Supervisor on record</dt><dd>{{ selectedClaim.supervisor_name || '—' }}</dd></div><div><dt>Charge</dt><dd>{{ selectedClaim.amount_cents == null ? 'Not set' : money(selectedClaim.amount_cents, selectedClaim.currency_code) }}</dd></div><div><dt>Recorded minutes</dt><dd>{{ selectedClaim.recorded_minutes ?? selectedClaim.duration_minutes ?? 'Not recorded' }}</dd></div><div><dt>Service location</dt><dd>{{ selectedClaim.service_location_name || (selectedClaim.service_location_id ? 'Saved location unavailable' : 'Not recorded on the encounter') }}</dd></div><div><dt>Units</dt><dd>{{ selectedClaim.units ?? 'Not recorded' }}</dd></div><div><dt>Place of service</dt><dd>{{ selectedClaim.place_of_service || 'Not recorded' }}</dd></div><div><dt>Diagnoses</dt><dd>{{ diagnosisList(selectedClaim.diagnosis_codes) || 'Not recorded' }}</dd></div><div><dt>Submitted date</dt><dd>{{ selectedClaim.claimmd_submitted_at ? formatBillingTimestamp(selectedClaim.claimmd_submitted_at) : 'Not submitted' }}</dd></div><div><dt>Billing NPI</dt><dd>{{ selectedClaim.billing_npi || 'Not recorded' }}</dd></div><div><dt>Claim rendering NPI</dt><dd>{{ selectedClaim.rendering_npi || 'Not recorded' }}</dd></div></dl>
+      <details v-if="selectedClaim.provider_user_id && selectedClaim.agency_id && capabilities.claims" :key="selectedClaim.agency_id + ':' + selectedClaim.provider_user_id" class="panel-note" @toggle="billingSettingsOpen = $event.currentTarget.open">
+        <summary>Provider billing settings · {{ selectedClaim.provider_name || 'Treating provider' }}</summary>
+        <ProviderClaimBillingDefault v-if="billingSettingsOpen" :agency-id="selectedClaim.agency_id" :user-id="selectedClaim.provider_user_id" :provider-name="selectedClaim.provider_name" />
+        <ServiceBillingSupervisors v-if="billingSettingsOpen && ['admin','super_admin'].includes(authStore.user?.role)"
+          :agency-id="Number(selectedClaim.agency_id)" :provider-id="Number(selectedClaim.provider_user_id)" />
+        <p>Review the payer and plan under Supervised billing &amp; provider mapping.</p>
+        <button type="button" class="secondary" @click="openClaimPayerSettings">Open payer billing settings</button>
+      </details>
       <section v-if="selectedClaim.service_lines?.length" aria-label="Saved claim service lines"><h3>Saved claim service lines</h3><div class="table-scroll"><table><thead><tr><th>Service date</th><th>Service</th><th>Modifiers</th><th>Units</th><th>Charge</th></tr></thead><tbody><tr v-for="line in selectedClaim.service_lines" :key="line.lineNumber"><td>{{ date(line.serviceDate || selectedClaim.date_of_service) }}</td><td>{{ line.procedureCode }}</td><td>{{ diagnosisList(line.modifiers) || 'None' }}</td><td>{{ line.units }}</td><td>{{ money(line.chargeCents) }}</td></tr></tbody></table></div></section>
       <p class="panel-note">These are saved claim and encounter fields. Claim history preserves billing corrections and the payload approved for each submission attempt. The billing office is separate from where care occurred.</p>
       <div class="panel-toolbar"><a class="secondary" :href="clientBillingLink(selectedClaim)">Client billing profile</a><button class="secondary" :aria-expanded="showClientHistory" @click="showClientHistory = !showClientHistory">{{ showClientHistory ? 'Hide' : 'View' }} client service history</button></div>
@@ -188,6 +196,8 @@ import { billingTotals, billingBrand, claimQueueFilters, billingStages, billingD
 import { formatBillingTimestamp } from '../../utils/billingReviewDisplay.js';
 import { groupBillingPayers } from '../../utils/billingPayerConnections.js';
 import ExternalRemittanceProcessing from '../../components/admin/ExternalRemittanceProcessing.vue';
+import ServiceBillingSupervisors from '../../components/supervision/ServiceBillingSupervisors.vue';
+import ProviderClaimBillingDefault from '../../components/billing/ProviderClaimBillingDefault.vue';
 import ClaimBatchModifiers from '../../components/billing/ClaimBatchModifiers.vue';
 import ClaimMdWorkspace from '../../components/admin/ClaimMdWorkspace.vue';
 import MedicalBillingReportsPanel from '../../components/admin/MedicalBillingReportsPanel.vue';
@@ -229,6 +239,7 @@ const selectedBatchClaims = ref(new Map());
 const selectingBatch = ref(false), savingModifiers = ref(false), showBulkModifiers = ref(false), batchHeld = ref([]);
 const batchBusy = computed(() => selectingBatch.value || submittingSet.value || savingModifiers.value);
 let batchScopeGeneration = 0;
+const billingSettingsOpen = ref(false);
 const selectedCompanyId = ref(null), selectedClaim = ref(null), claimTools = ref(null), claimDialog = ref(null);
 const closureReason=ref(''),closingClaim=ref(false);
 const payerTools=ref(null);
@@ -304,6 +315,12 @@ function applySearch() { search.value = searchInput.value; page.value = 1; }
 function sortClaims(column) { sortDirection.value = sortBy.value === column && sortDirection.value === 'asc' ? 'desc' : 'asc'; sortBy.value = column; page.value = 1; }
 function clientBillingLink(item) { const org = organizations.value.find(o => Number(o.id) === Number(item.agency_id)); return `${org?.slug ? `/${encodeURIComponent(org.slug)}` : ''}/admin/clients/${Number(item.client_id)}?tab=billing&agencyId=${Number(item.agency_id)}`; }
 function selectCompany(org) { selectedCompanyId.value = org.id; }
+function openClaimPayerSettings() {
+  const org = organizations.value.find(item => Number(item.id) === Number(selectedClaim.value?.agency_id));
+  if (!org) return;
+  closeClaim();
+  drillInto(org, 'settings');
+}
 function drillInto(org, area) { scopeId.value = String(org.id); selectedCompanyId.value = null; setSection(area); }
 function openCompanyQueue(org, filter) { queueMode.value = 'claims'; changeStatus(filter); drillInto(org, 'claims'); }
 function queueParams() {
@@ -487,7 +504,7 @@ function trapClaimFocus(event) {
   if (event.shiftKey && (document.activeElement === first || document.activeElement === claimDialog.value)) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 }
-function closeClaim() { selectedClaim.value = null; if (priorFocus?.isConnected) priorFocus.focus(); priorFocus = null; }
+function closeClaim() { billingSettingsOpen.value = false; selectedClaim.value = null; if (priorFocus?.isConnected) priorFocus.focus(); priorFocus = null; }
 async function claimUpdated() { await reload(); if (selectedClaim.value) { const updated = claims.value.find(c => workItemKey(c) === workItemKey(selectedClaim.value)); if (updated) selectedClaim.value = updated; else closeClaim(); } }
 
 const savedViewName = ref(''), savedViews = ref([]), savedKey = `billing-views:${authStore.user?.id || 'session'}`;

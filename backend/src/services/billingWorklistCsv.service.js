@@ -11,7 +11,8 @@ const fields = {
   service_code: 'Service',
   provider_name: 'Provider',
   billing_provider_name: 'Billed as provider',
-  supervisor_name: 'Supervisor / billed as',
+  supervisor_name: 'Supervisor on record',
+  assigned_supervisor_names: 'Assigned clinical supervisor',
   amount_cents: 'Charge',
   place_of_service: 'Place of service',
   diagnosis_codes: 'Diagnoses',
@@ -26,7 +27,8 @@ const defaults = [
   'client_name',
   'service_code',
   'provider_name',
-  'supervisor_name',
+  'assigned_supervisor_names',
+  'billing_provider_name',
   'amount_cents',
   'stage',
 ];
@@ -65,8 +67,6 @@ export function worklistCsv(rows, organizations, query) {
         return (row.diagnosis_codes || []).join(', ');
       case 'submission_type':
         return billingWorkSubmissionType(row);
-      case 'supervisor_name':
-        return row.supervisor_name || row.billing_provider_name || row.provider_name;
       default:
         return row[key];
     }

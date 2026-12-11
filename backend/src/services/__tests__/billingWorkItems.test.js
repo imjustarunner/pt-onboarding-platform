@@ -84,3 +84,20 @@ it('merges drafts only through exact encounter identities and never mutates a re
  expect(deps.clinical.execute.mock.calls[1][0]).toContain('COALESCE(s.scheduled_end_at,s.scheduled_start_at)<UTC_TIMESTAMP()');
  expect(deps.main.execute.mock.calls.find(([sql])=>sql.includes('FROM appointments'))[0]).toContain('COALESCE(a.end_at,a.start_at)<UTC_TIMESTAMP()');
 });
+
+it('keeps the current supervisor, signed supervisor, and prepared billing identity distinct in the worklist and export', async () => {
+  const { attachAssignedClinicalSupervisors } = await import('../billingWorkItems.service.js');
+  const { worklistCsv } = await import('../billingWorklistCsv.service.js');
+  const unsigned = normalizeBillingWorkItem({agency_id: 1, client_id: 51, provider_user_id: 9});
+  const prepared = normalizeBillingWorkItem({agency_id: 1, client_id: 51, provider_user_id: 9, supervisor_user_id: 23, claimId: 70, claim_metadata_json: {billingUserId: 9}});
+  const other = normalizeBillingWorkItem({agency_id: 2, client_id: 52, provider_user_id: 9});
+  const db = {execute: vi.fn(async () => [[{agency_id: 1, supervisee_id: 9, supervisor_id: 22, name: 'Avery Mentor'}]])};
+  await attachAssignedClinicalSupervisors([unsigned, prepared, other], [1, 2], db);
+  expect(db.execute).toHaveBeenCalledTimes(1);
+  expect(unsigned).toMatchObject({stage: 'note_needed', assigned_supervisor_names: 'Avery Mentor', supervisor_user_id: null, billing_provider_user_id: null});
+  expect(prepared).toMatchObject({assigned_supervisor_names: 'Avery Mentor', supervisor_user_id: 23, billing_provider_user_id: 9});
+  expect(other.assigned_supervisor_names).toBeNull();
+  expect(filterBillingWorkItems([unsigned, other], {search: 'Avery Mentor'})).toEqual([unsigned]);
+  const csv = worklistCsv([{...unsigned, provider_name:'Riley Clinician'}], [], {columns:'provider_name,assigned_supervisor_names,supervisor_name,billing_provider_name'});
+  expect(csv).toContain('"Riley Clinician","Avery Mentor","",""');
+});

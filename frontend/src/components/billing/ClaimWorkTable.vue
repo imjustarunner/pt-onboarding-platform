@@ -22,11 +22,27 @@ import { billingDate, diagnosisList, claimStatusLabel, claimStatusTone, clearing
 import { formatBillingTimestamp } from '../../utils/billingReviewDisplay.js';
 const props = defineProps({ clientDisplay: {type:String,default:'name'}, items: { type: Array, default: () => [] }, organizations: { type: Array, default: () => [] }, multipleOrganizations: Boolean, sortBy: { type: String, default: 'date_of_service' }, direction: { type: String, default: 'desc' }, preferenceKey: { type: String, default: '' }, selectable: Boolean, selectionBusy: Boolean, selectedIds: { type: Array, default: () => [] } });
 const emit = defineEmits(['open','sort','select']);
-const columns = [ ['organization','Organization'], ['date_of_service','Date of service'], ['claimmd_submitted_at','Submitted date'], ['client_name','Patient'], ['service_code','Service'], ['provider_name','Provider'], ['billing_provider_name','Billed as provider'], ['supervisor_name','Supervisor / billed as'], ['amount_cents','Charge'], ['place_of_service','Place of service'], ['diagnosis_codes','Diagnoses'], ['units','Units'], ['stage','Stage'], ['payer_name','Payer'], ['submission_type','Submission type'] ].map(([id,label]) => ({ id,label }));
-const defaultColumns = ['organization','date_of_service','client_name','service_code','provider_name','supervisor_name','amount_cents','stage'];
+const columns = [ ['organization','Organization'], ['date_of_service','Date of service'], ['claimmd_submitted_at','Submitted date'], ['client_name','Patient'], ['service_code','Service'], ['provider_name','Provider'], ['billing_provider_name','Billed as provider'], ['assigned_supervisor_names','Assigned clinical supervisor'], ['supervisor_name','Supervisor on record'], ['amount_cents','Charge'], ['place_of_service','Place of service'], ['diagnosis_codes','Diagnoses'], ['units','Units'], ['stage','Stage'], ['payer_name','Payer'], ['submission_type','Submission type'] ].map(([id,label]) => ({ id,label }));
+const defaultColumns = ['organization','date_of_service','client_name','service_code','provider_name','assigned_supervisor_names','billing_provider_name','amount_cents','stage'];
 const selectedColumns = ref([...defaultColumns]);
-try { const saved = JSON.parse(localStorage.getItem(props.preferenceKey) || 'null'); if (Array.isArray(saved) && saved.some(id => columns.some(column => column.id === id))) selectedColumns.value = saved.filter(id => columns.some(column => column.id === id)); } catch { /* Optional display preference. */ }
-watch(selectedColumns, value => { if (props.preferenceKey) try { localStorage.setItem(props.preferenceKey, JSON.stringify(value)); } catch { /* Optional display preference. */ } }, { deep: true });
+const columnStorageKey = props.preferenceKey + ':roles-v2';
+try {
+  const current = localStorage.getItem(columnStorageKey);
+  const saved = JSON.parse(current || localStorage.getItem(props.preferenceKey) || 'null');
+  if (Array.isArray(saved)) {
+    const ids = new Set(saved.filter(id => columns.some(column => column.id === id)));
+    if (!current && ids.has('supervisor_name')) {
+      ids.add('assigned_supervisor_names');
+      ids.add('billing_provider_name');
+    }
+    if (ids.size) selectedColumns.value = [...ids];
+  }
+} catch { /* Optional display preference. */ }
+watch(selectedColumns, value => {
+  if (props.preferenceKey) {
+    try { localStorage.setItem(columnStorageKey, JSON.stringify(value)); } catch { /* Optional display preference. */ }
+  }
+}, {deep:true});
 const availableColumns = computed(() => columns.filter(column => (column.id !== 'organization' || props.multipleOrganizations) && (column.id !== 'client_name' || props.clientDisplay !== 'hidden')));
 const patientLabel = item => props.clientDisplay === 'initials' ? item.client_initials || `Chart #${item.client_id}` : props.clientDisplay === 'chart' ? `Chart #${item.client_id}` : item.client_name || `Client #${item.client_id}`;
 
@@ -35,8 +51,8 @@ defineExpose({exportColumns:()=>visibleColumns.value.map(c=>c.id)});
 const organization = item => props.organizations.find(org => Number(org.id) === Number(item.agency_id));
 const prefix = item => organization(item)?.slug ? `/${encodeURIComponent(organization(item).slug)}` : '';
 const clientLink = item => `${prefix(item)}/admin/clients/${Number(item.client_id)}?tab=billing&agencyId=${Number(item.agency_id)}`;
-const providerId = (item, field) => field === 'supervisor_name' ? item.supervisor_user_id || item.billing_provider_user_id || item.provider_user_id : item[field.replace('_name','_user_id')];
-const providerName = (item, field) => field === 'supervisor_name' ? item.supervisor_name || item.billing_provider_name || item.provider_name : item[field];
+const providerId = (item, field) => item[field.replace('_name','_user_id')];
+const providerName = (item, field) => item[field];
 const providerLink = (item, field) => `${prefix(item)}/admin/users/${Number(providerId(item,field))}`;
 const money = (cents, currency = 'USD') => { try { return new Intl.NumberFormat('en-US',{style:'currency',currency:currency || 'USD'}).format(Number(cents)/100); } catch { return '—'; } };
 </script>

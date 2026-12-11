@@ -350,3 +350,28 @@ it('drops an in-flight export when the user switches billing practices', async (
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   } finally {w.unmount();URL.createObjectURL=create;}
 });
+
+it('opens the treating provider’s default from Note needed and reaches the practice payer settings', async () => {
+  const payload = data();
+  mockRoute.query = {billingScope: '1', billingSection: 'claims'};
+  payload.claims = [{agency_id: 1, client_id: 12, key: 'session:61', stage: 'note_needed',
+    service_code: 'H0004', provider_user_id: 14, provider_name: 'Riley Clinician', assigned_supervisor_names: 'Avery Mentor'}];
+  api.get.mockImplementation(async path => ({data: path.endsWith('/claim-billing-mode') ? {mode: 'self', supervisors: []} : payload}));
+  const wrapper = mount(BillingWorkspaceView);
+  await flushPromises();
+  expect(wrapper.get('tbody').text()).toContain('Avery Mentor');
+  await wrapper.get('tbody .action').trigger('click');
+  const drawer = wrapper.get('[role=dialog]');
+  expect(drawer.text()).toContain('Claim not prepared');
+  const details = drawer.findAll('details').find(item => item.text().includes('Provider billing settings'));
+  details.element.open = true;
+  await details.trigger('toggle');
+  await flushPromises();
+  expect(api.get).toHaveBeenCalledWith('/medical-billing/claim-billing-mode', {params: {agencyId: 1, userId: 14}, skipGlobalLoading: true});
+  expect(drawer.get('[aria-label="Provider claim billing default"] select').element.value).toBe('self');
+  await button(drawer, 'Open payer billing settings').trigger('click');
+  await flushPromises();
+  expect(router.replace).toHaveBeenCalledWith({query: expect.objectContaining({billingSection: 'settings', billingScope: '1'})});
+  expect(api.post).not.toHaveBeenCalled();
+  wrapper.unmount();
+});
