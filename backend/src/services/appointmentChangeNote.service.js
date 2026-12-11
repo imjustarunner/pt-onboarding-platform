@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { ensureOriginalRevision } from './clinicalNoteVersion.service.js';
+import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { maybeEncryptNotePayload } from './clinicalNoteCrypto.service.js';
 
@@ -34,7 +36,7 @@ export async function attachAppointmentChangeNotes({ appointment, narrative, eve
   try {
     await conn.beginTransaction();
     const [sessions] = await conn.execute(
-      `SELECT id, client_id FROM clinical_sessions WHERE agency_id = ?
+      `SELECT * FROM clinical_sessions WHERE agency_id = ?
        AND (appointment_id = ? OR id = ? OR office_event_id = ?) FOR UPDATE`,
       [appointment.agencyId, appointment.id, appointment.clinicalSessionId || null, appointment.officeEventId || null]
     );
@@ -63,6 +65,8 @@ export async function attachAppointmentChangeNotes({ appointment, narrative, eve
             JSON.stringify(metadata), actorUserId, createHash('sha256').update(narrative).digest('hex'), signedAt, actorUserId]
         );
         id = created.insertId;
+        const signed = await ClinicalNote.findById(id, { executor: conn });
+        await ensureOriginalRevision({ db: conn, note: signed, session });
       }
       notes.push({ id, clinicalSessionId: session.id, clientId: session.client_id });
     }

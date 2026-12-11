@@ -287,12 +287,19 @@ export async function listPendingRevisionWork({ agencyIds = [], actorUserId }, s
 export async function getEffectiveNote({ note, session = {} }, source = clinicalPool) {
   if (!note?.provider_signed_at) return note;
   const head = await heads(source, note.id, note.agency_id);
-  if (!head) {
-    const error = fail(409, 'Signed note history is not initialized. Complete the clinical revision migration before billing.');
+  const [[row]] = head?.effective_revision_id && head.original_revision_id
+    ? await source.execute(`SELECT r.* FROM clinical_note_revisions r
+        JOIN clinical_note_revisions original ON original.id=? AND original.clinical_note_id=r.clinical_note_id
+          AND original.agency_id=r.agency_id AND original.revision_number=1
+        WHERE r.id=? AND r.clinical_note_id=? AND r.agency_id=?`,
+      [head.original_revision_id, head.effective_revision_id, note.id, note.agency_id])
+    : [[]];
+  if (!row) {
+    const error = fail(409, 'Signed note history is not initialized or is incomplete. Billing requires a verified clinical revision.');
     error.code = 'SIGNED_NOTE_HISTORY_UNINITIALIZED';
     throw error;
   }
-  const row = await revisionRow(source, note.id, note.agency_id, head.effective_revision_id), snapshot = object(row.snapshot_json);
+  const snapshot = object(row.snapshot_json);
   const [currentAddenda] = await source.execute('SELECT * FROM clinical_note_addenda WHERE clinical_note_id=? AND agency_id=? ORDER BY id', [note.id, note.agency_id]);
   const historicalIds = new Set((snapshot.addenda || []).map(a => Number(a.id)));
   const effectiveAddenda = currentAddenda.filter(a => historicalIds.has(Number(a.id)) || (['addendum', 'late_entry'].includes(a.entry_kind) && a.author_signed_at));

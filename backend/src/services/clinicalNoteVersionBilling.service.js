@@ -3,30 +3,15 @@ import {clinicalNoteDiagnosisCodes} from './clinicalNoteDiagnosisSnapshot.js';
 import {hasReviewedExtendedPsychotherapy} from '../utils/noteAidBillingAddons.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import {linkedServiceRelationship,resolveLinkedServiceBilling,linkedServiceLineBlockers} from '../../../frontend/src/navigation/linkedServiceBilling.js';
-import { getEffectiveNote, getRevisionSummary, hasPendingRevision, ensureLegacyVersion, ensureOriginalRevision } from './clinicalNoteVersion.service.js';
+import { getEffectiveNote, getRevisionSummary, hasPendingRevision } from './clinicalNoteVersion.service.js';
 import { parseObject, policyError, dateOnly } from './supervisedBillingPolicy.service.js';
 import { assertClinicalBillingApproval } from './billingClinicalApproval.service.js';
 import {isScheduleDerived99051Decision} from '../utils/scheduleDerived99051Decision.js';
 
 export const PENDING_CLINICAL_REVISION_HOLD = 'A clinical amendment is pending clinical approval. Claim transmission is paused.';
 
-// Billing always reads the approved snapshot. The live encounter is only a
-// fallback for legacy documents which have not acquired a version snapshot.
+// A financial read may only use the effective immutable version.
 export async function getApprovedClinicalContext({ note, session = null }, db = clinicalPool) {
-  if (note?.provider_signed_at) {
-    const summary = await getRevisionSummary({ noteId: note.id, agencyId: note.agency_id }, db);
-    if (!summary.originalRevisionId) {
-      if (typeof db.getConnection === 'function') await ensureLegacyVersion({ noteId: note.id, agencyId: note.agency_id }, db);
-      else {
-        let originalSession = session;
-        if (!originalSession && note.clinical_session_id) {
-          const [[storedSession]] = await db.execute('SELECT * FROM clinical_sessions WHERE id=? AND agency_id=?', [note.clinical_session_id, note.agency_id]);
-          originalSession = storedSession;
-        }
-        await ensureOriginalRevision({ db, note, session: originalSession || {} });
-      }
-    }
-  }
   const approved = await getEffectiveNote({ note, session }, db);
   const context = approved.clinical_version_encounter_context;
   const effectiveSession = { ...(session || {}) };

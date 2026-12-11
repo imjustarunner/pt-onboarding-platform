@@ -1759,9 +1759,18 @@ export const getClinicalNoteById = async (req, res, next) => {
       [note.clinical_session_id,note.agency_id,note.client_id]).catch(()=>{throw Object.assign(new Error('Unable to load the linked encounter details. Please try again.'),{status:503});}) : [[{}]];
     if (note.clinical_session_id && !originalSession) throw Object.assign(new Error('The linked encounter is unavailable.'),{status:409});
     if (!note.provider_signed_at) originalSession = await withBookedServiceLocation(originalSession, parseObject(note.metadata_json));
-    const approvedContext = await getApprovedClinicalContext({note,session:originalSession || {}});
+    let approvedContext;
+    let historyHold = false;
+    try {
+      approvedContext = await getApprovedClinicalContext({ note, session: originalSession || {} });
+    } catch (error) {
+      if (!note.provider_signed_at || error.code !== 'SIGNED_NOTE_HISTORY_UNINITIALIZED') throw error;
+      // Display the stored chart original explicitly. Claim and revision actions still require a verified head.
+      historyHold = true;
+      approvedContext = { note, session: originalSession || {}, version: null };
+    }
     note = approvedContext.note;
-    const versions = note.provider_signed_at ? await getRevisionSummary({noteId:note.id,agencyId:note.agency_id}) : null;
+    const versions = note.provider_signed_at && !historyHold ? await getRevisionSummary({noteId:note.id,agencyId:note.agency_id}) : null;
     const signingToken = note.provider_signed_at ? null : clinicalNoteSnapshotHash(note,originalSession || {});
 
     let plain = maybeDecryptNotePayload(note.note_payload);
@@ -2015,13 +2024,14 @@ export const getClinicalNoteById = async (req, res, next) => {
         agencyId: note.agency_id,
         clientId: note.client_id,
         clientName,
-        canSuperviseReview,
+        historyHold,
+        canSuperviseReview: canSuperviseReview && !historyHold,
         submissionReview,
         reviewProviderId: noteServiceProviderId(note),
         coveringAuthority,
         coveringAttestation: note.provider_signed_at && note.covering_rendered_by_user_id ? coveringSignature?.attestation?.covering || null : null,
         canSignClinicalNote: clinicalSigner && !note.provider_signed_at && !note.covering_rendered_by_user_id && Number(note.created_by_user_id)===Number(req.user.id),
-        canSignAddendum: clinicalSigner && !!note.provider_signed_at && (canSuperviseReview || Number(note.provider_signed_by_user_id || note.created_by_user_id)===Number(req.user.id)),
+        canSignAddendum: !historyHold && clinicalSigner && !!note.provider_signed_at && (canSuperviseReview || Number(note.provider_signed_by_user_id || note.created_by_user_id)===Number(req.user.id)),
         signingToken,
         clinicalVersion: approvedContext.version,
         contentHash: note.clinical_version_content_hash || note.content_hash || null,
