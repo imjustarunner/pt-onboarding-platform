@@ -137,7 +137,8 @@ export const getClientInsuranceCard = async (req, res, next) => {
     if (!clientId) return res.status(400).json({ error: { message: 'Invalid client id' } });
 
     const slot = String(req.query.slot || '').trim().toLowerCase();
-    if (!INSURANCE_CARD_SLOTS.has(slot)) {
+    const listing = req.query.view === 'documents';
+    if (!listing && !INSURANCE_CARD_SLOTS.has(slot)) {
       return res.status(400).json({ error: { message: 'Invalid slot (expected primary_front, primary_back, secondary_front, secondary_back)' } });
     }
 
@@ -153,6 +154,21 @@ export const getClientInsuranceCard = async (req, res, next) => {
     const agencyId = Number(clientRows[0]?.agency_id);
     await requireCardBillingStaff(req.user, agencyId);
     if (userRole === 'support') await requireClientAccountSupport(req.user, clientId, agencyId);
+    if (listing) {
+      const [profiles] = await pool.execute(
+        'SELECT p.* FROM guardian_insurance_profiles p WHERE p.agency_id=? AND (p.client_id=? OR EXISTS (SELECT 1 FROM guardian_insurance_clients g WHERE g.profile_id=p.id AND g.agency_id=p.agency_id AND g.client_id=?)) ORDER BY p.id',
+        [agencyId, clientId, clientId]
+      );
+      const documents = [];
+      for (const row of profiles) {
+        const profile = decodeInsuranceProfile(row);
+        for (const side of INSURANCE_CARD_SLOTS) {
+          if (profile?.[cardUrlKey(side)] || profile?.[side + '_url']) documents.push({ profileId: row.id, slot: side });
+        }
+      }
+      await logClientAccess(req, clientId, 'view_insurance_card_list');
+      return res.set('Cache-Control', 'no-store').json({ documents });
+    }
     const coverage = await readClientInsurance(clientId, agencyId);
     const profileId = Number(req.query.profileId || coverage?.profileId || 0);
     if (!profileId) return res.status(404).json({ error: { message: 'No assigned insurance card evidence for this client' } });

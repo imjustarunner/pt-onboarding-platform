@@ -56,7 +56,7 @@ import ClinicalDiagnosisSearch from './ClinicalDiagnosisSearch.vue';
 import ClientChartMedicationFields from './ClientChartMedicationFields.vue';
 
 const props = defineProps({
-  agencyId: [Number, String], clientId: [Number, String], presentingProblem: String, disabled: Boolean,
+  agencyId: [Number, String], clientId: [Number, String], presentingProblem: String, presentingProblemOverride: String, disabled: Boolean,
   mode: { type: String, default: 'presentingProblem' },
   noteScoped:Boolean, chartSet:Boolean, staged:Object, encounterRows:Array, dateOfService: String, filterDiagnoses: Function, peerSave: Object, medicationFallback: Object, diagnosisFallback: Array
 });
@@ -66,6 +66,7 @@ const emptyMedications = () => ({ items: [], commentsHtml: '' });
 const busy = ref(false), loaded = ref(false), conflict = ref(false), problem = ref(''), diagnoses = ref([]), medications = ref(emptyMedications());
 const query = ref(''), revision = ref(0), error = ref(''), notice = ref('');
 const baseline = ref(null);
+const savedPresentingProblem = ref('');
 const sourceOnly=ref(false), newerSet=ref(null), rebasePending=ref(false);
 const removals=ref([]), publish=ref(false), baseFingerprint=ref('');
 function removeDiagnosis(index) {
@@ -106,9 +107,9 @@ watch(dirty, value => emit('dirty', value));
 watch(() => props.peerSave, value => {
   if (loaded.value && !dirty.value && value?.field !== props.mode && Number(value?.revision) > revision.value) revision.value = Number(value.revision);
 });
-watch(() => props.presentingProblem, value => {
+watch(() => [props.presentingProblem, props.presentingProblemOverride], ([value, override]) => {
   if (props.mode !== 'presentingProblem' || dirty.value) return;
-  problem.value = value || '';
+  problem.value = override ?? (savedPresentingProblem.value || value || '');
   baseline.value = JSON.stringify(problem.value);
 });
 
@@ -116,7 +117,8 @@ function apply(data) {
   sourceOnly.value=props.chartSet && data.diagnoses?.some(row => !row.id);
   newerSet.value=null; rebasePending.value=false;
   revision.value = Number(data.revision) || 0;
-  problem.value = data.presentingProblem ?? props.presentingProblem ?? '';
+  savedPresentingProblem.value = data.presentingProblem || '';
+  problem.value = props.presentingProblemOverride ?? (savedPresentingProblem.value || props.presentingProblem || '');
   const staged = props.noteScoped && props.staged?.clientId===Number(props.clientId) ? props.staged : null;
   baseFingerprint.value = staged?.baseFingerprint || data.baseFingerprint || '';
   if (staged) {
@@ -162,7 +164,8 @@ watch(() => [props.agencyId, props.clientId, props.mode], () => {
   loaded.value = false;
   notice.value = '';
   query.value = '';
-  problem.value = props.presentingProblem || '';
+  savedPresentingProblem.value = '';
+  problem.value = props.presentingProblemOverride ?? (props.presentingProblem || '');
   diagnoses.value = [];
   medications.value = emptyMedications();
   baseline.value = JSON.stringify(current.value);

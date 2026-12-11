@@ -337,18 +337,23 @@
           <dt>{{ note.providerReview ? 'Provider review' : 'Provider signed' }}</dt>
           <dd>{{ note.providerReview ? `Reviewed ${formatTimestamp(note.providerReview.reviewedAt)}` : note.providerSignedAt ? formatTimestamp(note.providerSignedAt) : 'Not signed' }}</dd>
         </div>
-        <div>
+        <div v-if="note.supervisorCosignedAt || note.needsSupervisorCosign || amendmentPending">
           <dt>Supervisor cosign</dt>
           <dd>{{ amendmentPending ? 'Awaiting amendment sign-off' : note.supervisorCosignedAt ? formatTimestamp(note.supervisorCosignedAt) : (note.needsSupervisorCosign ? 'Awaiting' : '—') }}</dd>
         </div>
         <div>
-          <dt>Billing NPI</dt>
-          <dd>{{ note.linkedClaim?.billingNpi || 'Not on claim' }}</dd>
+          <dt>Billing NPI on claim</dt>
+          <dd>{{ note.linkedClaim?.billingNpi || (note.claimLookupUnavailable ? 'Unavailable' : 'Not recorded on a claim') }}</dd>
         </div>
         <div>
           <dt>Rendering NPI on claim</dt>
-          <dd>{{ note.linkedClaim?.renderingNpi || 'Not on claim' }}</dd>
+          <dd>{{ note.linkedClaim?.renderingNpi || (note.claimLookupUnavailable ? 'Unavailable' : 'Not recorded on a claim') }}</dd>
         </div>
+        <div v-if="note.claimConfiguration && !note.linkedClaim?.billingNpi"><dt>Currently configured billing NPI</dt><dd>{{ note.claimConfiguration.billingNpi || 'Unresolved' }}</dd></div>
+        <div v-if="note.claimConfiguration && !note.linkedClaim?.renderingNpi"><dt>Currently configured rendering NPI</dt><dd>{{ note.claimConfiguration.renderingNpi || 'Unresolved' }}</dd></div>
+        <div v-if="note.effectiveServiceDetails?.locationAddress"><dt>Documented service address</dt><dd>{{ note.effectiveServiceDetails.locationAddress }}</dd></div>
+        <div><dt>Documented service location</dt><dd>{{ locationDisplay || 'Not recorded' }}</dd></div>
+        <div><dt>Documented place of service</dt><dd>{{ note.effectiveServiceDetails?.placeOfService || note.sessionTiming?.placeOfService || 'Not recorded' }}</dd></div>
         <div>
           <dt>Claim status</dt>
           <dd>{{ claimStatusLabel }}</dd>
@@ -504,6 +509,7 @@ const canAmendBilling = computed(() => canAccessMedicalBilling(authStore.user, p
 const canOpenClaim = canAmendBilling;
 
 const claimStatusLabel = computed(() => {
+  if (props.note?.claimLookupUnavailable) return 'Claim details unavailable';
   if (props.note?.linkedClaim?.statusLabel) return props.note.linkedClaim.statusLabel;
   return props.note?.linkedClaim ? 'Waiting' : 'No claim yet';
 });

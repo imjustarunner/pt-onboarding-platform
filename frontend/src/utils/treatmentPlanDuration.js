@@ -4,6 +4,23 @@ const DURATION_PRESETS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24, 36];
 
 export { DURATION_PRESETS };
 
+export function objectiveDurationMonths(objective, effectiveDate) {
+  const stored = Number(objective.durationMonths ?? objective.duration_months);
+  if (stored > 0 && Number.isInteger(stored)) return stored;
+  const target = String(objective.projectedCompletion || objective.projected_completion || '').slice(0, 10);
+  const deadline = String(objective.objectiveText || objective.objective_text || '').match(
+    /\b(?:within|over the next|by the end of|in the next)\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+months?\b/ig
+  );
+  const words = 'one two three four five six seven eight nine ten eleven twelve'.split(' ');
+  if (deadline?.length === 1) {
+    const value = deadline[0].toLowerCase().split(/\s+/).at(-2);
+    const months = Number(value) || words.indexOf(value) + 1;
+    if (DURATION_PRESETS.includes(months) && (!target || !effectiveDate || completionDateFromDurationMonths(months, effectiveDate) === target)) return months;
+  }
+  if (deadline?.length || !effectiveDate || !target) return null;
+  return DURATION_PRESETS.find(months => completionDateFromDurationMonths(months, effectiveDate) === target) ?? null;
+}
+
 export function projectedDurationMonths(text) {
   const match = String(text || '').trim().match(/^(\d{1,2})\s*months?\.?$/i);
   const months = Number(match?.[1]);

@@ -1,3 +1,4 @@
+import { packetPreparationFingerprint } from './intakeDraftReview.service.js';
 /**
  * After a school/office digital enrollment packet finalizes, asynchronously
  * create a full sectioned intake draft + linked Treatment Plan Draft on chart.
@@ -417,6 +418,13 @@ export async function bootstrapIntakeAndPlanFromPacket({
     noteBodyEnc,
     noteSectionsJsonEnc,
     suggestedDxJson: suggestedDx ? JSON.stringify(suggestedDx) : null,
+    sessionContextEnc: maybeEncryptNotePayload(JSON.stringify({
+      source: INTAKE_PACKET_BOOTSTRAP_TOOL,
+      originalDraftFingerprint: packetPreparationFingerprint({
+        service_code: serviceCode, tool_id: toolId, scrubbed_input_enc: scrubbedInputEnc, note_body_enc: noteBodyEnc,
+        note_sections_json_enc: noteSectionsJsonEnc, suggested_dx_json: suggestedDx
+      })
+    })),
     intakeSubmissionId: resolvedSubmissionId || safeInt(submissionId)
   });
 

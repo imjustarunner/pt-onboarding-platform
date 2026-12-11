@@ -21,7 +21,7 @@ export async function getClientCareInsuranceLabels(req,res,next){try{
  const insurance=await readClientInsurance(client.id,client.agency_id);
  const policies=['primary','secondary'].filter(slot=>insurance?.[slot]?.insurerName).map(slot=>{
   const policy=insurance[slot],programType=['commercial','medicaid','tricare','medicare'].includes(policy.programType)?policy.programType:policyIsMedicaid(policy)?'medicaid':'unknown';
-  return {insurerName:policy.insurerName,programType};
+  return {slot,insurerName:policy.insurerName,programType};
  });
  await logClientAccess(req,client.id,'view_care_insurance_labels');
  const serviceDate=req.query?.serviceDate;

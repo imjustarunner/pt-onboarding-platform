@@ -1,5 +1,5 @@
 <template>
-  <details class="plan-dx-help">
+  <details class="plan-dx-help" @toggle="seedFindings">
     <summary>Draft justification with Narriva</summary>
     <label>Source reviewed
       <select v-model="source" :disabled="busy">
@@ -36,7 +36,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue';
 import api from '../../services/api';
 
-const props = defineProps({ agencyId: [Number,String], clientId: [Number,String], code:{type:String,required:true}, effectiveDate:String });
+const props = defineProps({ agencyId: [Number,String], clientId: [Number,String], code:{type:String,required:true}, effectiveDate:String, intake:Boolean, presentingProblem:String, justification:String });
 const emit = defineEmits(['apply']);
 const source = ref('');
 const facts = ref('');
@@ -46,6 +46,17 @@ const error = ref('');
 const busy = ref(false);
 let version = 0;
 let request;
+function seedFindings(event) {
+  if (!props.intake || !event.target.open || facts.value) return;
+  source.value = 'clinical_findings';
+  facts.value = [props.justification, props.presentingProblem].filter(Boolean).join('\n\n');
+}
+watch(() => [props.agencyId, props.clientId, props.code], () => {
+  facts.value = ''; source.value = '';
+});
+watch(() => [props.justification, props.presentingProblem], () => {
+  if (props.intake) { version++; request?.abort(); busy.value = false; facts.value = ''; preview.value = null; text.value = ''; }
+});
 
 watch(() => [props.agencyId, props.clientId, props.code, props.effectiveDate, source.value, facts.value], () => {
   version++;
@@ -64,7 +75,7 @@ async function draft() {
   error.value = '';
   preview.value = null;
   try {
-    const { data } = await api.post('/medical-billing/treatment-plans/diagnosis-justification', {
+    const { data } = await api.post(props.intake ? '/medical-billing/intakes/diagnosis-justification' : '/medical-billing/treatment-plans/diagnosis-justification', {
       agencyId: Number(props.agencyId), clientId: Number(props.clientId),
       icd10Code: props.code, effectiveDate: props.effectiveDate, source: source.value, evidence: facts.value.trim()
     }, { skipGlobalLoading:true, signal:request.signal });

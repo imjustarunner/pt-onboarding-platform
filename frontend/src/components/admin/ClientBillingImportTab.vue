@@ -10,6 +10,7 @@
       </button>
     </div>
 
+    <ClientChartClaims :agency-id="agencyId" :client-id="clientId" />
     <ClientScreeningWork :agency-id="agencyId" :client-id="clientId" />
 
     <p v-if="error" class="cc-enc-error">{{ error }}</p>
@@ -161,6 +162,7 @@
 </template>
 
 <script setup>
+import ClientChartClaims from '../billing/ClientChartClaims.vue';
 import ClientScreeningWork from './ClientScreeningWork.vue';
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';

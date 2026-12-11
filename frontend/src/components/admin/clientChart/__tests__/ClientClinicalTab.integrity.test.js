@@ -30,6 +30,16 @@ describe('chart summary source integration', () => {
     expect(wrapper.text()).toContain('Chart medication information could not be loaded');
     expect(wrapper.text()).not.toContain('No allergies, medications, or pharmacy on file.'); wrapper.unmount();
   });
+  it('retains the independently authorized current diagnosis when enrollment responses are restricted', async () => {
+    api.get.mockImplementation(path => {
+      if (path.endsWith('/clinical-responses')) return Promise.reject(new Error('Enrollment restricted'));
+      if (path.endsWith('/chart')) return Promise.resolve({data:{diagnoses:[{icd10_code:'F41.8',description:'Synthetic chart diagnosis'}]}});
+      return Promise.resolve(blank);
+    });
+    const wrapper = mount(ClientClinicalTab, { props }); await flushPromises();
+    expect(wrapper.get('[aria-label="Current diagnoses"]').text()).toContain('F41.8 Synthetic chart diagnosis');
+    wrapper.unmount();
+  });
   it('never applies patient A medication results to patient B after navigation', async () => {
     const late = deferred();
     api.get.mockImplementation(path => {

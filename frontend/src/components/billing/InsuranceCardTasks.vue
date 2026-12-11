@@ -1,5 +1,13 @@
 <template>
-  <section class="card-tasks" aria-label="Insurance card follow-up">
+  <section class="card-tasks" :aria-label="documentsOnly ? 'Filed insurance cards' : 'Insurance card follow-up'">
+    <template v-if="documentsOnly">
+      <h4>Insurance cards</h4>
+      <p v-if="loading" role="status">Loading card list…</p>
+      <p v-else-if="error" role="alert">{{ error }} <button type="button" @click="load()">Retry</button></p>
+      <p v-else-if="!rows.length">No card images available to you for this client.</p>
+      <button v-for="doc in rows" :key="doc.profileId + doc.slot" type="button" @click="view(doc, doc.slot)">{{ slotLabel(doc.slot) }} · View</button>
+    </template>
+    <template v-else>
     <header><div><h3>{{ staff ? 'Insurance card follow-up' : 'Insurance cards' }}</h3><p>{{staff?'Review received cards and route missing details to the family.':'Upload or view your insurance card here. Medicaid cards are not needed.'}}</p></div><div class="actions"><button v-if="collapsed && cardReviewOpen" type="button" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? 'Hide insurance cards' : `Review insurance cards (${shown.length})` }}</button><button type="button" :disabled="busy || loading" @click="load()">Refresh</button></div></header>
     <p v-if="staff && !cardReviewOpen">Insurance card images are limited to the designated review team. Billing access does not open those cards.</p>
     <p v-if="staff && team.length">Assigned review team · {{ team.join(', ') }}</p>
@@ -54,6 +62,7 @@
     <div v-if="staff" class="actions"><button v-if="after" :disabled="loading" @click="after=0;load()">First page</button><button v-if="nextAfter" :disabled="loading" @click="after=nextAfter;load()">Next policies</button></div>
     <InsuranceEmailReview v-if="emailReview" :task="emailReview" @done="emailReview=null;load()" />
     </div>
+    </template>
     <Teleport to="body"><div v-if="preview" class="card-preview-overlay" @click.self="clearPreview"><section ref="previewDialog" class="preview" role="dialog" aria-modal="true" aria-labelledby="insurance-preview-title" tabindex="-1" @keydown="previewKeydown"><header><h3 id="insurance-preview-title">{{ preview.label }}</h3><button type="button" @click="clearPreview">Close card preview</button></header><p v-if="preview.loading" role="status">Loading private insurance card…</p><p v-else-if="preview.error" role="alert">{{ preview.error }}</p><template v-else><img v-if="preview.type.startsWith('image/')" :src="preview.url" :alt="preview.label" @error="preview.error = 'This image could not be displayed. Close the preview and try again.'" /><PdfPreview v-else :key="preview.url" :pdf-url="preview.url" @preview-error="preview.error='This PDF could not be displayed. Request a replacement for this side.'" /></template></section></div></Teleport>
   </section>
 </template>
@@ -74,7 +83,7 @@ async function readReport(){
  finally{if(id===props.agencyId)reportBusy.value=false;}
 }
 const team=ref([]),editing=ref(null),editingDirty=ref(false);
-const props=defineProps({agencyId:[String,Number],clientId:[String,Number],staff:Boolean,collapsed:Boolean,readOnly:Boolean,profileId:[String,Number],ticketId:[String,Number],receivedFirst:Boolean});
+const props=defineProps({agencyId:[String,Number],clientId:[String,Number],staff:Boolean,collapsed:Boolean,documentsOnly:Boolean,readOnly:Boolean,profileId:[String,Number],ticketId:[String,Number],receivedFirst:Boolean});
 const rows=ref([]),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),emailReview=ref(null),filter=ref(props.ticketId?'all':props.receivedFirst?'received':'actionable'),reasons=ref({}),replacements=ref({}),preview=ref(null),after=ref(0),nextAfter=ref(null),cardReviewOpen=ref(true);
 const expanded=ref(!props.collapsed),previewDialog=ref(null);
 let generation=0,previewGeneration=0,previewFocus=null;
@@ -88,12 +97,18 @@ const reasonReady=task=>!!reasons.value[task.profileId]?.trim() && !(editingDirt
 const message=e=>e.response?.data?.error?.message||e.response?.data?.message||'The insurance request could not be completed. Please try again.';
 function clearPreview(){previewGeneration++;if(preview.value?.url)URL.revokeObjectURL(preview.value.url);preview.value=null;if(previewFocus?.isConnected)previewFocus.focus();previewFocus=null;}
 function previewKeydown(event){if(event.key==='Escape'){event.preventDefault();clearPreview();return;}if(event.key!=='Tab')return;const controls=[...previewDialog.value.querySelectorAll('button,a[href],iframe')];const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===previewDialog.value)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}
-async function load(){const current=++generation;error.value='';clearPreview();if(!props.agencyId)return;loading.value=true;try{const {data}=await api.get(`${base}${props.staff?'/staff/workspace':''}`,{params:params()});if(current!==generation)return;cardReviewOpen.value=!props.staff||(data.canReview??data.enabled)!==false;team.value=data.team||[];const tasks=props.staff?data.rows:data.tasks;if(!Array.isArray(tasks))throw new Error('Invalid task response');rows.value=tasks;nextAfter.value=data.nextAfter||null;replacements.value=Object.fromEntries(rows.value.map(t=>[t.profileId,[]]));}catch(e){if(current===generation){rows.value=[];error.value=message(e);}}finally{if(current===generation)loading.value=false;}}
+async function load(){const current=++generation;error.value='';clearPreview();if(!props.agencyId)return;loading.value=true;try{
+  if(props.documentsOnly){
+    const response=await api.get(`/clients/${props.clientId}/insurance-card`,{params:{view:'documents'},skipGlobalLoading:true});
+    if(current===generation)rows.value=response.data.documents;
+    return;
+  }
+  const {data}=await api.get(`${base}${props.staff?'/staff/workspace':''}`,{params:params()});if(current!==generation)return;cardReviewOpen.value=!props.staff||(data.canReview??data.enabled)!==false;team.value=data.team||[];const tasks=props.staff?data.rows:data.tasks;if(!Array.isArray(tasks))throw new Error('Invalid task response');rows.value=tasks;nextAfter.value=data.nextAfter||null;replacements.value=Object.fromEntries(rows.value.map(t=>[t.profileId,[]]));}catch(e){if(current===generation){rows.value=[];error.value=props.documentsOnly && e.response?.status===403 ? "Insurance card images are available to the designated review team." : message(e);}}finally{if(current===generation)loading.value=false;}}
 async function perform(fn,success){if(busy.value)return;const current=generation;busy.value=true;error.value='';notice.value='';try{await fn();if(current!==generation)return;notice.value=success;await load();emit('updated');}catch(e){if(current===generation)error.value=message(e);}finally{busy.value=false;}}
 function act(task,action,extra={}){return perform(()=>api.post(`${base}${props.staff?'/staff':''}/${task.profileId}/action`,{agencyId:props.agencyId,cycle:task.cycle,...(props.staff?{version:task.version}:{}),action,reason:reasons.value[task.profileId],...extra}),'Insurance request updated.');}
 function upload(task,slot,event){const file=event.target.files?.[0];event.target.value='';if(!file)return;if(file.size>10*1024*1024){error.value='Choose a file no larger than 10 MB.';return;}const form=new FormData();form.append('file',file);form.append('slot',slot);form.append('cycle',task.cycle);return perform(()=>api.post(`${base}/${task.profileId}/upload`,form,{params:{agencyId:props.agencyId},headers:{'Content-Type':'multipart/form-data'}}),'Card side uploaded securely.');}
-async function view(task,slot){const current=generation;clearPreview();const request=previewGeneration;previewFocus=document.activeElement;error.value='';preview.value={loading:true,label:slotLabel(slot)};await nextTick();previewDialog.value?.focus();try{const {data}=await api.get(`${base}${props.staff?'/staff':''}/${task.profileId}/file/${slot}`,{params:{agencyId:props.agencyId},responseType:'blob',skipGlobalLoading:true});if(current!==generation||request!==previewGeneration)return;if(!(data instanceof Blob)||!data.size)throw new Error('The saved card is empty or unavailable. Ask billing to review the upload.');const type=await cardMime(data);if(current!==generation||request!==previewGeneration)return;preview.value={url:URL.createObjectURL(data.type===type?data:new Blob([data],{type})),type,label:slotLabel(slot),loading:false};}catch(e){if(current===generation&&request===previewGeneration)preview.value={label:slotLabel(slot),loading:false,error:e.response?message(e):e.message||message(e)};}}
-watch(()=>[props.agencyId,props.clientId,props.staff,props.profileId,props.ticketId],()=>{after.value=0;nextAfter.value=null;rows.value=[];editing.value=null;editingDirty.value=false;report.value=null;reportBusy.value=false;reportError.value='';team.value=[];emailReview.value=null;reasons.value={};notice.value='';expanded.value=!props.collapsed;void load();},{immediate:true});
+async function view(task,slot){const current=generation;clearPreview();const request=previewGeneration;previewFocus=document.activeElement;error.value='';preview.value={loading:true,label:slotLabel(slot)};await nextTick();previewDialog.value?.focus();try{const {data}=await api.get(props.documentsOnly ? `/clients/${props.clientId}/insurance-card` : `${base}${props.staff?'/staff':''}/${task.profileId}/file/${slot}`,{params:props.documentsOnly ? {slot,profileId:task.profileId} : {agencyId:props.agencyId},responseType:'blob',skipGlobalLoading:true});if(current!==generation||request!==previewGeneration)return;if(!(data instanceof Blob)||!data.size)throw new Error('The saved card is empty or unavailable. Ask billing to review the upload.');const type=await cardMime(data);if(current!==generation||request!==previewGeneration)return;preview.value={url:URL.createObjectURL(data.type===type?data:new Blob([data],{type})),type,label:slotLabel(slot),loading:false};}catch(e){if(current===generation&&request===previewGeneration)preview.value={label:slotLabel(slot),loading:false,error:e.response?message(e):e.message||message(e)};}}
+watch(()=>[props.agencyId,props.clientId,props.staff,props.profileId,props.ticketId,props.documentsOnly],()=>{after.value=0;nextAfter.value=null;rows.value=[];editing.value=null;editingDirty.value=false;report.value=null;reportBusy.value=false;reportError.value='';team.value=[];emailReview.value=null;reasons.value={};notice.value='';expanded.value=!props.collapsed;void load();},{immediate:true});
 onBeforeUnmount(()=>{generation++;clearPreview();});
 </script>
 <style scoped>
