@@ -24,10 +24,12 @@
   </div>
 </template>
 <script setup>
-import PlanDiagnosisJustification from './PlanDiagnosisJustification.vue';
+import { defineAsyncComponent } from 'vue';
 import ClinicalEventMonth from './ClinicalEventMonth.vue';
 import { diagnosisEventMonth, diagnosesMissingEventMonth } from '../../utils/noteAidIntakeIntegration.js';
 import NarrivaDiagnosticCriteria from './NarrivaDiagnosticCriteria.vue';
+
+const PlanDiagnosisJustification = defineAsyncComponent(() => import('./PlanDiagnosisJustification.vue'));
 const props=defineProps({modelValue:{type:Array,default:()=>[]},disabled:Boolean,allowRemoval:Boolean,eventMonthEditable:Boolean,criteriaContext:Object,dateOfService:String});
 const emit=defineEmits(['update:modelValue']);
 const diagnosisCode=diagnosis=>diagnosis.icd10_code || diagnosis.icd10Code || diagnosis.code || '';
