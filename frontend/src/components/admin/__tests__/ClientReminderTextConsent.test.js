@@ -227,3 +227,22 @@ it('limits the texting shortcut to the adult client when their own phone is sele
   expect(api.post).toHaveBeenCalledWith('/clients/101/reminder-text-consent', expect.objectContaining({ recipientId: 'client', agencyId: 2 }));
   wrapper.unmount();
 });
+
+it('lets staff email the exact provider-texting agreement to the chart’s own account without recording consent', async () => {
+ const self = {...person,id:56,name:'Adult client',relationship:'self',email:'client@example.test',
+   textChoices:{care:{state:'no_consent',canEnroll:true}}};
+ api.get.mockResolvedValue({data:{...context,recipients:[person,self]}});
+ api.post.mockResolvedValue({data:{status:'queued'}});
+ const wrapper = mount(Component,{props:{clientId:101,agencyId:2,selfOnly:true,requestProviderTexts:true}});
+ await flushPromises();
+ expect(wrapper.text()).not.toContain('Guardian QA');
+ const button = wrapper.findAll('button').find(node=>node.text()==='Email provider-texting agreement');
+ await button.trigger('click');
+ await flushPromises();
+ expect(api.post).toHaveBeenCalledExactlyOnceWith('/clients/101/provider-text-consent-request',{
+   agencyId:2,recipientId:56,expectedEmail:self.email
+ });
+ expect(wrapper.get('.notice').text()).toContain('queued for approval');
+ expect(button.attributes('disabled')).toBeDefined();
+ wrapper.unmount();
+});

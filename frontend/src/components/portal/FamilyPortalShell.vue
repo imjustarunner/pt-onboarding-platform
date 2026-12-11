@@ -1,9 +1,9 @@
 <template>
   <div class="family-portal" :class="{'family-mobile':familyNavigation}" :style="theme">
-    <a class="portal-skip" href="#family-portal-content">{{ ft("Skip to content") }}</a>
+    <a class="portal-skip" :href="`#${idPrefix}-content`">{{ ft("Skip to content") }}</a>
     <header ref="stickyHeader" class="portal-sticky-header">
       <div class="portal-brand-row">
-        <button v-if="!familyNavigation || !isPhone" ref="menuTrigger" class="portal-menu" type="button" :aria-expanded="menuOpen" aria-controls="family-portal-nav" @click="menuOpen = !menuOpen"><span aria-hidden="true">☰</span><span>{{ menuOpen ? ft('Close') : ft('Menu') }}</span></button>
+        <button v-if="!familyNavigation || !isPhone" ref="menuTrigger" class="portal-menu" type="button" :aria-expanded="menuOpen" :aria-controls="`${idPrefix}-nav`" @click="menuOpen = !menuOpen"><span aria-hidden="true">☰</span><span>{{ menuOpen ? ft('Close') : ft('Menu') }}</span></button>
         <div class="portal-brand" :class="{ 'portal-brand--symbol': logoIsSymbol }">
           <img v-if="logoUrl && !logoFailed" :src="logoUrl" :alt="logoIsSymbol ? '' : `${brandName} logo`" @error="logoFailed = true" />
           <div><strong>{{ brandName || ft('Your portal') }}</strong><small v-if="brandSubtitle">{{ brandSubtitle }}</small></div>
@@ -18,7 +18,7 @@
     <button v-if="menuOpen" class="portal-menu-backdrop" aria-label="Close menu" @click="menuOpen=false" />
     <aside v-if="!isPhone || menuOpen" ref="menuPanel" :style="theme" :role="isPhone ? 'dialog' : undefined" :aria-modal="isPhone ? true : undefined" :aria-label="isPhone ? ft('Your portal') : undefined" class="portal-sidebar" @keydown="menuKey" :class="{ 'portal-sidebar--open': menuOpen }">
       <button v-if="isPhone" class="portal-drawer-close" type="button" @click="menuOpen=false">{{ ft('Close menu') }}</button>
-      <div id="family-portal-nav" class="portal-nav-wrap" :class="{ expanded: menuOpen }" @keydown.esc="menuOpen = false">
+      <div :id="`${idPrefix}-nav`" class="portal-nav-wrap" :class="{ expanded: menuOpen }" @keydown.esc="menuOpen = false">
         <nav :aria-label="ft('Your portal')">
           <template v-for="(item,index) in primaryNavigation" :key="item.key"><h2 v-if="item.group && item.group !== primaryNavigation[index-1]?.group" class="portal-nav-group">{{ item.group }}</h2>
           <button type="button" :class="{ selected: active === item.key }" :aria-current="active === item.key ? 'page' : undefined" @click="navigate(item.key)">
@@ -34,20 +34,20 @@
       </div>
     </aside>
     </Teleport>
-    <main id="family-portal-content" class="portal-main" tabindex="-1">
+    <component :is="embedded ? 'section' : 'main'" :id="`${idPrefix}-content`" class="portal-main" tabindex="-1" :aria-labelledby="`${idPrefix}-title`">
       <header class="portal-topbar">
-        <div><p v-if="eyebrow" class="portal-eyebrow">{{ eyebrow }}</p><h1>{{ title }}</h1><p v-if="subtitle" class="portal-subtitle">{{ subtitle }}</p></div>
+        <div><p v-if="eyebrow" class="portal-eyebrow">{{ eyebrow }}</p><h1 :id="`${idPrefix}-title`">{{ title }}</h1><p v-if="subtitle" class="portal-subtitle">{{ subtitle }}</p></div>
         <button v-if="userName" class="portal-user" type="button" @click="navigate(accountKey)"><span class="portal-avatar">{{ initials(userName) }}</span><span>{{ userName }}</span><span aria-hidden="true">⌄</span></button>
       </header>
       <slot name="toolbar" />
       <slot />
       <slot name="footer" />
-    </main>
+    </component>
     <nav v-if="familyNavigation && isPhone" class="family-bottom-nav" :aria-label="ft('Family navigation')">
       <button v-for="tab in phoneTabs" :key="tab.key" type="button" :aria-current="active === tab.key ? 'page' : undefined" @click="navigate(tab.key)">
         <PortalIcon :name="tab.icon" />{{ ft(tab.label) }}
       </button>
-      <button ref="moreTrigger" type="button" :aria-expanded="menuOpen" aria-controls="family-portal-nav" @click="menuOpen=true">
+      <button ref="moreTrigger" type="button" :aria-expanded="menuOpen" :aria-controls="`${idPrefix}-nav`" @click="menuOpen=true">
         <PortalIcon name="more" />{{ ft('More') }}
       </button>
     </nav>
@@ -59,7 +59,7 @@ const { ft, locale: familyLocale } = useFamilyLocale();
 import { computed, inject, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import PortalIcon from './PortalIcon.vue';
 import { portalTheme } from '../../utils/familyPortalTheme';
-const props = defineProps({ agencyName: String, agencyLogo: String, brandName: String, brandSubtitle: String, logoUrl: String, logoIsSymbol: Boolean, learning: Boolean, testEnvironment: Boolean, primaryColor: String, title: String, subtitle: String, eyebrow: String, userName: String, familyNavigation: Boolean, navigation: { type: Array, default: () => [] }, active: String, supportKey: { type: String, default: 'messages' }, accountKey: { type: String, default: 'account' } });
+const props = defineProps({ embedded: Boolean, idPrefix: {type:String, default:'family-portal'}, agencyName: String, agencyLogo: String, brandName: String, brandSubtitle: String, logoUrl: String, logoIsSymbol: Boolean, learning: Boolean, testEnvironment: Boolean, primaryColor: String, title: String, subtitle: String, eyebrow: String, userName: String, familyNavigation: Boolean, navigation: { type: Array, default: () => [] }, active: String, supportKey: { type: String, default: 'messages' }, accountKey: { type: String, default: 'account' } });
 const moreTrigger = ref(null);
 const phoneTabs = computed(() => [
   {key:'family',label:'Home',icon:'dashboard'},

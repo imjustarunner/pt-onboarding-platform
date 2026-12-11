@@ -1,10 +1,11 @@
 <script setup>
-import {computed,nextTick,ref,watch,onBeforeUnmount} from 'vue';
-import api from '../../services/api';
+import {computed,inject,nextTick,ref,watch,onBeforeUnmount} from 'vue';
+import baseApi from '../../services/api';
+const api = inject('portalReadApi', baseApi);
 import GuardianSmsFailureEmailPreference from './GuardianSmsFailureEmailPreference.vue';
 import {useFamilyLocale} from '../../composables/useFamilyLocale';
 import {tenantLegalProfiles,canonicalLegalSlug} from '../../content/tenantLegalProfiles';
-const props=defineProps({clientId:[Number,String],agencyId:[Number,String],clientIds:{type:Array,default:()=>[]},textControls:Boolean,hideMessages:Boolean,preferencesOnly:Boolean});
+const props=defineProps({clientId:[Number,String],agencyId:[Number,String],clientIds:{type:Array,default:()=>[]},textControls:Boolean,hideMessages:Boolean,preferencesOnly:Boolean,readOnly:Boolean});
 const emit=defineEmits(['context','messages']);
 const {ft,locale}=useFamilyLocale();
 const context=ref(null),setup=ref(null),loading=ref(false),busy=ref(false),error=ref(''),textError=ref(''),notice=ref('');let sequence=0,requestKey=crypto.randomUUID();
@@ -13,6 +14,7 @@ const phoneLink=computed(()=>phoneHref(contact.value.phone));
 const emailLink=computed(()=>`mailto:${contact.value.email}`);
 const selectedPurpose=ref('');
 const textAgreement=ref(null);
+const providerTextHeading=ref(null);
 const selectedConsent=computed(()=>setup.value?.categoryConsents?.[selectedPurpose.value]);
 const purposeLabel=purpose=>purpose==='care' ? ft('Provider texting') : ft('Appointment reminders & support texting');
 const canOptIn=purpose=>['off','needs_consent','awaiting_review'].includes(status(purpose))
@@ -36,6 +38,10 @@ async function loadText(own){
   const combined=values=>priority.find(value=>values.includes(value));
   setup.value={...rows[0],textConsent:rows.find(r=>r.textConsent)?.textConsent||null,smsStatus:combined(rows.map(r=>r.smsStatus)),
    programStatuses:Object.fromEntries(['reminders','care'].map(p=>[p,combined(rows.map(r=>r.programStatuses?.[p]||r.smsStatus))]))};
+  if (!props.readOnly && props.preferencesOnly && window.location.hash === `#provider-texting-${props.agencyId}`) {
+    await nextTick();
+    if (own === sequence) providerTextHeading.value?.focus();
+  }
   textError.value='';
  }catch{if(own===sequence)textError.value='Texting choices could not be loaded. Your contact numbers are still available.';}
 }
@@ -52,7 +58,7 @@ async function startOptIn(purpose){
  textAgreement.value?.querySelector('h3')?.focus();
 }
 async function update(purpose, enable=false){
- if(busy.value)return;const own=sequence;busy.value=true;textError.value='';notice.value='';
+ if(busy.value || props.readOnly)return;const own=sequence;busy.value=true;textError.value='';notice.value='';
  try{
   const consent=setup.value?.categoryConsents?.[purpose];
   if (enable && !consent) return;
@@ -76,6 +82,7 @@ async function update(purpose, enable=false){
  finally{busy.value=false;}
 }
 async function downloadAgreement(purpose){
+ if (props.readOnly) return;
  const own = sequence;
  busy.value = true;
  textError.value = '';
@@ -115,22 +122,23 @@ watch(()=>[props.agencyId,props.clientId,props.textControls,locale.value,props.c
   <div v-if="textControls && setup" class="text-enrollment">
    <div class="programs">
      <div v-for="purpose in ['reminders','care']" :key="purpose" class="program">
-       <h3>{{ purposeLabel(purpose) }}</h3>
+       <h3 v-if="purpose==='care'" :id="`provider-texting-${agencyId}`" :ref="element => { providerTextHeading = element; }" tabindex="-1">{{ purposeLabel(purpose) }}</h3>
+       <h3 v-else>{{ purposeLabel(purpose) }}</h3>
        <p>{{ statusLabel(purpose) }}</p>
-       <button v-if="status(purpose)==='enrolled'" type="button" :disabled="busy" @click="update(purpose)">
+       <button v-if="!readOnly && status(purpose)==='enrolled'" type="button" :disabled="busy" @click="update(purpose)">
          {{ ft(purpose==='care' ? 'Turn off provider texts only' : 'Turn off reminder & support texts only') }}
        </button>
-       <button v-else-if="canOptIn(purpose)" type="button" :disabled="busy" @click="startOptIn(purpose)">
+       <button v-else-if="!readOnly && canOptIn(purpose)" type="button" :disabled="busy" @click="startOptIn(purpose)">
          {{ ft(purpose==='care' ? 'Opt into provider texting' : 'Opt into appointment texts') }}
        </button>
-       <button v-if="setup.agreementPurposes?.includes(purpose)" type="button" :disabled="busy" @click="downloadAgreement(purpose)">
+       <button v-if="!readOnly && setup.agreementPurposes?.includes(purpose)" type="button" :disabled="busy" @click="downloadAgreement(purpose)">
          {{ ft('Download text agreement') }}
        </button>
      </div>
    </div>
-   <GuardianSmsFailureEmailPreference v-if="typeof setup.failureEmailEnabled === 'boolean'" :client-id="props.clientId"
+   <GuardianSmsFailureEmailPreference v-if="!readOnly && typeof setup.failureEmailEnabled === 'boolean'" :client-id="props.clientId"
      :agency-id="props.agencyId" :enabled="setup.failureEmailEnabled" @updated="setup.failureEmailEnabled = $event" />
-   <p v-if="setup.recipientPhone || setup.textConsent?.phone">{{ spanish ? 'Su teléfono guardado termina en' : 'Your saved phone ends in' }} {{ (setup.recipientPhone || setup.textConsent.phone).slice(-4) }}.</p>
+   <p v-if="setup.phoneLastFour || setup.recipientPhone || setup.textConsent?.phone">{{ spanish ? 'Su teléfono guardado termina en' : 'Your saved phone ends in' }} {{ (setup.phoneLastFour || setup.recipientPhone || setup.textConsent.phone).slice(-4) }}.</p>
    <form v-if="selectedConsent" ref="textAgreement" class="text-agreement" @submit.prevent="update(selectedPurpose,true)">
      <h3 tabindex="-1" class="agreement-heading">{{ purposeLabel(selectedPurpose) }}</h3>
      <p>{{ selectedConsent.disclosure }}</p>

@@ -5,7 +5,7 @@ import api from '../../../services/api';
 import Overview from '../ClientPortalOverview.vue';
 const props={client:{id:7,full_name:'Fictional Client'},agency:{id:2,name:'Practice'},actor:{id:1,role:'super_admin'}};
 const accounts=[{id:10,name:'Parent One',relationship:'Parent',available:true,lastLogin:'2026-11-04T10:00:00Z'},{id:11,name:'Parent Two',relationship:'Parent',available:true}];
-const global={stubs:{ClientUpdateModal:{props:{clientId:Number,agencyId:Number,clinicalMode:String},template:'<aside class="inline-document-assignment">Select documents and forms</aside>'},PortalAccountPreview:{props:['account'],template:'<aside class="preview">{{account.name}}</aside>'}}};
+const global={stubs:{ClientUpdateModal:{props:{clientId:Number,agencyId:Number,clinicalMode:String},template:'<aside class="inline-document-assignment">Select documents and forms</aside>'},RouterLink:{props:['to'],template:'<a :href="to"><slot /></a>'},PortalAccountPreview:{props:['account'],template:'<aside class="preview">{{account.name}}</aside>'}}};
 beforeEach(()=>{vi.clearAllMocks();api.get.mockResolvedValue({data:{accounts}});});
 it('starts with an overview and sharing actions, then supports either parent or both',async()=>{
  const w=mount(Overview,{props,global});await flushPromises();expect(w.findAll('.preview')).toHaveLength(0);expect(w.text()).toContain('Linked portal accounts');expect(w.text()).toContain('Parent One');
@@ -56,4 +56,43 @@ it('keeps the assignment workspace open when the same client is refreshed',async
  expect(w.find('.inline-document-assignment').exists()).toBe(true);
  await w.setProps({client:{id:8,full_name:'Other client'}});await flushPromises();
  expect(w.find('.inline-document-assignment').exists()).toBe(false);w.unmount();
+});
+
+it('opens an established adult account directly into its portal, with access and texting available from the toolbar', async () => {
+ api.get.mockImplementation(async url => ({data:url.endsWith('/guardians')
+   ? [{ guardian_user_id: 12, relationship_type: 'self', access_enabled: 1 }]
+   : {accounts:[
+       {id:12,name:'Fictional Client',role:'client_guardian',relationship:'Client',relationshipType:'self',available:true,passwordSetupStatus:'password_set'},
+       ...accounts
+     ]}}));
+ const wrapper=mount(Overview,{props:{...props,dependent:false,portalSetup:{state:'active'}},
+   slots:{notifications:'<p>Provider texting for this client</p>'},
+   global});
+ await flushPromises();
+ expect(wrapper.get('.preview').text()).toBe('Fictional Client');
+ const controls=wrapper.get('[aria-label="Client portal workspace"]');
+ await controls.findAll('button').find(button=>button.text()==='Access & account').trigger('click');
+ await flushPromises();
+ expect(wrapper.text()).toContain('The client has an established personal account.');
+ expect(wrapper.text()).toContain('Portal access for this client');
+ expect(wrapper.text()).toContain('Open client account');
+ expect(wrapper.text()).not.toContain('Invite client to their own portal');
+ expect(wrapper.text()).not.toContain('Parent One');
+ await controls.findAll('button').find(button=>button.text()==='Texting & notifications').trigger('click');
+ expect(wrapper.text()).toContain('Provider texting for this client');
+ wrapper.unmount();
+});
+
+it('keeps setup invitations available for an adult account with pending password setup', async () => {
+ api.get.mockImplementation(async url => ({data:url.endsWith('/guardians')
+   ? [{guardian_user_id:12,relationship_type:'self',email:'adult@example.test',access_enabled:1}]
+   : url.endsWith('/accounts')
+     ? {accounts:[{id:12,relationshipType:'self',available:true,passwordSetupStatus:'setup_link_pending'}]}
+     : {client:{id:7,full_name:'Fictional Client',email:'adult@example.test'}}}));
+ const wrapper=mount(Overview,{props:{...props,dependent:false,portalSetup:{state:'prepared'}},global});
+ await flushPromises();
+ expect(wrapper.find('.preview').exists()).toBe(false);
+ expect(wrapper.text()).toContain('Send a setup invitation for the linked account.');
+ expect(wrapper.text()).toContain('Invite client to their own portal');
+ wrapper.unmount();
 });

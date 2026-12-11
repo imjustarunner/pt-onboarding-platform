@@ -1426,7 +1426,7 @@ export const getMyClientIntakeSignedDocumentDownloadUrl = async (req, res, next)
     const url = await StorageService.getSignedUrl(doc.signed_pdf_path, 60 * 30);
     const safeName = String(doc.signed_pdf_path || '').split('/').pop() || `intake-doc-${documentId}.pdf`;
     const { logAuditEvent } = await import('../services/auditEvent.service.js');
-    await logAuditEvent(req, {actionType:'guardian_signed_document_accessed', agencyId:doc.agency_id || null,
+    await logAuditEvent(req.previewActor ? {...req,user:req.previewActor} : req, {actionType:'guardian_signed_document_accessed', agencyId:doc.agency_id || null,
       targetType:'intake_document', targetId:documentId, metadata:{clientId}});
     res.json({ url, filename: safeName });
   } catch (e) {

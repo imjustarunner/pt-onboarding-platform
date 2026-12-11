@@ -1,8 +1,8 @@
 <template>
   <section class="guardian-appointments" :aria-label="ft('Appointments')">
     <header><h2>{{ ft("Appointments") }}</h2><button type="button" @click="load" :disabled="loading">{{ ft("Refresh") }}</button></header>
-    <GuardianClinicalBooking v-if="!preview" :client-id="clientId" @booked="load" />
-    <p>{{ ft("Your next appointments are shown first. Open an appointment to make a change.") }}</p>
+    <GuardianClinicalBooking v-if="!preview && !readOnly" :client-id="clientId" @booked="load" />
+    <p>{{ ft(readOnly ? "Your next appointments are shown first." : "Your next appointments are shown first. Open an appointment to make a change.") }}</p>
     <aside v-if="schoolAttendance" class="cancellation-suggestion" aria-label="School attendance"><strong>School attendance · {{ schoolAttendance.year }}</strong><p>{{ schoolAttendance.count }} of 3</p><p>{{ schoolAttendance.message }}</p></aside>
     <aside v-if="attendance && !schoolAttendance" class="cancellation-suggestion" aria-label="Medicaid attendance policy">
       <strong>{{ ft('Medicaid attendance') }} · {{ attendance.year }}</strong>
@@ -13,8 +13,8 @@
       <p>You have canceled at least two appointments in this recurring series. If you intend to stop this service, cancel all future sessions—including dates beyond the six shown.</p>
       <button type="button" @click="openCancellation(cancellationSuggestion,'end_services')">{{ ['tutoring','learning'].includes(cancellationSuggestion?.businessType) ? 'Cancel all future tutoring sessions and end tutoring' : 'Cancel all future sessions and end services' }}</button>
     </aside>
-    <button v-if="familyNotifications && !preview" type="button" @click="$emit('notifications')">{{ ft("Family notification settings") }}</button>
-    <details v-if="!familyNotifications && !preview && preferences">
+    <button v-if="familyNotifications && !preview && !readOnly" type="button" @click="$emit('notifications')">{{ ft("Family notification settings") }}</button>
+    <details v-if="!familyNotifications && !preview && !readOnly && preferences">
       <summary>{{ ft("My reminder preferences") }}</summary>
       <p>{{ ft("These choices apply to your notifications. Each other recipient has their own choices. Turning texts on requires recorded SMS consent and a working practice number; ask the team for a consent link if needed. Reply STOP to stop texts from the program.") }}</p>
       <label><input v-model="preferences.channels.email" type="checkbox" /> {{ ft("Email reminders") }}</label>
@@ -24,9 +24,9 @@
       <button type="button" :disabled="busy" @click="savePreferences">{{ ft("Save my preferences") }}</button>
       <p v-if="preferenceNotice" role="status">{{ preferenceNotice }}</p>
     </details>
-    <GuardianReminderSchedule :client-id="Number(clientId)" :agency-id="Number(agencyId || 0)" :preview="preview" @saved="preferences=$event" />
+    <GuardianReminderSchedule :client-id="Number(clientId)" :agency-id="Number(agencyId || 0)" :preview="preview || readOnly" @saved="preferences=$event" />
     <p v-if="notice" role="status">{{ notice }}</p>
-    <GuardianServiceExitFeedback v-if="exitFeedbackId&&!preview" :key="`${clientId}:${exitFeedbackId}`" :client-id="clientId" :operation-id="exitFeedbackId" @close="exitFeedbackId='';exitFeedbackDismissed=true" />
+    <GuardianServiceExitFeedback v-if="exitFeedbackId&&!preview && !readOnly" :key="`${clientId}:${exitFeedbackId}`" :client-id="clientId" :operation-id="exitFeedbackId" @close="exitFeedbackId='';exitFeedbackDismissed=true" />
     <p v-if="error" role="alert">{{ error }} <button type="button" @click="load">Try again</button></p><p v-if="loading" role="status">{{ ft("Loading appointments…") }}</p>
     <p v-else-if="!error&&!appointments.length">{{ ft("No appointments are scheduled yet. Contact your team to arrange the next visit.") }} <button type="button" @click="$emit('help')">{{ ft("Contact your team") }}</button></p>
     <section v-for="group in appointmentGroups" :key="group.label"><h3>{{ft(group.label)}}</h3>
@@ -34,10 +34,10 @@
       <h3>{{ when(a.startAt, a.timeZone) }}<template v-if="a.endAt"> – {{ endTime(a.endAt,a.timeZone) }}</template></h3><p>{{ a.serviceSetting?.isSchool ? 'School session' : 'Appointment' }} #{{a.id}} · {{ a.providerName }} · {{ Number(a.audioOnly) === 1 ? ft('Phone call') : a.modality === 'IN_PERSON' ? ft('In person') : ['VIRTUAL','TELEHEALTH','VIDEO','ONLINE'].includes(a.modality) ? ft('Online') : a.modality }} · {{ ft(a.displayStatus||a.status.replaceAll('_',' ')) }}</p>
       <router-link v-if="canJoin(a) && !/^https?:/.test(a.joinUrl)" :to="a.joinUrl" class="join-appointment">{{ ft("Join online appointment →") }}</router-link>
       <a v-if="canJoin(a) && /^https?:/.test(a.joinUrl)" :href="a.joinUrl" target="_blank" rel="noopener noreferrer">{{ft("Join online appointment →")}}</a>
-      <SecureSessionCommentButton v-if="!preview && a.secureCommentsAvailable" :appointment-id="a.id" :client-id="clientId" :learning="['tutoring','learning'].includes(a.businessType)" />
-      <SecureSessionCommentTip v-if="!preview && a.secureCommentsAvailable" :appointment-id="a.id" :start-at="a.startAt" :user-id="authStore.user?.id" :self="authStore.user?.role === 'client'" />
+      <SecureSessionCommentButton v-if="!preview && !readOnly && a.secureCommentsAvailable" :appointment-id="a.id" :client-id="clientId" :learning="['tutoring','learning'].includes(a.businessType)" />
+      <SecureSessionCommentTip v-if="!preview && !readOnly && a.secureCommentsAvailable" :appointment-id="a.id" :start-at="a.startAt" :user-id="authStore.user?.id" :self="authStore.user?.role === 'client'" />
       <p v-if="a.serviceSetting?.isSchool" class="school-session-label">{{ a.clientName }} · {{ a.serviceSetting.locationLabel }}</p>
-      <p v-if="a.serviceLabel">{{a.serviceLabel}}</p><router-link v-if="a.hubUrl&&!canJoin(a)" :to="a.hubUrl">View session details</router-link>
+      <p v-if="a.serviceLabel">{{a.serviceLabel}}</p><router-link v-if="!readOnly && a.hubUrl&&!canJoin(a)" :to="a.hubUrl">View session details</router-link>
       <details v-if="a.tutoringSummary">
         <summary>View shared session summary</summary>
         <h4>Worked on</h4><p>{{ a.tutoringSummary.summary.workedOn }}</p>
@@ -48,9 +48,9 @@
       </details>
       <p v-if="a.attendanceDetails">{{ a.attendanceDetails }}</p>
       <p v-else-if="a.serviceSetting">Service location: {{ learning(a)&&a.modality!=='IN_PERSON' ? ft('Online') : a.serviceSetting.locationLabel }}</p>
-      <p v-if="a.serviceSetting?.isSchool">{{ ft("No confirmation is needed. If your child will be absent, let the team know below and report the absence to school as usual.") }}</p>
+      <p v-if="!readOnly && a.serviceSetting?.isSchool">{{ ft("No confirmation is needed. If your child will be absent, let the team know below and report the absence to school as usual.") }}</p>
       <p v-if="a.canceledBy">Canceled by {{ ['tutoring','learning'].includes(a.businessType) && a.canceledBy === 'client' ? 'you or your family' : a.canceledBy }}<span v-if="a.cancellationReason">: {{ a.cancellationReason }}</span></p>
-      <section v-if="a.replacementOffer" class="replacement-offer" :aria-label="ft('Private replacement offer')">
+      <section v-if="!readOnly && a.replacementOffer" class="replacement-offer" :aria-label="ft('Private replacement offer')">
         <h4>{{ ft("Private replacement offer") }}</h4>
         <p v-if="a.replacementOffer.nextAppointment">Your next {{ a.replacementOffer.nextAppointment.recurring ? 'recurring ' : '' }}appointment is {{ a.replacementOffer.nextAppointment.displayWhen }} ({{ a.replacementOffer.nextAppointment.timeZone }}). It remains scheduled.</p>
         <p v-else>No next appointment is currently scheduled. Sign in to check for updates or message your team with questions.</p>
@@ -96,7 +96,7 @@
         <button :disabled="busy || !draft(a).reason.trim() || (draft(a).type === 'cancel' && draft(a).review && !draft(a).confirmed)">{{ draft(a).type === 'cancel' ? (!draft(a).review ? ft('Review cancellation') : draft(a).scope === 'future' ? ft('Cancel all future sessions') : ft('Confirm cancellation')) : ft('Request provider approval') }}</button>
       </form>
     </article></section>
-    <GuardianCancellationDialog v-if="cancellationAppointment && !preview" :client-id="clientId" :appointment="cancellationAppointment" :initial-scope="cancellationScope" @close="cancellationAppointment=null" @completed="cancellationCompleted" />
+    <GuardianCancellationDialog v-if="cancellationAppointment && !preview && !readOnly" :client-id="clientId" :appointment="cancellationAppointment" :initial-scope="cancellationScope" @close="cancellationAppointment=null" @completed="cancellationCompleted" />
   </section>
 </template>
 <script setup>
@@ -115,7 +115,7 @@ import { getActivePinia } from 'pinia';
 const authStore = getActivePinia() ? useAuthStore() : { user: null };
 import {usePortalCareApi} from '../../composables/usePortalCareApi';
 const api=usePortalCareApi();
-const props=defineProps({agencyId:[Number,String],clientId:{type:Number,default:null},preview:{type:Boolean,default:false},familyNotifications:Boolean});
+const props=defineProps({agencyId:[Number,String],clientId:{type:Number,default:null},preview:{type:Boolean,default:false},familyNotifications:Boolean,readOnly:Boolean});
 const emit=defineEmits(['notifications','service-ended','help']);
 const editingId=ref(null),actionForm=ref(null);
 const cancellationAppointment=ref(null),cancellationScope=ref('single');
@@ -155,7 +155,7 @@ const draft=a=>drafts[a.id] ||= {type:'cancel',reason:'',scope:'single',confirme
 const appointmentDate=value=>new Date(typeof value==='string'&&!/(Z|[+-]\d\d:\d\d)$/.test(value)?value.replace(' ','T')+'Z':value);
 const learning=a=>['learning','tutoring'].includes(a.businessType);
 const canJoin=a=>{
- if(!a.joinUrl)return false;
+ if(props.readOnly || !a.joinUrl)return false;
  if(!learning(a))return true;
  const now=Date.now(),start=+appointmentDate(a.startAt),end=+appointmentDate(a.endAt);
  return !!start&&!!end&&now>=start-1800000&&now<=end+1800000&&['scheduled','confirmed','client_confirmed','in_progress'].includes(a.status);
@@ -172,8 +172,8 @@ const appointmentGroups = computed(() => {
   {label:'Awaiting rescheduling',rows:pending.sort(byTime)},
   {label:'Past appointments',rows:history.sort((a,b)=>byTime(b,a))}].filter(group=>group.rows.length);
 });
-const canRequest=a=>!props.preview&&!a.serviceEnded&&['scheduled','confirmed','client_confirmed'].includes(a.status)&&+appointmentDate(a.startAt)>Date.now();
-const cancellationSuggestion=computed(()=>props.preview?null:appointments.value.find(a=>!a.serviceEnded&&a.canEndServices!==false&&a.cancellationHint?.showEndServices)||null);
+const canRequest=a=>!props.preview&&!props.readOnly&&!a.serviceEnded&&['scheduled','confirmed','client_confirmed'].includes(a.status)&&+appointmentDate(a.startAt)>Date.now();
+const cancellationSuggestion=computed(()=>props.preview||props.readOnly?null:appointments.value.find(a=>!a.serviceEnded&&a.canEndServices!==false&&a.cancellationHint?.showEndServices)||null);
 const when=(value,timeZone)=>appointmentDate(value).toLocaleString(familyLocale.value,{timeZone:timeZone||'America/Denver',dateStyle:'medium',timeStyle:'short'});
 const endTime=(value,timeZone)=>appointmentDate(value).toLocaleTimeString(familyLocale.value,{timeZone:timeZone||'America/Denver',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 async function confirmAttendance(appointment) {
@@ -191,6 +191,7 @@ async function confirmAttendance(appointment) {
 const route = useRoute();
 let handledAction = '';
 async function openLinkedAppointment() {
+  if (props.readOnly) return;
   const urlQuery = new URLSearchParams(window.location.search);
   const requestedId = Number(route?.query.appointmentId ?? urlQuery.get('appointmentId'));
   const action = route?.query.appointmentAction ?? urlQuery.get('appointmentAction');
@@ -208,6 +209,7 @@ async function load(){const own=++sequence;appointments.value=[];attendance.valu
     schoolAttendance.value=data.schoolAttendance||null;attendance.value=data.attendance||null;
   loading.value=false;
   appointments.value=data.appointments||[];
+  if (props.readOnly) return;
   const query=new URLSearchParams(window.location.search),requestedExit=query.get('serviceExit');
   if(!exitFeedbackDismissed.value&&!exitFeedbackId.value&&Number(query.get('clientId'))===props.clientId&&/^[0-9a-f-]{36}$/i.test(requestedExit||''))exitFeedbackId.value=requestedExit;
   await nextTick();

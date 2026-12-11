@@ -26,3 +26,17 @@ export async function saveStaffReminderConsent(req,res,next){
     res.set('Cache-Control', 'no-store').json(result);
   } catch (error) { next(error); }
 }
+
+export async function sendStaffProviderTextConsentRequest(req,res,next) {
+  try {
+    if (req.guardianPreviewMode || req.user?.demoMode || req.user?.switchedFromUserId) {
+      return res.status(403).json({error:{message:'Use your own staff account to request provider-texting consent.'}});
+    }
+    const { requestProviderTextConsent } = await import('../services/providerTextConsentRequest.service.js');
+    const clientId = Number(req.params.id);
+    const { agencyId, recipientId, expectedEmail } = req.body || {};
+    const result = await requestProviderTextConsent({actor:req.user,clientId,agencyId,recipientId:Number(recipientId),expectedEmail});
+    await logClientAccess(req,clientId,'request_provider_text_consent');
+    return res.set('Cache-Control','no-store').json(result);
+  } catch (error) { next(error); }
+}

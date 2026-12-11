@@ -476,3 +476,36 @@ export async function listGuardianFamilyDocuments(user) {
     throw error;
   }
 }
+
+export async function listPreviewPendingFamilyDocuments({ userId, agencyId, clientId }) {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT i.id, i.client_id, i.kind, c.full_name
+       FROM family_document_sessions s
+       JOIN family_document_session_items i ON i.session_id = s.id
+       JOIN clients c ON c.id = i.client_id
+       JOIN users u ON u.id = ?
+       WHERE s.agency_id = ? AND i.client_id = ? AND s.status = 'open'
+         AND (s.guardian_user_id = u.id
+           OR (s.guardian_user_id IS NULL AND LOWER(s.guardian_email) =
+               LOWER(COALESCE(NULLIF(u.email,''), NULLIF(u.personal_email,'')))))
+         AND i.status <> 'completed'
+         AND (i.kind <> 'disclosure' OR NOT EXISTS (
+           SELECT 1 FROM client_disclosure_acknowledgements a
+           WHERE a.client_id = i.client_id AND a.signed_at >= i.created_at
+         ))
+         AND (i.kind <> 'roi' OR NOT EXISTS (
+           SELECT 1 FROM client_school_roi_signing_links l
+           WHERE l.public_key = i.public_key AND l.status = 'completed'
+         ))
+       ORDER BY s.id DESC, i.sort_order, i.id LIMIT 100`,
+      [userId, agencyId, clientId]
+    );
+    return rows.length ? [{ items: rows.map(row => ({
+      id: Number(row.id), clientId: Number(row.client_id), childName: row.full_name, label: kindLabel(row.kind)
+    })) }] : [];
+  } catch (error) {
+    if (error?.code === 'ER_NO_SUCH_TABLE') return [];
+    throw error;
+  }
+}

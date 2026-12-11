@@ -17,7 +17,8 @@ import { getClientChartSetup } from '../controllers/chartSetup.controller.js';
 import { getChartImportDraft, getChartImportDrafts, saveChartImportDraft, importChartSection, reviewChartImportContacts, getChartSupplementaryRecords,startChartRecordsImport,finishChartRecordsImport,prepareChartContactGuardian,reviewImportedBillingContact } from '../controllers/clientChartImport.controller.js';
 import { getClientPayerReadiness, searchClientPayers, linkClientPayer, automateClientPayers } from '../controllers/clientChartPayer.controller.js';
 import {getClientImportCandidates,mergeClientRecordsImport,setupClientImportSchool} from '../controllers/clientImportCandidates.controller.js';
-import {getStaffReminderConsent,saveStaffReminderConsent,saveStaffReminderEmailPreference} from '../controllers/staffVerbalReminderConsent.controller.js';
+import rateLimit from 'express-rate-limit';
+import {getStaffReminderConsent,saveStaffReminderConsent,saveStaffReminderEmailPreference,sendStaffProviderTextConsentRequest} from '../controllers/staffVerbalReminderConsent.controller.js';
 import { listSchoolAbsenceHistory } from '../controllers/schoolAbsenceHistory.controller.js';
 import * as clientPortalInvites from '../controllers/clientPortalInvites.controller.js';
 import { listClientNotificationHistory } from '../controllers/clientNotificationHistory.controller.js';
@@ -347,6 +348,10 @@ router.get('/:id/payment-setup-followup', previewClientPaymentFollowup);
 router.post('/:id/payment-setup-followup', requestClientPaymentFollowup);
 router.get('/:id/reminder-text-consent', requireActiveStatus, getStaffReminderConsent);
 router.post('/:id/reminder-text-consent', requireActiveStatus, saveStaffReminderConsent);
+router.post('/:id/provider-text-consent-request',requireActiveStatus,rateLimit({
+  windowMs:60*60*1000,max:3,keyGenerator:req=>`${req.user.id}:${Number(req.params.id)}`,
+  message:{error:{message:'The request limit for this client was reached. Check email history before sending again.'}}
+}),sendStaffProviderTextConsentRequest);
 router.get('/:id/account-support', requireActiveStatus, getClientAccountSupport);
 router.get('/:id/operational-status', requireActiveStatus, getClientOperationalStatus);
 router.get('/:id/account-support/insurance', requireActiveStatus, getSupportClientInsurance);

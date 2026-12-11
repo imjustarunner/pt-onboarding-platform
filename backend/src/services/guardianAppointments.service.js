@@ -153,7 +153,7 @@ export async function appointmentRequests(appointmentId, db = pool) {
     reason: decryptFamilyBilling(row.reason_encrypted, context(row.agency_id, appointmentId))?.reason || '',
     decisionReason: row.decision_reason_encrypted ? decryptFamilyBilling(row.decision_reason_encrypted, context(row.agency_id, appointmentId))?.reason || '' : '' }));
 }
-export async function listGuardianAppointments({ userId, clientId, agencyId, serviceId, responseToday = false }) {
+export async function listGuardianAppointments({ userId, clientId, agencyId, serviceId, responseToday = false, readOnly = false }) {
   const client = await authorizedAppointmentClient(userId, clientId,{agencyId,serviceId});
   if (responseToday && client.portal_access?.limited) return [];
   const params=[clientId,client.agency_id];
@@ -213,7 +213,10 @@ export async function listGuardianAppointments({ userId, clientId, agencyId, ser
     const count=cancelled.filter(c=>Number(c.providerUserId)===Number(a.providerUserId)&&appointmentServiceKind(c,client)===appointmentServiceKind(a,client)&&sameCancellationSeries(c,a)).length;
     a.cancellationHint={cancelledCount:count,showEndServices:a.canEndServices&&a.isRecurring&&count>=2};
   }
-  const [offers] = await pool.execute('SELECT appointment_id FROM appointment_replacement_offers WHERE client_id=? AND agency_id=?', [clientId, client.agency_id]);
+  const [offers] = readOnly ? [[]] : await pool.execute(
+    'SELECT appointment_id FROM appointment_replacement_offers WHERE client_id=? AND agency_id=?',
+    [clientId, client.agency_id]
+  );
   const offerIds = new Set(offers.map(o => Number(o.appointment_id)));
   for (const row of rows) {
     Object.assign(row,appointmentAttendanceView(row,{learningSession:{status:row.learningStatus,actual_started_at:row.learningStartedAt,actual_ended_at:row.learningEndedAt}}));
@@ -223,8 +226,10 @@ export async function listGuardianAppointments({ userId, clientId, agencyId, ser
       row.tutoringSummary=summaryByAppointment.get(Number(row.id));
     }
     row.secureCommentsAvailable = commentAccess.scopes.includes('clinical_messages') && client.permissions_json?.canMessage !== false;
-    row.hubUrl=['tutoring','learning'].includes(row.businessType)?`/tutoring-session/appointment/${row.id}?clientId=${Number(clientId)}&agencyId=${Number(client.agency_id)}${serviceId?'&serviceId='+Number(serviceId):''}`:null;
-    row.joinUrl = await guardianAppointmentJoin(row,client,pool,{recipientUserId:userId});
+    if (!readOnly) {
+      row.hubUrl=['tutoring','learning'].includes(row.businessType)?`/tutoring-session/appointment/${row.id}?clientId=${Number(clientId)}&agencyId=${Number(client.agency_id)}${serviceId?'&serviceId='+Number(serviceId):''}`:null;
+      row.joinUrl = await guardianAppointmentJoin(row,client,pool,{recipientUserId:userId});
+    }
     if(['tutoring','learning'].includes(row.businessType)){const start=+parseUtcDate(row.startAt),end=+parseUtcDate(row.endAt);if(!start||!end||Date.now()<start-1800000||Date.now()>end+1800000)row.joinUrl=null;}
     delete row.externalMeetingUrl;
     delete row.videoRoomMode;

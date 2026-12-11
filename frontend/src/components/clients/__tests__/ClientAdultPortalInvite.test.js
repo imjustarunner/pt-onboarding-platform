@@ -45,3 +45,14 @@ it('stops repeat sends when the send request fails with an uncertain server outc
 it('uses the existing login address explicitly when the chart contact email has changed',async()=>{
  fixture([{...own,email:'existing-login@synthetic.example'}]);const w=mount(OwnPortal,{props:{clientId:12,agencyId:2}});await flushPromises();expect(w.text()).toContain('existing-login@synthetic.example');expect(w.text()).not.toContain('adult@synthetic.example');w.unmount();
 });
+
+it('shows the existing personal login in the invite dialog without a setup or resend action', async () => {
+ fixture([{ ...own, password_setup_complete: true }]);
+ const wrapper=mount(Dialog,{props:{clientIds:[12],agencyId:2}});
+ await flushPromises();
+ expect(wrapper.text()).toContain('The client’s personal portal is set up.');
+ expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false);
+ expect(button(wrapper)).toBeUndefined();
+ expect(api.post).not.toHaveBeenCalled();
+ wrapper.unmount();
+});

@@ -1,7 +1,6 @@
 <template>
   <section class="own-portal" aria-label="Client’s own portal">
     <h3>Client’s own portal</h3>
-    <p>{{ prepareOnly ? 'Prepare the client’s account for the transition invitation.' : 'Invite this client to their own account.' }}</p>
     <p v-if="loading" role="status">Loading the client’s saved email and account…</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
@@ -10,9 +9,10 @@
       <button v-if="patientInfoPending" type="button" @click="$emit('edit-contact')">Review and import Patient info</button>
       <button v-else-if="!recipientEmail" type="button" @click="$emit('edit-contact')">{{ prepareOnly ? 'Review Patient info' : 'Add client email in Demographics' }}</button>
       <p v-else-if="restricted">This client’s account has disabled or restricted access. Review the existing relationship before sending an invitation.</p>
+      <p v-else-if="established">The client’s personal portal is set up. They can sign in with {{ self.email }}.</p>
       <p v-else-if="prepareOnly && self">Client account ready for invitation.</p>
       <template v-else>
-        <p v-if="self">The client’s existing account will be used: {{ self.email }}.</p>
+        <p>{{ prepareOnly ? 'Prepare the client’s account for the transition invitation.' : self ? 'Send a setup invitation for the linked account.' : 'Invite this client to their own account.' }}</p>
         <label><input v-model="confirmed" type="checkbox" :disabled="busy || delivered" /> I verified that this is the client’s own email and that the client should receive their own portal access.</label>
         <label v-if="pendingRecovery"><input v-model="recoverPending" type="checkbox" :disabled="busy" /> I recognize this unfinished account from the previous setup attempt.</label>
         <button type="button" :disabled="!confirmed || (pendingRecovery && !recoverPending) || busy || delivered" @click="invite">{{ busy ? 'Preparing account…' : prepareOnly ? 'Prepare client account' : 'Invite client to their own portal' }}</button>
@@ -30,12 +30,13 @@ const pendingRecovery=ref(false),recoverPending=ref(false);
 const config=()=>({skipGlobalLoading:true,headers:{'X-Agency-Id':String(props.agencyId)}});
 const recipientEmail=computed(()=>self.value?.email||client.value?.email||'');
 const self=computed(()=>accounts.value.find(row=>row.relationship_type==='self'));
+const established = computed(() => !props.prepareOnly && self.value?.password_setup_complete === true);
 const restricted=computed(()=>self.value && (Number(self.value.access_enabled)!==1 || ['relationshipRevoked','pendingGuardianVerification','noView','noViewOtherGuardian','dependentSelfAccess','billingOnly'].some(key=>self.value.permissions_json?.[key])));
 async function load(){const run=++generation;client.value=null;accounts.value=[];confirmed.value=false;delivered.value=false;error.value='';notice.value='';pendingRecovery.value=false;recoverPending.value=false;loading.value=true;
   try{const [identity,links]=await Promise.all([api.get(`/clients/${props.clientId}`,config()),api.get(`/clients/${props.clientId}/guardians`,config())]);if(run!==generation)return;client.value=identity.data.client||identity.data;accounts.value=Array.isArray(links.data)?links.data:[];}
   catch(e){if(run===generation)error.value=e.response?.data?.error?.message||'The client’s contact or account could not be loaded.';}
   finally{if(run===generation)loading.value=false;}}
-async function invite(){if(props.patientInfoPending){emit('edit-contact');return;}if(busy.value||!confirmed.value||restricted.value||!recipientEmail.value)return;
+async function invite(){if(props.patientInfoPending){emit('edit-contact');return;}if(busy.value||!confirmed.value||restricted.value||established.value||!recipientEmail.value)return;
   const run=generation,id=props.clientId,aid=props.agencyId,request=config();busy.value=true;emit('busy',true);error.value='';notice.value='';
   let sendStarted=false;
   try{let userId=Number(self.value?.guardian_user_id);

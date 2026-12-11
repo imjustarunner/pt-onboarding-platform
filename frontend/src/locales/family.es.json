@@ -1111,5 +1111,8 @@
   "No signed payment authorizations.": "No hay autorizaciones de pago firmadas.",
   "No pending payment setup tasks.": "No hay tareas pendientes para configurar pagos.",
   "Download text agreement": "Descargar el acuerdo de mensajes",
-  "The texting agreement could not be downloaded.": "No se pudo descargar el acuerdo de mensajes."
+  "The texting agreement could not be downloaded.": "No se pudo descargar el acuerdo de mensajes.",
+  "My overview": "Mi resumen",
+  "Your next appointments are shown first.": "Sus próximas citas aparecen primero.",
+  "Disclosure Statement": "Declaración de divulgación"
 }

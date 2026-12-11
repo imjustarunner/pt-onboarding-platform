@@ -20,7 +20,7 @@
           </tbody>
         </table>
       </div>
-      <div v-if="!fixedRecipient && context.additionalRecipients?.length" class="recipient-table additional-recipients">
+      <div v-if="!fixedRecipient && !selfOnly && context.additionalRecipients?.length" class="recipient-table additional-recipients">
         <table>
           <caption>Additional reminder contacts</caption>
           <thead><tr><th scope="col">Recipient</th><th scope="col">Reminder email</th><th scope="col">Reminder texts</th></tr></thead>
@@ -33,9 +33,9 @@
           </tbody>
         </table>
       </div>
-      <p v-if="!context.recipients.length">{{ recipientId ? 'This guardian is not eligible to receive reminder texts for this client. Review their linked account and appointment access.' : 'Save an eligible guardian’s phone and link their account first. Adult clients can use their own saved phone.' }}</p>
+      <p v-if="!context.recipients.length">{{ selfOnly ? 'Save the client’s own phone and review their portal access.' : recipientId ? 'This guardian is not eligible to receive reminder texts for this client. Review their linked account and appointment access.' : 'Save an eligible guardian’s phone and link their account first. Adult clients can use their own saved phone.' }}</p>
       <div v-else class="consent-content">
-        <label v-if="!fixedRecipient">
+        <label v-if="!fixedRecipient && (!selfOnly || context.recipients.length > 1)">
           Recipient
           <select v-model="selectedId" :disabled="busy" @change="resetAttestation">
             <option value="">Choose a client or guardian</option>
@@ -43,7 +43,7 @@
           </select>
         </label>
         <template v-if="person">
-          <p v-if="fixedRecipient"><strong>Recipient</strong> {{ person.name }}</p>
+          <p v-if="fixedRecipient || selfOnly"><strong>Recipient</strong> {{ person.name }}</p>
           <p v-if="person.reminderEligible === false">Scheduled reminders use this chart’s linked recipients. This client’s direct number can still be eligible for provider texting.</p>
           <p v-if="person.reminderPreferences && person.reminderEligible !== false">
             <strong>Reminder email</strong> {{ person.reminderPreferences.email ? person.email : 'Off' }}.
@@ -87,6 +87,9 @@
             <p v-if="program.choice.canEnroll === false && person.phone && !person.stopped && program.purpose === 'care'">
               This recipient needs verified permission to message the care team.
             </p>
+            <button v-if="program.purpose === 'care' && canRequestProviderTexts" type="button" class="btn btn-secondary"
+              :disabled="busy || requestHandled" @click="requestProviderConsent">Email provider-texting agreement</button>
+            <p v-if="program.purpose === 'care' && canRequestProviderTexts">Send the agreement link to {{ person.email }}. The client decides whether to opt in.</p>
             <p v-if="program.canStart || program.choice.state === 'opted_out'">
               <template v-if="program.canStart && program.senderNumber && !isActive(program.choice)">The recipient can text START to {{ program.senderNumber }} to enroll or restart. </template>
               {{ program.purpose === 'reminders' ? 'NOREMIND stops appointment reminders.' : 'NOPROVIDER stops provider texts.' }} STOP turns off all texts.
@@ -148,12 +151,14 @@ import { textConsentStateLabel } from '../../utils/textConsentState.js';
 
 const props = defineProps({
   clientId: { type: Number, required: true },
+  selfOnly: Boolean,
+  requestProviderTexts: Boolean,
   recipientId: { type: Number, default: null },
   agencyId: { type: Number, default: null }
 });
 const emit = defineEmits(['consent-updated']);
 const fixedRecipient = computed(() => props.recipientId !== null);
-const heading = computed(() => fixedRecipient.value ? 'Recipient preferences and consent' : 'Recipient preferences and verbal consent');
+const heading = computed(() => props.selfOnly ? 'Client texting & notifications' : fixedRecipient.value ? 'Recipient preferences and consent' : 'Recipient preferences and verbal consent');
 const context = ref(null), loading = ref(false), busy = ref(false), error = ref(''), notice = ref(''), selectedId = ref('');
 const selectedPurposes = ref([]), method = ref('phone'), collectedAt = ref('');
 const attested = ref(false), phoneConfirmed = ref(false), authorityConfirmed = ref(false);
@@ -165,6 +170,40 @@ async function saveEmailChoice(enabled){
  const recipient=person.value,run=generation;if(!recipient || busy.value)return;busy.value=true;error.value='';notice.value='';
  try{await api.put(`/clients/${props.clientId}/reminder-email-preference`,{agencyId:props.agencyId,recipientId:recipient.id,expectedEmail:recipient.email,enabled,requested:emailRequested.value});if(run!==generation)return;notice.value='Reminder email preference saved. No email was sent.';await load(run);emailRequested.value=false;emit('consent-updated',person.value);}
  catch(e){if(run===generation)error.value=e.response?.data?.error?.message || 'The email preference could not be updated.';}finally{if(run===generation)busy.value=false;}
+}
+const requestHandled = ref(false);
+watch(selectedId,()=>{requestHandled.value=false;});
+const canRequestProviderTexts = computed(() => {
+  const recipient = person.value;
+  const care = recipient?.textChoices?.care;
+  return props.requestProviderTexts && recipient?.relationship === 'self' && !!recipient.id && !!recipient.email
+    && !recipient.stopped && care?.canEnroll && !isActive(care);
+});
+async function requestProviderConsent() {
+  if (!canRequestProviderTexts.value || busy.value || requestHandled.value) return;
+  const recipient = person.value, run = generation;
+  busy.value = true;
+  error.value = '';
+  notice.value = '';
+  try {
+    const {data} = await api.post(`/clients/${props.clientId}/provider-text-consent-request`, {
+      agencyId:props.agencyId, recipientId:recipient.id, expectedEmail:recipient.email
+    });
+    if (run !== generation) return;
+    notice.value = ({
+      submitted:'The agreement email was submitted for delivery.',
+      queued:'The agreement email is queued for approval.',
+      redirected:'The agreement email was redirected to the test inbox.',
+      skipped:'The agreement email was skipped. Review communication preferences and email history.'
+    })[data.status] || 'Delivery could not be confirmed. Check email history before retrying.';
+    requestHandled.value = true;
+  } catch (e) {
+    if (run !== generation) return;
+    if (!e.response || e.response.status >= 500) requestHandled.value = true;
+    error.value = e.response?.data?.error?.message || 'Request status could not be confirmed. Check email history before retrying.';
+  } finally {
+    if (run === generation) busy.value = false;
+  }
 }
 const person = computed(() => context.value?.recipients.find(r => String(r.id) === selectedId.value));
 const programs = computed(() => {
@@ -251,7 +290,7 @@ async function load(token = generation) {
     if (token === generation) {
       const recipients = fixedRecipient.value
         ? data.recipients.filter(recipient => Number(recipient.id) === props.recipientId)
-        : data.recipients;
+        : props.selfOnly ? data.recipients.filter(recipient => recipient.relationship === 'self') : data.recipients;
       context.value = { ...data, recipients };
       if (!selectedId.value && recipients.length === 1) selectedId.value = String(recipients[0].id);
     }
@@ -366,9 +405,10 @@ async function save(programsToSave, resume = false) {
   }
 }
 
-watch([() => props.clientId, () => props.recipientId, () => props.agencyId], () => {
+watch([() => props.clientId, () => props.recipientId, () => props.agencyId, () => props.selfOnly], () => {
   generation++;
   context.value = null;
+  requestHandled.value = false;
   selectedId.value = fixedRecipient.value ? String(props.recipientId) : '';
   busy.value = false;
   error.value = '';

@@ -62,7 +62,7 @@
           <p v-if="o.measurementMethod" class="hint">How progress is measured: {{ o.measurementMethod }}</p>
           <ul v-if="o.interventions?.length"><li v-for="item in o.interventions" :key="item">{{ item }}</li></ul>
           <ul v-if="o.learningObjectives?.length"><li v-for="(item, index) in o.learningObjectives" :key="index">{{ item.title }}<span v-if="item.description"> — {{ item.description }}</span><span v-if="item.targetDate"> (by {{ formatDate(item.targetDate) }})</span></li></ul>
-          <form v-if="!compact && o.canRate && o.familyQuestion" class="gpp-family-rating" @submit.prevent="saveRating(o)">
+          <form v-if="!readOnly && !compact && o.canRate && o.familyQuestion" class="gpp-family-rating" @submit.prevent="saveRating(o)">
             <label :for="`family-rating-${o.id}`">{{ o.familyQuestion }}</label>
             <p v-if="o.previousOwnRating" class="hint">Your previous rating: <strong>{{ o.previousOwnRating.value }}/10</strong> on {{ formatDate(o.previousOwnRating.ratedAt) }}.</p>
             <p v-else class="hint">This is your first rating. Your observations are saved separately from the provider’s ratings.</p>
@@ -105,7 +105,7 @@
       <section v-for="ack in acknowledgments" :key="ack.id" class="gpp-review">
         <h3>Your acknowledgment</h3>
         <p v-if="ack.status === 'signed'">You signed this version on {{ formatDate(ack.signedAt) }} as {{ ack.signedByName }}.</p>
-        <form v-else @submit.prevent="signPlan(ack)">
+        <form v-else-if="!readOnly" @submit.prevent="signPlan(ack)">
           <p>Please review the plan details and goals above. Each authorized parent or guardian signs separately. A change to the plan requires a new review.</p>
           <label class="gpp-agree"><input v-model="agree" type="checkbox" required /> I have reviewed this plan and agree to sign electronically.</label>
           <label>Full name for your signature<input v-model="signedByName" type="text" autocomplete="name" maxlength="255" required /></label>
@@ -128,7 +128,8 @@ const props = defineProps({
   agencyId: { type: [Number, String], default: null },
   clientType: { type: String, default: '' },
   visible: { type: Boolean, default: true },
-  compact: { type: Boolean, default: false }
+  compact: { type: Boolean, default: false },
+  readOnly: Boolean
 });
 
 const formatDate = value => new Date(String(value).length === 10 ? `${value}T12:00:00` : value).toLocaleDateString();

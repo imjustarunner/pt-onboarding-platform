@@ -1,5 +1,6 @@
 import pool from '../config/database.js';
 import { portalPasswordSetupStatus } from '../utils/portalAccountCredentials.js';
+import { guardianServiceRestrictions } from '../utils/guardianServiceRestrictions.js';
 import { assertEnrollmentAgencyMembership } from './enrollmentAgencyAccess.service.js';
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 export const canViewPortalAs=actor=>['admin','support','super_admin'].includes(actor?.role);
@@ -15,7 +16,8 @@ export function createPortalViewAs({db=pool,assertMembership=assertEnrollmentAge
   async function accounts(context) {
     const client=await clientAccess(context);
     const [accounts]=await db.execute(`SELECT u.id,u.first_name,u.last_name,u.role,u.is_active,u.is_archived,u.status,
-      cg.relationship_type,cg.relationship_title,cg.access_enabled,
+      cg.relationship_type,cg.relationship_title,cg.access_enabled,cg.permissions_json,u.terminated_at,
+      (u.status_expires_at IS NOT NULL AND u.status_expires_at<=UTC_TIMESTAMP()) AS statusExpired,
       (NULLIF(u.password_hash,'') IS NOT NULL AND NULLIF(u.temporary_password_hash,'') IS NULL) AS hasEstablishedPassword,
       (NULLIF(u.temporary_password_hash,'') IS NOT NULL) AS hasTemporaryPassword,
       u.temporary_password_expires_at AS temporaryPasswordExpiresAt,
@@ -32,7 +34,25 @@ export function createPortalViewAs({db=pool,assertMembership=assertEnrollmentAge
         WHERE ic.client_id=cg.client_id AND ci.agency_id=? AND (ci.accepted_user_id=u.id OR LOWER(TRIM(ci.invited_email)) COLLATE utf8mb4_unicode_ci=LOWER(TRIM(u.email)) COLLATE utf8mb4_unicode_ci))
       LEFT JOIN co_guardian_invite_deliveries d ON d.id=(SELECT MAX(cd.id) FROM co_guardian_invite_deliveries cd WHERE cd.invite_id=i.id)
       WHERE cg.client_id=? AND u.role IN ('client','client_guardian') ORDER BY cg.relationship_type='self' DESC,u.first_name,u.last_name,u.id`,[Number(context.agencyId),Number(context.agencyId),Number(context.agencyId),Number(context.agencyId),client.id]);
-    return {client,accounts:accounts.map(u=>({id:u.id,passwordSetupStatus:portalPasswordSetupStatus(u),invitationId:u.invitationId||null,enrollmentStatus:u.enrollmentStatus==='pending'&&new Date(u.invitationExpiresAt).getTime()<=Date.now()?'expired':u.enrollmentStatus||null,invitationDeliveryStatus:u.invitationId?(u.invitationDeliveryStatus||'unknown'):null,invitationSentAt:u.invitationSentAt||null,invitationFailureKind:u.invitationFailureKind||null,invitationAttemptId:u.invitationAttemptId||null,lastLogin:u.lastLogin,lastLoginIp:u.lastLoginIp||null,lastActivity:u.lastActivity,name:[u.first_name,u.last_name].filter(Boolean).join(' '),role:u.role,relationship:u.relationship_type==='self'?'Client':u.relationship_title||'Parent / guardian',available:Number(u.access_enabled)===1&&Number(u.is_active)===1&&!Number(u.is_archived)&&!['ARCHIVED','SUSPENDED','TERMINATED_PENDING','INACTIVE_EMPLOYEE'].includes(u.status)}))};
+    return { client, accounts: accounts.map(row => {
+      const permissions = typeof row.permissions_json === 'string' ? JSON.parse(row.permissions_json) : row.permissions_json || {};
+      const restriction = guardianServiceRestrictions(row);
+      const available = Number(row.access_enabled) === 1 && Number(row.is_active) === 1
+        && !Number(row.is_archived) && !row.terminated_at && !Number(row.statusExpired)
+        && !['ARCHIVED','SUSPENDED','TERMINATED','TERMINATED_PENDING','INACTIVE','INACTIVE_EMPLOYEE'].includes(String(row.status).toUpperCase())
+        && !permissions.noView && !permissions.noViewOtherGuardian && !permissions.relationshipRevoked
+        && !permissions.revoked && !permissions.pendingGuardianVerification
+        && (!restriction || restriction.agencyIds.includes(Number(context.agencyId)));
+      return {
+        id:row.id, passwordSetupStatus:portalPasswordSetupStatus(row), invitationId:row.invitationId||null,
+        enrollmentStatus:row.enrollmentStatus==='pending'&&new Date(row.invitationExpiresAt).getTime()<=Date.now()?'expired':row.enrollmentStatus||null,
+        invitationDeliveryStatus:row.invitationId?(row.invitationDeliveryStatus||'unknown'):null, invitationSentAt:row.invitationSentAt||null,
+        invitationFailureKind:row.invitationFailureKind||null, invitationAttemptId:row.invitationAttemptId||null,
+        lastLogin:row.lastLogin, lastLoginIp:row.lastLoginIp||null, lastActivity:row.lastActivity,
+        name:[row.first_name,row.last_name].filter(Boolean).join(' '),role:row.role, relationshipType:row.relationship_type,
+        relationship:row.relationship_type==='self'?'Client':row.relationship_title||'Parent / guardian', available
+      };
+    }) };
   }
   async function target(context) {
     const result=await accounts(context),account=result.accounts.find(a=>Number(a.id)===Number(context.userId));

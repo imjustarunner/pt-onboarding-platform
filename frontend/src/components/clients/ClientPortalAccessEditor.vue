@@ -1,7 +1,7 @@
 <template>
   <section class="portal-access-editor" aria-label="Portal relationship access">
     <h3>Portal access for this client</h3>
-    <p>Select who can use the portal before sending an invitation. A contact can remain on file without portal access. Clinical records still follow the client’s consent and verified relationship permissions.</p>
+    <p>Manage who can use this client’s portal. Clinical records follow the client’s consent and verified relationship permissions.</p>
     <p v-if="loading" role="status">Loading portal relationships…</p><p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
     <article v-for="account in accounts" :key="account.guardian_user_id">
       <strong>{{ [account.first_name,account.last_name].filter(Boolean).join(' ') }}</strong><small>{{ account.email }} · {{ account.relationship_type === 'self' ? 'Client (self)' : account.relationship_title || 'Guardian' }}</small>
@@ -15,7 +15,7 @@
         :guardian-id="Number(account.guardian_user_id)" @disconnected="onDisconnected" />
       </template>
     </article>
-    <p v-if="!loading && !accounts.length">{{ selfOnly ? 'Invite the client above to set up their account.' : 'Prepare the client’s own account to invite them. Add a guardian separately under Account → Relationships.' }}</p>
+    <p v-if="!loading && !error && !accounts.length && showInviteHint">{{ selfOnly ? 'Invite the client above to set up their account.' : 'Prepare the client’s own account to invite them. Add a guardian separately under Account → Relationships.' }}</p>
     <button v-if="showSelfPreparation && !selfIdentity && !accounts.some(account=>account.relationship_type==='self')" type="button" :disabled="busy || loading" @click="loadClientIdentity">Prepare client’s own portal account</button>
     <form v-if="selfIdentity" @submit.prevent="prepareSelf"><p><strong>{{selfIdentity.full_name}}</strong> · {{selfIdentity.email}}</p><label class="self-confirm"><input v-model="selfConfirmed" type="checkbox" required /> I verified that this is the client’s own email and that the client should receive their own portal access. This email does not belong to a guardian.</label><button :disabled="busy || !selfConfirmed">Prepare client account without sending email</button></form>
   </section>
@@ -24,7 +24,7 @@
 import { ref, watch, onBeforeUnmount } from 'vue';
 import api from '../../services/api';
 import DisconnectGuardianButton from './DisconnectGuardianButton.vue';
-const props=defineProps({clientId:{type:[Number,String],required:true},agencyId:[Number,String],startSelfReview:Boolean,selfOnly:Boolean,showSelfPreparation:{type:Boolean,default:true},patientInfoPending:Boolean,refreshKey:[Number,String]});const emit=defineEmits(['saved','busy','review-patient-info']);
+const props=defineProps({clientId:{type:[Number,String],required:true},agencyId:[Number,String],startSelfReview:Boolean,selfOnly:Boolean,showInviteHint:{type:Boolean,default:true},showSelfPreparation:{type:Boolean,default:true},patientInfoPending:Boolean,refreshKey:[Number,String]});const emit=defineEmits(['saved','busy','review-patient-info']);
 const verified=ref({});
 const accounts=ref([]),modes=ref({}),reasons=ref({}),error=ref(''),notice=ref(''),busy=ref(false),loading=ref(false);let generation=0;
 const requestConfig = () => ({ skipGlobalLoading:true, ...(props.agencyId ? {headers:{'X-Agency-Id':String(props.agencyId)}} : {}) });

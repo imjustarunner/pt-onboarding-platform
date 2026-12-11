@@ -4,6 +4,7 @@ import pool from '../config/database.js';
 export async function guardianAccountStatuses({ clientId, guardians = [], db = pool }) {
   if (!guardians.length) return [];
   const [rows] = await db.execute(`SELECT cg.guardian_user_id,
+      (NULLIF(u.password_hash,'') IS NOT NULL AND NULLIF(u.temporary_password_hash,'') IS NULL) AS password_setup_complete,
       i.id AS invitation_id, i.status AS enrollment_status, i.expires_at AS invitation_expires_at
     FROM client_guardians cg
     JOIN clients c ON c.id = cg.client_id
@@ -18,6 +19,6 @@ export async function guardianAccountStatuses({ clientId, guardians = [], db = p
   return guardians.map(guardian => {
     const row = statuses.get(Number(guardian.guardian_user_id));
     const expired = row?.enrollment_status === 'pending' && new Date(row.invitation_expires_at).getTime() <= Date.now();
-    return { ...guardian, enrollment_status: expired ? 'expired' : row?.enrollment_status || null, invitation_id: row?.invitation_id || null };
+    return { ...guardian, password_setup_complete: Number(row?.password_setup_complete) === 1, enrollment_status: expired ? 'expired' : row?.enrollment_status || null, invitation_id: row?.invitation_id || null };
   });
 }

@@ -7,18 +7,19 @@
     </p>
     <ul v-if="items.length">
       <li v-for="item in items" :key="item.id">
-        <span>{{ item.childName }} · {{ item.label }}</span>
-        <router-link :to="item.sessionUrl">{{ ft('Open') }}</router-link>
+        <span>{{ item.childName }} · {{ ft(item.label) }}</span>
+        <router-link v-if="!readOnly" :to="item.sessionUrl">{{ ft('Open') }}</router-link>
       </li>
     </ul>
   </section>
 </template>
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import api from '../../services/api';
+import { usePortalCareApi } from '../../composables/usePortalCareApi';
 import { useFamilyLocale } from '../../composables/useFamilyLocale';
 
-const props = defineProps({ clientIds: Array });
+const props = defineProps({ clientIds: Array, readOnly: Boolean });
+const api = usePortalCareApi();
 const { ft } = useFamilyLocale();
 const scope = computed(() => props.clientIds?.map(Number).filter(id => id > 0).sort((a,b) => a-b).join(','));
 const items = ref([]), loading = ref(false), failed = ref(false);

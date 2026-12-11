@@ -1664,10 +1664,16 @@
             <ClientDisclosurePanel :key="`portal-disclosure-${client.id}`" :client-id="client.id" :client="client" @view-artifact="openChartDocument" />
           </details>
         </section>
-        <ClientPortalOverview :portal-setup="chartTypes?.portalSetup" :can-edit-contact="canEditClientEmail" @edit-contact="goChartSub('demographics')" @account-updated="loadChartTypes" ref="portalOverviewRef"  :dependent="showDependentFields" :show-actions="false" v-if="chartHub==='portal' && canViewGuardians" :key="client.id" :client="client" :agency="{id:Number(selectedAgencyId||client.agency_id),name:primaryAgencyDisplayName}" :actor="authStore.user" @share-documents="goChartSub('documents')" @share-assessments="goChartSub('assessments')" @manage-access="showDependentFields ? goChartSub('guardians') : onHubChange('portal')" :personal-login-available="clientIsMinor" />
-        <ClientReminderTextConsent v-if="chartHub === 'portal' && canReviewRecipientConsent && clientChartClientId && !showDependentFields"
+        <ClientPortalOverview :portal-setup="chartTypes?.portalSetup" :can-edit-contact="canEditClientEmail" @edit-contact="goChartSub('demographics')" @account-updated="loadChartTypes" ref="portalOverviewRef"  :dependent="showDependentFields" :show-actions="false" v-if="chartHub==='portal' && canViewGuardians" :key="client.id" :client="client" :agency="{id:Number(selectedAgencyId||client.agency_id),name:primaryAgencyDisplayName}" :actor="authStore.user" @share-documents="goChartSub('documents')" @share-assessments="goChartSub('assessments')" @manage-access="showDependentFields ? goChartSub('guardians') : onHubChange('portal')" :personal-login-available="clientIsMinor">
+          <template v-if="canReviewRecipientConsent && clientChartClientId && !showDependentFields" #notifications>
+            <ClientReminderTextConsent :key="`portal-consent:${clientChartClientId}:${recipientConsentAgencyId}`"
+              :client-id="Number(clientChartClientId)" :agency-id="recipientConsentAgencyId" self-only request-provider-texts />
+          </template>
+        </ClientPortalOverview>
+        <ClientReminderTextConsent v-if="chartHub === 'portal' && canReviewRecipientConsent && clientChartClientId && !showDependentFields && !(canViewGuardians && isBackofficeRole && roleNorm !== 'staff')"
           :key="`portal-consent:${clientChartClientId}:${recipientConsentAgencyId}`"
-          :client-id="Number(clientChartClientId)" :agency-id="recipientConsentAgencyId" />
+          :client-id="Number(clientChartClientId)" :agency-id="recipientConsentAgencyId" self-only request-provider-texts />
+
 
         <!-- Guardians Tab -->
         <div v-if="showPanel('guardians')" class="detail-section">

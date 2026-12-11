@@ -5,11 +5,19 @@ export function portalReadApi(api,{clientId,userId,agencyId}) {
   function get(url,options={}) {
     let resource,id;
     const prefix=`/guardian-portal/clients/${clientId}`;
+    if(url===`${prefix}/preview-profile`)resource='profile';
+    if(url===`${prefix}/checkins`)resource='checkins';
+    if(url===`${prefix}/appointments`)resource='appointments';
+    if(url===`/guardian-portal/dependents/${clientId}/plan-progress`)resource='plan';
+    if(url==='/guardian-portal/help-context' && Number(options.params?.clientId)===Number(clientId))resource='contact';
+    if(url===`${prefix}/notification-setup`)resource='text-status';
+    if(url==='/guardian-portal/family-documents') resource='pending-documents';
     if(url===`${prefix}/intake-documents`)resource='intake-documents';
     if(url===`${prefix}/shared-files`)resource='shared-files';
     if(url===`/assessment-deliverables/clients/${clientId}/shared`)resource='assessments';
     if(url==='/clinical-forms/portal' && Number(options.params?.clientId)===Number(clientId))resource='forms';
     const form=url.match(/^\/clinical-forms\/portal\/(\d+)$/);if(form){resource='form';id=form[1];}
+    if(url==='/family-billing/tasks' && Number(options.params?.clientId)===Number(clientId))resource='payment-tasks';
     if(url==='/family-billing/balances')resource='balances';
     if(url==='/family-billing/receipts')resource='receipts';
     let match=url.match(/^\/guardian-portal\/clients\/(\d+)\/intake-documents\/(\d+)\/download-url$/);
