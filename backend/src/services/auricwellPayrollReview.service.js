@@ -435,6 +435,17 @@ export function reconcileNative({
       ...source,
       codingConflicts,
       policyDecision: Boolean(policyPay || policyHold),
+      // An earlier election retains its quantity, but an unresolved payable overlap must be
+      // checked against the narrowed comparison before another payroll can include it.
+      verifyPriorElection: Boolean(
+        decision?.disposition === 'pay' &&
+          decision.evidence_hash === legacyEvidence &&
+          (candidates.length ||
+            codingConflicts.length ||
+            otherPay.length ||
+            siblings.length ||
+            source.archivedDraftOnly),
+      ),
       candidates,
       otherPay,
       siblings,
@@ -661,7 +672,8 @@ export async function payrollSourceReview(
     }
     s.needsAttention =
       s.decision !== 'unpaid' &&
-      (!s.decision ||
+      (s.verifyPriorElection ||
+        !s.decision ||
         (s.problems.length > 0 && s.decision !== 'defer') ||
         s.candidates.some(
           (r) =>
@@ -1037,7 +1049,11 @@ export function assertReviewed(review, { posting = false } = {}) {
   assertSingleSource(review.items);
   if (review.exceptions.length)
     fail('Review unlinked clinical drafts in AuricWell session review before closing payroll.');
-  if (review.items.some((r) => !r.decision || (r.problems.length && r.decision !== 'defer')))
+  if (
+    review.items.some(
+      (r) => r.verifyPriorElection || !r.decision || (r.problems.length && r.decision !== 'defer'),
+    )
+  )
     fail('Complete the AuricWell session review for this period.');
   if (posting && review.items.length && !review.hasImport)
     fail('Upload this employer’s billing report and compare it with the AuricWell sessions before posting.');
