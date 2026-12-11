@@ -1,11 +1,13 @@
 // Run against a disposable local MySQL socket. All employees, encounters and amounts are synthetic.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import mysql from 'mysql2/promise';
 process.env.SKIP_DB_CONNECT = '1';
 const {
   payrollServiceReport,
+  supplementalServiceReport,
+  sourceStubLines,
   payrollSourceReview,
   saveSourceDecision,
   postWithSourceReview,
@@ -89,6 +91,12 @@ try {
   await db.query(
     await readFile(
       new URL('../../database/migrations/1954_auricwell_payroll_session_reviews.sql', import.meta.url),
+      'utf8',
+    ),
+  );
+  await db.query(
+    await readFile(
+      new URL('../../database/migrations/1963_auricwell_payroll_policy_receipts.sql', import.meta.url),
       'utf8',
     ),
   );
@@ -176,7 +184,9 @@ try {
     (await payrollServiceReport(main, deps)).billingRows.find((r) => r.rowId === 305).comparison,
     'Missing service date',
   );
-  await db.query("UPDATE payroll_import_rows SET note_status='NO_NOTE', service_date='2026-11-30' WHERE id=305");
+  await db.query(
+    "UPDATE payroll_import_rows SET note_status='NO_NOTE', service_date='2026-11-30' WHERE id=305",
+  );
   assert.equal((await autoItem()).automaticMatch, false);
   await db.query("UPDATE payroll_import_rows SET note_status='FINALIZED' WHERE id=305");
   await runFixture({ ...main, id: 50 }, { enabled: true, items: [auto], exceptions: [] });
@@ -204,7 +214,85 @@ try {
   );
   assert.equal(serviceNoteStatus({ cosign_required: 1 }, true), 'Signed – cosign pending');
   assert.equal(serviceNoteStatus({}, true), 'Signed – cosign unverified');
-  assert.equal(serviceNoteStatus({ cosign_required: 1, supervisor_cosigned_at: '2026-12-04' }, true), 'Finalized');
+  assert.equal(
+    serviceNoteStatus({ cosign_required: 1, supervisor_cosigned_at: '2026-12-04' }, true),
+    'Finalized',
+  );
+  // The reported pattern had seven same-day unpaid rows, four with a different code.
+  for (let n = 0; n < 7; n++) {
+    await db.execute(insertImport + ' VALUES(?,2,50,30,90,?,?,?,?,0,?)', [
+      800 + n,
+      '2026-12-01',
+      n < 3 ? '90834' : '90832',
+      1,
+      'DRAFT',
+      800 + n,
+    ]);
+  }
+  const testedService = async () => (await read(main)).items.find((r) => r.sessionId === 2);
+  const clean = await testedService();
+  assert.deepEqual(
+    [clean.candidates.length, clean.decision, clean.units, clean.policyDecision],
+    [0, 'pay', 1, true],
+  );
+  const baseline = await supplementalServiceReport(main, deps);
+  assert.equal(baseline.baselineImportId, 30);
+  assert.equal(baseline.rows.find((r) => r.sessionId === 2).quantity, 1);
+  assert.equal(baseline.rows.find((r) => r.sessionId === 3).outcome, 'Covered by billing import');
+  assert.equal(baseline.rows.find((r) => r.sessionId === 8).quantity, null);
+  // Rebuild the evidence shape persisted by the previous release for this synthetic review.
+  const sourceKeys = [
+    'sessionId',
+    'clientId',
+    'userId',
+    'serviceDate',
+    'serviceCode',
+    'clinicalStatus',
+    'archivedDraftOnly',
+    'documentedUnits',
+    'minuteBased',
+    'documentedMinutes',
+    'problems',
+  ];
+  const originalSource = Object.fromEntries(sourceKeys.map((key) => [key, clean[key]]));
+  const originalRows = Array.from({ length: 7 }, (_, n) => ({
+    id: 800 + n,
+    periodId: 50,
+    serviceDate: '2026-12-01',
+    code: n < 3 ? '90834' : '90832',
+    units: 1,
+    payable: false,
+    clientId: null,
+    userId: 90,
+    status: 'DRAFT',
+    periodStatus: 'current',
+    verifiedSummaryUnits: null,
+  }));
+  const legacyHash = createHash('sha256')
+    .update(JSON.stringify([originalSource, 30, originalRows, [], [], null]))
+    .digest('hex');
+  await db.execute(
+    "INSERT INTO payroll_session_reviews(agency_id,payroll_period_id,clinical_session_id,evidence_hash,disposition,payroll_units,actual_minutes,reviewed_by_user_id) VALUES(2,50,2,?,'pay',1,45,700)",
+    [legacyHash],
+  );
+  assert.equal((await testedService()).actualMinutes, 45);
+  assert.equal((await testedService()).policyDecision, false);
+  await db.query('UPDATE payroll_import_rows SET draft_payable=1 WHERE id=800');
+  const possible = await testedService();
+  assert.equal(possible.needsAttention, true);
+  assert.equal(possible.candidates.length, 1);
+  assert.equal(possible.candidates[0].clientReference, 'Client unconfirmed');
+  assert.equal(
+    (await supplementalServiceReport(main, deps)).rows.find((r) => r.sessionId === 2).quantity,
+    null,
+  );
+  assert.equal(possible.reviewId, null);
+  await db.query(
+    'DELETE FROM payroll_session_reviews WHERE agency_id=2 AND clinical_session_id=2; DELETE FROM payroll_import_rows WHERE id BETWEEN 800 AND 806',
+  );
+  console.log(
+    'PASS seven unpaid rows excluded, unknown-client payable row held, exact import excluded from supplemental quantities',
+  );
   const a = await read(main),
     b = await read(nlu);
   assert.deepEqual(
@@ -331,6 +419,57 @@ try {
   const [[draft]] = await db.execute('SELECT archived_at,input_text FROM clinical_note_drafts WHERE id=116');
   assert.equal(draft.archived_at, null);
   assert.equal(draft.input_text, 'Synthetic');
+  const policyPeriod = { ...main, id: 88, agency_id: 88 };
+  await db.query(`INSERT INTO agencies VALUES(88,'next-level-up');
+    INSERT INTO user_agencies VALUES(88,90);
+    INSERT INTO payroll_periods(id,agency_id,period_start,period_end,status) VALUES(88,88,'2026-11-21','2026-12-04','staged');
+    INSERT INTO payroll_imports VALUES(88,88,88,NOW());
+    INSERT INTO payroll_period_runs VALUES(88,88,88,88,NOW());
+    INSERT INTO clients(id,agency_id,initials) VALUES(880,88,'FiZa'),(881,88,'XX'),(882,88,'CA'),(883,88,'NO');
+    INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,scheduled_start_at,source_timezone,service_code) VALUES
+    (880,88,880,90,'2026-12-01 17:00:00','America/Denver','H0031'),(881,88,881,90,'2026-12-01 18:00:00','America/Denver','90834'),
+    (882,88,882,90,'2026-12-02 17:00:00','America/Denver','90834'),(883,88,883,90,'2026-12-01 19:00:00','America/Denver','90837');
+    INSERT INTO clinical_note_drafts(id,agency_id,user_id,client_id,clinical_session_id,service_code,date_of_service,input_text)
+    VALUES(881,88,90,881,881,'90834','2026-12-01','Synthetic');
+    INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id,provider_signed_at,provider_signed_by_user_id,note_type,metadata_json)
+    VALUES(880,88,880,880,NOW(),90,'PROGRESS',JSON_OBJECT('requiresSupervisorCosign',false,'durationMinutes',43)),
+      (882,88,882,882,NOW(),90,'PROGRESS',JSON_OBJECT('requiresSupervisorCosign',true));`);
+  const pr = await read(policyPeriod);
+  assert.deepEqual(
+    pr.items.map((r) => [r.sessionId, r.decision, r.actualMinutes]),
+    [
+      [880, 'pay', 43],
+      [881, 'defer', null],
+      [882, 'defer', null],
+    ],
+  );
+  const stub = sourceStubLines([...pr.items, ...pr.noNoteServices], 88, {
+    H0031: { finalizedUnits: 43, amount: 43 },
+  });
+  assert.equal(stub.filter((r) => r.unpaid).length, 3);
+  assert.equal(stub.find((r) => r.clinicalStatus === 'No note').units, 0);
+  assert.equal(stub.find((r) => r.clinicalStatus === 'Signed – cosign pending').unpaid, true);
+  const beforePost = await supplementalServiceReport(policyPeriod, deps);
+  assert.deepEqual(
+    beforePost.rows.filter((r) => r.quantity).map((r) => [r.quantity, r.measure]),
+    [[43, 'minutes']],
+  );
+  await runFixture(policyPeriod, pr);
+  await postWithSourceReview(policyPeriod, 700, deps);
+  const [policyReceipts] = await db.query(
+    'SELECT decision_origin,reviewed_by_user_id FROM payroll_session_reviews WHERE agency_id=88',
+  );
+  assert.equal(policyReceipts.length, 3);
+  assert(policyReceipts.every((r) => r.decision_origin === 'policy' && r.reviewed_by_user_id === null));
+  await db.query('INSERT INTO payroll_imports VALUES(89,88,88,NOW()+INTERVAL 1 DAY)');
+  const [[closed]] = await db.query('SELECT * FROM payroll_periods WHERE id=88');
+  const afterPost = await supplementalServiceReport(closed, deps);
+  assert.equal(afterPost.baselineImportId, 88);
+  assert.equal(afterPost.rows.find((r) => r.sessionId === 880).outcome, 'Already allocated in payroll');
+  assert.equal(afterPost.rows.filter((r) => r.quantity).length, 0);
+  console.log(
+    'PASS policy receipts, 43-minute supplemental preview, no note and cosign on stub, pinned posted import and no repeated quantity',
+  );
   await db.query('DROP TABLE clinical_claim_sessions');
   const primaryOnly = await payrollServiceReport(main, deps);
   assert.equal(primaryOnly.groupLinksAvailable, false);

@@ -2,43 +2,58 @@
   <section v-if="data?.enabled || error" class="session-review card">
     <div class="heading">
       <h2>AuricWell session review</h2>
-      <button type="button" class="btn btn-secondary" @click="load" :disabled="busy">Refresh comparison</button>
+      <button type="button" class="btn btn-secondary" @click="load" :disabled="busy">
+        Refresh comparison
+      </button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="data?.enabled">
       <AuricwellServiceReport :period-id="periodId" :key="periodId" />
+      <AuricwellSupplementalPreview :period-id="periodId" :key="supplementVersion" />
       <p v-if="data.locked">Posted AuricWell allocations for this pay period.</p>
       <p v-else>
-        {{ data.items.filter((s) => s.decision).length }} of {{ data.items.length }} sessions reviewed.
+        {{ pending.length }} services need review ·
+        {{ data.items.length + (data.noNoteServices?.length || 0) }} services in the worklist.
         {{
-          data.hasImport
-            ? 'Billing report available for comparison.'
-            : 'Waiting for this employer’s billing report. Draft decisions can be saved now.'
+          data.hasImport ? 'Compared with the billing report.' : 'Waiting for this employer’s billing report.'
         }}
       </p>
+      <p v-if="!data.locked">{{ statusCounts }}</p>
+      <label v-if="!data.locked"
+        ><input type="checkbox" v-model="showAll" /> Show all services and saved decisions</label
+      >
       <p v-for="e in data.exceptions" :key="e.draftId">
         Draft #{{ e.draftId }} · {{ e.serviceDate }} · {{ e.reason }}
       </p>
-      <p v-if="!data.items.length && !data.exceptions.length">No AuricWell sessions in this review.</p>
-      <label v-if="data.items.length"
+      <p v-if="!all.length && !data.exceptions.length">No AuricWell sessions in this review.</p>
+      <label v-if="all.length"
         >Find provider or session
         <input v-model="search" type="search" placeholder="Provider name or session number" />
       </label>
       <details v-for="s in filtered" :key="s.sessionId">
         <summary>
           {{ s.providerName || 'Provider #' + s.userId }} · {{ s.serviceDate?.slice(0, 10) }} ·
-          {{ s.serviceCode }} · {{ s.clinicalStatus }} ·
+          {{ s.clientReference || '' }} · {{ s.serviceCode }} · {{ s.clinicalStatus }} ·
           {{
             s.automaticMatch
-              ? 'Skipped in AuricWell payroll · finalized in TherapyNotes'
-              : labels[s.decision] || 'Needs review'
+              ? 'Covered by finalized TherapyNotes service'
+              : s.needsAttention
+                ? 'Needs review'
+                : labels[s.decision] || 'Needs review'
           }}
         </summary>
         <p>
           Session #{{ s.sessionId }}<template v-if="s.clientId"> · Chart #{{ s.clientId }}</template>
           <template v-if="s.documentedUnits"> · {{ s.documentedUnits }} documented billing units</template>
         </p>
-        <template v-if="!data.locked">
+        <p v-if="s.policyDecision">
+          {{
+            s.decision === 'defer'
+              ? 'Held by payroll until the note is complete. You can mark a payable draft explicitly.'
+              : 'Included automatically from the finalized service.'
+          }}
+        </p>
+        <template v-if="!data.locked && s.decision !== 'unpaid'">
           <p v-if="s.minuteBased && s.documentedMinutes">
             Documented service time · {{ s.documentedMinutes }} minutes
           </p>
@@ -46,23 +61,26 @@
             The saved draft is archived. Confirm that this service occurred before marking it payable.
           </p>
           <p v-if="s.previouslyPaid">
-            Already allocated in period #{{ s.paidPeriodId }}. Correct a duplicate in the billing report before
-            closing payroll.
+            Already allocated in period #{{ s.paidPeriodId }}. Correct a duplicate in the billing report
+            before closing payroll.
           </p>
           <p v-if="s.siblings?.length">
             Other AuricWell sessions on this date for this chart and provider: {{ s.siblings.join(', ') }}
           </p>
           <p v-for="issue in s.problems" :key="issue">{{ issue }}</p>
           <p v-for="o in s.otherPay" :key="[o.kind, o.service_code, o.quantity, o.stamp].join('-')">
-            Check {{ o.kind }} · {{ o.service_code || 'provider payment' }} · {{ o.quantity }}
+            Provider-level {{ o.kind }} · {{ o.service_code || 'all codes' }} · {{ o.quantity }}. Verify
+            whether it includes this visit.
+          </p>
+          <p v-for="r in s.codingConflicts" :key="r.id">
+            Payable import for this client on the same date has a different code · {{ describe(r) }}
           </p>
           <div v-if="s.candidates.length">
-            <strong>Possible billing matches</strong>
+            <strong>Payable billing rows to compare</strong>
             <ul>
               <li v-for="r in s.candidates" :key="r.id">
-                Row #{{ r.id }} · Period #{{ r.periodId }} · {{ r.serviceDate || 'Missing date' }} ·
-                {{ r.clientId ? 'Chart #' + r.clientId : 'Chart unconfirmed' }} · Provider #{{ r.userId || '?' }} ·
-                {{ r.code }} · {{ r.units }} units · {{ r.payable ? 'Payable' : 'Unpaid' }}
+                {{ describe(r) }}
+                <span v-if="!r.clientId"> · Verify client identity before choosing this row.</span>
               </li>
             </ul>
           </div>
@@ -78,7 +96,9 @@
                 <option v-if="!s.previouslyPaid && s.candidates.some((r) => r.payable)" value="import">
                   Covered by a billing row
                 </option>
-                <option v-if="s.previouslyPaid" value="distinct">New payroll items are separate services</option>
+                <option v-if="s.previouslyPaid" value="distinct">
+                  New payroll items are separate services
+                </option>
               </select>
             </label>
             <label v-if="s.minuteBased && ['pay', 'import'].includes(forms[s.sessionId].disposition)"
@@ -147,7 +167,7 @@
               <select v-model.number="forms[s.sessionId].importRowId" required>
                 <option value="">Choose a row</option>
                 <option v-for="r in s.candidates.filter((r) => r.payable)" :key="r.id" :value="r.id">
-                  #{{ r.id }} · {{ r.code }} · {{ r.units }} units
+                  {{ describe(r) }}
                 </option>
               </select>
             </label>
@@ -173,6 +193,21 @@
 import { computed, ref, watch } from 'vue';
 import api from '../../services/api';
 import AuricwellServiceReport from './AuricwellServiceReport.vue';
+import AuricwellSupplementalPreview from './AuricwellSupplementalPreview.vue';
+const emit = defineEmits(['readiness', 'changed']);
+const showAll = ref(false),
+  supplementVersion = ref(0);
+const describe = (r) =>
+  [
+    r.providerName,
+    r.clientReference,
+    r.serviceDate || 'Missing service date',
+    r.code,
+    r.units + (['H0031', 'H0032'].includes(r.code) ? ' minutes' : ' units'),
+    r.status === 'FINALIZED' ? 'Finalized' : 'Payable draft',
+    r.periodStatus === 'current' ? 'Current import' : 'Earlier period',
+    r.sourceRow ? 'File line ' + r.sourceRow : 'Import entry ' + r.id,
+  ].join(' · ');
 const props = defineProps({ periodId: { type: [Number, String], required: true } });
 const data = ref(null),
   error = ref(''),
@@ -180,14 +215,29 @@ const data = ref(null),
   forms = ref({}),
   busy = ref(false);
 const labels = {
-  pay: 'Pay from AuricWell',
+  pay: 'Included in AuricWell payroll',
+  unpaid: 'Unpaid',
   defer: 'Held until signed',
   import: 'Covered by billing',
   distinct: 'Previously paid; new items verified',
 };
+const all = computed(() => [...(data.value?.items || []), ...(data.value?.noNoteServices || [])]);
+const pending = computed(() => all.value.filter((s) => s.needsAttention ?? !s.decision));
+const statusCounts = computed(() => {
+  const counts = new Map([
+    ['No note', 0],
+    ['Draft', 0],
+    ['Finalized', 0],
+  ]);
+  for (const s of all.value) counts.set(s.clinicalStatus, (counts.get(s.clinicalStatus) || 0) + 1);
+  return [...counts].map(([label, count]) => label + ' ' + count).join(' · ');
+});
 const filtered = computed(() =>
-  (data.value?.items || []).filter((s) =>
-    [s.providerName, s.userId, s.sessionId].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()),
+  (showAll.value || data.value?.locked ? all.value : pending.value).filter((s) =>
+    [s.providerName, s.clientReference, s.serviceCode, s.sessionId]
+      .join(' ')
+      .toLowerCase()
+      .includes(search.value.trim().toLowerCase()),
   ),
 );
 let sequence = 0;
@@ -215,6 +265,7 @@ async function request(method, item = null) {
   const seq = ++sequence,
     pid = props.periodId;
   busy.value = true;
+  emit('readiness', { periodId: pid, loading: true, ready: false });
   error.value = '';
   try {
     const url = '/payroll/periods/' + pid + '/auricwell-sessions';
@@ -227,11 +278,22 @@ async function request(method, item = null) {
             evidence: item.evidence,
             lastRevision: item.lastRevision,
           });
-    if (seq === sequence) update(response.data);
+    if (seq === sequence) {
+      update(response.data);
+      const count = response.data.locked ? 0 : pending.value.length + response.data.exceptions.length;
+      emit('readiness', { periodId: pid, ready: !count, pendingCount: count, loading: false });
+      if (method !== 'get') {
+        supplementVersion.value++;
+        emit('changed', { periodId: pid });
+      }
+    }
   } catch (e) {
     if (seq === sequence)
       error.value =
-        e.response?.data?.error?.message || 'Could not load or save this session review. Refresh the comparison.';
+        e.response?.data?.error?.message ||
+        'Could not load or save this session review. Refresh the comparison.';
+    if (seq === sequence)
+      emit('readiness', { periodId: pid, ready: false, loading: false, error: error.value });
   } finally {
     if (seq === sequence) busy.value = false;
   }
@@ -243,6 +305,7 @@ watch(
   () => {
     data.value = null;
     search.value = '';
+    showAll.value = false;
     load();
   },
   { immediate: true },
