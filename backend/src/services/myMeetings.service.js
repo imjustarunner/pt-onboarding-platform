@@ -4,8 +4,8 @@ import { normalizeSupervisionSpeakerLabels } from '../utils/supervisionSpeakerLa
 import { supervisionDisplayTitle } from '../utils/supervisionDisplayTitle.js';
 import pool from '../config/database.js';
 import HiringInterview from '../models/HiringInterview.model.js';
+import { ADMIN_CATEGORIES, allowedInterview, attendanceArgs, attendedSql, interviewColumn, interviewJoin, invitedRecordSql, meetingCategory, participantRecords, sources } from './meetingHistoryRead.service.js';
 import HiringInterviewArtifact from '../models/HiringInterviewArtifact.model.js';
-import { canAccessHiringInterview } from './hiringInterviewAccess.service.js';
 import VideoMeetingActivity from '../models/VideoMeetingActivity.model.js';
 import { mapMeetingAgendaItem } from '../models/MeetingAgendaItem.model.js';
 import { hasActiveMeetingMembership } from './meetingJoinPolicy.service.js';
@@ -18,36 +18,7 @@ import { enqueueMeetingSummary, meetingSummaryStatus } from './meetingSummaryJob
 import { hasUnresolvedMeetingReferences } from '../utils/meetingSummaryReferences.js';
 
 const deny = () => { throw Object.assign(new Error('Meeting not found or you did not attend it'), { status: 403 }); };
-const sources = {
-  team: { table: 'provider_schedule_events', rollup: 'agency_meeting_attendance_rollups', key: 'event_id', presence: 'provider_schedule_event_join_presence', admission: 'provider_schedule_event_video_admissions', host: 'provider_id' },
-  supervision: { table: 'supervision_sessions', rollup: 'supervision_session_attendance_rollups', key: 'session_id', presence: 'supervision_session_join_presence', admission: 'supervision_session_video_admissions', host: 'supervisor_user_id' }
-};
-function attendedSql(type) {
-  const s = sources[type];
-  return `(EXISTS (SELECT 1 FROM ${s.rollup} ar WHERE ar.${s.key}=m.id AND ar.user_id=? AND ar.total_seconds>0)
-    OR EXISTS (SELECT 1 FROM ${s.presence} jp WHERE jp.${s.key}=m.id AND jp.join_identity=?
-      AND (m.${s.host}=? OR EXISTS (SELECT 1 FROM ${s.admission} va WHERE va.${s.key}=m.id AND va.user_id=?))))`;
-}
-function invitedRecordSql(type,userId) {
-  const uid=Number(userId); if(!Number.isSafeInteger(uid) || uid<1)deny();
-  return type === 'team'
-    ? `(m.kind IN ('TEAM_MEETING','HUDDLE') AND (m.provider_id=${uid} OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees invited WHERE invited.event_id=m.id AND invited.user_id=${uid})))`
-    : `(m.supervisor_user_id=${uid} OR m.supervisee_user_id=${uid} OR EXISTS(SELECT 1 FROM supervision_session_attendees invited WHERE invited.session_id=m.id AND invited.user_id=${uid} AND invited.status NOT IN ('REMOVED','CANCELLED','WITHDRAWN')))`;
-}
-const attendanceArgs = userId => [Number(userId), `user-${userId}`, Number(userId), Number(userId)];
-const ADMIN_CATEGORIES = ['admin', 'cpa', 'mentorship', 'huddle'];
-export function meetingCategory(type, meeting) {
-  if (type === 'supervision') return String(meeting.session_type).toLowerCase() === 'group' ? 'group_supervision' : 'supervision';
-  if (meeting.interview_id) return 'interview';
-  return meeting.kind === 'HUDDLE' && (!meeting.meeting_subtype || meeting.meeting_subtype === 'general') ? 'huddle' : meeting.meeting_subtype || meeting.category || 'general';
-}
-async function allowedInterview(eventId, actor) {
-  const interview = await HiringInterview.findByScheduleEventId(eventId);
-  return interview && await canAccessHiringInterview(actor, interview);
-}
-// A linked interview is restricted even if its schedule subtype was later changed.
-const interviewJoin = type => type === 'team' ? 'LEFT JOIN hiring_interviews hi ON hi.id=(SELECT MIN(linked.id) FROM hiring_interviews linked WHERE linked.provider_schedule_event_id=m.id)' : '';
-const interviewColumn = type => type === 'team' ? 'hi.id AS interview_id,' : '';
+export { meetingCategory } from './meetingHistoryRead.service.js';
 
 export async function listMyMeetings({ agencyId, userId, actor = { id: userId }, offset = 0, category = '', from = '', to = '', search = '' }) {
   if (!await hasActiveMeetingMembership(agencyId, userId)) deny();
@@ -84,18 +55,6 @@ export async function listMyMeetings({ agencyId, userId, actor = { id: userId },
     for (const row of subset) row.participants = participants.filter(person => Number(person.meeting_id) === Number(row.id));
   }
   return { meetings: page, hasMore: filtered.length>offset+50, total: filtered.length, counts };
-}
-async function participantRecords(type, ids) {
-  const s = sources[type], placeholders = ids.map(() => '?').join(',');
-  const [rows] = await pool.execute(`SELECT ar.${s.key} AS meeting_id, ar.user_id, CONVERT(CONCAT('user-',ar.user_id) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS identity, CONVERT(CONCAT_WS(' ',COALESCE(NULLIF(u.preferred_name,''),u.first_name),u.last_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS name
-    FROM ${s.rollup} ar JOIN users u ON u.id=ar.user_id WHERE ar.${s.key} IN (${placeholders}) AND ar.total_seconds>0
-    UNION
-    SELECT jp.${s.key} AS meeting_id, u.id AS user_id, CONVERT(jp.join_identity USING utf8mb4) COLLATE utf8mb4_unicode_ci AS identity, CONVERT(COALESCE(NULLIF(CONCAT_WS(' ',COALESCE(NULLIF(u.preferred_name,''),u.first_name),u.last_name),''),jp.display_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS name
-    FROM ${s.presence} jp JOIN ${s.table} m ON m.id=jp.${s.key}
-    LEFT JOIN users u ON jp.join_identity=CONCAT('user-',u.id)
-    WHERE jp.${s.key} IN (${placeholders}) AND (jp.join_identity=CONCAT('user-',m.${s.host}) OR EXISTS
-      (SELECT 1 FROM ${s.admission} va WHERE va.${s.key}=jp.${s.key} AND (CONCAT('user-',va.user_id)=jp.join_identity OR va.join_identity COLLATE utf8mb4_unicode_ci=jp.join_identity COLLATE utf8mb4_unicode_ci)))`, [...ids,...ids]);
-  return rows;
 }
 export async function meetingParticipantNames(type, id) {
   if (!sources[type] || !Number.isInteger(Number(id)) || Number(id) < 1) deny();

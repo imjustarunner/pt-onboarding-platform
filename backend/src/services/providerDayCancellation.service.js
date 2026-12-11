@@ -70,6 +70,15 @@ export function dayBounds(date, timeZone) {
   return bounds;
 }
 
+function assertDayCancellationWindow(plan, { date, timeZone }, now) {
+  const dayAbsence = plan.scopeMode === 'days' && !plan.schoolId;
+  if (!plan.notificationsOnly && plan.facts.absenceSource !== 'planned_out'
+      && (dayAbsence || plan.facts.urgent !== false)
+      && date > addDaysYmd(localCalendarDate(now, timeZone), 2)) {
+    throw fail('Cancel Day covers today and the next two days. Use Planned Out for later dates.');
+  }
+}
+
 export function dayCancellationFacts(input = {}) {
   const reasonCategory = input.reasonCategory || 'provider_unavailable';
   if (!Object.hasOwn(DAY_CANCELLATION_CATEGORIES, reasonCategory)) throw fail('Choose a cancellation category.');
@@ -404,7 +413,7 @@ export function createDayCancellationService(overrides = {}) {
         if (bounds.start >= bounds.end) continue;
       }
       if (utc(bounds.end) <= deps.now()) { if (plan.facts.absenceSource === 'planned_out') continue; throw fail('Choose today or a future day.'); }
-      if (plan.facts.absenceSource !== 'planned_out' && plan.facts.urgent !== false && date > addDaysYmd(localCalendarDate(deps.now(), timeZone), 2)) throw fail('Please use Planned Out.');
+      assertDayCancellationWindow(plan, { date, timeZone }, deps.now());
       plan.scopes.push({ agencyId, timeZone, date, ...bounds });
     }
     Object.assign(plan, await inventory(plan, actor, authorizeAppointment));
@@ -438,6 +447,7 @@ export function createDayCancellationService(overrides = {}) {
         if (plan.facts.absenceSource === 'planned_out' && !await deps.plannedOutSaved(token)) throw fail('Save the reviewed Planned Out before processing its cancellations.',409);
         if (!plan.messagesReviewed) throw fail('Review the recipients and editable emails before confirming.');
         if (utc(row.expires_at) <= deps.now()) throw fail('This review expired. Review the current schedule again.', 409);
+        for (const scope of plan.scopes) assertDayCancellationWindow(plan, { ...scope, date: scope.date || plan.date }, deps.now());
         // The same provider lock is used by appointment booking. Install the day block before releasing it.
         if (plan.scopeMode === 'forward') await lock('recurring-schedule-year');
         await lock(`public-provider-selection:${plan.providerId}`);

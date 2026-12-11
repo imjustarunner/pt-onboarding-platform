@@ -235,7 +235,8 @@ describe('selected sessions, dates and reviewed outreach', () => {
     expect(dependencies.editPublication).not.toHaveBeenCalled();
   });
   it('asks for Planned Out when urgent Cancel Day is more than two days ahead', async () => {
-    await expect(service.preview({ ...input, date: '2026-11-07', dates: ['2026-11-07'] }, actor, authorize, appointmentAccess)).rejects.toThrow('Please use Planned Out.');
+    await expect(service.preview({ ...input, date: '2026-11-07', dates: ['2026-11-07'] }, actor, authorize, appointmentAccess)).rejects.toThrow('Use Planned Out for later dates.');
+    await expect(service.preview({ ...input, urgent: false, date: '2026-11-10', dates: ['2026-11-10'] }, actor, authorize, appointmentAccess)).rejects.toThrow('Use Planned Out for later dates.');
     dependencies.participation = vi.fn(async () => []);
     service = createDayCancellationService(dependencies);
     await expect(service.preview({ ...input, urgent: false, reasonCategory: 'planned_out', absenceSource: 'planned_out', timeZone: 'America/Denver', date: '2026-11-16', dates: ['2026-11-16'] }, actor, authorize, appointmentAccess)).resolves.toMatchObject({ date: '2026-11-16' });

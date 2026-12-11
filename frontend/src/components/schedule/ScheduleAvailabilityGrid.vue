@@ -937,6 +937,7 @@
       </div>
       <WorkHoursEditor
         :user-id="Number(props.userId)"
+        :schedule-time-zone="officeTimezoneIana"
         :open-by-default="true"
         :force-open="true"
         @saved="loadAvailabilityHours"

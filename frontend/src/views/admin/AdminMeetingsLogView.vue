@@ -3,17 +3,26 @@
     <header class="aml__head">
       <div>
         <h1>Admin Meetings</h1>
-        <p class="muted">Log of admin meetings with attendance, transcript, summary, and activity.</p>
+        <p class="muted">{{ canViewStaff ? 'Search staff meetings, attendance, and recorded compensation.' : 'Log of admin meetings with attendance, transcript, summary, and activity.' }}</p>
       </div>
       <div class="aml__head-actions">
         <router-link class="btn btn-secondary btn-sm" :to="scheduleHubTo">Schedule hub</router-link>
         <router-link class="btn btn-secondary btn-sm" :to="providerManagementTo">Provider Management</router-link>
-        <button type="button" class="btn btn-secondary btn-sm" :disabled="loading" @click="load">
+        <button v-if="!showStaffHistory" type="button" class="btn btn-secondary btn-sm" :disabled="loading" @click="load">
           {{ loading ? 'Loading…' : 'Refresh' }}
         </button>
       </div>
     </header>
 
+    <nav v-if="canViewStaff" class="aml__head-actions aml__modes" aria-label="Meeting records">
+      <button type="button" class="btn btn-secondary" :aria-pressed="showStaffHistory" @click="mode = 'history'">Staff meeting history</button>
+      <button type="button" class="btn btn-secondary" :aria-pressed="!showStaffHistory" @click="mode = 'log'">Admin meeting log</button>
+    </nav>
+    <template v-if="showStaffHistory">
+      <StaffMeetingHistory v-if="agencyId" :agency-id="agencyId" />
+      <p v-else class="muted">Select an organization to view staff meetings.</p>
+    </template>
+    <template v-else>
     <p v-if="error" class="error">{{ error }}</p>
     <p v-else-if="loading && !rows.length" class="muted">Loading admin meetings…</p>
     <p v-else-if="!rows.length" class="muted">No admin meetings found for this agency.</p>
@@ -87,6 +96,7 @@
         </div>
       </article>
     </div>
+    </template>
   </div>
 </template>
 
@@ -94,12 +104,17 @@
 import { ref, onMounted, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../../services/api';
+import StaffMeetingHistory from '../../components/admin/StaffMeetingHistory.vue';
+import { canViewStaffMeetingHistory } from '../../utils/meetingHistoryCategories.js';
 import { useAuthStore } from '../../store/auth';
 import { useAgencyStore } from '../../store/agency';
 
 const route = useRoute();
 const authStore = useAuthStore();
 const agencyStore = useAgencyStore();
+const canViewStaff = computed(() => canViewStaffMeetingHistory(authStore.user));
+const mode = ref('history');
+const showStaffHistory = computed(() => canViewStaff.value && mode.value === 'history');
 const loading = ref(false);
 const detailLoading = ref(false);
 const error = ref('');
@@ -113,7 +128,7 @@ const agencyId = computed(() => {
   if (fromStore > 0) return fromStore;
   const fromQuery = Number(route.query?.agencyId || 0);
   if (fromQuery > 0) return fromQuery;
-  return Number(authStore.user?.agencyId || authStore.user?.agency_id || authStore.currentAgencyId || 0);
+  return Number(authStore.user?.agencyId || authStore.user?.agency_id || authStore.currentAgencyId || agencyStore.userAgencies?.[0]?.id || 0);
 });
 
 const orgSlug = computed(() => (typeof route.params.organizationSlug === 'string' ? route.params.organizationSlug : ''));
@@ -230,15 +245,15 @@ onMounted(async () => {
       /* best effort */
     }
   }
-  void load();
 });
-
-watch(agencyId, (next, prev) => {
-  if (next && next !== prev) void load();
-});
+watch([agencyId, showStaffHistory], ([id, showingHistory]) => {
+  if (id && !showingHistory) void load();
+}, { immediate: true });
 </script>
 
 <style scoped>
+.aml__modes { margin-bottom: 16px; }
+.aml__modes [aria-pressed="true"] { font-weight: 700; }
 .aml { padding: 20px 24px 40px; max-width: none; width: 100%; box-sizing: border-box; }
 .aml__head {
   display: flex;

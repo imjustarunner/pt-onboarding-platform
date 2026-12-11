@@ -2,7 +2,12 @@
   <main class="my-meetings" :class="{ embedded }">
     <header class="page-heading">
       <div><p class="eyebrow">YOUR WORKSPACE</p><h1>My Meetings</h1><p>Your meetings, shared records, and personal notes in one place.</p></div>
-      <RouterLink class="schedule-link" :to="`${prefix}/my-schedule`"><CalendarDays :size="18" /> My schedule</RouterLink>
+      <div class="heading-links">
+        <RouterLink v-if="canViewStaffMeetingHistory(auth.user)" class="schedule-link" :to="{ path: `${prefix}/admin/admin-meetings`, query: { agencyId } }">
+          Staff meeting history
+        </RouterLink>
+        <RouterLink class="schedule-link" :to="`${prefix}/my-schedule`"><CalendarDays :size="18" /> My schedule</RouterLink>
+      </div>
     </header>
     <RouterLink v-if="auth.user?.role === 'clinical_practice_assistant'" :to="`${prefix}/hire-orientation`">New hire orientation</RouterLink>
     <InPersonMeetingFinalizationQueue @saved="load(false)" />
@@ -13,9 +18,11 @@
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template v-if="!selected">
       <section class="category-grid" aria-label="Meeting categories">
-        <button v-for="card in categoryCards" :key="card.key" class="category-card" :class="card.color" :aria-pressed="category === card.key || (card.key === 'administrative' && isAdminCategory)" @click="chooseCategory(card.key)">
+        <button v-for="card in categoryCards" :key="card.key" class="category-card" :class="card.color" :aria-pressed="category === card.key || (card.key === 'administrative' && isAdminCategory)" @click="chooseCategory(card.key, true)">
           <span class="category-icon"><component :is="card.icon" :size="25" /></span>
-          <span class="category-copy"><strong>{{ card.label }}</strong><span>{{ card.description }}</span></span>
+          <span class="category-copy"><strong>{{ card.label }}</strong><span>{{ card.description }}</span>
+            <span v-if="card.key === 'administrative' && administrativeBreakdown">{{ administrativeBreakdown }}</span>
+          </span>
           <span class="category-count" :aria-label="`${categoryCount(card.key)} meetings`">{{ categoryCount(card.key) }}</span>
         </button>
       </section>
@@ -24,16 +31,16 @@
         <ScheduledTrainingLog :key="trainingLogVersion" :agency-id="Number(agencyId)" expanded />
       </section>
       <ScheduledTrainingEditor v-if="trainingEditorOpen && agencyId && canScheduleTraining(auth.user)" :agency-id="Number(agencyId)" @close="trainingEditorOpen=false" @saved="trainingLogVersion++;load(false)" />
-      <section class="history-panel" aria-label="My invited and attended meetings">
-        <div class="history-heading"><div><h2>{{ category ? categories[category] : 'All meetings' }}</h2><p>{{ total }} {{ total === 1 ? 'record' : 'records' }} · Most recent first</p></div><button v-if="category || from || to || search" @click="category='';from='';to='';search='';load()">View all meetings</button></div>
-        <nav v-if="isAdminCategory" class="admin-tabs" aria-label="Administrative meeting types"><button v-for="key in ['administrative',...adminCategories]" :key="key" :aria-pressed="category===key" @click="chooseCategory(key)">{{ categories[key] }}</button></nav>
+      <section ref="historyPanel" class="history-panel" aria-label="My invited and attended meetings" tabindex="-1">
+        <div class="history-heading"><div><h2>{{ category ? categories[category] : 'All meetings' }}</h2><p v-if="!loading && !error">{{ total }} {{ total === 1 ? 'record' : 'records' }} · Most recent first</p></div><button v-if="category || from || to || search" @click="category='';from='';to='';search='';load()">View all meetings</button></div>
+        <nav v-if="isAdminCategory" class="admin-tabs" aria-label="Administrative meeting types"><button v-for="key in ['administrative',...adminCategories]" :key="key" :aria-pressed="category===key" @click="chooseCategory(key)">{{ categories[key] }} ({{ categoryCount(key) }})</button></nav>
         <form class="filters" @submit.prevent="load(false)">
           <label class="search-field">Search meetings<input v-model="search" type="search" placeholder="Meeting or facilitator" /></label>
           <label>From<input v-model="from" type="date" /></label><label>Through<input v-model="to" type="date" /></label>
           <label>Meeting type<select v-model="category"><option value="">All types</option><option v-for="(label,key) in categories" :key="key" :value="key">{{ label }}</option></select></label><button class="primary" :disabled="loading"><Search :size="16" /> Search</button>
         </form>
         <p v-if="loading" class="empty-state" role="status">Loading meetings…</p>
-        <div v-else-if="!rows.length" class="empty-state"><MessagesSquare :size="32" /><h3>No meetings here yet</h3><p>Invited meetings appear before they start. Open a record for meeting details, shared notes and available summaries. Try another category or clear your filters.</p></div>
+        <div v-else-if="!error && !rows.length" class="empty-state"><MessagesSquare :size="32" /><h3>No meetings here yet</h3><p>Invited meetings appear before they start. Open a record for meeting details, shared notes and available summaries. Try another category or clear your filters.</p></div>
         <div v-if="rows.length" class="table-heading" aria-hidden="true"><span>Date &amp; time</span><span>Meeting</span><span>Participants</span><span>Record</span></div>
         <button v-for="row in rows" :key="`${row.type}:${row.id}`" class="meeting-row" @click="openMeeting(row)">
           <span class="date-cell"><strong>{{ day(row.start_at) }}</strong><span>{{ time(row.start_at) }} – {{ time(row.end_at) }}</span></span>
@@ -85,7 +92,7 @@
   </main>
 </template>
 <script setup>
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
+import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
 import InPersonMeetingFinalizationQueue from '../components/meetings/InPersonMeetingFinalizationQueue.vue';
 import InPersonMeetingFinalizer from '../components/meetings/InPersonMeetingFinalizer.vue';
 import MeetingNotificationCenter from '../components/meetings/MeetingNotificationCenter.vue';
@@ -101,12 +108,12 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import api from '../services/api';
 import { useAgencyStore } from '../store/agency';
+import { administrativeMeetingCategories as adminCategories, canViewStaffMeetingHistory, meetingHistoryCategories as categories } from '../utils/meetingHistoryCategories.js';
 import { parseScheduleUtcInstant } from '../utils/scheduleEventInstants.js';
 const route = useRoute(), router = useRouter(), agencies = useAgencyStore();
 const auth = useAuthStore(), trainingEditorOpen = ref(false), trainingLogVersion = ref(0);
 const prefix = computed(() => route.params.organizationSlug ? `/${route.params.organizationSlug}` : '');
 const agencyId = computed(() => agencies.currentAgency?.id || agencies.userAgencies?.[0]?.id || agencies.agencies?.[0]?.id);
-const categories = { training:'Training', administrative:'All administrative',group_supervision:'Group supervision', general:'General',huddle:'Huddle',cpa:'CPA',mentorship:'Mentorship',admin:'Administrative',town_hall:'Town hall',interview:'Interview',evaluation:'Evaluation',leadership_circle:'Leadership circle',supervisors_meeting:'Supervisors meeting',supervision:'Individual supervision' };
 const allTabs = ['Overview','Chat & activity','Summary','Tasks by person','Suggested next steps','Transcript','My notes','Documents'];
 const tabs = computed(() => allTabs.filter(name => {
   if (name==='Documents') return !!detail.value?.training;
@@ -114,7 +121,7 @@ const tabs = computed(() => allTabs.filter(name => {
   return !detail.value?.training || !['Tasks by person','Suggested next steps'].includes(name);
 }));
 const communicationSearchOpen=ref(false);
-const counts=ref({}),total=ref(0);
+const counts=ref({}),total=ref(0),historyPanel=ref(null);
 const category=ref(Object.hasOwn(categories,route.query.category) ? route.query.category : ''),from=ref(''),to=ref(''),search=ref(''),rows=ref([]),hasMore=ref(false),loading=ref(false),error=ref('');
 const selected=ref(null),detail=ref(null),detailLoading=ref(false),tab=ref(allTabs.includes(route.query.meetingTab || (!props.embedded && route.query.tab)) ? (route.query.meetingTab || route.query.tab) : 'Overview'),note=ref(''),noteDirty=ref(false),saving=ref(false),noteSaved=ref(false);
 const activity=ref([]),activityLoading=ref(false),activityLoaded=ref(false),activityMore=ref(false),activityError=ref('');
@@ -129,14 +136,16 @@ const categoryCards = [
   { key:'training', label:'Training', description:'Scheduled staff learning and attendance.', icon:ClipboardList, color:'blue' },
   { key:'supervision', label:'Individual supervision', description:'Sessions with your supervisor.', icon:UserRound, color:'mint' },
   { key:'group_supervision', label:'Group supervision', description:'Shared learning and case consultation.', icon:Users, color:'blue' },
-  { key:'administrative', label:'Administrative meetings', description:'CPA, mentorship, admin, and huddles.', icon:Building2, color:'purple' },
+  { key:'administrative', label:'Administrative meetings', description:'CPA, mentorship, huddles, and other administrative types.', icon:Building2, color:'purple' },
   { key:'town_hall', label:'Town hall meetings', description:'Agency updates and conversation.', icon:Landmark, color:'rose' },
   { key:'general', label:'General meetings', description:'Team and program conversations.', icon:MessagesSquare, color:'amber' },
   { key:'interview', label:'Interview meetings', description:'Interview records for authorized staff.', icon:ClipboardList, color:'mint' }
 ];
-const adminCategories=['admin','cpa','mentorship','huddle'];
 const isAdminCategory=computed(()=>category.value==='administrative'||adminCategories.includes(category.value));
 const categoryCount=key=>key==='administrative'?adminCategories.reduce((sum,k)=>sum+(counts.value[k]||0),0):counts.value[key]||0;
+const administrativeBreakdown = computed(() => adminCategories
+  .filter(key => categoryCount(key) > 0)
+  .map(key => `${categories[key]} ${categoryCount(key)}`).join(' · '));
 const friendly=value=>String(value||'').replaceAll('_',' ').toLowerCase().replace(/^./,c=>c.toUpperCase());
 const initials=name=>String(name||'').split(/\s+/).filter(Boolean).slice(0,2).map(n=>n[0]).join('');
 const day=value=>parseScheduleUtcInstant(value)?.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})||'—';
@@ -149,7 +158,15 @@ const statusLabel=row=>{
  return parseScheduleUtcInstant(row.start_at || row.startAt)>new Date()?'Scheduled':'Attendance recorded';
 };
 const detailQuery=()=>({ ...route.query,type:selected.value.type,meetingId:selected.value.id,[props.embedded?'meetingTab':'tab']:tab.value });
-function chooseCategory(key){category.value=key;void load();}
+async function chooseCategory(key, focusResults = false) {
+  category.value = key;
+  void load();
+  if (focusResults) {
+    await nextTick();
+    historyPanel.value?.focus({ preventScroll: true });
+    historyPanel.value?.scrollIntoView?.({ block: 'start' });
+  }
+}
 watch(()=>route.query.category,value=>{if(Object.hasOwn(categories,value))chooseCategory(value);});
 async function closeMeeting(){
   if(noteDirty.value){error.value='Save your personal notes before returning to meetings.';return;}
@@ -189,6 +206,11 @@ async function load(append=false) {
   const version=++loadVersion;
   if (!agencyId.value) return;
   loading.value=true;error.value='';
+  if (!append) {
+    rows.value = [];
+    hasMore.value = false;
+    total.value = 0;
+  }
   try { const {data}=await api.get('/team-meetings/my-meetings',{params:{agencyId:agencyId.value,category:category.value,from:from.value,to:to.value,search:search.value,offset:append?rows.value.length:0},skipGlobalLoading:true});
     if(version!==loadVersion)return;rows.value=append?[...rows.value,...data.meetings]:data.meetings;hasMore.value=data.hasMore;counts.value=data.counts||{};total.value=data.total??data.meetings.length;
   } catch(e){if(version===loadVersion)error.value=e?.response?.data?.error?.message||'Could not load meetings';}finally{if(version===loadVersion)loading.value=false;}
@@ -213,6 +235,8 @@ onUnmounted(()=>{clearInterval(timer);++loadVersion;++detailVersion;++activityVe
 .my-meetings.embedded{padding:clamp(12px,2vw,28px);border-radius:18px}
 .page-heading,.history-heading,.record-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
 .page-heading{margin-bottom:28px}
+.heading-links{display:flex;flex-wrap:wrap;gap:10px}
+.history-panel{scroll-margin-top:96px}
 h1,h2,h3,p{margin:0}
 h1{font-size:clamp(1.8rem,3vw,2.5rem);color:var(--text-primary,var(--meeting-ink));line-height:1.25}
 h2{font-size:1.35rem;color:var(--text-primary,var(--meeting-ink))}

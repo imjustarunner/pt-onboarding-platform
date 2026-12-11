@@ -67,12 +67,22 @@ describe('Meetings dashboard navigation and activity',()=>{
   expect(mocks.replace).toHaveBeenLastCalledWith({query:{tab:'meetings'}});
  });
  it('opens administrative subcategories and reports actual returned counts',async()=>{
-  mocks.get.mockResolvedValue({data:{meetings:[],hasMore:false,total:3,counts:{cpa:2,huddle:1}}});
+  const counts = { cpa: 1, mentorship: 13 };
+  const cpa = { id: 1, type: 'team', title: 'CPA review', category: 'cpa', start_at: '2026-10-01T17:00:00Z' };
+  const mentors = Array.from({ length: 13 }, (_, idx) => ({ ...cpa, id: idx + 2, category: 'mentorship', title: 'Mentor check-in' }));
+  mocks.get.mockImplementation(async (url, options) => {
+    const meetings = options?.params?.category === 'cpa' ? [cpa] : [cpa, ...mentors];
+    return { data: url.endsWith('/my-meetings') ? { meetings, total: meetings.length, counts, hasMore: false } : record };
+  });
   wrapper=mount(MyMeetingsView,{global:{stubs:{RouterLink:{template:'<a><slot /></a>'}}}});await flushPromises();
   const card=wrapper.findAll('.category-card').find(b=>b.text().includes('Administrative meetings'));
-  expect(card.get('.category-count').text()).toBe('3');await card.trigger('click');await flushPromises();
-  await wrapper.findAll('.admin-tabs button').find(b=>b.text()==='CPA').trigger('click');await flushPromises();
+  expect(card.get('.category-count').text()).toBe('14');
+  await card.trigger('click'); await flushPromises();
+  expect(wrapper.findAll('.meeting-row')).toHaveLength(14);
+  await wrapper.findAll('.admin-tabs button').find(b => b.text() === 'CPA meeting (1)').trigger('click'); await flushPromises();
   expect(mocks.get).toHaveBeenLastCalledWith('/team-meetings/my-meetings',expect.objectContaining({params:expect.objectContaining({category:'cpa'})}));
+  expect(wrapper.findAll('.meeting-row')).toHaveLength(1);
+  expect(wrapper.get('.meeting-row').text()).toContain('CPA review');
  });
  it('loads chat pages on demand, keeps existing messages, and labels stored activity',async()=>{
   await open();
