@@ -9,6 +9,10 @@ export function canTextAcrossCaseloads(user) {
   return ['admin', 'super_admin', 'support', 'clinical_practice_assistant'].includes(String(user?.role || '').toLowerCase());
 }
 
+export function canTextAcrossCaseloads(user) {
+  return ['admin', 'super_admin', 'support', 'clinical_practice_assistant'].includes(String(user?.role || '').toLowerCase());
+}
+
 // Look up the current agency membership; request-body roles never authorize a send.
 export async function assertClinicalSmsRecipient({ user, client = null, contact = null, appointmentScoped = false }) {
   const agencyId = Number(client?.agency_id || contact?.agency_id);
