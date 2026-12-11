@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 export default defineConfig({ root: new URL('.', import.meta.url).pathname, plugins: [vue()], test: { environment: 'jsdom', include: [
   'src/views/admin/__tests__/PayrollWizardFlow.test.js',
+  'src/components/admin/__tests__/EmployeePayrollHistory.test.js',
   'src/components/payroll/__tests__/AuricwellSessionReview.test.js',
   'src/components/payroll/__tests__/PayrollCorrectionReview.test.js',
   'src/views/admin/__tests__/PayrollPendingSubmissions.test.js',
