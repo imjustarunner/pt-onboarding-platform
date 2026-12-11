@@ -13,7 +13,9 @@
         Grouped claim links are unavailable. The claims filter shows confirmed links only.
       </p>
       <p v-if="!report.hasImport">No billing import available for this comparison.</p>
-      <label><input type="checkbox" v-model="claimsOnly" /> Show only services linked to an AuricWell claim</label>
+      <label
+        ><input type="checkbox" v-model="claimsOnly" /> Show only services linked to an AuricWell claim</label
+      >
       <div class="report-table">
         <table>
           <caption>
@@ -113,7 +115,7 @@ const props = defineProps({ periodId: { type: [Number, String], required: true }
 const report = ref(null),
   error = ref(''),
   busy = ref(false),
-  claimsOnly = ref(true);
+  claimsOnly = ref(false);
 const rows = computed(() => (report.value?.details || []).filter((r) => !claimsOnly.value || r.hasClaim));
 const counts = computed(() => {
   const groups = new Map();
@@ -133,7 +135,8 @@ const counts = computed(() => {
   }
   return [...groups.values()]
     .sort(
-      (a, b) => (a.provider || '').localeCompare(b.provider || '') || a.serviceCode.localeCompare(b.serviceCode),
+      (a, b) =>
+        (a.provider || '').localeCompare(b.provider || '') || a.serviceCode.localeCompare(b.serviceCode),
     )
     .flatMap((g) => [...g.statuses].map(([noteStatus, count]) => ({ ...g, noteStatus, count })));
 });

@@ -26,6 +26,7 @@ const eligibleImport = (r) =>
   r.note_status === 'FINALIZED' || (r.note_status === 'DRAFT' && Number(r.draft_payable) === 1);
 const positiveUnits = (u) =>
   Number.isFinite(u) && u > 0 && u < 100000 && Math.abs(Math.round(u * 100) - u * 100) < 0.000001;
+const singleVisitCodes = new Set(['90791', '90832', '90834', '90837', '90839', '90846', '90847']);
 const minuteService = (value) => ['H0031', 'H0032'].includes(code(value));
 const importSource = (value) => /import|therapy.?notes|legacy|backfill/i.test(value || '');
 const excludedKind = (value) =>
@@ -40,7 +41,9 @@ export function serviceNoteStatus(session, signed) {
   if (
     session.pending_revision_id ||
     hasBlockingSupervisorChanges(
-      typeof session.review_requests === 'string' ? JSON.parse(session.review_requests) : session.review_requests,
+      typeof session.review_requests === 'string'
+        ? JSON.parse(session.review_requests)
+        : session.review_requests,
     )
   )
     return 'Signed – revision pending';
@@ -81,14 +84,27 @@ export function nativeSessionRows({ sessions, drafts, end }) {
     draftsBySession.set(id, [...(draftsBySession.get(id) || []), d]);
   }
   for (const s of sessions) {
-    if (skippedVisit(s.encounter_status) || skippedVisit(s.appointment_status) || skippedVisit(s.office_status))
+    if (
+      skippedVisit(s.encounter_status) ||
+      skippedVisit(s.appointment_status) ||
+      skippedVisit(s.office_status)
+    )
       continue;
     const ds = draftsBySession.get(Number(s.id)) || [];
     const note = s.clinical_note_id && !importSource(s.note_source) && !excludedKind(s.note_type);
     const missingNote = !note && !ds.length;
-    if (missingNote && (importSource(s.session_source) || s.excluded_note || s.not_started || !s.service_code))
+    if (
+      missingNote &&
+      (importSource(s.session_source) || s.excluded_note || s.not_started || !s.service_code)
+    )
       continue;
-    if (note && importSource(s.session_source) && !s.note_source && !ds.length && !s.provider_signed_by_user_id)
+    if (
+      note &&
+      importSource(s.session_source) &&
+      !s.note_source &&
+      !ds.length &&
+      !s.provider_signed_by_user_id
+    )
       continue;
     const signed = Boolean(note && s.provider_signed_at);
     const date =
@@ -98,7 +114,8 @@ export function nativeSessionRows({ sessions, drafts, end }) {
           ds[0]?.date_of_service ||
           s.session_date,
       ) ||
-      (s.scheduled_start_at && utcDateToZonedYmd(s.scheduled_start_at, s.source_timezone || 'America/Denver'));
+      (s.scheduled_start_at &&
+        utcDateToZonedYmd(s.scheduled_start_at, s.source_timezone || 'America/Denver'));
     if (!date || date < payrollCutover || date > end) continue;
     const userId = Number(
       (note && (s.covering_rendered_by_user_id || s.provider_signed_by_user_id)) ||
@@ -238,6 +255,7 @@ export function reconcileNative({
   importId,
   overlaps = [],
   priorHolds = [],
+  includeAllocated = false,
 }) {
   const result = [];
   const importsByDate = Map.groupBy(imports, (r) => day(r.service_date));
@@ -278,7 +296,7 @@ export function reconcileNative({
     const undatedRows = (importsByDate.get('') || []).filter(
       (r) => eligibleImport(r) && code(r.service_code) === source.serviceCode,
     );
-    const candidates = [...datedRows, ...undatedRows]
+    const legacyCandidates = [...datedRows, ...undatedRows]
       .filter(
         (r) =>
           (!source.clientId || !r.client_id || Number(r.client_id) === source.clientId) &&
@@ -306,21 +324,35 @@ export function reconcileNative({
             ? null
             : Number(r.summary_units),
       }));
+    const candidates = legacyCandidates.filter((r) => r.payable && r.code === source.serviceCode);
+    // A different payable code on the same verified chart could be a coding discrepancy.
+    const codingConflicts = legacyCandidates.filter(
+      (r) =>
+        r.payable &&
+        r.code !== source.serviceCode &&
+        source.clientId &&
+        r.clientId === source.clientId &&
+        r.userId === source.userId &&
+        r.serviceDate === source.serviceDate,
+    );
     const otherPay = overlaps.filter(
       (o) =>
-        Number(o.user_id) === source.userId && (!o.service_code || code(o.service_code) === source.serviceCode),
+        Number(o.user_id) === source.userId &&
+        (!o.service_code || code(o.service_code) === source.serviceCode),
     );
     if (
       paid &&
+      !(includeAllocated && inPeriod) &&
       Number(paid.payroll_period_id) !== activePeriod &&
       !candidates.length &&
+      !codingConflicts.length &&
       !otherPay.some((o) => o.kind === 'carryover')
     )
       continue;
     if (
       !paid &&
       !inPeriod &&
-      source.clinicalStatus === 'Draft' &&
+      source.clinicalStatus !== 'Finalized' &&
       priorHolds.some((r) => Number(r.clinical_session_id) === source.sessionId) &&
       !candidates.some((r) => r.periodId === activePeriod)
     )
@@ -339,14 +371,30 @@ export function reconcileNative({
       .filter((s) => s.sessionId !== source.sessionId)
       .map((s) => s.sessionId)
       .sort((a, b) => a - b);
-    const evidence = digest([source, importId, candidates, otherPay, siblings, paid?.review_id || null]);
+    const legacyEvidence = digest([
+      source,
+      importId,
+      legacyCandidates,
+      otherPay,
+      siblings,
+      paid?.review_id || null,
+    ]);
+    const evidence = digest([
+      source,
+      importId,
+      candidates,
+      codingConflicts,
+      otherPay,
+      siblings,
+      paid?.review_id || null,
+    ]);
     const last = decisions.get(source.sessionId);
-    const decision = last?.evidence_hash === evidence ? last : null;
+    const decision = last && [evidence, legacyEvidence].includes(last.evidence_hash) ? last : null;
     const match = candidates.length === 1 ? candidates[0] : null;
     const automatic =
       !paid &&
-      !decision &&
-      source.clinicalStatus === 'Draft' &&
+      !last &&
+      !codingConflicts.length &&
       !source.problems.length &&
       match?.status === 'FINALIZED' &&
       match.serviceDate === source.serviceDate &&
@@ -356,12 +404,48 @@ export function reconcileNative({
       match.clientId === source.clientId &&
       match.code === source.serviceCode &&
       positiveUnits(match.units) &&
+      (!source.documentedUnits || source.minuteBased || source.documentedUnits === match.units) &&
+      (!singleVisitCodes.has(source.serviceCode) || match.units === 1) &&
       !allocatedImports.has(match.id) &&
       !siblings.length &&
       !otherPay.length &&
       (!source.minuteBased || (source.documentedMinutes === match.units && match.units <= 1440));
+    const uncontested =
+      !paid &&
+      !last &&
+      !candidates.length &&
+      !codingConflicts.length &&
+      !otherPay.length &&
+      !siblings.length &&
+      !source.problems.length &&
+      !source.archivedDraftOnly;
+    // These assessment and psychotherapy codes pay per encounter. Other codes retain their
+    // existing verification workflow unless documented actual minutes determine the quantity.
+    const policyUnits =
+      source.minuteBased && positiveUnits(source.documentedMinutes) && source.documentedMinutes <= 1440
+        ? source.documentedMinutes
+        : singleVisitCodes.has(source.serviceCode) &&
+            (!source.documentedUnits || source.documentedUnits === 1)
+          ? 1
+          : null;
+    const policyPay =
+      uncontested && importId && source.clinicalStatus === 'Finalized' && policyUnits !== null;
+    const policyHold = uncontested && source.clinicalStatus !== 'Finalized';
     result.push({
       ...source,
+      codingConflicts,
+      policyDecision: Boolean(policyPay || policyHold),
+      // An earlier election retains its quantity, but an unresolved payable overlap must be
+      // checked against the narrowed comparison before another payroll can include it.
+      verifyPriorElection: Boolean(
+        decision?.disposition === 'pay' &&
+          decision.evidence_hash === legacyEvidence &&
+          (candidates.length ||
+            codingConflicts.length ||
+            otherPay.length ||
+            siblings.length ||
+            source.archivedDraftOnly),
+      ),
       candidates,
       otherPay,
       siblings,
@@ -369,10 +453,23 @@ export function reconcileNative({
       paidPeriodId: paid?.payroll_period_id || null,
       evidence,
       automaticMatch: Boolean(automatic),
-      decision: decision?.disposition || (automatic ? 'import' : null),
-      units: decision?.payroll_units != null ? Number(decision.payroll_units) : automatic ? match.units : null,
+      decision:
+        decision?.disposition || (automatic ? 'import' : policyPay ? 'pay' : policyHold ? 'defer' : null),
+      units:
+        decision?.payroll_units != null
+          ? Number(decision.payroll_units)
+          : automatic
+            ? match.units
+            : policyPay
+              ? policyUnits
+              : null,
       lastRevision: last ? Number(last.id) : 0,
-      actualMinutes: decision?.actual_minutes == null ? null : Number(decision.actual_minutes),
+      actualMinutes:
+        decision?.actual_minutes != null
+          ? Number(decision.actual_minutes)
+          : policyPay && source.minuteBased
+            ? policyUnits
+            : null,
       serviceContext:
         typeof decision?.service_context === 'string'
           ? JSON.parse(decision.service_context)
@@ -424,6 +521,7 @@ async function loadImportRows(aid, start, end, db, selectedImport) {
       patient_first_name_auth_tag_b64: authTagB64,
       ...r
     } = row;
+    if (r.identity_conflict) r.client_id = null;
     if (!r.client_id && !r.identity_conflict) {
       let value = patient_first_name?.trim();
       if (!value && ciphertextB64 && ivB64 && authTagB64)
@@ -437,13 +535,16 @@ async function loadImportRows(aid, start, end, db, selectedImport) {
   });
 }
 
-export async function payrollSourceReview(period, { db = pool, clinical = clinicalPool } = {}) {
+export async function payrollSourceReview(
+  period,
+  { db = pool, clinical = clinicalPool, comparison = false } = {},
+) {
   const empty = { enabled: false, items: [], exceptions: [], hasImport: false, locked: locked(period) };
   const end = day(period.period_end),
     aid = Number(period.agency_id),
     pid = Number(period.id);
   if (!(await usesAuricwellSessionPayroll(period, db))) return empty;
-  if (locked(period)) {
+  if (locked(period) && !comparison) {
     const [allocations] = await db.execute(
       'SELECT clinical_session_id sessionId,user_id userId,service_code serviceCode,service_date serviceDate,payroll_units units,disposition decision,(match_evidence IS NOT NULL) automaticMatch FROM payroll_session_allocations WHERE agency_id=? AND payroll_period_id=? ORDER BY service_date,clinical_session_id',
       [aid, pid],
@@ -451,13 +552,20 @@ export async function payrollSourceReview(period, { db = pool, clinical = clinic
     return { ...empty, enabled: true, items: allocations, locked: true };
   }
   const native = await loadNative(aid, end, db, clinical);
-  const [[imp]] = await db.execute(
-    'SELECT id FROM payroll_imports WHERE agency_id=? AND payroll_period_id=? ORDER BY created_at DESC,id DESC LIMIT 1',
-    [aid, pid],
+  const [[imp]] = locked(period)
+    ? await db.execute(
+        'SELECT payroll_import_id id FROM payroll_period_runs WHERE agency_id=? AND payroll_period_id=? AND ran_at<=COALESCE(?,?) ORDER BY ran_at DESC,id DESC LIMIT 1',
+        [aid, pid, period.posted_at || null, period.finalized_at || null],
+      )
+    : await db.execute(
+        'SELECT id FROM payroll_imports WHERE agency_id=? AND payroll_period_id=? ORDER BY created_at DESC,id DESC LIMIT 1',
+        [aid, pid],
+      );
+  const imports = (await loadImportRows(aid, payrollCutover, end, db, imp?.id)).filter(
+    (r) => Number(r.payroll_period_id) !== pid || Number(r.payroll_import_id) === Number(imp?.id),
   );
-  const imports = await loadImportRows(aid, payrollCutover, end, db, imp?.id);
   const [reviews] = await db.execute(
-    'SELECT * FROM payroll_session_reviews WHERE agency_id=? AND payroll_period_id=? ORDER BY id',
+    "SELECT * FROM payroll_session_reviews WHERE agency_id=? AND payroll_period_id=? AND decision_origin='reviewer' ORDER BY id",
     [aid, pid],
   );
   const [allocations] = await db.execute(
@@ -490,6 +598,7 @@ export async function payrollSourceReview(period, { db = pool, clinical = clinic
     importId: imp?.id || null,
     overlaps,
     priorHolds,
+    includeAllocated: comparison,
   });
   const [providers] = await db.execute(
     `SELECT u.id,u.first_name,u.last_name FROM users u JOIN user_agencies ua ON ua.user_id=u.id
@@ -503,17 +612,128 @@ export async function payrollSourceReview(period, { db = pool, clinical = clinic
     s.providerName = names.get(s.userId) || null;
     if (!s.providerName) {
       s.problems.push('Verify agency payroll provider');
-      if (s.automaticMatch)
-        Object.assign(s, { automaticMatch: false, decision: null, units: null, importRowId: null });
+      if (s.automaticMatch || s.policyDecision)
+        Object.assign(s, {
+          policyDecision: false,
+          automaticMatch: false,
+          decision: null,
+          units: null,
+          importRowId: null,
+        });
     }
+  }
+  const [charts] = await db.execute('SELECT id,initials FROM clients WHERE agency_id=?', [aid]);
+  const initials = new Map(
+    charts
+      .filter((c) => /^(?:[A-Z][a-z]{1,2}){2}$|^[A-Z]{2,4}$/.test(c.initials || ''))
+      .map((c) => [Number(c.id), c.initials]),
+  );
+  const allocatedSessions = new Set(allocations.map((a) => Number(a.clinical_session_id)));
+  const noNoteServices = native.noNote
+    .filter(
+      (s) =>
+        s.serviceDate >= day(period.period_start) &&
+        !allocatedSessions.has(s.sessionId) &&
+        names.has(s.userId),
+    )
+    .map((s) => ({
+      ...s,
+      providerName: names.get(s.userId),
+      decision: 'unpaid',
+      evidence: digest([s, 'unpaid']),
+      units: 0,
+    }));
+  const unpaidByVisit = Map.groupBy(
+    imports.filter(
+      (r) =>
+        Number(r.payroll_import_id) === Number(imp?.id) &&
+        (r.note_status === 'NO_NOTE' ||
+          (r.note_status === 'DRAFT' && Number(r.draft_payable) === 0 && r.draft_payable != null)) &&
+        r.client_id &&
+        r.user_id &&
+        r.service_date,
+    ),
+    (r) => [r.client_id, r.user_id, day(r.service_date), code(r.service_code)].join('/'),
+  );
+  const sourceRows = new Map(imports.map((r) => [Number(r.id), r.source_row_number]));
+  const linkedImports = new Set(items.filter((s) => s.decision === 'import').map((s) => s.importRowId));
+  for (const s of [...items, ...noNoteServices]) {
+    if (!s.previouslyPaid && ['unpaid', 'defer', 'pay'].includes(s.decision)) {
+      const match = unpaidByVisit.get([s.clientId, s.userId, s.serviceDate, s.serviceCode].join('/'))?.pop();
+      s.importedUnpaidStatus = match?.note_status || null;
+    }
+    s.clientReference =
+      initials.get(s.clientId) || (s.clientId ? 'Chart ' + s.clientId : 'Client unconfirmed');
+    for (const r of [...(s.candidates || []), ...(s.codingConflicts || [])]) {
+      r.sourceRow = sourceRows.get(r.id) || null;
+      r.providerName = names.get(r.userId) || 'Provider unconfirmed';
+      r.clientReference =
+        initials.get(r.clientId) || (r.clientId ? 'Chart ' + r.clientId : 'Client unconfirmed');
+    }
+    s.needsAttention =
+      s.decision !== 'unpaid' &&
+      (s.verifyPriorElection ||
+        !s.decision ||
+        (s.problems.length > 0 && s.decision !== 'defer') ||
+        s.candidates.some(
+          (r) =>
+            r.payable &&
+            r.serviceDate === s.serviceDate &&
+            r.userId === s.userId &&
+            r.clientId &&
+            r.clientId === s.clientId &&
+            (r.periodStatus === 'current' || r.verifiedSummaryUnits !== null) &&
+            !linkedImports.has(r.id),
+        ));
   }
   return {
     enabled: true,
+    noNoteServices,
     periodId: pid,
-    hasImport: Boolean(imp),
+    hasImport: Boolean(imp?.id),
+    baselineImportId: imp?.id || null,
     items,
     exceptions: native.exceptions,
     locked: false,
+  };
+}
+
+// Read-only workpaper for a separate payroll. Its quantities never enter regular staging.
+export async function supplementalServiceReport(period, deps = {}) {
+  const review = await payrollSourceReview(period, { ...deps, comparison: true });
+  if (!review.enabled) return { enabled: false, rows: [] };
+  const rows = [...review.items, ...review.noNoteServices]
+    .filter((s) => s.serviceDate >= day(period.period_start) && s.serviceDate <= day(period.period_end))
+    .map((s) => {
+      let outcome;
+      if (s.previouslyPaid) outcome = 'Already allocated in payroll';
+      else if (s.decision === 'unpaid') outcome = 'No note · unpaid';
+      else if (!review.hasImport) outcome = 'Review · billing import missing';
+      else if (s.needsAttention) outcome = 'Review · unresolved service or payment evidence';
+      else if (s.decision === 'import') outcome = 'Covered by billing import';
+      else if (s.decision === 'defer') outcome = 'Held unpaid';
+      else if (s.decision === 'pay') outcome = 'Include in supplemental preview';
+      else outcome = 'Review · unresolved service or payment evidence';
+      return {
+        sessionId: s.sessionId,
+        clientReference: s.clientReference,
+        provider: s.providerName,
+        serviceDate: s.serviceDate,
+        serviceCode: s.serviceCode,
+        clinicalStatus: s.clinicalStatus,
+        outcome,
+        quantity: outcome === 'Include in supplemental preview' ? s.units : null,
+        measure: s.minuteBased ? 'minutes' : 'units',
+      };
+    });
+  return {
+    enabled: true,
+    hasImport: review.hasImport,
+    baselineImportId: review.baselineImportId,
+    start: [day(period.period_start), payrollCutover].sort().at(-1),
+    end: day(period.period_end),
+    rows,
+    unlinkedDrafts: review.exceptions.filter((e) => e.serviceDate >= day(period.period_start)).length,
   };
 }
 
@@ -550,7 +770,9 @@ export async function payrollServiceReport(period, { db = pool, clinical = clini
     'SELECT u.id,u.first_name,u.last_name FROM users u JOIN user_agencies ua ON ua.user_id=u.id WHERE ua.agency_id=?',
     [agency],
   );
-  const names = new Map(users.map((u) => [Number(u.id), [u.first_name, u.last_name].filter(Boolean).join(' ')]));
+  const names = new Map(
+    users.map((u) => [Number(u.id), [u.first_name, u.last_name].filter(Boolean).join(' ')]),
+  );
   const ids = JSON.stringify(services.map((s) => s.sessionId));
   const requested = "WITH requested AS (SELECT id FROM JSON_TABLE(?,'$[*]' COLUMNS (id BIGINT PATH '$')) j)";
   const [links] = await clinical.execute(
@@ -612,17 +834,20 @@ export async function payrollServiceReport(period, { db = pool, clinical = clini
         visits.length === 1 &&
         visits[0].hasClaim &&
         visits[0].noteStatus === 'Draft',
-      comparison: !day(r.service_date)
-        ? 'Missing service date'
-        : !r.client_id || !r.user_id
-          ? 'Identity needs review'
-          : importGroups.get(importKey(r)).length > 1
-            ? 'Multiple billing rows for this visit'
-            : visits.length === 0
-              ? 'Import only'
-              : visits.length === 1
-                ? 'Matching AuricWell service'
-                : 'Multiple possible visits',
+      comparison:
+        !eligibleImport(r) && visits.length === 1
+          ? 'Same visit · unpaid in billing import'
+          : !day(r.service_date)
+            ? 'Missing service date'
+            : !r.client_id || !r.user_id
+              ? 'Identity needs review'
+              : importGroups.get(importKey(r)).length > 1
+                ? 'Multiple billing rows for this visit'
+                : visits.length === 0
+                  ? 'Import only'
+                  : visits.length === 1
+                    ? 'Matching AuricWell service'
+                    : 'Multiple possible visits',
     };
   });
   return {
@@ -644,8 +869,10 @@ export function validateDecision(item, input) {
     Number(item.lastRevision || 0) !== Number(input.lastRevision || 0)
   )
     fail('The session or its payroll evidence changed. Reload the review.');
-  if (item.automaticMatch)
-    fail('AuricWell payroll skips this draft because the finalized TherapyNotes row covers this visit.');
+  if (item.automaticMatch && input.disposition !== 'import')
+    fail(
+      'AuricWell payroll skips this draft or finalized service because a finalized billing row matches the same chart, provider, date and code.',
+    );
   const action = input.disposition;
   if (item.candidates.some((r) => r.payable && !r.serviceDate) && (action !== 'defer' || item.previouslyPaid))
     fail(
@@ -702,7 +929,8 @@ export function validateDecision(item, input) {
     fail('Choose a valid payroll disposition. A payable import must be reconciled before deferring a draft.');
   if (minutes === null && !positiveUnits(Number(input.units)))
     fail('Enter verified payroll units with up to two decimal places.');
-  if (input.confirmDistinct !== true) fail('Verify the payroll units and that this service has no other payment.');
+  if (input.confirmDistinct !== true)
+    fail('Verify the payroll units and that this service has no other payment.');
   const actualMinutes =
     input.actualMinutes == null || input.actualMinutes === '' ? null : Number(input.actualMinutes);
   if (actualMinutes !== null && (!positiveUnits(actualMinutes) || actualMinutes > 1440))
@@ -756,15 +984,20 @@ export function assertSingleSource(items) {
   }
 }
 
-export async function saveSourceDecision(period, input, actorId, { db = pool, clinical = clinicalPool } = {}) {
+export async function saveSourceDecision(
+  period,
+  input,
+  actorId,
+  { db = pool, clinical = clinicalPool } = {},
+) {
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
     await conn.execute('SELECT id FROM agencies WHERE id=? FOR UPDATE', [period.agency_id]);
-    const [[current]] = await conn.execute('SELECT * FROM payroll_periods WHERE id=? AND agency_id=? FOR UPDATE', [
-      period.id,
-      period.agency_id,
-    ]);
+    const [[current]] = await conn.execute(
+      'SELECT * FROM payroll_periods WHERE id=? AND agency_id=? FOR UPDATE',
+      [period.id, period.agency_id],
+    );
     if (!current || locked(current)) fail('This period is closed.');
     const review = await payrollSourceReview(current, { db: conn, clinical });
     const item = review.items.find((s) => s.sessionId === Number(input.sessionId));
@@ -816,7 +1049,11 @@ export function assertReviewed(review, { posting = false } = {}) {
   assertSingleSource(review.items);
   if (review.exceptions.length)
     fail('Review unlinked clinical drafts in AuricWell session review before closing payroll.');
-  if (review.items.some((r) => !r.decision || (r.problems.length && r.decision !== 'defer')))
+  if (
+    review.items.some(
+      (r) => r.verifyPriorElection || !r.decision || (r.problems.length && r.decision !== 'defer'),
+    )
+  )
     fail('Complete the AuricWell session review for this period.');
   if (posting && review.items.length && !review.hasImport)
     fail('Upload this employer’s billing report and compare it with the AuricWell sessions before posting.');
@@ -843,12 +1080,16 @@ export function sourceStubLines(items, periodId, breakdown) {
           ' do not cover the verified AuricWell services. Review payroll overrides.',
       );
     if (!staged.some(([, v]) => Number(v.amount) > 0) && !breakdown.__adjustments?.basePayIsSalaryOverride)
-      fail('The verified ' + serviceCode + ' units produced no compensation. Review the provider’s pay setup.');
+      fail(
+        'The verified ' + serviceCode + ' units produced no compensation. Review the provider’s pay setup.',
+      );
   }
-  return sources.map((s) => ({
+  const unpaid = items.filter((s) => ['unpaid', 'defer'].includes(s.decision) && !s.previouslyPaid);
+  return [...sources, ...unpaid].map((s) => ({
     serviceDate: s.serviceDate,
     serviceCode: s.serviceCode,
-    units: s.units,
+    units: s.units || 0,
+    unpaid: ['unpaid', 'defer'].includes(s.decision),
     throughImport: s.decision === 'import',
     clinicalStatus: s.clinicalStatus,
     automaticMatch: Boolean(s.automaticMatch),
@@ -857,17 +1098,19 @@ export function sourceStubLines(items, periodId, breakdown) {
 
 export function sourceReceipts(review) {
   const groups = new Map();
-  for (const item of review.items) {
+  for (const item of [...review.items, ...(review.noNoteServices || [])]) {
     if (!groups.has(item.userId)) groups.set(item.userId, []);
-    groups.get(item.userId).push([item.sessionId, item.evidence, item.reviewId, item.decision, item.units]);
+    const receipt = [item.sessionId, item.evidence, item.reviewId, item.decision, item.units];
+    if (item.importedUnpaidStatus) receipt.push(item.importedUnpaidStatus);
+    groups.get(item.userId).push(receipt);
   }
   return new Map([...groups].map(([uid, values]) => [uid, digest(values.sort((a, b) => a[0] - b[0]))]));
 }
 
 export function appendNativeUnits(rows, review, dated) {
   const index = new Map(rows.map((row) => [[row.userId, code(row.serviceCode)].join(':'), row]));
-  for (const item of review.items) {
-    if (!['pay', 'import', 'defer'].includes(item.decision) || item.previouslyPaid) continue;
+  for (const item of [...review.items, ...(review.noNoteServices || [])]) {
+    if (!['pay', 'import', 'defer', 'unpaid'].includes(item.decision) || item.previouslyPaid) continue;
     const key = [item.userId, item.serviceCode].join(':');
     let row = index.get(key);
     if (!row) {
@@ -904,9 +1147,14 @@ export function appendNativeUnits(rows, review, dated) {
       const linked = item.candidates.find((r) => r.id === item.importRowId);
       if (linked?.periodId === review.periodId)
         row.auricwellImportedUnits = (row.auricwellImportedUnits || 0) + item.units;
-    } else {
+    } else if (item.decision === 'unpaid') {
+      row.auricwellNoNoteCount = (row.auricwellNoNoteCount || 0) + 1;
+    } else if (item.decision === 'defer') {
       row.auricwellDeferredCount = (row.auricwellDeferredCount || 0) + 1;
     }
+    if (item.importedUnpaidStatus === 'DRAFT') row.matchedImportDrafts = (row.matchedImportDrafts || 0) + 1;
+    if (item.importedUnpaidStatus === 'NO_NOTE')
+      row.matchedImportNoNotes = (row.matchedImportNoNotes || 0) + 1;
   }
 }
 
@@ -929,7 +1177,14 @@ async function verifySummaryReceipts(review, period, db, lock = false) {
 export async function assertSourceExportReady(period) {
   if (locked(period)) return;
   const review = await payrollSourceReview(period);
-  if (!review.enabled || (!review.items.length && !review.exceptions.length && period.status !== 'ran')) return;
+  if (
+    !review.enabled ||
+    (!review.items.length &&
+      !review.noNoteServices?.length &&
+      !review.exceptions.length &&
+      period.status !== 'ran')
+  )
+    return;
   if (period.status !== 'ran') fail('Run payroll before exporting AuricWell services.');
   assertReviewed(review, { posting: true });
   await verifySummaryReceipts(review, period, pool);
@@ -949,10 +1204,10 @@ export async function postWithSourceReview(period, actorId, { db = pool, clinica
   try {
     await conn.beginTransaction();
     await conn.execute('SELECT id FROM agencies WHERE id=? FOR UPDATE', [period.agency_id]);
-    const [[current]] = await conn.execute('SELECT * FROM payroll_periods WHERE id=? AND agency_id=? FOR UPDATE', [
-      period.id,
-      period.agency_id,
-    ]);
+    const [[current]] = await conn.execute(
+      'SELECT * FROM payroll_periods WHERE id=? AND agency_id=? FOR UPDATE',
+      [period.id, period.agency_id],
+    );
     if (!current || locked(current)) {
       await conn.rollback();
       return { affectedRows: 0 };
@@ -962,7 +1217,17 @@ export async function postWithSourceReview(period, actorId, { db = pool, clinica
     if (review.enabled) {
       assertReviewed(review, { posting: true });
       await verifySummaryReceipts(review, period, conn, true);
-      for (const s of review.items.filter((r) => ['import', 'pay'].includes(r.decision) && !r.previouslyPaid)) {
+      for (const s of review.items.filter((r) => !r.previouslyPaid)) {
+        let reviewId = s.reviewId;
+        if (s.policyDecision) {
+          const [receipt] = await conn.execute(
+            `INSERT INTO payroll_session_reviews (agency_id,payroll_period_id,clinical_session_id,evidence_hash,
+             disposition,payroll_units,actual_minutes,decision_origin) VALUES(?,?,?,?,?,?,?,'policy')`,
+            [period.agency_id, period.id, s.sessionId, s.evidence, s.decision, s.units, s.actualMinutes],
+          );
+          reviewId = receipt.insertId;
+        }
+        if (!['import', 'pay'].includes(s.decision)) continue;
         await conn.execute(
           `INSERT INTO payroll_session_allocations
           (agency_id,clinical_session_id,payroll_period_id,review_id,service_date,user_id,client_id,service_code,payroll_units,disposition,import_row_id,match_evidence)
@@ -971,7 +1236,7 @@ export async function postWithSourceReview(period, actorId, { db = pool, clinica
             period.agency_id,
             s.sessionId,
             period.id,
-            s.reviewId,
+            reviewId,
             s.serviceDate,
             s.userId,
             s.clientId,

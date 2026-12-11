@@ -22,7 +22,9 @@ const draft = {
 it('keeps a missing report visible, never prefills billable units as pay units, and saves an unpaid draft', async () => {
   const review = { enabled: true, items: [draft], exceptions: [], hasImport: false };
   api.get.mockResolvedValue({ data: review });
-  api.post.mockResolvedValue({ data: { ...review, items: [{ ...draft, decision: 'defer', lastRevision: 1 }] } });
+  api.post.mockResolvedValue({
+    data: { ...review, items: [{ ...draft, decision: 'defer', lastRevision: 1 }] },
+  });
   const w = mount(Review, { props: { periodId: 51 } });
   await flushPromises();
   expect(w.text()).toContain('Waiting for this employer');
@@ -35,7 +37,9 @@ it('keeps a missing report visible, never prefills billable units as pay units, 
     '/payroll/periods/51/auricwell-sessions',
     expect.objectContaining({ sessionId: 11, disposition: 'defer', lastRevision: 0, evidence: 'version' }),
   );
-  expect(w.text()).toContain('1 of 1 sessions reviewed');
+  expect(w.text()).toContain('0 services need review');
+  expect(w.find('form').exists()).toBe(false);
+  expect(w.emitted('readiness').at(-1)[0]).toMatchObject({ periodId: 51, ready: true });
   w.unmount();
 });
 it('displays previously posted allocations read-only', async () => {
@@ -50,14 +54,20 @@ it('displays previously posted allocations read-only', async () => {
 });
 
 it('uses documented minutes for H0032 even when the billing unit count is one', async () => {
-  const timed = { ...draft, minuteBased: true, serviceCode: 'H0032', documentedUnits: 1, documentedMinutes: 43 };
+  const timed = {
+    ...draft,
+    minuteBased: true,
+    serviceCode: 'H0032',
+    documentedUnits: 1,
+    documentedMinutes: 43,
+  };
   api.get.mockResolvedValue({ data: { enabled: true, items: [timed], exceptions: [], hasImport: true } });
   const w = mount(Review, { props: { periodId: 53 } });
   await flushPromises();
   await w.get('form select').setValue('pay');
   expect(w.text()).toContain('43 payroll minutes');
   expect(w.text()).not.toContain('Verified payroll units');
-  await w.get('input[type=checkbox]').setValue(true);
+  await w.get('form input[type=checkbox]').setValue(true);
   await w.get('form').trigger('submit');
   await flushPromises();
   expect(api.post).toHaveBeenCalledWith(
@@ -77,7 +87,9 @@ it('shows the reason for an automatic skip and blocks a second payroll election'
   });
   const w = mount(Review, { props: { periodId: 54 } });
   await flushPromises();
-  expect(w.text()).toContain('Skipped in AuricWell payroll');
+  expect(w.find('details').exists()).toBe(false);
+  await w.get('input[type=checkbox]').setValue(true);
+  expect(w.text()).toContain('Covered by finalized TherapyNotes service');
   expect(w.find('form').exists()).toBe(false);
   w.unmount();
 });
@@ -118,9 +130,63 @@ it('opens a coded service report with all three status counts and filters claim-
   expect(cells()).toEqual([
     ['No note', '0'],
     ['Draft', '1'],
-    ['Finalized', '0'],
+    ['Finalized', '1'],
   ]);
-  await w.get('input[type=checkbox]').setValue(false);
-  expect(cells().at(-1)).toEqual(['Finalized', '1']);
+  await w.get('input[type=checkbox]').setValue(true);
+  expect(cells().at(-1)).toEqual(['Finalized', '0']);
+  w.unmount();
+});
+
+it('shows patient-safe match evidence only on the unresolved services and previews a separate payroll', async () => {
+  const matched = {
+    ...draft,
+    decision: null,
+    needsAttention: true,
+    candidates: [
+      {
+        id: 77,
+        sourceRow: 4,
+        clientReference: 'Client unconfirmed',
+        providerName: 'Synthetic reviewer',
+        serviceDate: '2026-12-02',
+        code: '90834',
+        units: 1,
+        payable: true,
+        status: 'FINALIZED',
+        periodStatus: 'current',
+      },
+    ],
+  };
+  api.get
+    .mockResolvedValueOnce({
+      data: {
+        enabled: true,
+        items: [matched, { ...draft, sessionId: 12, decision: 'defer' }],
+        exceptions: [],
+        hasImport: true,
+        noNoteServices: [{ ...draft, sessionId: 13, clinicalStatus: 'No note', decision: 'unpaid' }],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: { enabled: true, baselineImportId: 7, hasImport: true, rows: [{ outcome: 'Held unpaid' }] },
+    });
+  const w = mount(Review, { props: { periodId: 55 } });
+  await flushPromises();
+  expect(w.findAll('details > summary').filter((s) => s.text().includes('Synthetic reviewer'))).toHaveLength(
+    1,
+  );
+  expect(w.text()).toContain('Verify client identity');
+  expect(w.text()).toContain('No note 1');
+  expect(w.text()).toContain('File line 4');
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Preview supplemental services')
+    .trigger('click');
+  await flushPromises();
+  expect(api.get).toHaveBeenCalledWith('/payroll/periods/55/auricwell-service-report', {
+    params: { view: 'supplemental' },
+  });
+  expect(w.text()).toContain('Download comparison CSV');
+  expect(w.text()).toContain('Held unpaid');
   w.unmount();
 });

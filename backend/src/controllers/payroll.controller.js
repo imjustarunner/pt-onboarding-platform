@@ -43,7 +43,7 @@ import config from '../config/config.js';
 import { callGeminiText } from '../services/geminiText.service.js';
 import User from '../models/User.model.js';
 import Agency from '../models/Agency.model.js';
-import { payrollServiceReport, payrollSourceReview, saveSourceDecision, assertReviewed, appendNativeUnits, sourceReceipts, sourceStubLines, assertSourceExportReady, postWithSourceReview } from '../services/auricwellPayrollReview.service.js';
+import { usesAuricwellSessionPayroll, supplementalServiceReport, payrollServiceReport, payrollSourceReview, saveSourceDecision, assertReviewed, appendNativeUnits, sourceReceipts, sourceStubLines, assertSourceExportReady, postWithSourceReview } from '../services/auricwellPayrollReview.service.js';
 import SupervisorAssignment from '../models/SupervisorAssignment.model.js';
 import PayrollPeriod from '../models/PayrollPeriod.model.js';
 import PayrollRate from '../models/PayrollRate.model.js';
@@ -3658,7 +3658,10 @@ export const getPayrollPeriod = async (req, res, next) => {
       const missedAppointmentsPaidInFull=await PayrollImportMissedAppointment.listAggregatedForPeriod({payrollPeriodId:id,agencyId:period.agency_id}).catch(e=>{if(e?.code!=='ER_NO_SUCH_TABLE')throw e;return [];});
       return res.json({period,missedAppointmentsPaidInFull});
     }
-    if(req.query?.view==='wizard') return res.json({period,summaries:await PayrollSummary.listForPeriod(id)});
+    if (req.query?.view === 'wizard') {
+      const [summaries, auricwellServiceReview] = await Promise.all([PayrollSummary.listForPeriod(id), usesAuricwellSessionPayroll(period)]);
+      return res.json({period: {...period, auricwellServiceReview}, summaries});
+    }
     // Fetch rows, summaries, missed appointments, and pending claim counts in parallel.
     const [rows, summaries, missedAppointmentsPaidInFull, pendingCounts] = await Promise.all([
       PayrollImportRow.listForPeriod(id),
@@ -7232,8 +7235,11 @@ export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId,
     };
 
     const importCounts = unpaidNotesCountsByUserId.get(Number(userId)) || { noNoteNotes: 0, draftNotes: 0, totalNotes: 0 };
-    const heldSessions = userRows.reduce((sum,row)=>sum+Number(row.auricwellDeferredCount||0),0);
-    breakdown.__unpaidNotesCounts = { ...importCounts, draftNotes:importCounts.draftNotes+heldSessions, totalNotes:importCounts.totalNotes+heldSessions };
+    const noNoteNotes = importCounts.noNoteNotes + userRows.reduce((sum, row) =>
+      sum + (row.auricwellNoNoteCount || 0) - (row.matchedImportNoNotes || 0), 0);
+    const draftNotes = importCounts.draftNotes + userRows.reduce((sum, row) =>
+      sum + (row.auricwellDeferredCount || 0) - (row.matchedImportDrafts || 0), 0);
+    breakdown.__unpaidNotesCounts = { noNoteNotes, draftNotes, totalNotes: noNoteNotes + draftNotes };
 
     // Informational only: outstanding unpaid from the immediately prior pay period (not paid this period).
     const priorUnpaid = priorUnpaidByUserId.get(Number(userId)) || null;
@@ -7409,7 +7415,7 @@ export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId,
 
     if(receipts.has(Number(userId))) {
       breakdown.__auricwellReview=receipts.get(Number(userId));
-      breakdown.__auricwellServices=sourceStubLines(sourceReview.items.filter(s=>s.userId===Number(userId)),payrollPeriodId,breakdown);
+      breakdown.__auricwellServices=sourceStubLines([...sourceReview.items,...(sourceReview.noNoteServices || [])].filter(s=>s.userId===Number(userId)),payrollPeriodId,breakdown);
     }
     if (breakdown.__paySystem?.status?.compensationPolicyVersion && Number(breakdown.__paySystem.status.currentTierLevel) >= 3) {
       await pool.execute(`UPDATE payroll_user_compensation_levels SET probation_ended_on=?
@@ -9268,7 +9274,7 @@ export const getAuricwellServiceReport = async (req, res, next) => {
     if (!period) return res.status(404).json({ error: { message: 'Pay period not found' } });
     if (!(await requirePayrollAccess(req,res,period.agency_id))) return;
     res.set('Cache-Control','no-store');
-    return res.json(await payrollServiceReport(period));
+    return res.json(req.query.view === 'supplemental' ? await supplementalServiceReport(period) : await payrollServiceReport(period));
   } catch (error) { next(error); }
 };
 

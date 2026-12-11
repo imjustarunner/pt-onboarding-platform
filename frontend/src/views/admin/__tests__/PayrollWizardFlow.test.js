@@ -226,3 +226,23 @@ it('keeps green completed phases and lets payroll jump back to Run after revisit
  expect(done()).toBe(4);await w.findAll('.pw-phase')[2].trigger('click');await flushPromises();expect(w.get('.pw-step-title').text()).toContain('Draft Audit');expect(done()).toBe(4);
  await w.findAll('.pw-phase').at(-1).trigger('click');await flushPromises();expect(w.get('.pw-step-title').text()).toBe('Run Payroll');expect(done()).toBe(4);
 });
+
+it('opens the AuricWell exceptions step after Draft Audit for ITSCO and requires a ready review', async () => {
+  period.period_end = '2026-12-04';
+  period.auricwellServiceReview = true;
+  {
+    const w = await page('drafts');
+    await next(w);
+    expect(w.get('.pw-step-title').text()).toBe('AuricWell services');
+    expect(nextButton(w).element.disabled).toBe(true);
+    const review = w.findComponent({name: 'AuricwellSessionReview'});
+    review.vm.$emit('readiness', {periodId: 12, loading:false, ready:false, pendingCount:1});
+    await flushPromises();
+    expect(nextButton(w).element.disabled).toBe(true);
+    review.vm.$emit('readiness', {periodId: 12, loading:false, ready:true, pendingCount:0});
+    await flushPromises();
+    expect(nextButton(w).element.disabled).toBe(false);
+    await next(w);
+    expect(w.get('.pw-step-title').text()).toContain('Missed Appointment');
+  }
+});
