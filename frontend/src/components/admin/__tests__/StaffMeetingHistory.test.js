@@ -16,6 +16,16 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+it('shows payroll the read-only CPA attendance exception without submitting a claim',async()=>{
+  get.mockImplementation(async url=>url.endsWith('/21') ? {data:{meeting,canSeeAmount:true,participants:[
+    {userId:12,name:'Example Employee',claims:[],compensationReview:{minutes:0,serviceCode:'MEETING',attendanceSource:'Unrecorded',classification:'LPCC',classificationSource:'Effective compensation agreement',effectiveOn:'2026-10-01',action:'Ask the host to verify actual attendance.'}}]}} :
+    {data:{meetings:[meeting],total:1,hasMore:false}});
+  wrapper=mount(StaffMeetingHistory,{props:{agencyId:5}});await flushPromises();
+  await wrapper.get('.meeting-heading').trigger('click');await flushPromises();
+  expect(wrapper.text()).toContain('Ask the host to verify actual attendance.');
+  expect(wrapper.text()).toContain('0 min · Unrecorded · MEETING');
+  expect(wrapper.text()).toContain('Effective compensation agreement');
+});
 it('finds an inactive employee and shows their attendance and linked payroll status', async () => {
   get.mockImplementation(async (url, { params }) => {
     if (url.endsWith('/employees')) return { data: { employees: [employee] } };

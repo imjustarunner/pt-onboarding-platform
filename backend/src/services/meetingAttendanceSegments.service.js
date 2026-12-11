@@ -348,7 +348,6 @@ export function computeSegmentSeconds(segments, event, {
   const completedMs = payableEndMs(event);
   const asOfMs = (asOf instanceof Date ? asOf : new Date()).getTime();
   const hardEnd = completedMs != null ? Math.min(completedMs, asOfMs) : asOfMs;
-  let total = 0;
   const intervals = [];
   for (const seg of segments || []) {
     const sParts = parseMysqlDate(seg.started_at);
@@ -360,9 +359,9 @@ export function computeSegmentSeconds(segments, event, {
     let b = e0.getTime();
     if (clampToScheduledStart && startMs != null && a < startMs) a = startMs;
     if (b > hardEnd) b = hardEnd;
-    if (b > a) { total += Math.floor((b - a) / 1000); intervals.push([a,b]); }
+    if (b > a) intervals.push([a,b]);
   }
-  return segments?.some(seg => seg.source === 'dial_in') ? unionAttendanceIntervals(intervals, { end: hardEnd }).seconds : Math.max(0, total);
+  return unionAttendanceIntervals(intervals, { end: hardEnd }).seconds;
 }
 
 export async function listSegmentsForEvent(eventId) {

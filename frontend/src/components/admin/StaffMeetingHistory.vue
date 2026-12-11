@@ -58,6 +58,7 @@
           <p v-if="detail.meeting.scheduledBy">Scheduled by {{ detail.meeting.scheduledBy }}</p>
           <p v-if="detail.meeting.completedAt">Finalized {{ dateLabel(detail.meeting.completedAt, detail.meeting.timeZone) }}</p>
           <h3>Participants and recorded compensation</h3>
+          <p v-if="detail.reviewUnavailable" role="alert">The compensation preview could not be verified. Payroll should review the attendance and claim records.</p>
           <p v-if="!detail.participants.length" class="muted">No participants recorded.</p>
           <div v-else class="participant-table">
             <table>
@@ -77,6 +78,14 @@
                       </li>
                     </ul>
                     <span v-else>No linked claim</span>
+                    <div v-if="detail.canSeeAmount && person.compensationReview" class="compensation-review">
+                      <p>{{ person.compensationReview.action }}</p>
+                      <p>{{ person.compensationReview.minutes }} min · {{ person.compensationReview.attendanceSource }} · {{ person.compensationReview.serviceCode }}</p>
+                      <p>{{ person.compensationReview.classification }} · {{ person.compensationReview.classificationSource }}
+                        <template v-if="person.compensationReview.effectiveOn"> effective {{ person.compensationReview.effectiveOn }}</template></p>
+                      <p v-if="person.compensationReview.hourlyRate">{{ person.compensationReview.rateSource }} · {{ formatAmount(person.compensationReview.hourlyRate) }} per hour</p>
+                      <p v-if="person.compensationReview.candidateClaimIds?.length">Compare claims {{ person.compensationReview.candidateClaimIds.join(', ') }}</p>
+                    </div>
                     <small v-if="person.coverage">{{ humanize(person.coverage) }}</small>
                   </td>
                 </tr>

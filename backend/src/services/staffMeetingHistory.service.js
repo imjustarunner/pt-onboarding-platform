@@ -190,5 +190,17 @@ export async function getStaffMeetingHistory(actor, query, type, rawId) {
       ...(canSeeAmount ? { appliedAmount: claim.applied_amount } : {})
     });
   }
-  return { meeting: historyRow(meeting), participants: [...participants.values()], canSeeAmount };
+  let reviewUnavailable=false;
+  if(canSeeAmount && type==='team' && meeting.category==='cpa') {
+    try {
+      const {previewCpaCompensation}=await import('./meetingCompensationClaims.service.js');
+      const preview=await previewCpaCompensation(meeting.id,agencyId);
+      reviewUnavailable=!preview.ok;
+      for(const row of preview.results) {
+        const person=participants.get('user-'+row.userId);
+        if(person)person.compensationReview=row;
+      }
+    } catch { reviewUnavailable=true; }
+  }
+  return { meeting: historyRow(meeting), participants: [...participants.values()], canSeeAmount, ...(reviewUnavailable?{reviewUnavailable:true}:{}) };
 }
