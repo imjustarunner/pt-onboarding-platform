@@ -9,7 +9,7 @@ export function guardianContactSharing(permissions) {
 }
 export async function guardianContactRows(clientId, db = pool) {
   if(!Number.isSafeInteger(Number(clientId)) || Number(clientId)<1)throw fail('Choose a valid dependent.',400);
-  const [rows] = await db.execute(`SELECT cg.guardian_user_id AS id, cg.access_enabled, cg.permissions_json,
+  const [rows] = await db.execute(`SELECT cg.guardian_user_id AS id, cg.access_enabled, cg.permissions_json, cg.relationship_type,
     u.first_name, u.last_name, u.email, u.personal_email,
     COALESCE(NULLIF(u.phone_number,''),NULLIF(u.personal_phone,''),u.work_phone) AS phone
     FROM client_guardians cg JOIN users u ON u.id=cg.guardian_user_id WHERE cg.client_id=?`, [clientId]);
@@ -32,16 +32,18 @@ export function sharedGuardianContact(row, viewerId, viewerPermissions = {}) {
 }
 export async function readGuardianContactSharing(clientId, userId, db = pool) {
   const rows = await guardianContactRows(clientId, db), own = ownContact(rows, userId);
+  if (own.relationship_type === 'self') throw fail('Contact sharing is available for a dependent’s guardian relationship.');
   return { sharing: guardianContactSharing(own.permissions_json),
     contacts: rows.filter(row => Number(row.access_enabled)).map(row => sharedGuardianContact(row, userId, own.permissions_json)) };
 }
 export async function saveGuardianContactSharing(clientId, userId, sharing, db = pool) {
   if (!sharing || Object.keys(sharing).length !== fields.length || fields.some(key => typeof sharing[key] !== 'boolean')
       || Object.keys(sharing).some(key => !fields.includes(key))) throw fail('Choose whether to share your name, email and phone.', 400);
-  ownContact(await guardianContactRows(clientId, db), userId);
+  const own = ownContact(await guardianContactRows(clientId, db), userId);
+  if (own.relationship_type === 'self') throw fail('Contact sharing is available for a dependent’s guardian relationship.');
   // Update only this user's preferences, retaining every access/clinical permission.
   const [result] = await db.execute(`UPDATE client_guardians SET permissions_json=JSON_SET(COALESCE(permissions_json,JSON_OBJECT()),
-    '$.contactSharing', CAST(? AS JSON)) WHERE client_id=? AND guardian_user_id=? AND access_enabled=1`,
+    '$.contactSharing', CAST(? AS JSON)) WHERE client_id=? AND guardian_user_id=? AND access_enabled=1 AND COALESCE(relationship_type,'')<>'self'`,
   [JSON.stringify(sharing), clientId, userId]);
   if (!result.affectedRows) throw fail('Your guardian access changed. Refresh before saving.');
   return readGuardianContactSharing(clientId, userId, db);

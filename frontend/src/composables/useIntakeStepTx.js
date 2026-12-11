@@ -1,5 +1,5 @@
 import { inject, ref, unref } from 'vue';
-import {useFamilyLocale} from './useFamilyLocale';
+import {familyTranslator,useFamilyLocale} from './useFamilyLocale';
 import {
   lookupStructuredIntakeTranslation,
   txFmtStructuredIntake
@@ -9,16 +9,18 @@ import {
  * Shared translation helper for structured intake steps (insurance, waivers, communications).
  * Uses curated Spanish first, then API batch map from PublicIntakeSigningView.
  */
-export function useIntakeStepTx() {
+export function useIntakeStepTx(localeOverride) {
   const intakeStringTranslations = inject('intakeStringTranslations', ref({}));
   const family=useFamilyLocale();
-  const intakeLocale = inject('intakeLocale', family.locale);
+  const inheritedLocale = inject('intakeLocale', family.locale);
+  const intakeLocale = localeOverride || inheritedLocale;
+  const translateFamily = familyTranslator(intakeLocale);
 
   const tx = (text) => {
     const s = String(text || '');
     if (unref(intakeLocale) !== 'es') return s;
     const translated=lookupStructuredIntakeTranslation(s, unref(intakeStringTranslations) || {});
-    return translated===s?family.ft(s):translated;
+    return translated===s?translateFamily(s):translated;
   };
 
   const txFmt = (template, vars = {}) =>

@@ -18,7 +18,7 @@ vi.mock('../smartDisclosure.service.js',()=>({listDisclosureProviders:vi.fn(asyn
 vi.mock('../schoolPrintablePacket.service.js',()=>({buildSchoolPrintablePacketContext:vi.fn(),expandYourCareTeamProviders:vi.fn(async p=>p),buildDisclosureCareTeamHtml:p=>`<div>${p.map(x=>x.fullName).join(', ')}</div>`,buildSchoolStaffTableHtml:p=>`<div>${p.map(x=>x.first_name).join(', ')||'Blank school contacts'}</div>`,buildPacketStyleBlock:()=>'',buildPdfChromeTemplates:()=>({})}));
 vi.mock('../documentSigning.service.js',()=>({default:{convertHTMLToPDF:vi.fn()}}));
 vi.mock('../storage.service.js',()=>({default:{readObject:vi.fn(),readTemplate:vi.fn()}}));
-vi.mock('../enrollmentFoundations.service.js',async original=>{const actual=await original();return {...actual,listFoundationDocuments:vi.fn(async({html})=>actual.splitFoundationDocuments(html).map(d=>({...d,html:state.overrides[d.key]||d.html,version:1})))};});
+vi.mock('../enrollmentFoundations.service.js',async original=>{const actual=await original();return {...actual,listFoundationDocuments:vi.fn(async({html})=>actual.splitFoundationDocuments(html).map(d=>({...d,html:state.overrides[d.key]||d.html,editableHtml:state.edits[d.key]||d.editableHtml,version:1})))};});
 import {writeFileSync} from 'node:fs';
 import {DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML} from '../../content/schoolPacketTemplateDefault.en.js';
 import {DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML_ES} from '../../content/schoolPacketTemplateDefault.es.js';
@@ -27,10 +27,10 @@ import SchoolPacketTemplate from '../../models/SchoolPacketTemplate.model.js';
 import OfficePacketTemplate from '../../models/OfficePacketTemplate.model.js';
 import DocumentTemplate from '../../models/DocumentTemplate.model.js';
 import {buildPhq9Fields,buildGad7Fields} from '../../data/validatedClinicalScreens.en.js';
-import {getEnrollmentPacketDocuments,enrollmentCampaignDocument,enrollmentSections,buildEnrollmentPacketContext,buildEnrollmentPacketHtml} from '../enrollmentPacket.service.js';
+import {getEnrollmentPacketDocuments,enrollmentDisclosureIntroduction,enrollmentCampaignDocument,enrollmentSections,buildEnrollmentPacketContext,buildEnrollmentPacketHtml} from '../enrollmentPacket.service.js';
 import {listDisclosureProviders} from '../smartDisclosure.service.js';
 import {resolveEnrollmentFoundation} from '../enrollmentPortal.service.js';
-beforeEach(()=>{state.overrides={};});
+beforeEach(()=>{state.overrides={};state.edits={};});
 it.each(['school','office'].flatMap(channel=>['self','guardian'].map(audience=>({channel,audience}))))('assembles current $channel $audience packet',async options=>{const data=await getEnrollmentPacketDocuments({agencyId:2,...options});const html=data.documents.map(d=>d.html).join('');expect(html).toContain('Current custom question');expect(html).not.toContain('Old intake');expect(html).not.toContain('Old signature');expect(html).toContain('Current Provider');expect(html).toContain('AuricWell');expect(html).toContain('front and back');expect(html).toContain('Medicaid');expect(html).toContain(options.audience==='guardian'?'PSC-17':'PHQ-9');expect(html.includes('Separate ROI signature')).toBe(options.channel==='school');expect(html.includes('SchoolCareBridge')).toBe(options.channel==='school');});
 it('populates school roster only for the same agency and preserves blank generic school packet',async()=>{const generic=await getEnrollmentPacketDocuments({agencyId:2,channel:'school'});expect(generic.documents.find(d=>d.key==='school-roi').html).toContain('Blank school contacts');const named=await getEnrollmentPacketDocuments({agencyId:2,channel:'school',organizationId:40});expect(named.documents.find(d=>d.key==='school-roi').html).toContain('School Contact');await expect(getEnrollmentPacketDocuments({agencyId:2,channel:'school',organizationId:99})).rejects.toMatchObject({status:403});});
 it('propagates editable insurance and consent text into packet',async()=>{state.overrides['insurance-information']='<h2>INSURANCE INFORMATION</h2><p>Updated insurance terms</p>';state.overrides['informed-consent']='<h2>INFORMED CONSENT</h2><p>Updated consent</p>';const data=await getEnrollmentPacketDocuments({agencyId:2,channel:'school'});expect(data.documents.find(d=>d.key==='insurance-information').html).toContain('Updated insurance terms');expect(data.documents.find(d=>d.key==='informed-consent').html).toContain('Updated consent');});
@@ -148,4 +148,23 @@ it.each([
 ])('refuses a $channel packet with a legacy manually copied roster',async({channel,title,token})=>{
  vi.mocked(channel==='school'?SchoolPacketTemplate.getOrCreateForAgency:OfficePacketTemplate.getOrCreateForAgency).mockResolvedValueOnce({html_content:`<h2>${title}</h2><p>Historical people copied as text</p>`,version:1});
  await expect(getEnrollmentPacketDocuments({agencyId:2,channel})).rejects.toMatchObject({status:409,message:expect.stringContaining(token)});
+});
+
+it('uses the packet’s saved disclosure introduction for the live provider form',async()=>{
+  vi.mocked(SchoolPacketTemplate.getOrCreateForAgency).mockResolvedValueOnce({html_content:DEFAULT_SCHOOL_PACKET_TEMPLATE_HTML_ES,version:1});
+  state.edits.disclosure='<p>Presentación para {{AGENCY_NAME}}</p>';
+  expect(await enrollmentDisclosureIntroduction({agencyId:2,locale:'es',client:{client_type:'school'}})).toContain('Presentación para ITSCO');
+});
+it('uses the same insurance content and coverage fields for Spanish paper and individual portal versions',async()=>{
+  const options={agencyId:2,channel:'office',audience:'self',locale:'es'};
+  state.overrides['insurance-information']='<h2>INFORMACIÓN DEL SEGURO</h2><p>Texto de seguro guardado</p>';
+  const docs=await getEnrollmentPacketDocuments(options);
+  const paper=docs.documents.find(d=>d.key==='insurance-information');
+  const form=await resolveEnrollmentFoundation({id:30},{clientId:21,foundationKey:'insurance-information',...options});
+  expect(form.sourceHtml).toContain('Texto de seguro guardado');
+  expect(paper.html).toContain('Texto de seguro guardado');
+  expect(form.sections).toEqual(paper.sections);
+  const billing=docs.documents.find(d=>d.key==='payment-authorization');
+  expect(billing.html).toContain('Acepto la responsabilidad financiera');
+  expect(billing.sections).toEqual([]);
 });

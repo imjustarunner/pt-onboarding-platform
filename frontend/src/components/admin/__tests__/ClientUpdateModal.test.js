@@ -26,7 +26,7 @@ it('assigns an authorization-only task to a linked billing recipient without cli
  api.get.mockImplementation(async url=>({data:url.endsWith('/status')?{enabled:true}:{portalSteps:[{key:'authorization',title:'Payment authorization'}],recipients:[{id:7,name:'Billing guardian',billing:true,forms:false,email:'billing@example.invalid'}]}}));
  api.post.mockResolvedValueOnce({data:{noticeId:42}}).mockResolvedValueOnce({data:{queued:true}});
  wrapper=mount(Modal,{props});await selectDocument();await sendButton().trigger('click');await flushPromises();
- expect(api.post.mock.calls).toEqual([['/family-billing/staff/tasks',{agencyId:2,guardianUserId:7,clientIds:[5],fromPortal:true,requireCard:false}],['/family-billing/staff/notices/42/send',{agencyId:2}]]);
+ expect(api.post.mock.calls).toEqual([['/family-billing/staff/tasks',{agencyId:2,guardianUserId:7,clientIds:[5],fromPortal:true,requireCard:false,locale:'en'}],['/family-billing/staff/notices/42/send',{agencyId:2}]]);
  expect(wrapper.text()).toContain('Notification queued');
 });
 it('keeps an intake email from becoming a recipient without a linked account',async()=>{

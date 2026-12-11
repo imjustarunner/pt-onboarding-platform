@@ -301,7 +301,8 @@ export async function buildSmartSchoolRoiContext({
       logoUrl: resolveAbsoluteAssetUrl(agency?.logo_path || agency?.logo_url || '') || null
     },
     authorizedRepresentative: { ...AUTHORIZED_REPRESENTATIVE },
-    guidelines: localizedBundle.guidelines,
+    guidelines: Array.isArray(cfg.roiGuidelines) && cfg.roiGuidelines.every(item=>typeof item==='string')
+      ? cfg.roiGuidelines : localizedBundle.guidelines,
     requiredAcknowledgements: localizedBundle.requiredAcknowledgements,
     waiverItems: localizedBundle.waiverItems,
     speakAuthorizationItems: localizedBundle.speakAuthorizationItems,

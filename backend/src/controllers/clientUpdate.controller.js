@@ -154,10 +154,13 @@ export async function previewUpdateItem(req,res,next) {
     }
     if(req.params.kind==='portalSteps' && ['authorization','payment'].includes(req.params.key)){
       await requireBillingStaff(req.user,agencyId);
-      const {requirePaymentAuthorizationLink,resolveBillingTerms,TUTORING_BILLING_TERMS}=await import('../services/familyBillingPolicy.service.js');
+      const {requirePaymentAuthorizationLink,resolveBillingTerms,localizedBillingTerms,TUTORING_BILLING_TERMS,TUTORING_BILLING_TERMS_VERSION}=await import('../services/familyBillingPolicy.service.js');
       const userId=Number(req.query.recipientId);
       const link=await requirePaymentAuthorizationLink(userId,clientId,agencyId);
-      const terms=link.tutoringAuthorizationOnly ? TUTORING_BILLING_TERMS : (await resolveBillingTerms({userId,agencyId,clientId})).terms;
+      const current=link.tutoringAuthorizationOnly
+        ? {terms:TUTORING_BILLING_TERMS,termsVersion:TUTORING_BILLING_TERMS_VERSION}
+        : await resolveBillingTerms({userId,agencyId,clientId});
+      const terms=localizedBillingTerms(current,req.query.locale);
       return res.json({terms});
     }
     return res.sendStatus(404);

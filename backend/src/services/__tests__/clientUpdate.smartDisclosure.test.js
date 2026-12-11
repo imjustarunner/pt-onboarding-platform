@@ -20,6 +20,19 @@ it('keeps city and provider disclosures separate even when their content hashes 
     customMessages:expect.objectContaining({disclosureSchoolCityId:17})}),m.connection);
   expect(m.connection.execute.mock.calls.some(([sql])=>sql.includes("SET status='cancelled'"))).toBe(false);
 });
+it('binds an agency roster disclosure to the agency and preserves the assigned-team request', async () => {
+  m.client.mockResolvedValue({id:8,agency_id:2,organization_id:17,client_type:'school',status:'ACTIVE'});
+  m.context.mockResolvedValue({locale:'es',contentHash:hash,providers:[{id:5}]});
+  prior=[{request_id:61,packet_public_key:'assigned-team',reference_key:`smart_disclosure:es:${hash}`,
+    title:'Assigned provider disclosure',item_type:'document',status:'pending'}];
+  await expect(assignSmartDisclosureToPortal({...input,agencyWide:true})).resolves.toMatchObject({reused:false});
+  expect(m.context).toHaveBeenCalledWith(expect.objectContaining({organization:null,locale:'es'}));
+  expect(m.createLink).toHaveBeenCalledWith(expect.objectContaining({
+    scopeType:'agency',organizationId:2,languageCode:'es',
+    customMessages:expect.objectContaining({disclosureAgencyRoster:true})
+  }),m.connection);
+  expect(m.connection.execute.mock.calls.some(([sql])=>sql.includes("SET status='cancelled'"))).toBe(false);
+});
 it('checks the recorded consent again inside the assignment transaction',async()=>{
   m.context.mockResolvedValue({locale:'es',contentHash:hash,providers:[{id:5}]});
   await expect(assignSmartDisclosureToPortal({...input,assignedTeamOnly:true,useRecordedAuthority:true}))

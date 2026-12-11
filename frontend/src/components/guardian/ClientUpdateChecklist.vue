@@ -20,7 +20,10 @@
               <ClientAffiliatedContactsPanel :client-id="Number(clientId)" mode="guardian" title="Additional contacts" embedded />
             </details>
           </template>
-          <FamilyNotificationChoices v-else-if="item.type === 'notifications'" :agency-id="agencyId" :client-id="clientId" @saved="load" />
+          <template v-else-if="item.type === 'notifications'">
+            <GuardianContactCard :agency-id="agencyId" :client-id="clientId" text-controls preferences-only />
+            <FamilyNotificationChoices separate-text-controls :agency-id="agencyId" :client-id="clientId" @saved="load" />
+          </template>
           <GuardianPlanProgressPanel v-else-if="item.type === 'plan'" :client-id="clientId" :agency-id="agencyId" :client-type="clientType" />
           <InsuranceCardTasks v-else-if="item.type === 'insurance'" :agency-id="agencyId" :client-id="clientId" />
           <GuardianPaymentInsuranceTab v-else-if="['authorization','payment'].includes(item.type)" :agency-id="agencyId" :client-id="clientId" :section="item.type" />
@@ -40,6 +43,7 @@ import { defineAsyncComponent, ref, watch, onBeforeUnmount } from 'vue';
 import api from '../../services/api';
 import GuardianClientDetails from './GuardianClientDetails.vue';
 import FamilyNotificationChoices from './FamilyNotificationChoices.vue';
+import GuardianContactCard from './GuardianContactCard.vue';
 import GuardianPlanProgressPanel from './GuardianPlanProgressPanel.vue';
 import GuardianPaymentInsuranceTab from './GuardianPaymentInsuranceTab.vue';
 import ClientAffiliatedContactsPanel from '../client/ClientAffiliatedContactsPanel.vue';

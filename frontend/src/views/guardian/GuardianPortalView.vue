@@ -1,10 +1,9 @@
 <template>
   <ClinicalWorkspaceFrame :enabled="clinicalGuardianContext" mode="clinical" :immersive="clinicalGuardianContext" hide-header>
-  <FamilyPortalShell family-navigation :learning="learningOnlyPortalContext" :logo-is-symbol="!schoolWorkspaceActive && (auricWellPortalBrand || !!careAgencyMark)" :brand-name="loading ? 'Loading your portal…' : schoolWorkspaceActive ? 'SchoolCareBridge' : auricWellPortalBrand ? 'AuricWell' : careAgencyName || 'Your portal'" :brand-subtitle="ft(portalAccountLabel)" :test-environment="isQaPortal" :logo-url="loading ? '' : schoolWorkspaceActive ? '/assets/schoolcarebridge/wordmark.svg' : auricWellPortalBrand ? AURICWELL_MARK_URL : careAgencyMark || careAgencyLogo" :agency-name="!loading && familyAgencies.length === 1 ? careAgencyName : ''" :agency-logo="auricWellPortalBrand ? careAgencyMark || careAgencyLogo : ''" :primary-color="schoolWorkspaceActive ? '#176b50' : auricWellPortalBrand ? '#2467a7' : brandingStore.primaryColor" :title="ft(portalTitle)" :subtitle="ft(portalSubtitle)" :user-name="userName" :navigation="portalNavigation" :active="activePanel" :support-key="'help'" @navigate="navigatePortal">
+  <FamilyPortalShell family-navigation :learning="learningOnlyPortalContext" :logo-is-symbol="!schoolWorkspaceActive && (auricWellPortalBrand || !!careAgencyMark)" :brand-name="loading ? 'Loading your portal…' : schoolWorkspaceActive ? 'SchoolCareBridge' : auricWellPortalBrand ? 'AuricWell' : careAgencyName || 'Your portal'" :brand-subtitle="ft(portalAccountLabel)" :test-environment="isQaPortal" :logo-url="loading ? '' : schoolWorkspaceActive ? '/assets/schoolcarebridge/wordmark.svg' : auricWellPortalBrand ? AURICWELL_MARK_URL : careAgencyMark || careAgencyLogo" :agency-name="!loading && familyAgencies.length === 1 ? careAgencyName : ''" :agency-logo="auricWellPortalBrand ? careAgencyMark || careAgencyLogo : ''" :primary-color="schoolWorkspaceActive ? '#176b50' : auricWellPortalBrand ? '#2467a7' : brandingStore.primaryColor" :eyebrow="activePanel === 'records' ? ft('Your care. Your records.') : ''" :title="ft(portalTitle)" :subtitle="ft(portalSubtitle)" :user-name="userName" :navigation="portalNavigation" :active="activePanel" :support-key="'help'" @navigate="navigatePortal">
     <template #header-tools>
-      <label class="family-language">{{ familyLocale === 'es' ? 'Idioma' : 'Language' }}
-        <select :value="familyLocale" @change="setFamilyLocale($event.target.value)"><option value="en">{{ ft("English") }}</option><option value="es">{{ ft("Español") }}</option></select>
-      </label>
+      <button class="family-language" type="button" :lang="familyLocale === 'es' ? 'en' : 'es'"
+        @click="setFamilyLocale(familyLocale === 'es' ? 'en' : 'es')">{{ familyLocale === 'es' ? 'English' : 'Español' }}</button>
     </template>
     <template #context>
       <button v-if="hasSchoolAffiliations && selectedChildRecordAccess && selectedSchool" type="button" class="school-connection-link" @click="navigatePortal('schoolcarebridge')"><img src="/assets/schoolcarebridge/wordmark.svg" alt="SchoolCareBridge" />{{ selectedSchool.name }}</button>
@@ -23,7 +22,7 @@
     <GuardianAppointmentResponsePrompt v-if="!loading && !isSuperadminPreview && !route.query.appointmentAction"
       :profiles="readableFamilyProfiles" @change-appointment="openAppointmentResponse" />
     <FamilyContactReferrals v-if="!loading && !isSuperadminPreview && authStore.user?.id" :show-empty="route.query.referrals === '1'" />
-    <FamilyAgencyContacts v-if="!loading && !isSuperadminPreview && ['help','notifications','account'].includes(activePanel)" :profiles="allFamilyProfiles" @messages="agency => chooseFamilyProfile(agency.clientId, 'messages', agency.agencyId)" />
+    <FamilyAgencyContacts v-if="!loading && !isSuperadminPreview && ['help','notifications'].includes(activePanel)" :profiles="allFamilyProfiles" :preferences-only="activePanel === 'notifications'" @messages="agency => chooseFamilyProfile(agency.clientId, 'messages', agency.agencyId)" />
     <PlatformPreviewBanner
       v-if="isSuperadminPreview"
       :title="`Previewing ${currentAgencyName || 'tenant'} guardian portal`"
@@ -44,8 +43,8 @@
       <AuricWellPortalGuide v-if="!isSuperadminPreview && activePanel === 'help'" :agency-id="selectedChildAgencyId" :client-id="selectedChildId" :brand-name="auricWellPortalBrand ? 'AuricWell' : careAgencyName || 'Your portal'" :learning="standardsLearningVisible" @navigate="navigatePortal" />
       <ClientSupportAccounts v-if="!isSuperadminPreview && activePanel === 'assistance'" />
       <GuardianEnrollmentStart v-if="!isSuperadminPreview && activePanel === 'enroll'" :agency-id="currentAgencyId" :language="familyLocale" />
-      <GuardianInvitations v-if="!isSuperadminPreview && activePanel === 'family'" :agency-id="selectedChildAgencyId || currentAgencyId" :language="familyLocale" />
-      <FamilyNotificationChoices v-if="activePanel === 'notifications' && !isSuperadminPreview && selectedChildRecordAccess" :agency-id="selectedChildAgencyId" :client-id="selectedChildId" :profiles="readableFamilyProfiles" :learning="familyProfilesLearningOnly(readableFamilyProfiles)" />
+      <GuardianInvitations v-if="!isSuperadminPreview && activePanel === 'family' && hasDependentProfiles" :agency-id="selectedChildAgencyId || currentAgencyId" :language="familyLocale" />
+      <FamilyNotificationChoices separate-text-controls v-if="activePanel === 'notifications' && !isSuperadminPreview && selectedChildRecordAccess" :agency-id="selectedChildAgencyId" :client-id="selectedChildId" :profiles="readableFamilyProfiles" :learning="familyProfilesLearningOnly(readableFamilyProfiles)" />
 
       <div v-if="programs.length === 0 && children.length === 0 && !['account','messages','payment_methods','billing','assistance','enroll'].includes(activePanel)" class="empty-state">
         <p>{{ ft("No children or programs are linked to this guardian account yet.") }}</p>
@@ -104,7 +103,7 @@
               <GuardianPlanProgressPanel v-if="portalPlanAllowed" :client-id="selectedChildId" :agency-id="selectedChildAgencyId" :client-type="selectedChildClientType" />
               <p v-else class="hint">{{ ft(learningOnlySelectedProfile ? 'Learning-plan access is not shared with this account. Contact your tutoring team to review permissions.' : 'Plan access is not available for this relationship. Contact your care team to review permissions.') }}</p>
             </template>
-            <GuardianRecordsPanel v-else-if="activePanel === 'records'" :client-id="selectedChildId" :agency-id="selectedChildAgencyId" @help="navigatePortal('help')" @messages="navigatePortal('messages')" />
+            <GuardianRecordsPanel v-else-if="activePanel === 'records'" embedded :self-only="!hasDependentProfiles" :client-id="selectedChildId" :agency-id="selectedChildAgencyId" @help="navigatePortal('help')" @messages="navigatePortal('messages')" />
             <template v-else-if="activePanel === 'registrations'">
               <div class="panel-head">
                 <div class="panel-title">{{ ft("Upcoming registrations") }}</div>
@@ -151,7 +150,7 @@
             <GuardianProgressRecords v-else-if="['checkins','evaluations'].includes(activePanel) && !isSuperadminPreview" :client-id="selectedChildId" :client-name="selectedFirstName" :kind="activePanel" :learning="standardsLearningVisible" @help="navigatePortal('help')"/>
             <template v-else-if="activePanel === 'documents'">
               <p v-if="isSuperadminPreview">{{ ft("Documents are available in the signed-in family account.") }}</p>
-              <template v-else><GuardianSchoolReleaseForm v-if="profileSchool(selectedChild) && pendingEnrollmentState.loaded && !pendingEnrollmentState.pending" :client-id="selectedChildId" @completed="schoolReleaseVersion++" /><FamilyPendingDocuments :client-ids="[selectedChildId]" /><PortalSafetyPlans v-if="selectedChildId" :key="`safety:${selectedChildId}`" :client-id="selectedChildId" compact /><GuardianIntakeDocuments :key="`signed-documents:${selectedChildId}:${schoolReleaseVersion}`" :client-id="selectedChildId" :school="hasSchoolAffiliations" :learning="standardsLearningVisible" /><GuardianSharedFiles :client-id="selectedChildId" :learning="standardsLearningVisible" /><details class="account-documents"><summary>{{ ft("Other forms assigned to your account") }}</summary><DocumentsTab /></details></template>
+              <template v-else><GuardianSchoolReleaseForm v-if="profileSchool(selectedChild) && pendingEnrollmentState.loaded && !pendingEnrollmentState.pending" :client-id="selectedChildId" @completed="schoolReleaseVersion++" /><FamilyPendingDocuments :client-ids="[selectedChildId]" /><PortalSafetyPlans v-if="selectedChildId" :key="`safety:${selectedChildId}`" :client-id="selectedChildId" compact /><GuardianIntakeDocuments :key="`signed-documents:${selectedChildId}:${schoolReleaseVersion}`" :client-id="selectedChildId" :school="hasSchoolAffiliations" :learning="standardsLearningVisible" /><GuardianSharedFiles :client-id="selectedChildId" :learning="standardsLearningVisible" /><PortalPaymentTasks v-if="selectedChildRecordAccess" :agency-id="selectedChildAgencyId" :client-id="selectedChildId" hide-empty signed /><details class="account-documents"><summary>{{ ft("Other forms assigned to your account") }}</summary><DocumentsTab client-portal /></details></template>
             </template>
 
             <template v-else-if="activePanel === 'child'">
@@ -471,7 +470,7 @@
               </template>
             </template>
             <template v-else-if="activePanel === 'account'">
-              <FamilyAccountSettings :agency-id="selectedChildAgencyId" :client-id="selectedChildId" @notifications="navigatePortal('notifications')" />
+              <FamilyAccountSettings :agency-id="selectedChildAgencyId" :client-id="selectedChildId" :show-guardian-sharing="selectedChildRecordAccess && hasDependentProfiles && !!selectedChild?.relationship_type && selectedChild.relationship_type !== 'self'" :family-account="hasDependentProfiles" @notifications="navigatePortal('notifications')" />
             </template>
 
             <FamilyPayments :card-agency-id="cardAgencyId" :billing-profile="billingProfile" @clear-profile="billingProfile=null" v-else-if="activePanel === 'family_billing' && !isSuperadminPreview" :agencies="billingAgencies" :profiles="allFamilyProfiles" :guardian-user-id="authStore.user?.id" />
@@ -996,7 +995,8 @@ const servicePickerGroups = computed(() => [
 ].map(group=>({label:group.label,options:selectedServices.value.filter(service=>(Number(service.is_active)===0)===group.past).map(service=>({value:service.id,label:ft(service.label),description:`${service.provider_name||ft('Provider being assigned')} · ${ft(service.status_label||(Number(service.is_active)===0?'Discontinued services':'Active services'))}`}))})).filter(group=>group.options.length));
 function profileAgencyLogo(profile) { return profile?.agency_logo_url || tenantLegalProfiles[profile?.agency_slug]?.logo || ''; }
 const profileAgencyIcon = profile => nluCompactMark(profile?.agency_slug, profile?.agency_name) || profileAgencyLogo(profile);
-const portalAccountLabel = computed(() => !allFamilyProfiles.value.length || allFamilyProfiles.value.some(p => p.relationship_type !== 'self') ? 'Family portal' : familyProfilesLearningOnly(allFamilyProfiles.value) ? 'Learning portal' : 'Wellness portal');
+const hasDependentProfiles = computed(() => allFamilyProfiles.value.some(profile => profile.relationship_type && profile.relationship_type !== 'self'));
+const portalAccountLabel = computed(() => hasDependentProfiles.value ? 'Family portal' : familyProfilesLearningOnly(allFamilyProfiles.value) ? 'Learning portal' : 'My account');
 const familyHomeLabel = computed(() => portalAccountLabel.value === 'Family portal' ? 'My family / dashboard' : 'My dashboard');
 const selectedFirstName = computed(() => String(selectedChild.value?.full_name || '').split(' — ')[0].trim().split(/\s+/)[0] || 'Client');
 const selectedPrograms = computed(() => programs.value.filter(p => [Number(selectedChild.value?.agency_id),Number(selectedChild.value?.organization_id)].includes(Number(p.id))));
@@ -1137,7 +1137,7 @@ const portalNavigation = computed(() => {
   const available=ordered.filter(i=>(!billingOnlyAccess.value || ['family','family_billing','billing','payment_methods','notifications','account','help','signout'].includes(i.key)) && (!learningOnlySelectedProfile.value || i.key !== 'assistance')
     && !(restrictedLearningGuardian.value && ['billing','payment_methods','family_billing'].includes(i.key))
     && !(selectedGuardianPermissions.value.canViewDocs===false && i.key==='documents'));
-  return available.map(i=>({...i,secondary:['overview','registrations','past_providers','notification_history','billing','updates','checkins','evaluations','assistance','enroll','contact','messages','payment_methods','notifications'].includes(i.key),label:ft(i.label),group:i.key==='signout'?ft('Account'):accountKeys.includes(i.key)?ft('Family & account'):`${ft('Viewing')} ${selectedFirstName.value}`}));
+  return available.map(i=>({...i,secondary:['overview','registrations','past_providers','notification_history','billing','updates','checkins','evaluations','assistance','enroll','contact','messages','payment_methods','notifications'].includes(i.key),label:ft(i.label),group:i.key==='signout'?ft('Account'):accountKeys.includes(i.key)?ft(hasDependentProfiles.value ? 'Family & account' : 'My account'):hasDependentProfiles.value?`${ft('Viewing')} ${selectedFirstName.value}`:ft('My care')}));
 });
 const activityAreas = new Set(['family','overview','appointments','documents','plan','notifications','notification_history',
   'messages','family_messages','account','billing','family_billing','payment_methods','onboarding','updates','help','tutoring','checkins','records']);
@@ -1148,7 +1148,7 @@ watch([activePanel, loading], ([area, isLoading], previous) => {
 }, {flush:'post'});
 watch(billingOnlyAccess,limited=>{if(limited&&!['family','family_billing','billing','payment_methods','notifications','account','help'].includes(activePanel.value))activePanel.value='billing';});
 const portalTitle = computed(() => limitedServicePortal.value ? ft(selectedServiceAccess.value.statusLabel) : activePanel.value === 'onboarding' ? 'Welcome to your new portal' : activePanel.value === 'family' ? familyHomeLabel.value : ['overview','tutoring'].includes(activePanel.value) ? `${familyLocale.value === 'es' ? 'Bienvenido' : 'Welcome'}${(authStore.user?.first_name || authStore.user?.firstName) ? ', ' + (authStore.user.first_name || authStore.user.firstName) : ''}!` : portalNavigation.value.find(t => t.key === activePanel.value)?.label || 'Your portal');
-const portalSubtitle = computed(() => limitedServicePortal.value ? 'Billing, receipts, records, and account support remain available.' : ['overview','tutoring'].includes(activePanel.value) ? (familyLocale.value === 'es' ? `El proceso de ${standardsLearningVisible.value ? 'aprendizaje' : 'atención'} de ${selectedFirstName.value}, sus citas y próximos pasos.` : `${selectedFirstName.value}’s ${standardsLearningVisible.value ? 'learning' : 'care'} journey, appointments, and next steps.`) : ({schoolcarebridge:'Your school, service day, provider, and release of information.',billing:'Your assigned balances, payment plans, and downloadable receipts.',payment_methods:learningOnlySelectedProfile.value?'Manage your saved payment methods.':'Manage your private insurance coverage and payment methods.',plan:'Review the goals and progress shared with your account.',documents:'Complete forms, review documents, and stay up to date.',family_messages:'Choose a family member and service from the conversations you are authorized to use.',messages:learningOnlySelectedProfile.value?'A shared conversation with authorized guardians and your learning team.':'A shared conversation with authorized guardians and your care team.'}[activePanel.value] || 'Manage the information shared with your account.'));
+const portalSubtitle = computed(() => activePanel.value === 'records' ? '' : limitedServicePortal.value ? 'Billing, receipts, records, and account support remain available.' : ['overview','tutoring'].includes(activePanel.value) ? (familyLocale.value === 'es' ? `El proceso de ${standardsLearningVisible.value ? 'aprendizaje' : 'atención'} de ${selectedFirstName.value}, sus citas y próximos pasos.` : `${selectedFirstName.value}’s ${standardsLearningVisible.value ? 'learning' : 'care'} journey, appointments, and next steps.`) : ({schoolcarebridge:'Your school, service day, provider, and release of information.',billing:'Your assigned balances, payment plans, and downloadable receipts.',payment_methods:learningOnlySelectedProfile.value?'Manage your saved payment methods.':'Manage your private insurance coverage and payment methods.',plan:'Review the goals and progress shared with your account.',documents:'Complete forms, review documents, and stay up to date.',family_messages:'Choose a family member and service from the conversations you are authorized to use.',messages:learningOnlySelectedProfile.value?'A shared conversation with authorized guardians and your learning team.':'A shared conversation with authorized guardians and your care team.'}[activePanel.value] || 'Manage the information shared with your account.'));
 const cardAgencyId = ref(null), billingProfile = ref(null);
 function openBillingProfile(profile) {
   if (!portalNavigation.value.some(item => item.key === 'family_billing') || isSuperadminPreview.value) return;
@@ -2157,7 +2157,7 @@ watch(
 <style scoped>
 .school-connection-link {display:flex;align-items:center;gap:10px;flex-wrap:wrap}.school-connection-link img {width:100px;height:auto}
 
-.family-language{display:flex;justify-content:flex-end;align-items:center;gap:8px;font-size:13px}.family-language select{padding:6px;border:1px solid #c7d6e6;border-radius:6px;background:white}
+.family-language{min-height:44px;padding:6px 14px;border:1px solid #c7d6e6;border-radius:8px;background:white;color:#173451;font:inherit;cursor:pointer}
 .family-service-links{display:grid;gap:8px}.family-service-links small{display:block;font-weight:400;margin-top:4px}
 
 .family-context{display:flex;align-items:end;flex-wrap:wrap;gap:16px;margin-top:16px}.family-context>.context-picker{flex:1 1 180px}.family-context>.family-profile-picker{flex:1.4 1 240px}.family-context>.single-profile{flex:1 1 180px;overflow-wrap:anywhere}.family-context .single-profile small{font-size:13px;font-weight:600;margin-bottom:5px}.family-context .single-profile strong{font-size:15px;line-height:1.5}.single-profile{flex:1;min-width:0}.single-profile small,.single-profile strong{display:block}.single-profile small{font-size:11px;color:#52647c}.single-profile strong{font-size:14px}.more-family{padding:10px;border:1px solid #c9d8e7;border-radius:8px;color:#173451;background:white;cursor:pointer;white-space:nowrap}.more-family span{background:#e9f1fa;border-radius:20px;padding:2px 5px}.family-profile-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}.family-profile-card{display:grid;gap:9px;text-align:left;padding:22px;background:#fff;border:1px solid #c9d8e7;border-radius:14px;color:#173451;cursor:pointer;font:inherit}.family-profile-card button{padding:12px;background:#16457c;color:white;border:0;border-radius:8px;font:600 14px system-ui;cursor:pointer}.family-profile-card details{font-size:13px}.account-documents{margin:20px 0;padding:16px;background:white;border:1px solid #dce5ef;border-radius:12px}.account-documents summary{cursor:pointer;font-weight:600}.profile-logos{display:flex;align-items:center;gap:20px}.family-profile-card img{width:100px;height:50px;object-fit:contain;object-position:left}.family-profile-card strong{font-size:18px}.family-profile-card small{color:#52647c}.family-profile-card button small{display:block;color:#e3edf9;margin-top:4px}.onboarding-prompt{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px;border:1px solid #b9cfe6;border-radius:12px;background:#eef5fc;color:#173451}.onboarding-prompt button{padding:10px;border-radius:8px;background:#16457c;border:0;color:#fff;cursor:pointer}.onboarding-dot{width:10px;height:10px;flex-shrink:0;border-radius:50%;background:#2467a7;animation:onboarding-pulse 2s ease-in-out infinite}.onboarding-billing-notice{padding:14px;background:#fff5dc;border-radius:10px;color:#644d1a}.guardian-layout{scroll-margin-top:160px}#family-portal-content{scroll-margin-top:160px}@keyframes onboarding-pulse{50%{box-shadow:0 0 0 6px #2467a720}}@media(prefers-reduced-motion:reduce){.onboarding-dot{animation:none}}@media(max-width:560px){.family-context{gap:12px}.family-context>.context-picker,.family-context>.single-profile{flex-basis:100%}.family-context>.more-family{width:100%}.more-family{font-size:12px}.family-profile-grid{grid-template-columns:1fr}}
@@ -3391,14 +3391,14 @@ a.rail-card {
 
 .family-roster{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .family-roster button{min-height:44px;padding:6px 14px;border:1px solid #c5d2df;border-radius:22px;color:#233f60;background:white;font:600 14px system-ui}
-.family-language select{min-height:44px}
+
 @media(max-width:760px){
   .family-context{align-items:center;gap:5px 10px;margin:0}
   .family-context>.context-picker,.family-context>.family-profile-picker,.family-context>.single-profile{flex:1 1 38%;min-width:0}
   .family-context>.more-family{width:auto;min-height:44px;font-size:13px}
   .family-context :deep(.picker-trigger){min-height:44px;padding:4px 8px}
   .family-context :deep(.picker-value small){display:none}
-  .family-language{font-size:0;gap:0}.family-language select{font-size:14px}
+
   .family-profile-card{padding:12px;gap:6px}.family-profile-card img{width:70px;height:28px}
 }
 </style>
