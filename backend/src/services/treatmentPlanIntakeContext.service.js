@@ -1,3 +1,4 @@
+import { intakeAttendancePredicate } from '../utils/intakeAttendancePredicate.js';
 import { readIntakeAmendments } from './intakeSectionAmendment.service.js';
 import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
@@ -55,7 +56,7 @@ export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=po
     if (imported) importedSources.push(imported);
   }
   const [notes]=await clinical.execute(`SELECT n.* FROM clinical_notes n LEFT JOIN clinical_sessions s ON s.id=n.clinical_session_id AND s.agency_id=n.agency_id
-    WHERE n.agency_id=? AND n.client_id=? AND n.is_deleted=0 AND n.provider_signed_at IS NOT NULL
+    WHERE n.agency_id=? AND n.client_id=? AND n.is_deleted=0 AND n.provider_signed_at IS NOT NULL AND ${intakeAttendancePredicate}
       AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.serviceCode')),s.service_code) IN ('90791','H0031')
       AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.restricted')),'false')<>'true'
       AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.privatePsychotherapyNote')),'false')<>'true'

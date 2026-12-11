@@ -24,11 +24,19 @@ export const getMyOfficeReviewSummary = async (req, res, next) => {
       }
     }
 
+    const roomId = req.query.roomId ? Number(req.query.roomId) : null;
+    if (req.query.roomId && (!officeId || !Number.isSafeInteger(roomId) || roomId <= 0)) {
+      return res.status(400).json({ error: { message: 'Select a valid office and room.' } });
+    }
     const params = [userId];
     let where = 'osa.provider_id = ? AND osa.is_active = TRUE';
     if (officeId) {
       where += ' AND osa.office_location_id = ?';
       params.push(officeId);
+    }
+    if (roomId) {
+      where += ' AND osa.room_id = ?';
+      params.push(roomId);
     }
 
     const [assignments] = await pool.execute(

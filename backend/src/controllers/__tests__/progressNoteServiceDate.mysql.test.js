@@ -12,7 +12,7 @@ vi.mock('../../config/clinicalDatabase.js', () => ({ default: {
 } }));
 // The protected identity and payer/plan results are fixtures. Clinical rows,
 // version storage, locks, signatures, and audit triggers use the real database.
-vi.mock('../../config/database.js', () => ({ default: { execute: async () => [[]] }, onTableWrite: vi.fn() }));
+vi.mock('../../config/database.js', () => ({ default: { execute: async (sql,args) => sql.startsWith('SELECT id FROM clients WHERE id=? AND agency_id=?') && args[0] === 403 && args[1] === 2 ? [[{id:403}]] : [[]] }, onTableWrite: vi.fn() }));
 // The test ingress supplies an explicitly synthetic licensed actor. Actual
 // credential eligibility is exercised independently in coveringNoteAttestation.
 vi.mock('../../services/coveringNoteAttestation.service.js',async original=>({...await original(),coveringNoteAuthority:async(user,note,session)=>{
@@ -48,7 +48,8 @@ vi.mock('../../services/treatmentPlanAchievement.service.js', async original => 
 vi.mock('../../services/sessionDocumentationTask.service.js', () => ({ completeSessionNoteTasksForSession: vi.fn() }));
 vi.mock('../../services/clientEnrollmentStatus.service.js', () => ({ reconcileClientEnrollmentStatus: vi.fn() }));
 
-import { signClinicalNote } from '../medicalBilling.controller.js';
+import { checkNoteDiagnoses } from '../clinicalDiagnosisPolicy.controller.js';
+import { signClinicalNote, listClientChart, getClinicalNoteById } from '../medicalBilling.controller.js';
 import { getClientServiceCodeEligibility } from '../clientServiceCodeEligibility.controller.js';
 import { withClinicalSigningToken } from '../../services/clinicalNoteSigningToken.service.js';
 import { listClientDiagnosisAlerts } from '../../services/clinicalDiagnosisPolicy.service.js';
@@ -77,7 +78,8 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
       '005_objective_ratings_and_lineage.sql', '006_diagnosis_justification_and_plan_note_links.sql', '007_treatment_plan_effective_date_direction_diagnoses.sql',
       '013_addenda_interventions_billing_audit.sql', '015_appointment_clinical_sessions.sql',
       '018_claimmd_workflow.sql', '021_typed_note_entries.sql', '027_immutable_note_revisions.sql',
-      '028_diagnosis_review_controls.sql', '045_current_clinical_context.sql', '048_treatment_plan_publication_history.sql','052_covering_note_signature.sql'
+      '028_diagnosis_review_controls.sql', '043_provider_treatment_plan_assignments.sql', '044_diagnosis_documentation_date.sql',
+      '045_current_clinical_context.sql', '046_intake_section_amendments.sql', '047_client_chart_medications.sql', '048_treatment_plan_publication_history.sql','052_covering_note_signature.sql'
     ];
     for (const file of files) {
       const sql = await readFile(new URL('../../../../database/clinical_migrations/' + file, import.meta.url), 'utf8');
@@ -92,6 +94,12 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
     const app = express();
     app.use(express.json(), (req, res, next) => { req.user = { id: 7, role: 'provider' }; next(); });
     app.post('/synthetic/cover/:noteId', (req,res,next)=>{ req.user={id:81,role:'admin'}; return signClinicalNote(req,res,next); });
+    app.get('/api/medical-billing/clients/:clientId/chart', (req,res,next) => {
+      req.auricwellPreview = { agencyId:2 };
+      return listClientChart(req,res,next);
+    });
+    app.post('/api/medical-billing/diagnoses/check-note', checkNoteDiagnoses);
+    app.get('/api/medical-billing/notes/:noteId', getClinicalNoteById);
     app.get('/api/appointments/staff-alerts', listAppointmentStaffAlerts);
     app.get('/api/medical-billing/service-code-eligibility', getClientServiceCodeEligibility);
     app.post('/api/medical-billing/notes/:noteId/sign', signClinicalNote);
@@ -232,6 +240,41 @@ describe.skipIf(!localUrl)('progress note service date with MySQL storage and HT
     expect(reopened.metadata_json.treatmentPlanEligibility).toMatchObject({planId:92,planDate:'2026-12-07',dateOfService:'2026-12-01',lateByDays:6});
     expect(reopened.metadata_json.structuredChart.diagnoses[0].justification).toBe('Original synthetic evidence');
   },90000);
+
+  it('excludes non-attendance on a 90791 booking from chart and diagnosis evidence, and records new change-note revisions atomically', async () => {
+    const { loadTreatmentPlanIntakeContext } = await import('../../services/treatmentPlanIntakeContext.service.js');
+    const { attachAppointmentChangeNotes } = await import('../../services/appointmentChangeNote.service.js');
+    await testDb.pool.execute(`INSERT INTO clinical_sessions
+      (id,agency_id,client_id,provider_user_id,appointment_id,service_code,source_timezone,scheduled_start_at,metadata_json)
+      VALUES (420,2,403,7,480,'90791','America/Denver','2026-11-25 18:00:00','{}')`);
+    const [legacy] = await testDb.pool.execute(`INSERT INTO clinical_notes
+      (agency_id,client_id,clinical_session_id,title,note_payload,note_type,metadata_json,created_by_user_id,provider_signed_at,is_billable)
+      VALUES (2,403,420,'Synthetic canceled appointment','Synthetic','APPOINTMENT_CHANGE','{}',7,UTC_TIMESTAMP(),0)`);
+    const read = () => loadTreatmentPlanIntakeContext({agencyId:2,clientId:403},
+      {clinical:testDb.pool,db:{execute:async()=>[[]]},visible:async rows=>rows});
+    await expect(read()).resolves.toBeNull();
+    const chart = await fetch(origin + '/api/medical-billing/clients/403/chart?agencyId=2');
+    expect(chart.status, JSON.stringify(await chart.json())).toBe(200);
+    const diagnosisCheck = await fetch(origin + '/api/medical-billing/diagnoses/check-note', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({agencyId:2,clientId:403,dateOfService:'2026-11-25',serviceCode:'90791',diagnoses:[]})
+    });
+    expect(diagnosisCheck.status, JSON.stringify(await diagnosisCheck.json())).toBe(200);
+    expect((await testDb.pool.execute('SELECT id FROM clinical_note_revisions WHERE clinical_note_id=?',[legacy.insertId]))[0]).toEqual([]);
+    const originalView = await fetch(origin + '/api/medical-billing/notes/' + legacy.insertId + '?agencyId=2');
+    const display = await originalView.json();
+    expect(originalView.status, JSON.stringify(display)).toBe(200);
+    expect(display.note).toMatchObject({historyHold:true, canSignAddendum:false, clinicalVersion:null});
+    expect((await testDb.pool.execute('SELECT id FROM clinical_note_revisions WHERE clinical_note_id=?',[legacy.insertId]))[0]).toEqual([]);
+    const [created] = await attachAppointmentChangeNotes({
+      appointment:{id:480, agencyId:2, clinicalSessionId:420},narrative:'Synthetic cancellation',
+      eventType:'canceled',actorUserId:7,signedAt:'2026-11-25 18:00:00'
+    });
+    const result = await getEffectiveNote({note:await noteRow(created.id)},testDb.pool);
+    expect(result.clinical_version_number).toBe(1);
+    expect(result.is_billable).toBe(0);
+    await expect(read()).resolves.toBeNull();
+  });
 
   it('keeps signed history unavailable when a historical signature has no revision head', async () => {
     const note = await makeNote('2026-11-03');

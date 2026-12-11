@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../config/clinicalDatabase.js', () => ({ default: { execute: vi.fn(), getConnection: vi.fn() } }));
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(async () => [[]]) } }));
 vi.mock('../clinicalNoteCrypto.service.js', () => ({ maybeEncryptNotePayload: (v) => `encrypted:${v}` }));
+import { ensureOriginalRevision } from '../clinicalNoteVersion.service.js';
+vi.mock('../clinicalNoteVersion.service.js', () => ({ensureOriginalRevision: vi.fn()}));
 import clinicalPool from '../../config/clinicalDatabase.js';
 import { attachAppointmentChangeNotes, blockAppointmentChangeClaims } from '../appointmentChangeNote.service.js';
 import ClinicalClaim from '../../models/clinical/ClinicalClaim.model.js';
@@ -12,7 +14,8 @@ beforeEach(() => {
   conn = { execute: vi.fn(), beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() };
   clinicalPool.getConnection.mockResolvedValue(conn); clinicalPool.execute.mockResolvedValue([[]]);
   conn.execute.mockImplementation(async (sql) => {
-    if (sql.startsWith('SELECT id, client_id')) return [[{ id: 3, client_id: 5 }, { id: 6, client_id: 7 }]];
+    if (sql.includes('FROM clinical_sessions WHERE agency_id')) return [[{ id: 3, client_id: 5 }, { id: 6, client_id: 7 }]];
+    if (sql.includes('FROM clinical_notes') && sql.includes('WHERE id = ?')) return [[{id:9,agency_id:2,provider_signed_at:'2026-09-12 15:00:00'}]];
     if (sql.startsWith('SELECT id FROM clinical_notes')) return [[]];
     if (sql.includes('INSERT INTO clinical_notes')) return [{ insertId: 9 }];
     throw new Error(`Unexpected SQL: ${sql}`);
@@ -31,6 +34,7 @@ describe('appointment change session note', () => {
       expect(values).toContain('encrypted:Client canceled.'); expect(values).toContain('2026-09-12 15:00:00');
       expect(sql).not.toContain('clinical_claims');
     }
+    expect(ensureOriginalRevision).toHaveBeenCalledTimes(2);
     expect(conn.commit).toHaveBeenCalledOnce();
   });
   it('reuses the signed note after a partial failure', async () => {
