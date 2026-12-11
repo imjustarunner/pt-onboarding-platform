@@ -6,10 +6,10 @@
           <h3 style="margin: 0;" data-tour="buildings-review-title">Building Review</h3>
           <div class="muted">Biweekly (payroll) review + 6-week booked confirmations.</div>
         </div>
-        <button class="btn btn-secondary" @click="load" :disabled="loading">Refresh</button>
+        <button class="btn btn-secondary" @click="load" :disabled="loading">{{ error ? 'Retry' : 'Refresh' }}</button>
       </div>
 
-      <div v-if="error" class="error-box">{{ error }}</div>
+      <div v-if="error" class="error-box" role="alert">{{ error }}</div>
       <div v-else-if="loading" class="loading">Loading…</div>
 
       <div v-else>
@@ -20,7 +20,7 @@
         </div>
 
         <div v-if="(summary?.assignments || []).length === 0" class="muted" style="margin-top: 10px;">
-          No assigned office slots found.
+          No bookings to review
         </div>
 
         <div v-else class="list" data-tour="buildings-review-list">
@@ -82,20 +82,22 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, watch, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../services/api';
+import { createScopedListRead } from '../services/scopedListRead';
 
 const route = useRoute();
 const officeId = computed(() => (typeof route.query.officeId === 'string' ? route.query.officeId : ''));
 
+const roomId = computed(() => officeId.value && typeof route.query.roomId === 'string' ? route.query.roomId : undefined);
 const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
 const summary = ref(null);
 
 const withOfficeId = (path) => {
-  const q = officeId.value ? `?officeId=${encodeURIComponent(officeId.value)}` : '';
+  const q = officeId.value ? `?officeId=${encodeURIComponent(officeId.value)}${roomId.value ? '&roomId=' + encodeURIComponent(roomId.value) : ''}` : '';
   const slug = typeof route.params.organizationSlug === 'string' ? route.params.organizationSlug : null;
   const base = slug ? `/${slug}${path}` : path;
   return `${base}${q}`;
@@ -108,16 +110,24 @@ const formatHour = (h) => {
   return d.toLocaleTimeString([], { hour: 'numeric' });
 };
 
+const reviewRead = createScopedListRead();
+let sequence = 0;
 const load = async () => {
+  const current = ++sequence;
+  summary.value = null;
   try {
     loading.value = true;
     error.value = '';
-    const resp = await api.get('/office-review/me/summary', { params: { officeId: officeId.value || undefined } });
+    const resp = await reviewRead.read(signal => api.get('/office-review/me/summary', {
+      params: { officeId: officeId.value || undefined, roomId: roomId.value }, signal, skipGlobalLoading: true
+    }));
+    if (current !== sequence) return;
+    if (!Array.isArray(resp.data?.assignments)) throw new Error('Invalid office review response');
     summary.value = resp.data;
   } catch (e) {
-    error.value = e.response?.data?.error?.message || 'Failed to load review';
+    if (current === sequence) error.value = e?.response?.data?.error?.message || 'Could not load the bookings for this office.';
   } finally {
-    loading.value = false;
+    if (current === sequence) loading.value = false;
   }
 };
 
@@ -173,7 +183,8 @@ const forfeit = async (a) => {
   }
 };
 
-onMounted(load);
+watch([officeId, roomId, () => route.params.organizationSlug], load, { immediate: true });
+onBeforeUnmount(() => { sequence++; reviewRead.cancel(); });
 </script>
 
 <style scoped>

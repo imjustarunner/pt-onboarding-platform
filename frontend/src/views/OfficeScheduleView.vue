@@ -234,7 +234,7 @@
 
       <div class="room-nav" data-tour="buildings-schedule-room-nav">
         <label style="font-weight: 800;">Room</label>
-        <select v-model.number="selectedRoomId" class="select" :disabled="!grid">
+        <select v-model.number="selectedRoomId" class="select" :disabled="!grid" @change="rememberSelectedRoom">
           <option v-for="r in sortedRooms" :key="`room-opt-${r.id}`" :value="Number(r.id)">
             {{ officeRoomTitle(r) }}
           </option>
@@ -1104,6 +1104,7 @@ const runAvailabilitySearch = async () => {
 const jumpToSlot = (roomId, date, hour) => {
   singleRoomMode.value = true;
   selectedRoomId.value = Number(roomId);
+  rememberSelectedRoom();
   if (String(weekStart.value || '').slice(0, 10) !== String(date || '').slice(0, 10)) {
     weekStart.value = String(date || '').slice(0, 10);
     void loadGrid();
@@ -1161,7 +1162,12 @@ const sortedRooms = computed(() => {
 });
 
 const singleRoomMode = ref(false);
-const selectedRoomId = ref(0);
+const selectedRoomId = ref(Number(route.query.roomId) || 0);
+function rememberSelectedRoom() {
+  if (officeId.value && selectedRoomId.value) {
+    void router.replace({ query: { ...route.query, officeId: String(officeId.value), roomId: String(selectedRoomId.value) } });
+  }
+}
 const displayedRooms = computed(() => {
   const rooms = sortedRooms.value || [];
   if (!rooms.length) return [];
@@ -1201,6 +1207,7 @@ const prevRoom = () => {
   const idx = rooms.findIndex((r) => Number(r.id) === cur);
   const nextIdx = idx <= 0 ? rooms.length - 1 : idx - 1;
   selectedRoomId.value = Number(rooms[nextIdx].id);
+  rememberSelectedRoom();
 };
 const nextRoom = () => {
   const rooms = sortedRooms.value || [];
@@ -1209,6 +1216,7 @@ const nextRoom = () => {
   const idx = rooms.findIndex((r) => Number(r.id) === cur);
   const nextIdx = idx < 0 || idx >= rooms.length - 1 ? 0 : idx + 1;
   selectedRoomId.value = Number(rooms[nextIdx].id);
+  rememberSelectedRoom();
 };
 
 const showModal = ref(false);
