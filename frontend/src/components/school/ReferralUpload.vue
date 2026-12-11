@@ -155,7 +155,7 @@
               :disabled="submittingClient"
               @click="handleSubmitClient"
             >
-              {{ submittingClient ? 'Saving…' : existingClientId ? 'Attach packet to this client' : 'Submit Client' }}
+              {{ submittingClient ? 'Saving…' : (existingClientId || (matchChoice && matchChoice !== 'new')) ? 'Attach packet to existing client' : 'Submit Client' }}
             </button>
             <button
               v-else
