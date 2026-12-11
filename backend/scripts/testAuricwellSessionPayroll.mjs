@@ -287,6 +287,27 @@ try {
     null,
   );
   assert.equal(possible.reviewId, null);
+  originalRows[0].payable = true;
+  const priorWithOverlap = createHash('sha256')
+    .update(JSON.stringify([originalSource, 30, originalRows, [], [], null]))
+    .digest('hex');
+  await db.execute(
+    'UPDATE payroll_session_reviews SET evidence_hash=? WHERE agency_id=2 AND clinical_session_id=2',
+    [priorWithOverlap],
+  );
+  const retained = await testedService();
+  assert.equal(retained.units, 1);
+  assert.equal(retained.verifyPriorElection, true);
+  assert.equal(retained.needsAttention, true);
+  assert.throws(() => assertReviewed({ enabled: true, items: [retained], exceptions: [] }), /Complete/);
+  assert.equal(
+    (await supplementalServiceReport(main, deps)).rows.find((r) => r.sessionId === 2).quantity,
+    null,
+  );
+  await save(main, retained, 'pay', { units: 1, actualMinutes: 45 });
+  assert.equal((await testedService()).verifyPriorElection, false);
+  assert.equal((await supplementalServiceReport(main, deps)).rows.find((r) => r.sessionId === 2).quantity, 1);
+
   await db.query(
     'DELETE FROM payroll_session_reviews WHERE agency_id=2 AND clinical_session_id=2; DELETE FROM payroll_import_rows WHERE id BETWEEN 800 AND 806',
   );

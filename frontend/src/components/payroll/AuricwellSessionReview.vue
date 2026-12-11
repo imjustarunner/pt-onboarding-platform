@@ -46,6 +46,10 @@
           Session #{{ s.sessionId }}<template v-if="s.clientId"> · Chart #{{ s.clientId }}</template>
           <template v-if="s.documentedUnits"> · {{ s.documentedUnits }} documented billing units</template>
         </p>
+        <p v-if="s.verifyPriorElection">
+          Your saved quantity is preserved. Verify the billing or payroll overlap below, then save the
+          decision to include this service.
+        </p>
         <p v-if="s.policyDecision">
           {{
             s.decision === 'defer'
