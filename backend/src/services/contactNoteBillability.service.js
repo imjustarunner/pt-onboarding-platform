@@ -1,6 +1,7 @@
 import clinicalPool from '../config/clinicalDatabase.js';
 import { chartRecordDate } from '../utils/chartRecordDate.js';
 import { ensureNoteOnlyClinicalRecord } from './billingEncounterClinical.service.js';
+import { ensureOriginalRevision } from './clinicalNoteVersion.service.js';
 import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
 import {assertNarrivaRiskBeforeSignature} from './narrivaRiskAssessment.service.js';
 import {assertNoPendingClinicalServiceChange} from '../utils/clinicalServiceChangePolicy.js';
@@ -107,28 +108,30 @@ export async function processContactNoteBillingMeta({
   await assertCurrentSessionServiceReady();
   await riskGate({...note,agency_id:agencyId,client_id:clientId,clinical_session_id:sessionId});
 
-  // Mark signed + billable so createMedicalClaim can queue for billing staff.
+  const db = await database.getConnection();
   try {
-    await database.execute(
-      `UPDATE clinical_notes
-       SET provider_signed_at = UTC_TIMESTAMP(),
-           is_billable = 1,
-           provider_signed_by_user_id = ?
-       WHERE id = ?`,
-      [authorUserId, note.id]
+    await db.beginTransaction();
+    const [[session]] = await db.execute(
+      'SELECT * FROM clinical_sessions WHERE id=? AND agency_id=? AND client_id=? FOR UPDATE',
+      [sessionId, agencyId, clientId]
     );
-  } catch {
-    try {
-      await database.execute(
-        `UPDATE clinical_notes
-         SET provider_signed_at = UTC_TIMESTAMP(),
-             is_billable = 1
-         WHERE id = ?`,
-        [note.id]
-      );
-    } catch {
-      // schema variance
-    }
+    if (!session) throw Object.assign(new Error('The contact encounter is unavailable.'), { status: 409 });
+    assertNoPendingClinicalServiceChange(session);
+    const [updated] = await db.execute(
+      `UPDATE clinical_notes SET provider_signed_at = UTC_TIMESTAMP(), is_billable = 1, provider_signed_by_user_id = ?
+       WHERE id = ? AND agency_id = ? AND clinical_session_id = ? AND provider_signed_at IS NULL`,
+      [authorUserId, note.id, agencyId, sessionId]
+    );
+    if (updated.affectedRows !== 1) throw Object.assign(new Error('The contact note changed before finalization.'), { status: 409 });
+    const signed = await noteModel.findById(note.id, { executor: db });
+    // Capture the contact workflow's persisted evidence without adding a separate clinical attestation.
+    await ensureOriginalRevision({ db, note: signed, session });
+    await db.commit();
+  } catch (error) {
+    await db.rollback();
+    throw error;
+  } finally {
+    db.release();
   }
 
   return {

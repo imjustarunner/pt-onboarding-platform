@@ -40,7 +40,8 @@
       <p>{{ linkedReview.message }}</p>
     </section>
     <InternalDiagnosticCriteriaReview :agency-id="note.agencyId" :client-id="note.clientId" :note-id="note.id" />
-    <ClinicalNoteVersionHistory ref="versionHistory" v-if="note.providerSignedAt && note.id && note.agencyId" :note-id="note.id" :agency-id="note.agencyId" :legacy-pending-service-details="note.pendingServiceDetails" :legacy-amendment="legacyPendingAmendment" prefer-pending :client-id="note.clientId" @changed="onVersionChanged" />
+    <p v-if="note.historyHold" class="ccn-block" role="status">Showing the original chart note. Billing and amendments are on hold because the signed revision history is incomplete.</p>
+    <ClinicalNoteVersionHistory ref="versionHistory" v-else-if="note.providerSignedAt && note.id && note.agencyId" :note-id="note.id" :agency-id="note.agencyId" :legacy-pending-service-details="note.pendingServiceDetails" :legacy-amendment="legacyPendingAmendment" prefer-pending :client-id="note.clientId" @changed="onVersionChanged" />
 
     <section v-if="hasSessionFacts" class="ccn-block ccn-facts" aria-label="Session details" data-note-section="Encounter details">
       <h4 class="ccn-block-title">Session details</h4>
@@ -410,7 +411,7 @@
     <ConfidentialClinicalEntries data-note-section="Confidential addendums" v-if="!compact && note.id && note.clientId && note.agencyId && (note.canSignClinicalNote || Number(note.providerSignedByUserId) === Number(authStore.user?.id))" attached :note-id="note.id" :agency-id="note.agencyId" :client-id="note.clientId" />
     <SessionSupportingMaterials v-if="!compact && note.clinicalSessionId" :key="note.clinicalSessionId" :clinical-session-id="note.clinicalSessionId" />
 
-    <section v-if="!compact && canAmendBilling && note.clinicalSessionId" class="ccn-block" aria-label="Billing amendment">
+    <section v-if="!compact && !note.historyHold && canAmendBilling && note.clinicalSessionId" class="ccn-block" aria-label="Billing amendment">
       <h4 class="ccn-block-title">Claim corrections</h4>
       <p class="ccn-field-hint">Request clinical service corrections above. Billing staff review claim-only coding and charge corrections in the Billing Workspace, with a documented reason.</p>
     </section>

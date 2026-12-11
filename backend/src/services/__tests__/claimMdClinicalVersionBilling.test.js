@@ -14,6 +14,14 @@ beforeEach(() => {
 });
 
 describe('version-bound billing preflight', () => {
+  it('keeps missing history on hold without creating a revision in a billing read', async () => {
+    const hold = Object.assign(new Error('History incomplete'), { status: 409, code: 'SIGNED_NOTE_HISTORY_UNINITIALIZED' });
+    m.summary.mockResolvedValue({ originalRevisionId: null });
+    m.effective.mockRejectedValueOnce(hold);
+    await expect(getApprovedClinicalContext({ note: original })).rejects.toBe(hold);
+    expect(m.legacy).not.toHaveBeenCalled();
+    expect(m.original).not.toHaveBeenCalled();
+  });
   it.each([['90834',2],['90839',1]])('rejects 90785 with %s even for an original signed note', (procedure_code,units) => {
     expect(approvedVersionBillingBlockers({note:original,claim:{},lines:[{procedure_code,units},{procedure_code:'90785',units:1}]})).toContainEqual(expect.stringContaining('interactive complexity'));
   });

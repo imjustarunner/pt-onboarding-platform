@@ -128,7 +128,12 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('disposable MySQL sched
     const closureSql=await readFile(new URL('../../../../database/migrations/1879_client_inactive_review.sql',import.meta.url),'utf8');
     for(const statement of splitSqlStatements(stripSqlLineComments(closureSql)).filter(sql=>/^ALTER TABLE (clients|client_schedule_termination_jobs)\b/.test(sql.trim()))) await pool.query(statement);
     [migratedMonthly] = await pool.query('SELECT id,assigned_frequency,legacy_monthly_four_weeks FROM office_standing_assignments ORDER BY id');
-    await clinicalPool.query(`CREATE TABLE clinical_notes (id INT AUTO_INCREMENT PRIMARY KEY, clinical_session_id INT, agency_id INT, client_id INT, title VARCHAR(255), note_payload LONGTEXT, metadata_json JSON, created_by_user_id INT, note_type VARCHAR(80), content_hash VARCHAR(128), provider_signed_by_user_id INT, is_billable BOOLEAN DEFAULT FALSE, is_deleted BOOLEAN DEFAULT FALSE, provider_signed_at DATETIME)`);
+    await clinicalPool.query(`CREATE TABLE clinical_notes (id BIGINT AUTO_INCREMENT PRIMARY KEY, clinical_session_id INT, agency_id INT, client_id INT, title VARCHAR(255), note_payload LONGTEXT, metadata_json JSON, created_by_user_id INT, note_type VARCHAR(80), content_hash VARCHAR(128), provider_signed_by_user_id INT, is_billable BOOLEAN DEFAULT FALSE, is_deleted BOOLEAN DEFAULT FALSE, provider_signed_at DATETIME)`);
+    await clinicalPool.query('CREATE TABLE clinical_note_addenda (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, clinical_note_id BIGINT, agency_id INT)');
+    const revisionSql = await readFile(new URL('../../../../database/clinical_migrations/027_immutable_note_revisions.sql',import.meta.url),'utf8');
+    for (const statement of splitSqlStatements(stripSqlLineComments(revisionSql))) {
+      if (/^CREATE TABLE IF NOT EXISTS clinical_note_revision/.test(statement.trim())) await clinicalPool.query(statement);
+    }
     await clinicalPool.query(`CREATE TABLE clinical_claims (id INT AUTO_INCREMENT PRIMARY KEY, clinical_session_id INT, agency_id INT, client_id INT, claim_number VARCHAR(120), claim_status VARCHAR(60), amount_cents INT, currency_code VARCHAR(8), claim_payload LONGTEXT, metadata_json JSON, created_by_user_id INT)`);
     for (const [db, path] of [[pool, '../../../../database/migrations/1839_tutoring_booking_learning_context.sql'], [pool, '../../../../database/migrations/1429_self_pay_service_rates.sql'], [pool, '../../../../database/migrations/1424_appointment_change_workflows.sql'], [pool, '../../../../database/migrations/1425_appointment_waivers_and_package_credits.sql'], [pool, '../../../../database/migrations/1419_recurring_session_context.sql'], [clinicalPool, '../../../../database/clinical_migrations/015_appointment_clinical_sessions.sql']]) {
       const sql = await readFile(new URL(path, import.meta.url), 'utf8');
@@ -148,6 +153,8 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('disposable MySQL sched
     await pool.query('DELETE FROM office_location_agencies'); await pool.query('INSERT INTO office_location_agencies VALUES (2,2)');
     await pool.query('DELETE FROM office_request_email_queue');
     await clinicalPool.query('DELETE FROM clinical_claims');
+    await clinicalPool.query('DELETE FROM clinical_note_revision_heads');
+    await clinicalPool.query('DELETE FROM clinical_note_revisions');
     await clinicalPool.query('DELETE FROM clinical_notes');
     await clinicalPool.query('DELETE FROM clinical_sessions');
     await pool.query(`INSERT INTO office_standing_assignments (id, room_id, weekday, hour, provider_id, available_since_date) VALUES (7, 4, 1, 10, 9, '2099-01-05')`);

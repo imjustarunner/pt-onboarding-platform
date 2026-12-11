@@ -1,5 +1,7 @@
 import clinicalPool from '../../config/clinicalDatabase.js';
 
+import { intakeAttendancePredicate } from '../../utils/intakeAttendancePredicate.js';
+
 class ClinicalNote {
   static async hasSignedIntakeForClient({ agencyId, clientId }, { careVisible = false } = {}) {
     const metadata = "IF(JSON_VALID(n.metadata_json), n.metadata_json, '{}')";
@@ -8,7 +10,7 @@ class ClinicalNote {
       `SELECT n.id FROM clinical_notes n
        LEFT JOIN clinical_sessions s ON s.id = n.clinical_session_id AND s.agency_id = n.agency_id
        WHERE n.agency_id = ? AND n.client_id = ? AND n.is_deleted = 0
-         AND n.provider_signed_at IS NOT NULL
+         AND n.provider_signed_at IS NOT NULL AND ${intakeAttendancePredicate}
          AND ${service} IN ('90791', 'H0031')
          ${careVisible ? `AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata}, '$.restricted')), 'false') <> 'true'
             AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata}, '$.privatePsychotherapyNote')), 'false') <> 'true'` : ''}
