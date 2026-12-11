@@ -60,6 +60,25 @@ async function workspace(query) {
 }
 
 describe('Note Workspace queue deep links', () => {
+  it.each([{noteId:'77'}, {workQueueId:'import_one'}])('opens a signed note without changing assignments or the queue (%j)', async query => {
+    serverItems = [{...queued, status:'signed', docStatus:'signed', clinicalNoteId:77, clientId:2104}];
+    const before = structuredClone(serverItems);
+    const {wrapper, state} = await workspace({...query, agencyId:'7'});
+    try {
+      expect(state.signedNoteViewerId).toBe(77);
+      await state.loadRecent();
+      await flushPromises();
+      expect({
+        assignmentRequests: api.post.mock.calls.filter(([url])=>url==='/clients/note-aid/claim-unassigned').length,
+        queueWrites: api.put.mock.calls.filter(([url])=>url==='/clinical-notes/work-queue').length
+      }).toEqual({assignmentRequests:0, queueWrites:0});
+      const reads = api.get.mock.calls.filter(([url]) => url === '/clinical-notes/work-queue');
+      expect(reads.length).toBeGreaterThan(0);
+      expect(reads.every(([, options]) => options.params?.readOnly === 1)).toBe(true);
+      expect(serverItems).toEqual(before);
+    } finally { wrapper.unmount(); }
+  });
+
   it('opens the selected ToDo, persists Started, and includes it in the In progress library', async () => {
     serverItems = [{ ...queued, clientId: 2104, clinicalSessionId: 214, appointmentId: 132, providerUserId: 501 }];
     const { wrapper, state } = await workspace({ workQueueId: 'import_one', agencyId: '7', launchIntent: 'work_queue' });

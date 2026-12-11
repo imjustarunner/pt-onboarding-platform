@@ -2839,7 +2839,7 @@ function loadWorkspaceQueue() {
   if (workQueueRequest) return workQueueRequest;
   workQueueLoading.value = true;
   workQueueLoadError.value = '';
-  workQueueRequest = fetchWorkQueueFromApi(authStore.user?.id).catch(() => {
+  workQueueRequest = fetchWorkQueueFromApi(authStore.user?.id, { readOnly: true }).catch(() => {
     workQueueLoadError.value = 'Could not load My Work. Use Refresh to try again.';
     return loadWorkQueue(authStore.user?.id);
   }).finally(() => {
@@ -2860,7 +2860,7 @@ const openingInitialSelection = ref(Boolean(directNoteRoute.value || route.query
 const showTerminationOutcomes = ref(false);
 const showContactWork = ref(false);
 async function refreshWorkspace() {
-  // Library reconciliation writes queue status, so load the server queue first.
+  // An explicit worklist refresh may discover new scheduled tasks.
   await fetchWorkQueueFromApi(authStore.user?.id);
   await loadRecent();
   await Promise.all([loadNoteReviewWork(), canSuperviseCosign.value ? loadCosignQueue() : Promise.resolve()]);
@@ -5843,7 +5843,7 @@ const noteAidSetupPromotedIds = new Set();
 async function promoteNoteAidClientIfSetupComplete() {
   if (props.demoPresentation) return;
   const cid = Number(effectiveClientId.value || 0);
-  if (!cid || !minimalClientChartReady.value) return;
+  if (!cid || !minimalClientChartReady.value || signedNoteViewerId.value || chartNoteReadOnly.value || openingInitialSelection.value) return;
   const source = String(selectedClient.value?.source || '').toUpperCase();
   if (source !== 'NOTE_AID_MINIMAL') return;
   if (noteAidSetupPromotedIds.has(cid)) return;
@@ -5862,18 +5862,6 @@ async function promoteNoteAidClientIfSetupComplete() {
   } catch (e) {
     noteAidSetupPromotedIds.delete(cid);
     console.warn('Note Workspace setup promote failed:', e?.response?.data?.error?.message || e.message);
-  }
-}
-
-async function claimUnassignedNoteAidClients() {
-  try {
-    await api.post(
-      '/clients/note-aid/claim-unassigned',
-      { allCreators: true },
-      { skipGlobalLoading: true }
-    );
-  } catch (e) {
-    console.warn('Note Workspace claim unassigned failed:', e?.response?.data?.error?.message || e.message);
   }
 }
 
@@ -10078,8 +10066,7 @@ function applySignedSessionsToQueue(signedSessions = []) {
       };
     });
   }
-  // A bounded recent-drafts response cannot establish that a linked draft was deleted.
-  persistWorkQueue();
+  // Project signed status in memory. Reading the library cannot replace the stored queue.
 }
 
 async function onWorkQueueDeleteDraft(item) {
@@ -10388,6 +10375,23 @@ async function activateWorkQueueItem(item, { navigationApproval = null } = {}) {
   unlinkedWorkItem.value = null;
   const incomingStatus = deriveWorkQueueDocStatus(item);
   const isFinished = incomingStatus === DOC_STATUS.SIGNED || incomingStatus === DOC_STATUS.COMPLETED;
+  const existingSignedId = resolveSignedClinicalNoteId(item);
+  const signedEncounter = indexSignedEncounters(signedNoteSessions.value)({...item.raw, ...item}, item.draftId);
+  const signedSelection = !item.sourceIntakeNoteId && item.noteKind !== 'h0002_screening'
+    && (incomingStatus === DOC_STATUS.SIGNED || signedEncounter?.noteId);
+  if (signedSelection) {
+    if (!existingSignedId) {
+      approvalError.value = 'Could not open this signed note. Refresh the library and try again.';
+      return;
+    }
+    beginWorkspaceHydration();
+    try {
+      sidebarTab.value = DOC_STATUS.SIGNED;
+      activeWorkQueueItemId.value = item.id;
+      await openSignedClinicalNote(existingSignedId, { agencyId: item.agencyId, preserveWorkQueueId: item.id });
+    } finally { endWorkspaceHydration(); }
+    return;
+  }
   const isNewProgress = !item.draftId && !isFinished && !resolveSignedClinicalNoteId(item) && !props.demoPresentation
     && (!item.noteKind || ['progress', 'crisis'].includes(item.noteKind))
     && !['90791', '90792'].includes(String(item.serviceCode || '').toUpperCase());
@@ -11888,7 +11892,6 @@ onMounted(async () => {
   if (canUseTool.value) {
     if (props.demoPresentation && queueFirst) await queueFirst;
     await bootstrapWorkspace();
-    if (!isAuricWell.value) claimUnassignedNoteAidClients().catch(() => {});
     if (isEmbedded.value) {
       const qAgency = Number(props.embedAgencyId || 0) || null;
       if (qAgency) selectedQueueAgencyId.value = qAgency;
@@ -11931,7 +11934,7 @@ onMounted(async () => {
       }
       const loaded = await (queueFirst || loadWorkspaceQueue());
       const openedRow = openBeforeQueue && workQueueItems.value.find(item => item.id === activeWorkQueueItemId.value);
-      const stashed = consumeNoteAidWorkQueueStash();
+      const stashed = directNoteRoute.value || route.query.workQueueId ? null : consumeNoteAidWorkQueueStash();
       if (stashed?.length) {
         try {
           const { merged } = await appendWorkQueueToApi(authStore.user?.id, stashed.map(normalizeWorkQueueItemStatus));
@@ -12215,7 +12218,7 @@ async function openWorkspaceRouteSelection({ navigationApproval = null } = {}) {
     );
     let item = findItem();
     if (!item) {
-      try { await fetchWorkQueueFromApi(authStore.user?.id); } catch { /* show missing item below */ }
+      try { await fetchWorkQueueFromApi(authStore.user?.id, { readOnly: true }); } catch { /* show missing item below */ }
       if (!isCurrentSelection()) return;
       item = findItem();
     }

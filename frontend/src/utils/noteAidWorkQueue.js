@@ -153,12 +153,12 @@ function normalizeApiItems(items) {
 }
 
 /** Load queue from server into memory cache. */
-export async function fetchWorkQueueFromApi(userId) {
+export async function fetchWorkQueueFromApi(userId, { readOnly = false } = {}) {
   scrubLegacyWorkQueueStorage(userId);
   const uid = Number(userId || 0) || 'anon';
   await pendingWrites.get(uid);
   const snapshot = memoryWorkQueues.get(uid);
-  const res = await api.get('/clinical-notes/work-queue', { skipGlobalLoading: true });
+  const res = await api.get('/clinical-notes/work-queue', { skipGlobalLoading: true, ...(readOnly ? { params: { readOnly: 1 } } : {}) });
   const items = normalizeApiItems(res?.data?.items);
   if (memoryWorkQueues.get(uid) !== snapshot) return loadWorkQueue(userId);
   saveWorkQueue(userId, items);
