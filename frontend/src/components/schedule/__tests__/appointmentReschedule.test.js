@@ -40,13 +40,30 @@ it('checks a move as soon as the form opens, preserves the duration, and explain
     { startAt: '2026-11-17T17:00:00', endAt: '2026-11-17T18:00:00' }, expect.anything());
   await wrapper.findAll('input')[0].setValue('2026-11-19T17:00'); await flushPromises();
   expect(wrapper.findAll('input')[1].element.value).toBe('2026-11-19T18:00');
-  expect(wrapper.text()).toContain('No assigned room covers this time.');
+  expect(wrapper.text()).toContain('No assigned room covers the full room window.');
   expect(wrapper.findAll('select').some(element => element.element.options.length === 0)).toBe(false);
   expect(wrapper.findAll('button').find(button => button.text() === 'Move session').element.disabled).toBe(true);
   m.post.mockResolvedValueOnce({ data: { rooms: [{ id: 17, label: 'Assigned office · Room 4' }], selectedRoomId: 17 } });
   await wrapper.findAll('button').find(button => button.text() === 'Check assigned rooms again').trigger('click');
   await flushPromises();
   expect(wrapper.findAll('select').some(element => element.text().includes('Assigned office · Room 4'))).toBe(true);
+});
+
+it('shows the additional hour and sends approval only when moving the exact visit', async () => {
+  const extensionWindow = { startAt: '2026-12-22T01:00:00.000Z', endAt: '2026-12-22T02:00:00.000Z' };
+  m.post.mockImplementation(async url => ({ data: url.endsWith('/options')
+    ? { rooms: [{ id: 11, label: 'Windchime · Room 11', extensionWindow }], selectedRoomId: 11 }
+    : { ok: true } }));
+  wrapper = mount(Panel, { props: { appointmentId: 18141, initialStart: '2026-12-21T17:15', initialEnd: '2026-12-21T18:15' } });
+  await flushPromises();
+  expect(wrapper.text()).toContain('reserve 6:00 PM to 7:00 PM in the same room');
+  expect(m.post.mock.calls.every(([url]) => url.endsWith('/options'))).toBe(true);
+  await wrapper.get('select').setValue('single'); await flushPromises();
+  await wrapper.findAll('button').find(button => button.text() === 'Reserve extra hour and move').trigger('click');
+  await flushPromises();
+  expect(m.post).toHaveBeenCalledWith('/appointments/18141/reschedule', expect.objectContaining({
+    scope: 'single', roomId: 11, startAt: '2026-12-21T17:15:00', endAt: '2026-12-21T18:15:00', allowRoomExtension: true
+  }), expect.anything());
 });
 
 it('ignores an older room check after the user changes the destination again', async () => {

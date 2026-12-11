@@ -82,9 +82,10 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     // A linked occurrence can move within its actual building. Unlinked visits
     // match the provider's assignments without using a billing-office ID.
     const rooms = appointment.officeEventId && !info.officeId ? [] : await roomOptions(appointment, {
-      startAt, endAt, officeId: info.officeId, sourceEventId: appointment.officeEventId || null, actorUserId
+      startAt, endAt, officeId: info.officeId, sourceEventId: appointment.officeEventId || null, actorUserId,
+      allowExtension: input.scope !== 'future'
     });
-    rooms.sort((a, b) => Number(b.id === Number(appointment.roomId)) - Number(a.id === Number(appointment.roomId)));
+    rooms.sort((a, b) => Number(!!a.extensionWindow) - Number(!!b.extensionWindow) || Number(b.id === Number(appointment.roomId)) - Number(a.id === Number(appointment.roomId)));
     let roomWindow = rooms[0]?.roomWindow;
     if (!roomWindow) {
       const block = roomBlockForSession(startAt, endAt, timeZone);

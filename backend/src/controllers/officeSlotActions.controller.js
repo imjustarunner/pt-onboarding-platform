@@ -2669,7 +2669,8 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
       return res.status(202).json({ ok: true, pendingApproval: true, request, message: 'Change requested. Your current reservation remains in place until approval.' });
     }
     const movedEventIds = await moveOfficeSessionOccurrence({ noticeOptions, acknowledgedTimeConflicts: req.body?.acknowledgedTimeConflicts || [], eventId: event.id, newRoomId, startAt, endAt, timeZone,
-      requireOwnReservation: !sessionMove && !canManageSchedule(req.user.role), assignedRoomAgencyId: req.appointmentAssignedRoomAgencyId, actorUserId: req.user.id, reason: String(req.body?.reason || '').trim(), approvalRequestId: req.officeMoveApprovalId || null });
+      requireOwnReservation: !sessionMove && !canManageSchedule(req.user.role), assignedRoomAgencyId: req.appointmentAssignedRoomAgencyId,
+      roomExtension: req.appointmentRoomExtension, actorUserId: req.user.id, reason: String(req.body?.reason || '').trim(), approvalRequestId: req.officeMoveApprovalId || null });
     OfficeScheduleMaterializer.invalidateOffice(officeLocationId);
     const warnings = await refreshMovedOfficeNotifications(movedEventIds);
     return res.json({ ok: true, movedEventIds, warnings });

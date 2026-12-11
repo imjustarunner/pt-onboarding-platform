@@ -49,7 +49,7 @@ export async function officeSeriesFromAppointment(eventId, db = pool, { lock = f
   return { anchor, events };
 }
 
-export async function moveOfficeSessionOccurrence({ noticeOptions, eventId, newRoomId, startAt, endAt, timeZone, requireOwnReservation = false, assignedRoomAgencyId = null,
+export async function moveOfficeSessionOccurrence({ noticeOptions, eventId, newRoomId, startAt, endAt, timeZone, requireOwnReservation = false, assignedRoomAgencyId = null, roomExtension = null,
   actorUserId, reason = '', approvalRequestId = null, futureAppointments = false, expectedEventIds = null, acknowledgedTimeConflicts = [] }) {
   if (!Number.isFinite(+utc(startAt)) || !(utc(endAt) > utc(startAt))) throw fail('Choose a valid session start and end time');
   const conn = await pool.getConnection();
@@ -87,7 +87,7 @@ export async function moveOfficeSessionOccurrence({ noticeOptions, eventId, newR
     if (sourceRoom && Number(source.room_id) !== Number(sourceRoom.room_id)) throw fail('This room changed. Refresh before moving the session.');
     const held = await pendingOfficeWindows(conn, { officeId: source.office_location_id, timeZone });
     for (const move of moves) {
-      await moveOfficeOccurrenceInTransaction(conn, { ...move, newRoomId, timeZone, held, requireOwnReservation, assignedRoomAgencyId, actorUserId, detachedGroupId, acknowledgedTimeConflicts });
+      await moveOfficeOccurrenceInTransaction(conn, { ...move, newRoomId, timeZone, held, requireOwnReservation, assignedRoomAgencyId, roomExtension, actorUserId, detachedGroupId, acknowledgedTimeConflicts });
     }
     if (approvalRequestId) await conn.execute("UPDATE office_booking_requests SET status = 'APPROVED', decided_by_user_id = ?, decided_at = UTC_TIMESTAMP(), updated_at = CURRENT_TIMESTAMP WHERE id = ?", [actorUserId, approvalRequestId]);
     await queueOfficeMoveReceipt(conn, { source, newRoomId, startAt, endAt, scope: futureAppointments ? 'client_series' : 'occurrence', timeZone, reason, actorUserId });
@@ -123,7 +123,7 @@ export async function moveOfficeSessionOccurrence({ noticeOptions, eventId, newR
 }
 
 async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, startAt, endAt, timeZone, held,
-  requireOwnReservation, assignedRoomAgencyId, actorUserId, detachedGroupId, acknowledgedTimeConflicts = [] }) {
+  requireOwnReservation, assignedRoomAgencyId, roomExtension, actorUserId, detachedGroupId, acknowledgedTimeConflicts = [] }) {
   const eventId = Number(event.id);
   if (!event || !['BOOKED', 'RELEASED'].includes(event.status)) throw fail('Only active office reservations can be moved');
   if (['NO_SHOW', 'CANCELLED', 'CANCELED'].includes(String(event.status_outcome || '').toUpperCase())) throw fail('The linked session cannot be moved in its current status.');
@@ -142,8 +142,12 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
     }
     const eligible = await readAppointmentMoveRooms({
       id: appointments[0].id, agencyId: assignedRoomAgencyId, providerUserId: providerId, sourceTimezone: timeZone
-    }, { startAt, endAt, officeId: event.office_location_id, roomId: newRoomId, sourceEventId: eventId, executor: conn });
-    if (!eligible.length) throw fail('Your destination reservation changed or is occupied. Check the available rooms again.');
+    }, { startAt, endAt, officeId: event.office_location_id, roomId: newRoomId, sourceEventId: eventId,
+      allowExtension: !!roomExtension, executor: conn });
+    const extension = eligible[0]?.extensionWindow;
+    if (!eligible.length || (extension && (extension.startAt !== roomExtension.startAt || extension.endAt !== roomExtension.endAt))) {
+      throw fail('Your destination reservation changed or is occupied. Check the available rooms again.');
+    }
   }
   const localStart = utcToZonedMysqlWall(roomBlock.startAt, timeZone);
   const localEnd = utcToZonedMysqlWall(roomBlock.endAt, timeZone);

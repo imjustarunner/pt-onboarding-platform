@@ -16,7 +16,8 @@ function setup(rows) {
   const database = { execute: vi.fn().mockResolvedValue([rows]) };
   const officeLocations = { findByAgencyMembership: vi.fn().mockResolvedValue([office, { ...office, id: 99, physical_office_location_id: 8 }]) };
   const materializer = { startOfWeekMonday: vi.fn(() => '2026-12-21'), materializeWeek: vi.fn() };
-  return { read: createAppointmentMoveRoomReader({ database, officeLocations, materializer }), database, officeLocations, materializer };
+  const canExtend = vi.fn().mockResolvedValue(true);
+  return { read: createAppointmentMoveRoomReader({ database, officeLocations, materializer, canExtend }), database, officeLocations, materializer, canExtend };
 }
 
 describe('assigned rooms for an appointment move', () => {
@@ -42,6 +43,33 @@ describe('assigned rooms for an appointment move', () => {
       startAt: '2026-12-22T00:00:00.000Z', endAt: '2026-12-22T02:00:00.000Z'
     } });
     expect(database.execute.mock.calls[0][1]).toEqual([18, 18, '2026-12-22 02:00:00', '2026-12-22 00:00:00', 8, '2026-12-22 02:00:00', '2026-12-22 00:00:00']);
+  });
+
+  it('starts in the provider’s 5 PM assignment and offers just the open 6 PM hour', async () => {
+    const { read, canExtend, database } = setup([slot(1, 10, 0, 1)]);
+    const result = await read(appointment, { ...destination, allowExtension: true });
+    expect(result).toEqual([expect.objectContaining({
+      id: 10,
+      extensionWindow: { startAt: '2026-12-22T01:00:00.000Z', endAt: '2026-12-22T02:00:00.000Z' },
+      roomWindow: { startAt: '2026-12-22T00:00:00.000Z', endAt: '2026-12-22T02:00:00.000Z' }
+    })]);
+    expect(canExtend).toHaveBeenCalledWith(database, {
+      officeId: 8, roomId: 10, providerId: 72, timeZone: 'America/Denver',
+      extension: { startAt: '2026-12-22 01:00:00', endAt: '2026-12-22 02:00:00' }
+    });
+    canExtend.mockResolvedValue(false);
+    expect(await read(appointment, { ...destination, allowExtension: true })).toEqual([]);
+  });
+
+  it.each([
+    [[], destination],
+    [[slot(1, 10, 1, 2)], destination],
+    [[slot(1, 10, 0, 1), slot(2, 10, 1, 2, { assigned_provider_id: 99 })], destination],
+    [[slot(1, 10, 0, 1)], { ...destination, endAt: '2026-12-22 02:15:00' }]
+  ])('cannot add unanchored, occupied, or multiple hours', async (rows, window) => {
+    const { read, canExtend } = setup(rows);
+    expect(await read(appointment, { ...window, allowExtension: true })).toEqual([]);
+    expect(canExtend).not.toHaveBeenCalled();
   });
 
   it('keeps the linked appointment’s room and its adjoining buffer without treating another appointment as its own', async () => {

@@ -46,11 +46,15 @@ export async function rescheduleAppointment(req, res, next) {
     if (plan.requiresOfficeRoom) {
       const room = plan.rooms.find(r => r.id === Number(req.body.roomId));
       if (!room || room.needsRequest) return res.status(409).json({ error: { message: 'Choose a room assigned to the provider for the new time.' } });
+      if (room.extensionWindow && req.body.allowRoomExtension !== true) {
+        return res.status(409).json({ error: { message: 'Review the additional room hour before moving this appointment.' } });
+      }
       if (!appointment.officeEventId) {
         const reservations = (await import('../services/appointmentOfficeReservation.service.js')).default;
         return res.json(await reservations.moveToReservedRoom(req.user, appointment, plan, room));
       }
       req.appointmentAssignedRoomAgencyId = Number(appointment.agencyId);
+      req.appointmentRoomExtension = room.extensionWindow || null;
       const { rescheduleOfficeEvent } = await import('./officeSlotActions.controller.js');
       const { utcToZonedMysqlWall } = await import('../utils/officeEventDateTime.util.js');
       const OfficeLocation = (await import('../models/OfficeLocation.model.js')).default;

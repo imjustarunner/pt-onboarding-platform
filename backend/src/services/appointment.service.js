@@ -10,7 +10,7 @@ import { requireClientSessionBooking } from './clientSessionBookingRollout.servi
 import {assertTutoringStudentWindow} from './tutoringStudentConflict.service.js';
 import { withClientSchedulingLock } from './clientSchedulingGuard.service.js';
 import { resolveAppointmentServiceSetting } from './appointmentServiceSetting.service.js';
-import { assertAppointmentWindowAvailable } from './appointmentConflict.service.js';
+import { assertAppointmentWindowAvailable, withAppointmentWindow } from './appointmentConflict.service.js';
 import { requireStaffCareEligibility } from './staffCareEligibility.service.js';
 import {assertPackageProviderBinding,assertPackageExpiration} from './bookingPackagePricing.js';
 import { getAgencySelfPayOnly, resolveSelfPayQuote } from './selfPayRates.service.js';
@@ -575,7 +575,7 @@ export async function updateAppointment(appointmentId, patch = {}, options = {})
     return updateLockedAppointment(appointmentId, patch, options);
   });
 }
-async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId = null, settleOutcome = true, guardianCancellationClientId = null, expectedScheduleFingerprint = null, expectedParticipantClientId = null, deferScheduleNotice = false, allowPendingNoShow = false, detachCalendarOccurrence = false, roomFreeMove = false, noticeOptions = {} } = {}) {
+async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId = null, settleOutcome = true, guardianCancellationClientId = null, expectedScheduleFingerprint = null, expectedParticipantClientId = null, deferScheduleNotice = false, allowPendingNoShow = false, detachCalendarOccurrence = false, roomFreeMove = false, noticeOptions = {}, commitOfficeMove = null } = {}) {
   delete patch.releaseOfficeLink;
   if (patch.customReminders !== undefined) patch.customReminders = patch.notificationMode === 'off' ? [] : normalizeCustomSessionReminders(patch.customReminders);
   const existing = await Appointment.findById(appointmentId);
@@ -813,7 +813,14 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
     if (!cancellationOnly) assertPackageExpiration(ent?.pricingSnapshot,ent?.activatedAt,updatePatch.startAt||existing.startAt);
   }
   if(roomFreeMove && existing.officeEventId)await ensureAppointmentClinicalLink(appointmentId,actorUserId);
-  if (expectedScheduleFingerprint) {
+  if (commitOfficeMove && expectedScheduleFingerprint) {
+    // Keep the canonical provider lock and compare-and-save check while the
+    // extra room reservation and appointment row commit in one transaction.
+    await withAppointmentWindow(pool, { ...existing, ...updatePatch }, appointmentId,
+      () => commitOfficeMove(executor => Appointment.update(appointmentId, updatePatch, {
+        executor, agencyId: existing.agencyId, expectedSchedule: { ...existing, expectedParticipantClientId }
+      })));
+  } else if (expectedScheduleFingerprint) {
     await Appointment.update(appointmentId, updatePatch, { expectedSchedule: { ...existing, expectedParticipantClientId } });
   } else {
     await Appointment.update(appointmentId, updatePatch);

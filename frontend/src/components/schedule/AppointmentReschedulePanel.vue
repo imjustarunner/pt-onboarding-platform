@@ -20,14 +20,15 @@
         <template v-if="checked.rooms.length">
           <label>Office room
             <select v-model.number="roomId" :disabled="busy || saved">
-              <option v-for="room in checked.rooms" :key="room.id" :value="room.id">{{ room.label }}</option>
+              <option v-for="room in checked.rooms" :key="room.id" :value="room.id">{{ room.label }}{{ room.extensionWindow ? ' · add one hour' : '' }}</option>
             </select>
           </label>
-          <p>The selected room is assigned to the provider for this time.<template v-if="scope === 'future'"> We’ll check the assignment for each following date when you save.</template></p>
+          <p v-if="extensionLabel">This room is assigned at the start of the session. Moving will also reserve {{ extensionLabel }} in the same room.</p>
+          <p v-else>The selected room is assigned to the provider for this time.<template v-if="scope === 'future'"> We’ll check the assignment for each following date when you save.</template></p>
         </template>
         <div v-else role="status">
-          <strong>No assigned room covers this time.</strong>
-          <p>Choose a time within the provider’s assigned office hours or arrange a room before moving the session.</p>
+          <strong>No assigned room covers the full room window.</strong>
+          <p>An assigned room can be used if it covers the window, or if its next hour is open and can be added for this session. Choose another time or arrange the remaining room time.</p>
           <button type="button" :disabled="busy || checking || saved" @click="check">Check assigned rooms again</button>
         </div>
       </template>
@@ -53,7 +54,7 @@
       <p v-if="checked?.isPast" role="status">Past session correction. No room reservation or family notification is needed.</p>
       <p v-if="result" role="status">{{ result.pendingApproval ? 'Room request submitted. The original session stays in place until approval.' : scope === 'future' ? 'Sessions moved.' : 'Session moved.' }}</p>
       <button v-else type="button" :disabled="busy || checking || !checked || !scope || (roomRequired && !roomId) || uncertain || overlapBlocked" @click="save">
-        {{ busy ? 'Saving…' : 'Move session' }}
+        {{ busy ? 'Saving…' : extensionLabel ? 'Reserve extra hour and move' : 'Move session' }}
       </button>
     </template>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -75,12 +76,17 @@ const overlapConfirmed = ref(false);
 const roomRequired = computed(() => checked.value?.requiresOfficeRoom ?? info.value?.requiresOfficeRoom);
 const overlapBlocked = computed(() => checked.value?.conflicts?.length && (!overlapConfirmed.value || checked.value.conflicts.some(c => !c.allowOverlap)));
 const saved = computed(() => !!result.value);
-const roomWindowLabel = computed(() => {
-  const window = checked.value?.rooms?.find(room => room.id === roomId.value)?.roomWindow || checked.value?.roomWindow;
-  if (!window || !checked.value || window.startAt.slice(0,19).replace('T',' ') === checked.value.startAt
-    && window.endAt.slice(0,19).replace('T',' ') === checked.value.endAt) return '';
+const selectedRoom = computed(() => checked.value?.rooms?.find(room => room.id === roomId.value));
+function formatRoomWindow(window) {
   const format = new Intl.DateTimeFormat('en-US', { timeZone: info.value.timeZone, hour: 'numeric', minute: '2-digit' });
   return `${format.format(new Date(window.startAt))} to ${format.format(new Date(window.endAt))}`;
+}
+const extensionLabel = computed(() => selectedRoom.value?.extensionWindow ? formatRoomWindow(selectedRoom.value.extensionWindow) : '');
+const roomWindowLabel = computed(() => {
+  const window = selectedRoom.value?.roomWindow || checked.value?.roomWindow;
+  if (!window || !checked.value || window.startAt.slice(0,19).replace('T',' ') === checked.value.startAt
+    && window.endAt.slice(0,19).replace('T',' ') === checked.value.endAt) return '';
+  return formatRoomWindow(window);
 });
 let version = 0;
 const initialValue = (wall, instant, zone) => wall
@@ -133,6 +139,7 @@ async function save() {
   busy.value = true; emit('busy', true); error.value = '';
   try {
     const { data } = await api.post(`/appointments/${props.appointmentId}/reschedule`, { ...payload(), scope: scope.value, roomId: roomId.value,
+      ...(selectedRoom.value?.extensionWindow && { allowRoomExtension: true }),
       acknowledgedTimeConflicts: overlapConfirmed.value ? checked.value.conflicts.map(c => c.key) : [],
       noticeChoice: { timing: checked.value.isPast ? 'none' : noticeTiming.value, channel: noticeChannel.value },
       expectedStartAt: info.value.startAt, expectedEndAt: info.value.endAt }, { skipGlobalLoading: true });

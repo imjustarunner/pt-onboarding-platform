@@ -4,7 +4,7 @@ import OfficeEvent from '../models/OfficeEvent.model.js';
 import AgencyServiceLocation from '../models/AgencyServiceLocation.model.js';
 import { readAppointmentMoveRooms } from './appointmentMoveRooms.service.js';
 import { withClientSchedulingLock } from './clientSchedulingGuard.service.js';
-import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { parseUtcDate, toMysqlUtcDateTime } from '../utils/officeEventDateTime.util.js';
 import { readAppointmentRecord } from './appointmentRecord.service.js';
 import staffTools from './appointmentStaffTools.service.js';
 import { utcMysqlToIso } from '../utils/zonedWallTime.util.js';
@@ -95,11 +95,38 @@ export function createAppointmentOfficeReservations({ db = pool, access = staffT
         throw fail('This session changed. Refresh the schedule before moving it.');
       }
 
-      const eligible = await moveRooms(current, { startAt: plan.startAt, endAt: plan.endAt,
-        officeId: room.buildingId, roomId: room.id, executor: connection });
-      if (!eligible.some(candidate => candidate.id === Number(room.id))) {
-        throw fail('Your destination reservation changed or is occupied. Check the available rooms again.');
-      }
+      const verifyRoom = async () => {
+        const eligible = await moveRooms(current, { startAt: plan.startAt, endAt: plan.endAt,
+          officeId: room.buildingId, roomId: room.id, ...(room.extensionWindow && { allowExtension: true }), executor: connection });
+        const candidate = eligible.find(item => item.id === Number(room.id));
+        const extension = candidate?.extensionWindow;
+        if (!candidate || (extension && (extension.startAt !== room.extensionWindow?.startAt
+            || extension.endAt !== room.extensionWindow?.endAt))) {
+          throw fail('Your destination reservation changed or is occupied. Check the available rooms again.');
+        }
+        return extension;
+      };
+      await verifyRoom();
+      const commitOfficeMove = async writeAppointment => {
+        await connection.beginTransaction();
+        try {
+          const extension = await verifyRoom();
+          if (extension) {
+            await connection.execute(`INSERT INTO office_events
+              (office_location_id,room_id,start_at,end_at,status,slot_state,assigned_provider_id,booked_provider_id,
+                source,created_by_user_id,google_sync_status,session_context_json,notes)
+              VALUES (?,?,?,?,'BOOKED','ASSIGNED_BOOKED',?,?,'PROVIDER_REQUEST',?,'PENDING',JSON_OBJECT('agencyId',?),
+                'Additional office hour reserved for an appointment move')`,
+            [room.buildingId, room.id, toMysqlUtcDateTime(extension.startAt), toMysqlUtcDateTime(extension.endAt),
+              providerUserId, providerUserId, user.id, agencyId]);
+          }
+          if (!await writeAppointment(connection)) throw fail('This session changed. Refresh the schedule before moving it.');
+          await connection.commit();
+        } catch (error) {
+          await connection.rollback();
+          throw error;
+        }
+      };
       const start = parseUtcDate(plan.startAt), end = parseUtcDate(plan.endAt);
       const officeLocations = (await serviceLocations.listByAgency(agencyId)).filter(location => String(location.place_of_service) === '11');
       const location = officeLocations.find(location => [location.physical_office_location_id, location.billing_office_location_id].map(Number).includes(Number(room.buildingId)))
@@ -109,7 +136,8 @@ export function createAppointmentOfficeReservations({ db = pool, access = staffT
       const updated = await update(id, {
         startAt: start.toISOString(), endAt: end.toISOString(), timeZone: plan.timeZone, acknowledgedTimeConflicts:plan.acknowledgedTimeConflicts,
         roomId: room.id, officeLocationId: room.buildingId, serviceLocationId: location ? Number(location.id) : null
-      }, { actorUserId: user.id, noticeOptions: plan.noticeOptions, expectedScheduleFingerprint: record.fingerprint, detachCalendarOccurrence: plan.hasSeries });
+      }, { actorUserId: user.id, noticeOptions: plan.noticeOptions, expectedScheduleFingerprint: record.fingerprint, detachCalendarOccurrence: plan.hasSeries,
+        ...(room.extensionWindow && { commitOfficeMove }) });
       return { ok: true, appointment: updated };
     } finally {
       try { if (locked) await connection.execute('SELECT RELEASE_LOCK(?)', [lockName]); }

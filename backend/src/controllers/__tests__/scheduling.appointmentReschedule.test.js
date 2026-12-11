@@ -35,6 +35,18 @@ it('routes the same appointment’s office occurrence with the chosen reserved r
   expect(req.appointmentAssignedRoomAgencyId).toBe(2);
   expect(req.body).toMatchObject({ startAt: '2026-11-19 17:00:00', scope: 'single', roomId: 10, requestRoom: false });
 });
+it('requires the user to review the additional hour and forwards the reviewed window to the locked move', async () => {
+  const extension = { startAt: '2026-11-20T01:00:00.000Z', endAt: '2026-11-20T02:00:00.000Z' };
+  plan.rooms[0].extensionWindow = extension;
+  await rescheduleAppointment(req, res, next);
+  expect(res.status).toHaveBeenCalledWith(409);
+  expect(rescheduleOfficeEvent).not.toHaveBeenCalled();
+  req.body.allowRoomExtension = true;
+  await rescheduleAppointment(req, res, next);
+  expect(req.appointmentRoomExtension).toEqual(extension);
+  expect(rescheduleOfficeEvent).toHaveBeenCalledOnce();
+});
+
 it('rejects an unassigned room before opening an office request or moving the appointment', async () => {
   plan.rooms[0].needsRequest = true;
   await rescheduleAppointment(req, res, next);

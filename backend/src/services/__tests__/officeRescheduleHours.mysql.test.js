@@ -6,8 +6,10 @@ vi.mock('../../config/database.js', () => ({ default: {
   getConnection: () => m.db.getConnection(), execute: (...args) => m.db.execute(...args)
 }, onTableWrite: vi.fn() }));
 vi.mock('../../config/clinicalDatabase.js', () => ({ default: { execute: vi.fn(async () => [[]]) } }));
-vi.mock('../officeRoomAllocation.service.js', () => ({ pendingOfficeWindows: async () => [], overlappingRequest: () => false }));
 vi.mock('../officeMoveEmail.service.js', () => ({ queueOfficeMoveReceipt: vi.fn() }));
+vi.mock('../appointmentStaffTools.service.js', () => ({ default: { authorizeEdit: vi.fn() } }));
+vi.mock('../clientSchedulingGuard.service.js', () => ({ withClientSchedulingLock: (_ids, work) => work() }));
+vi.mock('../appointment.service.js', () => ({ updateAppointment: vi.fn() }));
 vi.mock('../appointmentConflict.service.js', () => ({ assertAppointmentWindowAvailable: vi.fn() }));
 vi.mock('../../models/Appointment.model.js', () => ({ default: { findById: async id => {
   const [[a]] = await m.db.execute('SELECT * FROM appointments WHERE id=?', [id]);
@@ -15,6 +17,8 @@ vi.mock('../../models/Appointment.model.js', () => ({ default: { findById: async
 } } }));
 import { keepUnusedReservationSegments } from '../officeReservationSegments.service.js';
 import { moveOfficeSessionOccurrence } from '../officeSessionMove.service.js';
+import { readAppointmentMoveRooms } from '../appointmentMoveRooms.service.js';
+import { createAppointmentOfficeReservations } from '../appointmentOfficeReservation.service.js';
 let admin, db;
 const schema = 'codex_reschedule_' + process.pid;
 const input = { eventId: 1, newRoomId: 6, startAt: '2026-12-08 00:15:00', endAt: '2026-12-08 01:15:00', timeZone: 'America/Denver', actorUserId: 7 };
@@ -35,7 +39,7 @@ describe.skipIf(!socketPath && (process.env.CI !== 'true' || !process.env.SCHEDU
       start_at DATETIME,end_at DATETIME,status VARCHAR(20),slot_state VARCHAR(40),standing_assignment_id INT,booking_plan_id INT,
       assigned_provider_id INT,booked_provider_id INT,client_id INT,clinical_session_id INT,billing_context_id INT,note_context_id INT,
       status_outcome VARCHAR(40),source VARCHAR(40),recurrence_group_id VARCHAR(80),created_by_user_id INT,google_sync_status VARCHAR(20),
-      session_context_json JSON,updated_at DATETIME,
+      session_context_json JSON,notes VARCHAR(255),updated_at DATETIME,
       active_room INT GENERATED ALWAYS AS (IF(status<>'CANCELLED',room_id,NULL)) STORED,
       active_start DATETIME GENERATED ALWAYS AS (IF(status<>'CANCELLED',start_at,NULL)) STORED,
       active_end DATETIME GENERATED ALWAYS AS (IF(status<>'CANCELLED',end_at,NULL)) STORED,
@@ -51,13 +55,25 @@ describe.skipIf(!socketPath && (process.env.CI !== 'true' || !process.env.SCHEDU
     await db.query("INSERT INTO office_rooms VALUES (6,1,'6',NULL,NULL,1),(7,1,'7',NULL,NULL,1)");
     await db.query('INSERT INTO office_location_agencies VALUES (1,2)');
     await db.query('ALTER TABLE appointments ADD provider_schedule_event_id INT');
-    await db.query('CREATE TABLE office_booking_plans(id INT PRIMARY KEY,skipped_dates_json JSON)');
+    await db.query('CREATE TABLE office_booking_plans(id INT PRIMARY KEY,skipped_dates_json JSON,standing_assignment_id INT,is_active BOOL)');
+    await db.query('CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(40),last_name VARCHAR(40))');
+    await db.query("INSERT INTO users VALUES (7,'Test','Provider'),(8,'Other','Provider')");
+    await db.query('CREATE TABLE office_standing_assignments(id INT PRIMARY KEY,office_location_id INT,room_id INT,provider_id INT,weekday INT,hour INT,is_active BOOL)');
+    await db.query('CREATE TABLE office_room_assignments(room_id INT,assigned_user_id INT,start_at DATETIME,end_at DATETIME)');
+    await db.query(`CREATE TABLE office_booking_requests(id INT PRIMARY KEY, requested_provider_id INT, room_id INT,
+      start_at DATETIME,end_at DATETIME,recurrence VARCHAR(20),booked_occurrence_count INT,office_location_id INT,status VARCHAR(30),request_type VARCHAR(30))`);
+    await db.query('CREATE TABLE office_room_requests(location_id INT,status VARCHAR(30))');
+    await db.query(`CREATE TABLE provider_office_availability_requests(id INT,provider_id INT,preferred_office_ids_json JSON,
+      requested_start_date DATE,requested_frequency VARCHAR(30),requested_occurrence_count INT,status VARCHAR(30))`);
+    await db.query('CREATE TABLE provider_office_availability_request_slots(request_id INT,weekday INT,start_hour INT,end_hour INT,room_id INT)');
     for (const table of ['provider_virtual_slot_availability','provider_in_person_slot_availability']) {
       await db.query('CREATE TABLE ' + table + '(source_event_id INT,is_active BOOL)');
     }
   });
   beforeEach(async () => {
     await db.query('DELETE FROM appointments'); await db.query('DELETE FROM office_events');
+    await db.query('DELETE FROM office_standing_assignments');
+    await db.query('DELETE FROM office_booking_requests');
     await db.query(`INSERT INTO office_events(id,office_location_id,room_id,start_at,end_at,status,slot_state,assigned_provider_id,booked_provider_id,client_id,session_context_json)
       VALUES (1,1,7,'2026-12-10 00:00:00','2026-12-10 02:00:00','BOOKED','ASSIGNED_BOOKED',7,7,81,JSON_OBJECT('agencyId',2,'sessionStartAt','2026-12-10 00:15:00','sessionEndAt','2026-12-10 01:15:00')),
       (2,1,6,'2026-12-08 00:00:00','2026-12-08 01:00:00','BOOKED','ASSIGNED_BOOKED',7,7,NULL,NULL),
@@ -83,6 +99,74 @@ describe.skipIf(!socketPath && (process.env.CI !== 'true' || !process.env.SCHEDU
       .rejects.toThrow('Your destination reservation changed or is occupied.');
     const [[appointment]] = await db.query('SELECT room_id,start_at,end_at FROM appointments WHERE id=2542');
     expect(appointment).toEqual({ room_id: 7, start_at: '2026-12-10 00:15:00', end_at: '2026-12-10 01:15:00' });
+  });
+
+  const extensionMove = {
+    ...input, assignedRoomAgencyId: 2, startAt: '2026-12-22 00:15:00', endAt: '2026-12-22 01:15:00'
+  };
+  const extensionWindow = { startAt: '2026-12-22T01:00:00.000Z', endAt: '2026-12-22T02:00:00.000Z' };
+  async function useOnlyFirstHour() {
+    await db.query('DELETE FROM office_events WHERE id=3');
+    await db.query("UPDATE office_events SET start_at='2026-12-22 00:00:00', end_at='2026-12-22 01:00:00' WHERE id=2");
+  }
+  const roomPreview = () => readAppointmentMoveRooms({ id: 2542, agencyId: 2, providerUserId: 7 },
+    { startAt: extensionMove.startAt, endAt: extensionMove.endAt, officeId: 1, sourceEventId: 1, allowExtension: true });
+
+  it('uses the 5–6 assignment and adds the open 6–7 hour while moving the visit to 5:15–6:15', async () => {
+    await useOnlyFirstHour();
+    expect(await roomPreview()).toEqual([expect.objectContaining({ id: 6, extensionWindow })]);
+    await expect(moveOfficeSessionOccurrence({ ...extensionMove, roomExtension: extensionWindow })).resolves.toEqual([1]);
+    const [appointments] = await db.query('SELECT id,room_id,start_at,end_at FROM appointments');
+    expect(appointments).toEqual([{ id: 2542, room_id: 6, start_at: extensionMove.startAt, end_at: extensionMove.endAt }]);
+    const [rooms] = await db.query("SELECT start_at,end_at,booked_provider_id FROM office_events WHERE room_id=6 AND status='BOOKED'");
+    expect(rooms).toEqual([{ start_at: '2026-12-22 00:00:00', end_at: '2026-12-22 02:00:00', booked_provider_id: 7 }]);
+  });
+
+  it.each([
+    "INSERT INTO office_standing_assignments VALUES (8,1,6,8,1,18,1)",
+    "INSERT INTO office_booking_requests VALUES (9,8,6,'2026-12-22 01:00:00','2026-12-22 02:00:00','ONCE',1,1,'PENDING','PROVIDER_REQUEST')"
+  ])('protects a standing assignment or a pending hold arriving after preview', async statement => {
+    await useOnlyFirstHour();
+    expect(await roomPreview()).toEqual([expect.objectContaining({ id: 6, extensionWindow })]);
+    await db.query(statement);
+    expect(await roomPreview()).toEqual([]);
+    await expect(moveOfficeSessionOccurrence({ ...extensionMove, roomExtension: extensionWindow }))
+      .rejects.toThrow('Your destination reservation changed or is occupied.');
+    const [[old]] = await db.query('SELECT room_id, start_at FROM appointments WHERE id=2542');
+    expect(old).toEqual({ room_id: 7, start_at: '2026-12-10 00:15:00' });
+  });
+
+  it.each([true, false])('commits an unlinked visit and its extra hour together (%s)', async success => {
+    await useOnlyFirstHour();
+    await db.query("UPDATE appointments SET office_event_id=NULL WHERE id=2542");
+    const appointment = {
+      id: 2542, agencyId: 2, providerUserId: 7, roomId: 7, officeEventId: null,
+      startAt: '2026-12-10 00:15:00', endAt: '2026-12-10 01:15:00'
+    };
+    const service = createAppointmentOfficeReservations({
+      db, readRecord: async () => ({ data: appointment, fingerprint: 'synthetic' }),
+      appointments: { listParticipants: async () => [] }, serviceLocations: { listByAgency: async () => [] },
+      update: async (id, patch, { commitOfficeMove }) => {
+        await commitOfficeMove(async connection => {
+          // Inject a failure after both writes to test the real rollback.
+          await connection.execute('UPDATE appointments SET room_id=?,start_at=?,end_at=? WHERE id=?',
+            [patch.roomId, extensionMove.startAt, extensionMove.endAt, id]);
+          if (!success) throw new Error('Synthetic save failure');
+          return { id };
+        });
+        return { id };
+      }
+    });
+    const moved = service.moveToReservedRoom({ id: 7 }, appointment,
+      { ...extensionMove, timeZone: 'America/Denver' }, { id: 6, buildingId: 1, extensionWindow });
+    if (success) await expect(moved).resolves.toMatchObject({ ok: true });
+    else await expect(moved).rejects.toThrow('Synthetic save failure');
+    const [[saved]] = await db.query('SELECT id,room_id,start_at,end_at FROM appointments');
+    expect(saved).toEqual({ id: 2542, room_id: success ? 6 : 7,
+      start_at: success ? extensionMove.startAt : appointment.startAt, end_at: success ? extensionMove.endAt : appointment.endAt });
+    const [extra] = await db.query("SELECT start_at,end_at,booked_provider_id FROM office_events WHERE room_id=6 AND start_at='2026-12-22 01:00:00'");
+    expect(extra).toEqual(success
+      ? [{ start_at: '2026-12-22 01:00:00', end_at: '2026-12-22 02:00:00', booked_provider_id: 7 }] : []);
   });
 
   it('splits a longer same-room reservation without a column/value SQL error', async () => {

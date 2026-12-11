@@ -36,7 +36,7 @@ describe('canonical appointment moves', () => {
       startAt: '2026-11-19T17:15:00', endAt: '2026-11-19T18:15:00'
     }, 22);
     expect(h.roomOptions).toHaveBeenCalledWith(edited, { startAt: '2026-11-20 00:15:00', endAt: '2026-11-20 01:15:00',
-      officeId: 3, sourceEventId: 18, actorUserId: 22 });
+      officeId: 3, sourceEventId: 18, actorUserId: 22, allowExtension: true });
     expect(result).toMatchObject({ selectedRoomId: 7, roomWindow: {
       startAt: '2026-11-20T00:00:00.000Z', endAt: '2026-11-20T02:00:00.000Z'
     } });
@@ -48,6 +48,11 @@ describe('canonical appointment moves', () => {
     const result = await createAppointmentRescheduleService(h).options(unlinked, input, 22);
     expect(h.roomOptions).toHaveBeenCalledWith(unlinked, expect.objectContaining({ officeId: null, sourceEventId: null, actorUserId: 22 }));
     expect(result).toMatchObject({ selectedRoomId: 10, requiresReservedRoom: true, rooms: [own(10)] });
+  });
+  it('limits an extra room hour to a single occurrence', async () => {
+    h.seriesAppointments = vi.fn().mockResolvedValue([appointment]);
+    await createAppointmentRescheduleService(h).options(appointment, { ...input, scope: 'future' }, 22);
+    expect(h.roomOptions).toHaveBeenCalledWith(appointment, expect.objectContaining({ allowExtension: false }));
   });
   it('moves virtual sessions without checking or reserving offices', async () => {
     const result = await createAppointmentRescheduleService(h).options({ ...appointment, modality: 'TELEHEALTH', roomId: null, officeEventId: null }, input);

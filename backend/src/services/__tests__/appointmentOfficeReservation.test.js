@@ -78,3 +78,31 @@ it('leaves the appointment in place if the destination reservation no longer cov
   expect(update).not.toHaveBeenCalled();
   expect(conn.execute).toHaveBeenLastCalledWith('SELECT RELEASE_LOCK(?)', [expect.any(String)]);
 });
+
+it.each([true, false])('commits the additional hour with the existing appointment, or rolls it back on save failure (%s)', async success => {
+  const extensionWindow = { startAt: '2026-11-21T19:00:00.000Z', endAt: '2026-11-21T20:00:00.000Z' };
+  const extended = { ...destination, extensionWindow };
+  const write = vi.fn().mockImplementation(async () => {
+    if (!success) throw new Error('Appointment changed');
+    return { id: 12 };
+  });
+  update.mockImplementation(async (_id, _patch, { commitOfficeMove }) => {
+    await commitOfficeMove(write);
+    return { id: 12 };
+  });
+  conn.execute.mockResolvedValueOnce([[{ acquired: 1 }]]);
+  moveRooms.mockResolvedValue([extended]);
+  const result = service.moveToReservedRoom({ id: 17 }, appointment, movePlan, extended);
+  if (success) {
+    await expect(result).resolves.toMatchObject({ appointment: { id: 12 } });
+    expect(conn.commit).toHaveBeenCalledOnce();
+    expect(conn.rollback).not.toHaveBeenCalled();
+  } else {
+    await expect(result).rejects.toThrow('Appointment changed');
+    expect(conn.rollback).toHaveBeenCalledOnce();
+    expect(conn.commit).not.toHaveBeenCalled();
+  }
+  expect(conn.execute).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO office_events'),
+    [8, 10, '2026-11-21 19:00:00', '2026-11-21 20:00:00', 7, 7, 17, 2]);
+  expect(write).toHaveBeenCalledWith(conn);
+});
