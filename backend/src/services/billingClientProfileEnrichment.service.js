@@ -20,7 +20,7 @@ const FIELD_LENGTHS={addressApt:64,addressCity:100,addressState:50,addressZip:20
 const fullName = value => nameKey(value).split(' ').filter(Boolean).length >= 2;
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const REASONS = new Set(['invalid_date_of_birth', 'ambiguous_account_identifier', 'invalid_contact_email', 'invalid_service_date']);
-const OBSERVATION_FIELDS = ['fullName','dateOfBirth','explicitMemberId','reportedAccountIdentifier','primaryPayer','secondaryPayer','groupNumber','subscriberName','sex','addressStreet','addressApt','addressCity','addressState','addressZip','contactPhone','email','reportedClaimStatus'];
+const OBSERVATION_FIELDS = ['fullName','dateOfBirth','explicitMemberId','reportedAccountIdentifier','primaryPayer','secondaryPayer','groupNumber','subscriberName','sex','addressStreet','addressApt','addressCity','addressState','addressZip','contactPhone','email','reportedClaimStatus','reportedClaimNumber'];
 const DEMOGRAPHICS = [
   ['fullName','full_name','fullName'], ['dateOfBirth','date_of_birth','dateOfBirth'],
   ['sex','gender','administrativeSex'], ['addressStreet','address_street','addressStreet'],
@@ -69,6 +69,7 @@ export function extractBillingProfileFields(normalizedRawRow = {}) {
     contactPhone: pick(['patient phone','client phone','patient phone number','client phone number','patient mobile phone','client mobile phone']),
     email: pick(['patient email','client email','patient email address','client email address']),
     // A payment or claim status is retained as an observation, never eligibility.
+    reportedClaimNumber: pick(['claim number','claim id','claim reference']),
     reportedClaimStatus: pick(['claim status','insurance status','paid status','patient balance status']),
     reasonCodes: []
   };
@@ -243,7 +244,7 @@ export async function enrichExistingClientsFromBillingRows({agencyId,payrollImpo
     const facts=new Map();
     for(const source of rows){const fields=sanitizeFields(source?.profileFields),match=selectMatch(records,fields,aid,source?.providerUserId);if(match.status!=='matched')continue;
       const id=Number(match.record.client.id);if(!facts.has(id))facts.set(id,new Map());const clientFacts=facts.get(id),date=strictBillingProfileDate(source.serviceDate)||'';
-      for(const field of OBSERVATION_FIELDS.filter(key=>!['fullName','reportedAccountIdentifier','reportedClaimStatus'].includes(key))){if(!fields[field])continue;let fact=clientFacts.get(field);
+      for(const field of OBSERVATION_FIELDS.filter(key=>!['fullName','reportedAccountIdentifier','reportedClaimStatus','reportedClaimNumber'].includes(key))){if(!fields[field])continue;let fact=clientFacts.get(field);
         if(!fact||date>fact.date&&field!=='dateOfBirth'){fact={date,values:new Set()};clientFacts.set(field,fact);}if(field==='dateOfBirth'||date===fact.date)fact.values.add(field==='explicitMemberId'?memberKey(fields[field]):text(fields[field]).toLowerCase());
       }
     }

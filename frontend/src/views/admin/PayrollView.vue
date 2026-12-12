@@ -1235,6 +1235,7 @@
               </div>
 
               <div class="card" style="margin-top: 10px;">
+                <PayrollPostServiceSources :period-id="selectedPeriodId" :user-id="previewPostV2UserId" />
                 <h3 class="card-title" style="margin: 0 0 6px 0;">Notifications (sent on Post)</h3>
                 <div class="muted" v-if="!(previewPostV2Notifications || []).length">No post-time notifications for this provider.</div>
                 <div v-else>
@@ -4775,6 +4776,7 @@
               </div>
 
               <div class="card" style="margin-top: 10px;">
+                <PayrollPostServiceSources :period-id="selectedPeriodId" :user-id="previewUserId" />
                 <h3 class="card-title" style="margin: 0 0 6px 0;">Notifications (sent on Post)</h3>
                 <div class="hint">These are alerts that will be created when you click Post Payroll (if applicable).</div>
                 <div v-if="previewPostNotificationsError" class="warn-box" style="margin-top: 8px;">{{ previewPostNotificationsError }}</div>
@@ -6575,6 +6577,7 @@ import MeetingClaimDetails from '../../components/payroll/MeetingClaimDetails.vu
 import ChildcareClaimDetails from '../../components/payroll/ChildcareClaimDetails.vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import PayrollPostServiceSources from '../../components/payroll/PayrollPostServiceSources.vue';
 import AuricwellSessionReview from '../../components/payroll/AuricwellSessionReview.vue';
 import api from '../../services/api';
 import { isPayrollServiceCodeKey } from '../../utils/payrollBreakdownDisplay.js';

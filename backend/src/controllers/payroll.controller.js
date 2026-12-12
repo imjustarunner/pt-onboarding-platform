@@ -7413,6 +7413,7 @@ export async function recomputeSummariesFromStaging({ payrollPeriodId, agencyId,
       throw paySysErr;
     }
 
+    if (sourceReview.enabled) breakdown.__auricwellSourceImportId = sourceReview.baselineImportId;
     if(receipts.has(Number(userId))) {
       breakdown.__auricwellReview=receipts.get(Number(userId));
       breakdown.__auricwellServices=sourceStubLines([...sourceReview.items,...(sourceReview.noNoteServices || [])].filter(s=>s.userId===Number(userId)),payrollPeriodId,breakdown);
@@ -9274,6 +9275,13 @@ export const getAuricwellServiceReport = async (req, res, next) => {
     if (!period) return res.status(404).json({ error: { message: 'Pay period not found' } });
     if (!(await requirePayrollAccess(req,res,period.agency_id))) return;
     res.set('Cache-Control','no-store');
+    if (req.query.view === 'post-services') {
+      const userId = Number(req.query.userId);
+      if (!Number.isSafeInteger(userId) || userId < 1) return res.status(400).json({error:{message:'Select a provider.'}});
+      const { payrollPostServices } = await import('../services/payrollPostServices.service.js');
+      const { hasSchedulingBillingAccess } = await import('../services/schedulingBillingAccess.service.js');
+      return res.json(await payrollPostServices(period, userId, await hasSchedulingBillingAccess(req.user, period.agency_id)));
+    }
     return res.json(req.query.view === 'supplemental' ? await supplementalServiceReport(period) : await payrollServiceReport(period));
   } catch (error) { next(error); }
 };

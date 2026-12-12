@@ -2,6 +2,7 @@
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {mount,flushPromises} from '@vue/test-utils';
 import Claims from '../PayrollClaimsPanel.vue';
+import Sources from '../PayrollPostServiceSources.vue';
 import Preview from '../PayrollPreviewPostPanel.vue';
 import Email from '../PayrollReportEmail.vue';
 const api=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),patch:vi.fn()}));
@@ -29,4 +30,17 @@ it('bulk selects wizard claims and removes confirmed approvals without another l
   await w.get('[aria-label="Select all time claims"]').setValue(true);
   await w.findAll('button').find(b=>b.text()==='Approve selected').trigger('click');await flushPromises();
   expect(api.post).toHaveBeenCalledOnce();expect(api.get.mock.calls.length).toBe(gets);expect(lastState(w)).toMatchObject({ready:true,pendingCount:0});expect(w.text()).toContain('No pending claims');
+});
+
+it('loads individual services on expansion and prevents a previous provider response from replacing the new selection',async()=>{
+  let release;api.get.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;})).mockResolvedValueOnce({data:{showBilling:true,rows:[{source:'AuricWell',sessionId:12,client:'QA',serviceCode:'90834',noteStatus:'Finalized',claims:['Claim QA · Synthetic Payer']}]}});
+  const w=mounted(Sources,{periodId:11,userId:7});
+  expect(api.get).not.toHaveBeenCalled();
+  const details=w.get('details');details.element.open=true;await details.trigger('toggle');
+  await w.setProps({userId:8});await flushPromises();
+  expect(w.text()).toContain('Claim QA · Synthetic Payer');
+  release({data:{rows:[{source:'Old provider',claims:[]}]}});await flushPromises();
+  expect(w.text()).not.toContain('Old provider');
+  await w.findAll('select')[0].setValue('TherapyNotes');expect(w.text()).toContain('No individual services match');
+  expect(api.post).not.toHaveBeenCalled();
 });
