@@ -21,6 +21,18 @@ beforeEach(() => {
 });
 afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()));
 describe('Plot Twist Co service discovery', () => {
+  it('accepts the published people-operations URL and retains the existing people service', async () => {
+    const { wrapper, router } = await setup('/p/ptco/services/people-operations?ref=public#details');
+    expect(wrapper.get('h1').text()).toBe('People Operations');
+    expect(wrapper.text()).toContain('Recruiting and hiring workflows');
+    expect(wrapper.get('.ptco-service-hero a.ptco-button').attributes('href')).toContain('service=people');
+    expect(router.currentRoute.value.query.ref).toBe('public');
+    expect(router.currentRoute.value.hash).toBe('#details');
+    await router.push('/p/ptco/services/people');
+    await flushPromises();
+    expect(wrapper.get('h1').text()).toBe('People Operations');
+    expect(api.post).not.toHaveBeenCalled();
+  });
   it('shows the complete brand portfolio before website service details, with website and package links', async () => {
     const { wrapper } = await setup('/p/ptco/services/website');
     const portfolio = wrapper.find('#brand-portfolio');

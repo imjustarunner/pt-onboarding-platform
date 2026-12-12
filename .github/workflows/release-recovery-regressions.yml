@@ -69,6 +69,11 @@ jobs:
         working-directory: backend
       - run: npm run test -- --config vitest.release-recovery.config.js
         working-directory: frontend
+      - name: Public website page content and direct-entry regressions
+        run: npm run test -- --config vitest.public-page-content.config.js
+        working-directory: frontend
+      - name: Public website asset and monitoring regressions
+        run: node --test frontend/scripts/verify-built-assets.test.mjs scripts/public-sites/monitor.test.mjs
       - run: ./frontend/node_modules/.bin/vitest run --config backend/vitest.release-recovery.config.js
       - run: ./frontend/node_modules/.bin/vitest run --config backend/vitest.client-totals-hygiene.config.js
       - name: Clinical workflow followup regressions
