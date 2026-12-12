@@ -38,12 +38,13 @@ export async function payrollPostServices(period, userId, showBilling, { db = po
      FROM clinical_sessions s JOIN JSON_TABLE(?,'$[*]' COLUMNS(id BIGINT PATH '$')) j ON j.id=s.id WHERE s.agency_id=?`, [ids,agency]) : [[]];
   const fundingBySession = new Map(funding.map(f => [Number(f.id),f]));
   const [profiles]=showBilling && funding.length ? await db.execute(
-    `SELECT v.sessionId,br.coverage_mode,
+    `SELECT v.sessionId,br.coverage_mode, LOWER(TRIM(c.primary_insurer_name)) IN ('self pay','self-pay','self_pay','selfpay','cash','private pay','private-pay') intake_self_pay,
        (SELECT e.action FROM client_billing_account_events e WHERE e.agency_id=? AND e.client_id=v.clientId
         AND e.action IN ('self_pay_pro_bono','self_pay_standard') AND e.created_at<=v.visitTime ORDER BY e.created_at DESC,e.id DESC LIMIT 1) funding_action
      FROM JSON_TABLE(?,'$[*]' COLUMNS(sessionId BIGINT PATH '$.id',clientId BIGINT PATH '$.client_id',visitTime DATETIME PATH '$.visit_time')) v
-     LEFT JOIN client_billing_readiness br ON br.agency_id=? AND br.client_id=v.clientId`,
-    [agency,JSON.stringify(funding.map(({id,client_id,visit_time})=>({id,client_id,visit_time}))),agency]) : [[]];
+     LEFT JOIN client_billing_readiness br ON br.agency_id=? AND br.client_id=v.clientId
+     LEFT JOIN clients c ON c.agency_id=? AND c.id=v.clientId`,
+    [agency,JSON.stringify(funding.map(({id,client_id,visit_time})=>({id,client_id,visit_time}))),agency,agency]) : [[]];
   const profilesBySession=new Map(profiles.map(p=>[Number(p.sessionId),p]));
   const [balances] = showBilling && current.length ? await db.execute(
     `SELECT r.id,r.client_id,r.source_key,r.status,r.amount_cents,SUM(a.amount_cents-a.paid_cents) remaining
@@ -70,7 +71,7 @@ export async function payrollPostServices(period, userId, showBilling, { db = po
     if (balance) claimRefs.push(`Self-pay balance #${balance.id} · ${balance.status}${balance.status==='open' && balance.remaining!=null ? ' · $'+(Number(balance.remaining)/100).toFixed(2)+' outstanding':''}`);
     else if (profile?.funding_action==='self_pay_pro_bono' || booking?.settlement_mode==='pro_bono' || f?.funding==='pro_bono' || /^PRO_BONO:/.test(f?.claim_blocked_reason||'')) claimRefs.push('Pro bono · no client charge');
     else if (['self_pay','self_pay_only'].includes(booking?.settlement_mode) || /^SELF_PAY_ONLY:/.test(f?.claim_blocked_reason||'')) claimRefs.push('Self-pay · no posted service balance'+(booking?.amount_cents!=null?' · booked $'+(Number(booking.amount_cents)/100).toFixed(2):''));
-    else if (!linked.length && profile?.coverage_mode==='self_pay') claimRefs.push('Current self-pay setting · no posted service balance');
+    else if (!linked.length && (profile?.coverage_mode==='self_pay' || ((!profile?.coverage_mode || profile.coverage_mode==='unknown') && Number(profile?.intake_self_pay)===1))) claimRefs.push('Current self-pay setting · no posted service balance');
     const allocation = allocations.get(s.sessionId);
     const decision = allocation?.disposition || (receiptMatches ? s.decision : null);
     return {source:'AuricWell',sessionId:s.sessionId,client:s.clientReference || 'Chart '+s.clientId,
