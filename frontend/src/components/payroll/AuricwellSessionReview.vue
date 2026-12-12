@@ -39,7 +39,7 @@
               ? 'Covered by finalized TherapyNotes service'
               : s.needsAttention
                 ? 'Needs review'
-                : labels[s.decision] || 'Needs review'
+                : s.serviceContext?.payrollHoldReason === 'service_review' ? 'Held unpaid for payroll review' : labels[s.decision] || 'Needs review'
           }}
         </summary>
         <p>
@@ -71,9 +71,27 @@
           <p v-if="s.siblings?.length">
             Other AuricWell sessions on this date for this chart and provider: {{ s.siblings.join(', ') }}
           </p>
+          <div v-if="s.noteReview">
+            <strong>Service notes on this encounter</strong>
+            <ul>
+              <li v-for="n in s.noteReview.notes" :key="n.id">
+                Note #{{ n.id }} · {{ n.type || 'Type unrecorded' }} · {{ n.status }} ·
+                {{ n.serviceDate || 'Note date unrecorded' }} · {{ n.serviceCode || 'Note code unrecorded' }} ·
+                {{ n.userId === s.userId ? s.providerName : n.userId ? 'Provider #' + n.userId : 'Signer unrecorded' }}
+                <span v-if="n.documentedUnits != null"> · Documented units {{ n.documentedUnits }}</span>
+                <span v-if="n.nonBillable"> · Nonbillable</span>
+              </li>
+            </ul>
+          </div>
+          <p v-if="s.heldForReviewSincePeriod">
+            Held unpaid in period #{{ s.heldForReviewSincePeriod }}. Check that period’s payroll, including carryover, before including this service.
+          </p>
+          <p v-if="s.noteReview && s.needsBillingLink">
+            A payable billing row matches this visit. Link it to the verified encounter or reconcile the row in Raw Import, then refresh the comparison.
+          </p>
           <p v-for="issue in s.problems" :key="issue">{{ issue }}</p>
           <p v-for="o in s.otherPay" :key="[o.kind, o.service_code, o.quantity, o.stamp].join('-')">
-            Provider-level {{ o.kind }} · {{ o.service_code || 'all codes' }} · {{ o.quantity }}. Verify
+            Provider-level {{ o.kind }} · {{ o.service_code || 'all codes' }} · {{ o.quantity }}{{ o.kind === 'carryover' ? ' payroll units' : '' }}. Verify
             whether it includes this visit.
           </p>
           <p v-for="r in s.codingConflicts" :key="r.id">
@@ -91,13 +109,13 @@
           <form v-if="forms[s.sessionId] && !s.automaticMatch" @submit.prevent="save(s)">
             <label
               >Payroll decision
-              <select v-model="forms[s.sessionId].disposition" required>
+              <select v-model="forms[s.sessionId].disposition" required @change="resetConfirmations(forms[s.sessionId])">
                 <option disabled value="">Select a decision</option>
-                <option v-if="!s.previouslyPaid" value="pay">Pay from AuricWell</option>
-                <option v-if="!s.previouslyPaid && s.clinicalStatus !== 'Finalized'" value="defer">
-                  Hold for note completion
+                <option v-if="!s.previouslyPaid && !(s.noteReview && s.problems?.length) && !(s.noteReview && s.needsBillingLink)" value="pay">Pay from AuricWell</option>
+                <option v-if="!s.previouslyPaid && !(s.noteReview && s.needsBillingLink) && (s.canHoldForReview || s.clinicalStatus !== 'Finalized')" value="defer">
+                  {{ s.canHoldForReview ? 'Hold unpaid for payroll review' : 'Hold for note completion' }}
                 </option>
-                <option v-if="!s.previouslyPaid && s.candidates.some((r) => r.payable)" value="import">
+                <option v-if="!s.previouslyPaid && !(s.noteReview && s.problems?.length) && s.candidates.some((r) => r.payable)" value="import">
                   Covered by a billing row
                 </option>
                 <option v-if="s.previouslyPaid" value="distinct">
@@ -124,6 +142,7 @@
                 >Verified payroll units
                 <input
                   v-model.number="forms[s.sessionId].units"
+                  :readonly="Boolean(s.noteReview?.canVerifyOneVisit)"
                   type="number"
                   min=".01"
                   max="99999.99"
@@ -175,16 +194,25 @@
                 </option>
               </select>
             </label>
+            <label v-if="s.noteReview && ['pay','import'].includes(forms[s.sessionId].disposition)" class="confirm">
+              <input v-model="forms[s.sessionId].confirmOneVisit" type="checkbox" required />
+              I verified that the listed notes document one visit for this provider, date and service code.
+            </label>
             <label
               v-if="
                 forms[s.sessionId].disposition &&
-                (forms[s.sessionId].disposition !== 'defer' || s.candidates.some((r) => r.payable))
+                (s.canHoldForReview || forms[s.sessionId].disposition !== 'defer' || s.candidates.some((r) => r.payable))
               "
               class="confirm"
             >
               <input v-model="forms[s.sessionId].confirmDistinct" type="checkbox" required />
-              I checked the service, units, billing rows and payroll history. This decision counts the session
-              once.
+              <span v-if="s.canHoldForReview && forms[s.sessionId].disposition === 'defer'">
+                Hold this service at zero AuricWell pay for this run and bring it back for payroll review.
+              </span>
+              <span v-else-if="forms[s.sessionId].disposition === 'pay' && s.otherPay?.length">
+                I checked the billing rows and payroll history, including the carryover or adjustments shown. This visit needs a separate AuricWell payment.
+              </span>
+              <span v-else>I checked the service, units, billing rows and payroll history. This decision counts the session once.</span>
             </label>
             <button class="btn btn-primary" :disabled="busy">Save decision</button>
           </form>
@@ -244,6 +272,10 @@ const filtered = computed(() =>
       .includes(search.value.trim().toLowerCase()),
   ),
 );
+function resetConfirmations(form) {
+  form.confirmDistinct = false;
+  form.confirmOneVisit = false;
+}
 let sequence = 0;
 function update(result) {
   data.value = result;
@@ -252,7 +284,7 @@ function update(result) {
       s.sessionId,
       {
         disposition: s.decision || '',
-        units: s.units ?? '',
+        units: s.units ?? (s.noteReview?.canVerifyOneVisit ? 1 : ''),
         importRowId: s.importRowId || '',
         actualMinutes: s.actualMinutes ?? (s.minuteBased ? s.documentedMinutes : null) ?? '',
         jurisdiction: s.serviceContext?.wageFloorJurisdiction || '',
@@ -261,6 +293,7 @@ function update(result) {
         children: s.serviceContext?.children ?? '',
         caregivers: s.serviceContext?.caregivers ?? '',
         confirmDistinct: false,
+        confirmOneVisit: false,
       },
     ]),
   );
