@@ -27,7 +27,7 @@ describe('second guardian insurance readiness',()=>{
   readClientInsurance.mockResolvedValue({profileId:11,primary:{insurerName:'First coverage'}});
   expect((await cardContext({agencyId:1,profileId:22,userId:20})).clients).toHaveLength(1);
   await expect(cardContext({agencyId:1,profileId:22,userId:10})).rejects.toMatchObject({status:404});
-  pool.execute.mockImplementation(async sql=>sql.includes('SELECT p.*')?[[profile]]:sql.includes('SELECT DISTINCT c.id')?[[{id:101}]]:[[{access_enabled:1,relationship_type:'guardian'}]]);
+  pool.execute.mockImplementation(async sql=>sql.includes('SELECT p.*')?[[{...profile,client_id:null}]]:sql.includes('SELECT DISTINCT c.id')?[[{id:101}]]:[[{access_enabled:1,relationship_type:'guardian'}]]);
   await expect(cardContext({agencyId:1,profileId:22,userId:20})).rejects.toMatchObject({status:404});
  });
  it('keeps card uploads unavailable after the guardian link is restricted',async()=>{

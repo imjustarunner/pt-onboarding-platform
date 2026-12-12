@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ approved: vi.fn(), pending: vi.fn(), event: vi.fn(), execute: vi.fn(), begin: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() }));
-vi.mock('../../config/database.js', () => ({ default: {}, onTableWrite: vi.fn() }));
+vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn().mockResolvedValue([[]]) }, onTableWrite: vi.fn() }));
 vi.mock('../../config/clinicalDatabase.js', () => ({ default: {} }));
 vi.mock('../clinicalNoteVersionBilling.service.js', async original => ({ ...await original(), getApprovedClinicalContext: m.approved }));
 vi.mock('../clinicalNoteVersion.service.js', () => ({ hasPendingRevision: m.pending }));
