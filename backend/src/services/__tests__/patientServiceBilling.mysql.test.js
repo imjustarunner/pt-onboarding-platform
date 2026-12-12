@@ -8,7 +8,7 @@ test('service authorizations: signed prices, tenant isolation, coverage holds an
   }
   const {default:pool}=await import('../../config/database.js');
   const {default:clinical}=await import('../../config/clinicalDatabase.js');
-  const {saveServiceRate,snapshotServiceTerms,serviceTotal}=await import('../familyLedger/serviceRates.js');
+  const {effectiveClientRates,saveServiceRate,snapshotServiceTerms,serviceTotal}=await import('../familyLedger/serviceRates.js');
   const {createPaymentTask,completePaymentTask,getPaymentTask,listPaymentTasks}=await import('../familyLedger/tasks.js');
   const {postSignedService,assertNoSelfPayBalance,listSignedServiceVisits}=await import('../familyLedger/serviceCharges.js');
   const {saveReadiness}=await import('../familyLedger/readiness.js');
@@ -21,7 +21,9 @@ test('service authorizations: signed prices, tenant isolation, coverage holds an
   try {
     await assert.rejects(requireBillingStaff({id:99,role:'provider'},1),e=>e.status===403);
     await assert.rejects(requireBillingStaff({id:99,role:'staff'},2),e=>e.status===403);
-    await save();assert.equal(serviceTotal(7500,'unit',2),15000);assert.equal(serviceTotal(11000,'visit',2),11000);
+    await save();
+    term.rateVersion=(await effectiveClientRates(1,102)).find(rate=>rate.serviceCode===term.serviceCode).rateVersion;
+    assert.equal(serviceTotal(7500,'unit',2),15000);assert.equal(serviceTotal(11000,'visit',2),11000);
     await assert.rejects(save(),e=>e.status===409);
     await assert.rejects(snapshotServiceTerms({agencyId:2,clientIds:[102],serviceTerms:[term]}),e=>e.status===409);
     await assert.rejects(snapshotServiceTerms({agencyId:1,clientIds:[101],serviceTerms:[term]}),e=>e.status===400);

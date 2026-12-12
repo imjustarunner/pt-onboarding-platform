@@ -1,3 +1,7 @@
+import {readClientInsurance} from './clientInsurance.service.js';
+import {hasMedicaidCoverage} from '../utils/insurancePaymentPolicy.js';
+import {clientSelfPayFunding} from './clientSelfPayFunding.service.js';
+import {effectiveClientRates} from './familyLedger/serviceRates.js';
 import {getAppointmentRecurrence} from './appointmentRecurrence.service.js';
 import { bookingNoticePreferenceFacts } from '../utils/recurringBookingNotice.js';
 import {resolveTutoringBookingContext} from './tutoringBookingContext.service.js';
@@ -373,7 +377,23 @@ async function createLockedAppointment({
   }
   const clinicalBooking = !packageEntitlementId && (['mental_health', 'healthcare'].includes(businessType)
     || (!businessType && bookingClients.some((client) => ['clinical', 'school'].includes(client.client_type))));
-  const proBono=isProBonoFunding({serviceCode,billing});
+  const clinicalClients = ['mental_health','healthcare'].includes(businessType) || clinicalBooking ? bookingClients.filter(c=>c.id) : [];
+  const funding = await Promise.all(clinicalClients.map(c=>clientSelfPayFunding(aid,c.id,start)));
+  const explicitProBono=isProBonoFunding({serviceCode,billing});
+  if (!explicitProBono && funding.some(f=>f.proBono) && !funding.every(f=>f.proBono))
+    throw Object.assign(new Error('These clients have different funding terms. Review their individual billing arrangements before booking together.'),{status:409});
+  const proBono=explicitProBono || funding.some(f=>f.proBono);
+  let clientSelfPay=false;
+  if(clinicalClients.length===1){
+    const [[profile]]=await pool.execute('SELECT coverage_mode FROM client_billing_readiness WHERE agency_id=? AND client_id=?',[aid,clinicalClients[0].id]);
+    const chartSelfPay = Number(clinicalClients[0].agency_id) === aid && /^(?:self[ _-]?pay|cash|private[ _-]?pay)$/i.test(String(clinicalClients[0].primary_insurer_name || '').trim());
+    clientSelfPay = profile?.coverage_mode === 'self_pay' || ((!profile?.coverage_mode || profile.coverage_mode === 'unknown') && chartSelfPay);
+    if(clientSelfPay && !proBono){
+      const insurance=await readClientInsurance(clinicalClients[0].id,aid);
+      if(hasMedicaidCoverage(insurance)||insurance?.primary?.memberId||insurance?.secondary?.memberId)
+        throw Object.assign(new Error('Recorded coverage conflicts with the self-pay setting. Review client billing before booking.'),{status:409});
+    }
+  }
   if (businessType === 'tutoring' && billing?.amountCents != null
       && (!Number.isSafeInteger(billing.amountCents) || billing.amountCents < 0 || billing.amountCents > 2147483647))
     throw Object.assign(new Error('The tutoring session price must be a nonnegative whole number of cents.'), {status:400});
@@ -394,7 +414,7 @@ async function createLockedAppointment({
     }
   }
   if(providerUserId)for(const client of bookingClients)await requireTestingEligibility({agencyId:aid,userId:providerUserId,serviceCodes:[serviceCode,...(addonServiceCodes||[])],clientId:client.id||client.client_id,serviceDate:start});
-  if(clinicalBooking&&providerUserId){const resolved=await reconcileClinicalAfterHours({agencyId:aid,providerUserId,primaryCode:serviceCode,startAt:start,timeZone,modality:modality||service?.modality,placeOfService:actualPlaceOfService,addonServiceCodes,billing});addonServiceCodes=resolved.addonServiceCodes;}
+  if(clinicalBooking&&providerUserId){const resolved=await reconcileClinicalAfterHours({agencyId:aid,providerUserId,primaryCode:serviceCode,startAt:start,timeZone,modality:modality||service?.modality,placeOfService:actualPlaceOfService,addonServiceCodes,billing:proBono?proBonoClientBilling(billing):billing});addonServiceCodes=resolved.addonServiceCodes;}
   if (packageEntitlementId) {
     const entitlement = await BookingPackage.findEntitlementById(packageEntitlementId, aid);
     if (entitlement?.learningProgramClassId || (entitlement?.businessType && entitlement.businessType!==businessType)) {
@@ -443,11 +463,24 @@ async function createLockedAppointment({
     /* defaults ok */
   }
 
-  const settlementMode = proBono?'pro_bono':packageEntitlementId ? 'package' : selfPayOnly ? 'self_pay_only' : (billing?.settlementMode || service?.billingMethod || 'self_pay');
-  const selfPayQuote = !packageEntitlementId && ['self_pay', 'self_pay_only'].includes(settlementMode)
+  const settlementMode = proBono?'pro_bono':packageEntitlementId ? 'package' : (selfPayOnly || clientSelfPay) ? 'self_pay_only' : (billing?.settlementMode || service?.billingMethod || 'self_pay');
+  let selfPayQuote = !packageEntitlementId && ['self_pay', 'self_pay_only'].includes(settlementMode)
     ? await resolveSelfPayQuote({ agencyId: aid, providerId: providerUserId, service,
       modality: modality || service?.modality, durationMinutes: (new Date(end.replace(' ', 'T') + 'Z') - new Date(start.replace(' ', 'T') + 'Z')) / 60000,
       learningFormat: businessType === 'tutoring' ? (['VIRTUAL','TELEHEALTH'].includes(String(modality||service?.modality).toUpperCase()) ? 'virtual' : 'in-person') : undefined }) : null;
+  if (!proBono && !packageEntitlementId && clinicalClients.length===1 && ['self_pay','self_pay_only'].includes(settlementMode)) {
+    const rates=await effectiveClientRates(aid,clinicalClients[0].id);
+    const rate=rates.find(r=>r.serviceCode===serviceCode);
+    const providerQuote = ['provider','legacy_provider','category','credential'].includes(selfPayQuote?.source) && (!service?.serviceCode || service.serviceCode === serviceCode);
+    if (rate?.amountCents > 0 && (rate.rateSource !== 'Practice fee schedule' || !providerQuote)) {
+      const minutes=(new Date(end.replace(' ','T')+'Z')-new Date(start.replace(' ','T')+'Z'))/60000;
+      const amountCents=rate.priceBasis==='hour'?Math.round(rate.amountCents*minutes/60):
+        rate.priceBasis==='visit'?rate.amountCents:null;
+      selfPayQuote={amountCents,rateCents:rate.amountCents,rateUnit:rate.priceBasis,source:rate.rateSource};
+    } else if (clientSelfPay && !(rate?.amountCents > 0) && !providerQuote) {
+      selfPayQuote = {amountCents:null, source:'unset'};
+    }
+  }
   await assertTutoringStudentWindow(pool,{businessType,clientIds:bookingClients.map(c=>c.id),startAt:start,endAt:end,appointmentId:resuming?.id||null});
   const appt = resuming || await Appointment.create({
     replacementOfferId,
@@ -501,11 +534,11 @@ async function createLockedAppointment({
   } catch {
     /* columns may not exist yet */
   }
-  if (proBono || billing || service || packageEntitlementId || selfPayOnly) {
+  if (proBono || billing || service || packageEntitlementId || selfPayOnly || clientSelfPay || selfPayQuote) {
     await Appointment.upsertBilling(appt.id, {
       ...(proBono?proBonoClientBilling(billing||{}):billing),
       settlementMode,
-      amountCents: proBono?0:packageEntitlementId ? null : (billing?.amountCents ?? selfPayQuote?.amountCents ?? service?.priceCents ?? null),
+      amountCents: proBono?0:packageEntitlementId ? null : (clinicalClients.length && selfPayQuote ? selfPayQuote.amountCents : billing?.amountCents ?? selfPayQuote?.amountCents ?? service?.priceCents ?? null),
       ...(proBono?{paymentStatus:'waived'}:{}),
       notes: [billing?.notes, selfPayQuote ? `Self-pay rate at booking: ${JSON.stringify(selfPayQuote)}` : null].filter(Boolean).join('\n') || null,
       packageEntitlementId: packageEntitlementId || null,
