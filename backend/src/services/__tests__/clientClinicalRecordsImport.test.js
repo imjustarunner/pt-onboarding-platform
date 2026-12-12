@@ -77,3 +77,24 @@ it('preserves imported goal order and reads a stated score instead of scale endp
   expect(legacy.goals[0].objectives[0]).toMatchObject({scale_current:6,scale_start:6,scale_target:10});
   expect(backendScale('Use a scale from 1 to 10 to track progress.')).toEqual({scaleCurrent:null,scaleTarget:null});
 });
+
+it('persists the plan day and both objective dates and preserves a distinct historical signature for review', async () => {
+  const text = ['Treatment Plan Date: 12/09/2026','Goal 1: Maintain daily routines',
+    'Objective 1a: Practice a synthetic skill. Target date: 03/09/2027','Objective 1b: Practice independently.',
+    'Target date: 06/09/2027','Signed by Synthetic Clinician on 12/05/2026'].join('\n');
+  const {plan}=await importRecordsTreatmentPlan({...scope,input:{recordsImport:{text}}},{plans});
+  expect(plan.effectiveDate).toBe('2026-12-09');
+  expect(plan.goals[0].objectives.map(o=>o.projectedCompletion)).toEqual(['2027-03-09','2027-06-09']);
+  expect(saveChartRecord.mock.lastCall[3]).toMatchObject({text,parsed:{dateReview:{signatureDates:['2026-12-05'],warnings:[expect.stringContaining('signature')]}}});
+});
+
+it('keeps conflicting fields unresolved and distinguishes an ordinary later signature',async()=>{
+  const {parseTreatmentPlanText}=await import('../treatmentPlanImport.service.js');
+  const text='Effective date: 12/09/2026\nGoal 1: Practice skills\nObjective 1a: Practice daily.\nTarget date: 03/09/2027\nTarget date: 06/09/2027';
+  const conflict=parseTreatmentPlanText(text+'\nPlan date: 12/10/2026');
+  expect(conflict.effectiveDate).toBeNull();
+  expect(conflict.goals[0].objectives[0].projectedCompletion).toBeFalsy();
+  expect(conflict.dateReview.warnings).toHaveLength(2);
+  const ordinary=parseTreatmentPlanText('Effective date: 12/09/2026\nSigned by Synthetic Clinician on 12/12/2026');
+  expect(ordinary.dateReview).toMatchObject({effectiveDates:['2026-12-09'],signatureDates:['2026-12-12'],warnings:[]});
+});

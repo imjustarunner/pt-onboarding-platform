@@ -29,8 +29,13 @@ export function treatmentPlanIntakeFields(row, { signed=false }={}) {
   const presentingSection=Object.entries(sections||{}).find(([key,value])=>/presenting (?:problem|concern)/i.test(key.replace(/[_-]/g,' ')) && typeof value==='string');
   const presentingProblem=presentingSection ? presentingSection[1].trim() : chart.presentingProblem||context.presentingProblem||title(/history of present|chief complaint/i);
   const diagnosticJustification=title(/diagnostic justification|diagnostic rationale/i)||chart.diagnosticJustification||diagnoses.find(d=>d.is_primary)?.justification||'';
-  const revisionApproval=signed && Number(row.clinical_version_number)>1 ? (row.clinical_version_signatures || []).map(s=>s.signedAt).filter(Boolean).sort().at(-1) : null;
-  return {presentingProblem,diagnoses,diagnosticJustification,diagnosisDocumentedAt:revisionApproval || (signed?(meta.dateOfService || row.provider_signed_at):(intakeDraftChartSummary(row).date_of_service || row.finalized_at)),diagnosisApprovedAt:revisionApproval || row.provider_signed_at || row.finalized_at,sourceIntakeNoteId:signed?Number(row.id):null,sourceImportedIntakeId:signed?null:Number(row.id),
+  const revisionSignature=signed && Number(row.clinical_version_number)>1
+    ? (row.clinical_version_signatures || []).filter(s=>s.signedAt).sort((a,b)=>Date.parse(b.signedAt)-Date.parse(a.signedAt))[0] : null;
+  const revisionApproval=revisionSignature?.signedAt || null;
+  return {presentingProblem,diagnoses,diagnosticJustification,
+    serviceDate:clinicalDay(signed ? meta.dateOfService : intakeDraftChartSummary(row).date_of_service) || null,
+    intakeSignerId:signed ? (revisionSignature?.actorUserId || row.provider_signed_by_user_id || null) : (context.sourceReview?.reviewedByUserId || null),
+    diagnosisDocumentedAt:revisionApproval || (signed?(meta.dateOfService || row.provider_signed_at):(intakeDraftChartSummary(row).date_of_service || row.finalized_at)),diagnosisApprovedAt:revisionApproval || row.provider_signed_at || row.finalized_at,sourceIntakeNoteId:signed?Number(row.id):null,sourceImportedIntakeId:signed?null:Number(row.id),
     evidence:[presentingProblem,diagnosticJustification,...Object.values(sections||{}).filter(value=>typeof value==='string'),...diagnoses.map(d=>[d.description,d.justification].join(': '))].filter(Boolean).join('\n').slice(0,60000)};
 }
 // Call only after exact-client clinical record authorization. This reads approved
@@ -50,7 +55,7 @@ export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=po
       const diagnoses=published?.changes.find(c=>c.key==='__diagnoses' && c.publishToCurrent!==false);
       imported=treatmentPlanIntakeFields({...draft,note_body_enc:JSON.stringify({sections}),
         ...(diagnoses?{confirmed_dx_json:JSON.stringify({diagnoses:JSON.parse(diagnoses.after).map(d=>({...d,code:d.icd10Code}))})}:{})});
-      if(diagnoses){const approved=published;imported.diagnosisDocumentedAt=approved.approved_at;imported.diagnosisApprovedAt=approved.approved_at;imported.diagnosesExplicitlyCleared=JSON.parse(diagnoses.after).length===0;}
+      if(diagnoses){const approved=published;imported.diagnosisDocumentedAt=approved.approved_at;imported.diagnosisApprovedAt=approved.approved_at;imported.intakeSignerId=approved.approved_by_user_id || null;imported.diagnosesExplicitlyCleared=JSON.parse(diagnoses.after).length===0;}
     }
   }
     if (imported) importedSources.push(imported);

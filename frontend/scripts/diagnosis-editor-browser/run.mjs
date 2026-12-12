@@ -36,6 +36,9 @@ try{
         return {shown:actions.height>0 && actions.bottom<=innerHeight && actions.top>=0,joined:Math.abs(rail.bottom-next.top)<3};});
       assert.deepEqual(bounds,{shown:true,joined:true});
     }
+    await click('Add diagnosis');
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='combobox');
+    await page.screenshot({path:path.join(pictures,'diagnosis-action-'+width+'.png')});
   }
   await page.setViewport({width:1024,height:780});await page.goto(origin);
   await click('Edit current set');await page.waitForSelector('textarea');await page.screenshot({path:path.join(pictures,'chart-editor.png')});
@@ -52,7 +55,7 @@ try{
     if(action==='enter')assert.deepEqual(body.eventMonths,[{code:'F43.22',month:'2026-09'}]);
     else assert.deepEqual(body.acknowledgedEventMonths,['F43.22']);
   }
-  console.log('Passed desktop and mobile chart geometry (expanded and collapsed), editor and history, and both provider choices using fixture HTTP responses.');
+  console.log('Passed desktop and mobile chart geometry (expanded and collapsed), direct Add diagnosis search focus at both widths, editor and history, and both provider choices using fixture HTTP responses.');
 }finally{
   await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));await rm(out,{recursive:true,force:true});
 }

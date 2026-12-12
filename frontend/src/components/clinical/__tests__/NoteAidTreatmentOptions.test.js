@@ -257,11 +257,16 @@ it('keeps imported ratings and saves manually reviewed wording and scores withou
   await numberFields[0].setValue('3');
   await numberFields[1].setValue('7');
   expect(wrapper.vm.$.setupState.model.goals[0].objectives[1].reviewStatus).toBe('edited');
+  const effectiveDate = wrapper.get('input[id$="effective-date"]');
+  expect(effectiveDate.element.value).toBe('');
+  expect(wrapper.vm.$.setupState.finalizationIssues).toMatchObject([{section:'overview',message:'Choose an effective date.'}]);
+  expect(api.post).not.toHaveBeenCalled();
+  await effectiveDate.setValue('2026-12-09');
   expect(wrapper.vm.$.setupState.finalizationIssues).toEqual([]);
   await click('Sign plan and return to note');
   await flushPromises();
   expect(api.post).toHaveBeenCalledWith('/medical-billing/treatment-plans', expect.objectContaining({
-    signPlan: true, chartDraftPlanId: 55, goals: [expect.objectContaining({ objectives: [
+    signPlan: true, chartDraftPlanId: 55, effectiveDate: '2026-12-09', goals: [expect.objectContaining({ objectives: [
       expect.objectContaining({ scaleCurrent: 8, scaleTarget: 4, reviewStatus: 'accepted' }),
       expect.objectContaining({ scaleCurrent: 3, scaleTarget: 7, reviewStatus: 'edited',
         objectiveText: expect.stringContaining('1 = never prepared and 10 = consistently prepared') })

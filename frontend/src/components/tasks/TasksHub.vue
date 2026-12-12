@@ -1442,8 +1442,8 @@ async function loadCosignNotes() {
   if (!canUseNotesWorkspace.value || cosignLoading.value) return;
   cosignLoading.value = true;
   try {
-    const { data } = await api.get('/me/notes-to-sign', { skipGlobalLoading: true });
-    cosignNotes.value = normalizeCosignQueueItems(data?.notes);
+    const { data } = await api.get('/me/notes-to-sign', { params:{includePlans:true}, skipGlobalLoading: true });
+    cosignNotes.value = [...normalizeCosignQueueItems(data?.notes), ...(data?.plans || [])];
     canSuperviseCosign.value = !!data?.isSupervisor || cosignNotes.value.length > 0;
   } catch {
     cosignNotes.value = [];
@@ -1453,9 +1453,9 @@ async function loadCosignNotes() {
 }
 
 function openCosignNote(note) {
-  if (!note?.clinicalNoteId) return;
+  if (!note?.clinicalNoteId && !note?.treatmentPlanId) return;
   return navigateToNoteAid(router, {
-    noteId: note.clinicalNoteId, agencyId: note.agencyId, launchIntent: 'cosign', quickSignRequested: note.quickSignRequested === true
+    noteId: note.clinicalNoteId, treatmentPlanId:note.treatmentPlanId, agencyId: note.agencyId, launchIntent: 'cosign', quickSignRequested: note.quickSignRequested === true
   }, { organizationSlug: route.params.organizationSlug });
 }
 

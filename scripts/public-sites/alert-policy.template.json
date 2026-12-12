@@ -1,0 +1,15 @@
+{
+  "displayName": "Public website rendering or app-file failure",
+  "documentation": {
+    "content": "A read-only public-page check failed twice. Inspect the linked GitHub Actions report for the affected public URL and required files. Check origin HTML, assets and CDN before recovery; a matching /version.json alone is insufficient. Restore one consistent frontend artifact set. Do not roll back clinical or billing state to fix a website cache problem.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [{
+    "displayName": "Browser or required-asset failure",
+    "conditionMatchedLog": {"filter": "logName=\"projects/PROJECT_ID/logs/public-site-availability\" AND jsonPayload.event=\"public_site_availability\" AND jsonPayload.ok=false"}
+  }],
+  "alertStrategy": {"notificationRateLimit": {"period": "3600s"}, "autoClose": "86400s"},
+  "notificationChannels": ["projects/PROJECT_ID/notificationChannels/CHANNEL_ID"],
+  "enabled": true
+}

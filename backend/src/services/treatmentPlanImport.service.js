@@ -340,6 +340,17 @@ function applyGoalDuration(goal, text) {
   return true;
 }
 
+function calendarCandidate(text) {
+  const value = parseDateLoose(text);
+  const parsed = value && new Date(value + 'T12:00:00Z');
+  return parsed && Number.isFinite(+parsed) && parsed.toISOString().slice(0,10) === value ? value : null;
+}
+
+function calendarCandidates(text) {
+  const tokens = String(text).match(/\b(?:(?:19|20)\d\d-\d{2}-\d{2}|\d{1,2}[\/.-]\d{1,2}[\/.-](?:19|20)\d\d|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+(?:19|20)\d\d)\b/gi);
+  return tokens ? tokens.map(calendarCandidate) : [null];
+}
+
 function finalizeObjective(obj) {
   obj.objectiveText = stripPlanBoilerplateLabels(stripObjectiveHeader(obj.objectiveText));
   const valid = isObjectiveScaleValid(obj.scaleCurrent, obj.scaleTarget);
@@ -479,6 +490,8 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
 
   const lines = raw.split('\n').map((l) => l.trimEnd());
   const effectiveDates = [];
+  const signatureDates = [];
+  const dateWarnings = [];
   const evidence = extractDiagnosisEvidence(rawText);
   const diagnoses = evidence.diagnoses.map(({ code, ...row }) => ({ ...row, icd10Code: code }));
   let dischargePlan = null;
@@ -521,16 +534,18 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
       sourceReviewSchedule = { renewAfterDays: Number(review[1]), flagAfterDays: review[2] ? Number(review[2]) : null };
       continue;
     }
+    if (/^(?:(?:provider|client|guardian|clinician)\s+)?(?:signed\b|signature(?:\s+date)?\s*:|date\s+signed\b)/i.test(trimmed)) {
+      signatureDates.push(...calendarCandidates(trimmed).filter(Boolean));
+      continue;
+    }
     if (/^(?:no effective date or signature has been supplied\b|(?:provider|client|guardian)\s+signature\s*:)/i.test(trimmed)) {
       flushJustification(); flushPresenting(); mode = null;
       continue;
     }
 
-    const dateHeader = trimmed.match(/^(?:effective|plan)\s*date\s*[:\-]?\s*(.*)$/i);
+    const dateHeader = trimmed.match(/^(?:(?:treatment\s+)?plan(?:\s+effective)?|effective)\s*date\s*[:\-]?\s*(.*)$/i);
     if (dateHeader) {
-      const date = parseDateLoose(dateHeader[1]);
-      const parsed = date && new Date(date + 'T12:00:00Z');
-      effectiveDates.push(parsed && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === date ? date : null);
+      effectiveDates.push(...calendarCandidates(dateHeader[1]));
       continue;
     }
 
@@ -662,7 +677,7 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
     }
 
     if (
-      /^(?:objective|obj)\s*\d*(?:\.\d+)?\b/i.test(trimmed)
+      /^(?:objective|obj)\s*\d*(?:\.\d+|[a-z])?\b/i.test(trimmed)
       || /^o\d+(?:\.\d+)?\b/i.test(trimmed)
     ) {
       flushJustification();
@@ -678,7 +693,7 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
       const text = stripPlanBoilerplateLabels(
         stripObjectiveHeader(
           trimmed
-            .replace(/^(?:objective|obj)\s+\d+(?:\.\d+)?\s*[:.\-)\]\s]*/i, '')
+            .replace(/^(?:objective|obj)\s+\d+(?:\.\d+|[a-z])?\s*[:.\-)\]\s]*/i, '')
             .replace(/^o\d+(?:\.\d+)?\s*[:.\-)\]\s]*/i, '')
             .trim() || trimmed
         )
@@ -710,6 +725,12 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
       || /^target\s+date\b/i.test(trimmed)
     ) {
       mode = 'completion';
+      const objective = currentGoal?.objectives.at(-1);
+      if (objective && /^target\s+date\b/i.test(trimmed)) {
+        (objective.targetCandidates ||= []).push(...calendarCandidates(trimmed));
+        mode = 'goals';
+        continue;
+      }
       const rest = trimmed
         .replace(/^estimated\s+completion\s*[:\-]?\s*/i, '')
         .replace(/^projected(?:\s+(?:time\s+to\s+)?completion)?\s*[:\-]?\s*/i, '')
@@ -819,6 +840,17 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
 
   for (const goal of goals) {
     finalizeGoal(goal);
+    for (const [index, objective] of goal.objectives.entries()) {
+      const inline = objective.objectiveText.split(/\btarget\s+date\s*[:\-]?\s*/i).slice(1);
+      const targets = [...new Set([...(objective.targetCandidates || []), ...inline.flatMap(calendarCandidates)])];
+      delete objective.targetCandidates;
+      if (targets.length === 1 && targets[0]) objective.projectedCompletion = targets[0];
+      else if (targets.length) {
+        objective.targetDateNeedsReview = true;
+        dateWarnings.push('Goal ' + (goals.indexOf(goal)+1) + ', objective ' + (index+1)
+        + ' has ambiguous target dates (' + targets.map(day=>day || 'unreadable').join(', ') + '). Choose its target date.');
+      }
+    }
     if (!goal.durationMonths && goal.projectedCompletion && /^\d{4}-\d{2}-\d{2}$/.test(goal.projectedCompletion)) {
       goal.parsedDateHint = goal.parsedDateHint || goal.projectedCompletion;
       goal.projectedCompletion = null;
@@ -834,10 +866,17 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
     diagnoses.findIndex((d) => d.isPrimary)
   );
 
+  const effectiveDate = effectiveDates.length && effectiveDates.every(d => d === effectiveDates[0]) ? effectiveDates[0] : null;
+  if (effectiveDates.length && !effectiveDate) dateWarnings.push('Review the plan effective dates (' +
+    [...new Set(effectiveDates)].map(day=>day || 'unreadable').join(', ') + ') and choose the intended date.');
+  const signatures = [...new Set(signatureDates)];
+  if (effectiveDate && signatures.some(day => day < effectiveDate)) dateWarnings.push('A source signature precedes the plan effective date. Confirm the intended effective date.');
   return {
+    dateReview: {objectiveConflicts:structuredGoals.flatMap((goal,goalIndex)=>goal.objectives.flatMap((obj,objectiveIndex)=>
+      obj.targetDateNeedsReview ? [{goalIndex, objectiveIndex, objectiveText:obj.objectiveText}] : [])), effectiveDates:[...new Set(effectiveDates.filter(Boolean))], signatureDates:signatures, warnings:dateWarnings},
     // Missing source dates stay missing. The review form can offer today's
     // local calendar date without claiming it was read from the source text.
-    effectiveDate: effectiveDates.length && effectiveDates.every(d => d === effectiveDates[0]) ? effectiveDates[0] : null,
+    effectiveDate,
     sourceReviewSchedule,
     unresolved: evidence.unresolved,
     diagnoses: diagnoses.map((d, i) => ({

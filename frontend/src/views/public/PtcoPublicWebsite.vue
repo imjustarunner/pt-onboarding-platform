@@ -96,7 +96,8 @@ import {portalLoginUrlForPublicSite} from '../../utils/publicPortalUrl.js';
 const portalLoginUrl=portalLoginUrlForPublicSite('ptco');
 const route=useRoute(),router=useRouter(),menuOpen=ref(false),page=ref(null),loading=ref(true),error=ref('');
 const section=computed(()=>String(route.params.section||''));
-const activeService=computed(()=>section.value === 'services' ? [...ptcoServices,ptcoFullService].find(service=>service.id===route.params.service) : undefined);
+const serviceId=computed(()=>route.params.service==='people-operations'?'people':route.params.service);
+const activeService=computed(()=>section.value === 'services' ? [...ptcoServices,ptcoFullService].find(service=>service.id===serviceId.value) : undefined);
 const serviceLanding=computed(()=>!section.value || (section.value === 'services' && !route.params.service));
 const knownSection=computed(()=>route.params.service ? Boolean(activeService.value) : ['','about','services','products','conversa','hq','industries','resources','start','contact'].includes(section.value));
 const serviceHero=computed(()=>{

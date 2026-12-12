@@ -118,7 +118,7 @@ export async function diagnosisSetHistory(scope, db = clinicalPool) {
     }
   }
   // Published plan-to-diagnosis links retain each version's own rationale.
-  const [plans] = await db.execute(`SELECT p.id,COALESCE(p.effective_date,DATE(p.created_at)) AS dated,
+  const [plans] = await db.execute(`SELECT p.id,CAST(p.effective_date AS CHAR) AS effective_date,COALESCE(p.effective_date,DATE(p.created_at)) AS dated,
     pd.is_primary,pd.stressor_event_month,d.icd10_code,d.description,pd.justification FROM (
       SELECT p.id,p.effective_date,p.created_at FROM clinical_treatment_plans p WHERE p.agency_id=? AND p.client_id=?
       AND (p.status IN ('active','final','finalized') OR (p.status='superseded' AND p.was_active=1))
@@ -134,11 +134,17 @@ export async function diagnosisSetHistory(scope, db = clinicalPool) {
   }
   const { loadTreatmentPlanIntakeContext } = await import('./treatmentPlanIntakeContext.service.js');
   const intakes = await loadTreatmentPlanIntakeContext(scope, { clinical: db, history: true });
-  const sets = [...chart, ...Array.from(grouped, ([id, rows]) => entry('plan', id, rows[0].dated, rows))];
+  const sets = [...chart, ...Array.from(grouped, ([id, rows]) => ({...entry('plan', id, rows[0].dated, rows), effectiveDate: rows[0].effective_date || null}))];
   for (const intake of intakes) {
     if (!intake.diagnoses.length && !intake.diagnosesExplicitlyCleared) continue;
-    sets.push(entry(intake.sourceIntakeNoteId ? 'signed_intake' : 'approved_import',
-      intake.sourceIntakeNoteId || intake.sourceImportedIntakeId, intake.diagnosisDocumentedAt || intake.diagnosisApprovedAt, intake.diagnoses));
+    const source = intake.sourceIntakeNoteId ? 'signed_intake' : 'approved_import';
+    const id = intake.sourceIntakeNoteId || intake.sourceImportedIntakeId;
+    const details = {serviceDate:intake.serviceDate, approvedAt:stamp(intake.diagnosisApprovedAt)};
+    sets.push({...entry(source, id, intake.diagnosisDocumentedAt || intake.diagnosisApprovedAt, intake.diagnoses),
+      ...details, actorUserId:intake.intakeSignerId});
+    for (const saved of chart) {
+      if (saved.changes?.event?.source === source + ':' + id) Object.assign(saved, {serviceDate:details.serviceDate, intakeApprovedAt:details.approvedAt});
+    }
   }
   const documentKeys=sets.filter(set=>set.source!=='chart').map(set=>set.source+':'+set.id);
   const [uses]=documentKeys.length ? await db.execute(`SELECT source_ref FROM clinical_diagnosis_set_uses WHERE agency_id=? AND client_id=? AND source_ref IN (${documentKeys.map(()=>'?').join(',')}) AND diagnosis_set_id IS NOT NULL`,[...scopeArgs(scope),...documentKeys]) : [[]];

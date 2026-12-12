@@ -112,7 +112,7 @@ export function toApiItem(row) {
     treatmentPlanId: safeInt(payload.treatmentPlanId),
     treatmentPlanPrepared: payload.treatmentPlanPrepared === true,
     clinicalNoteId: row.clinical_note_id != null ? Number(row.clinical_note_id) : null,
-    date: toDateOnly(row.date_of_service),
+    date: row.service_day ?? toDateOnly(row.date_of_service),
     serviceCode: row.service_code || null,
     noteKind: row.note_kind || null,
     timeLabel: row.time_label || null,
@@ -250,7 +250,7 @@ class NoteAidWorkQueueItem {
       await this.purgeExpiredTerminal();
     }
     const [rows] = await pool.execute(
-      `SELECT q.*,d.id AS linked_draft_id,
+      `SELECT q.*,CAST(q.date_of_service AS CHAR) AS service_day,d.id AS linked_draft_id,
          ap.id AS live_appointment_id, ap.start_at AS live_start_at, ap.end_at AS live_end_at,
          ap.status AS live_status, ap.source_timezone AS live_source_timezone, ap.service_code AS live_service_code,
          oe.start_at AS live_office_start_at, oe.end_at AS live_office_end_at, oe.status AS live_office_status, oe.service_code AS live_office_service_code
@@ -283,7 +283,7 @@ class NoteAidWorkQueueItem {
     const uid = safeInt(userId);
     if (!rowId || !uid) return null;
     const [rows] = await executor.execute(
-      `SELECT * FROM note_aid_work_queue_items WHERE id = ? AND user_id = ? LIMIT 1`,
+      `SELECT *,CAST(date_of_service AS CHAR) AS service_day FROM note_aid_work_queue_items WHERE id = ? AND user_id = ? LIMIT 1`,
       [rowId, uid]
     );
     return rows?.[0] ? toApiItem(rows[0]) : null;
@@ -294,7 +294,7 @@ class NoteAidWorkQueueItem {
     const key = clampText(clientKey, 96);
     if (!uid || !key) return null;
     const [rows] = await executor.execute(
-      `SELECT * FROM note_aid_work_queue_items WHERE user_id = ? AND client_key = ? LIMIT 1`,
+      `SELECT *,CAST(date_of_service AS CHAR) AS service_day FROM note_aid_work_queue_items WHERE user_id = ? AND client_key = ? LIMIT 1`,
       [uid, key]
     );
     return rows?.[0] ? toApiItem(rows[0]) : null;
@@ -339,7 +339,8 @@ class NoteAidWorkQueueItem {
       `UPDATE note_aid_work_queue_items
        SET agency_id = ?, client_id = ?, organization_id = ?, office_event_id = ?,
            clinical_session_id = ?, task_id = ?, draft_id = ?, clinical_note_id = ?,
-           date_of_service = ?, service_code = ?, note_kind = ?, time_label = ?,
+           date_of_service = CASE WHEN LEFT(client_key,12) = 'intake_plan_' AND date_of_service IS NOT NULL THEN date_of_service ELSE ? END,
+           service_code = ?, note_kind = ?, time_label = ?,
            status = ?, payload_enc = ?, started_at = ?, completed_at = ?, signed_at = ?
        WHERE id = ? AND user_id = ?`,
       [

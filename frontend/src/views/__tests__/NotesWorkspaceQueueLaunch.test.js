@@ -178,3 +178,30 @@ it('waits for the library before opening an appointment draft on cold entry', as
   expect(state.sessionClinicalSessionId).toBe(261);
   wrapper.unmount();
 });
+
+it('opens and reopens the intake-linked plan without writing the queue or changing its service day', async () => {
+  const plan = {...queued, id:'intake_plan_88', clientKey:'intake_plan_88', clientId:31,
+    sourceIntakeNoteId:88, treatmentPlanId:55, date:'2026-12-09', noteKind:'treatment_plan'};
+  serverItems=[plan];
+  for (let i=0; i<2; i++) {
+    const {wrapper,state}=await workspace({workQueueId:plan.id, agencyId:'7'});
+    expect(state.activeWorkQueueItemId).toBe(plan.id);
+    expect(state.dateOfService).toBe('2026-12-09');
+    expect(state.showPlanImportReview).toBe(true);
+    expect(api.put.mock.calls.filter(([url])=>url==='/clinical-notes/work-queue')).toEqual([]);
+    wrapper.unmount();
+  }
+});
+
+it('opens an assigned treatment plan for review from Tasks without a note signature request', async () => {
+  const baseGet = api.get.getMockImplementation();
+  api.get.mockImplementation((url,opts) => url !== '/me/notes-to-sign' ? baseGet(url,opts) : Promise.resolve({data:{
+    notes:[], isSupervisor:true, plans:[{id:'plan_55', treatmentPlanId:55,agencyId:7,providerId:31}]
+  }}));
+  const {wrapper,state}=await workspace({treatmentPlanId:'55',agencyId:'7',launchIntent:'cosign'});
+  expect(state.supervisorReviewItem).toMatchObject({treatmentPlanId:55,providerId:31});
+  expect(wrapper.findComponent({name:'SupervisionDocumentationPanel'}).props('initialPlanId')).toBe(55);
+  expect(wrapper.findComponent({name:'ClinicalNoteSupervisorReview'}).exists()).toBe(false);
+  expect(api.post).not.toHaveBeenCalled();
+  wrapper.unmount();
+});

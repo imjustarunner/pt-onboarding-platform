@@ -1,5 +1,6 @@
 export const nluPath = section => `/p/nlu${section ? '/'+section : ''}`;
 export const nluHeroes = {
+ services:['Find your next step','Explore our services','Tutoring, counseling, and support that connects both.','Compare our learning and mental health services, explore the details, and choose the right enrollment path for your needs.','family.png'],
  'new-families':['Welcome to Next Level Up','New Family Information','A clear start. Support along the way.','Learn what to prepare, how enrollment works, and how we build a plan with your family.','family.png'],
  home:['Academic support. Emotional support.','Academic Support.\nEmotional Support.','A Program That Bridges Both.','Every student has potential. We connect individualized tutoring, counseling, and cognitive and emotional enrichment — because learning and well-being work best together.','family.png'],
  tutoring:['Academic support for a brighter tomorrow','Tutoring','Build skills. Close gaps. Gain confidence.','Personalized tutoring meets your student where they are. From homework help to foundational skill building, we help make learning feel possible and progress measurable.','learning.png'],

@@ -6,7 +6,7 @@
       <summary>{{ policyOnly ? 'Supervisor diagnosis policy' : embedded ? 'Supporting records and chart diagnosis history' : 'Current diagnoses and justifications' }}</summary>
       <p v-if="loading">Loading diagnosis documentation…</p><p v-if="error" role="alert" class="error">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
       <template v-if="!policyOnly">
-      <p v-if="diagnosisSource">Current source: {{ sourceLabel }} · {{ diagnosisSource.documentedAt }}</p>
+      <p v-if="diagnosisSource">Current source: {{ sourceLabel }} · {{ diagnosisHistoryDates(diagnosisSource) }}</p>
       <p v-if="importWarnings.length" role="status">Administrative or invalid entries were excluded from imported diagnoses. The original documents are retained. Review the diagnosis editor if a correction is needed.</p>
       <p v-if="!embedded">Each diagnosis includes its clinical justification. Open supporting records to document the evidence for that diagnosis.</p>
       <article v-for="diagnosis in diagnoses" :key="diagnosis.id || diagnosis.icd10_code">
@@ -58,6 +58,7 @@
   </section>
 </template>
 <script setup>
+import {diagnosisHistoryDates} from '../../utils/diagnosisHistoryDates.js';
 import ClinicalEventMonth from './ClinicalEventMonth.vue';
 import {computed,ref,watch} from 'vue';
 const props=defineProps({agencyId:{type:[String,Number],required:true},clientId:{type:[String,Number],required:true},providerUserId:{type:[String,Number],default:null},pendingDiagnoses:{type:Array,default:()=>[]},transport:Object,readOnly:Boolean,embedded:Boolean,policyOnly:Boolean});

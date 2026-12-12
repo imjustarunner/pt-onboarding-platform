@@ -1,7 +1,7 @@
 name: Diagnosis editor and treatment-plan signing
 on:
   push:
-    branches: [codex/clinical-diagnosis-plan-signing-20261209]
+    branches: [codex/clinical-diagnosis-plan-signing-20261209, codex/clinical-aqc29-documentation]
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,7 +50,7 @@ jobs:
       - name: Clinical regression suites
         run: |
           for side in backend frontend; do
-            node frontend/node_modules/vitest/vitest.mjs run --config "$side/vitest.diagnosis-editor.config.js" --reporter=default --reporter=json --outputFile="/tmp/$side.json"
+            node frontend/node_modules/vitest/vitest.mjs run --config "$side/vitest.aqc29-clinical.config.js" --reporter=default --reporter=json --outputFile="/tmp/$side.json"
             node -e 'const r=require(process.argv[1]); if (!r.success || !r.numPassedTests || r.numPendingTests || r.numTodoTests) process.exit(1)' "/tmp/$side.json"
           done
           node --test backend/src/services/__tests__/treatmentPlanPrecedence.test.js

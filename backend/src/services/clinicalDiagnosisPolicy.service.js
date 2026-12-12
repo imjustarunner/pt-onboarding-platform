@@ -4,6 +4,7 @@ import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { clientPrimaryCoverage } from './clientPrimaryCoverage.service.js';
 import { deriveCredentialTierForProvider, isClinicalIntern, isFullyLicensedCredentialText, isBachelorsCredentialText } from '../utils/credentialNormalization.js';
+import {unknownIntakeEventCodes, matchesUnknownCodes} from '../../../frontend/src/utils/intakeEventAcknowledgment.js';
 import { ageOnDate, diagnosisAlerts, evaluateDiagnosisRules, normalizeDiagnosisCode, validDiagnosisCode } from './clinicalDiagnosisPolicy.rules.js';
 
 const object = value => { if(value && typeof value==='object')return value;try{return JSON.parse(value || '{}');}catch{return {};}};
@@ -52,7 +53,7 @@ async function providerContext({agencyId,providerUserId,clientId}) {
   const credentialTier=credentialTierFor(provider);
   return {client,provider,credentialTier,supervisorId,nonFAllowed,policy,supervised:!!supervisorId};
 }
-export async function evaluateClientDiagnosisPolicy({agencyId,clientId,providerUserId,serviceCode,dateOfService,diagnosisCodes,diagnoses=null,note=null,progressSignature=false}={}) {
+export async function evaluateClientDiagnosisPolicy({intakeAcknowledgedCodes,agencyId,clientId,providerUserId,serviceCode,dateOfService,diagnosisCodes,diagnoses=null,note=null,progressSignature=false}={}) {
   const metadata=object(note?.metadata_json || note?.metadataJson),context=note?.clinical_version_encounter_context || {};
   const service=String(serviceCode || context.serviceCode || metadata.serviceCode || '').toUpperCase();
   const date=String(dateOfService || context.dateOfService || metadata.dateOfService || new Date().toISOString().slice(0,10)).slice(0,10);
@@ -81,11 +82,14 @@ export async function evaluateClientDiagnosisPolicy({agencyId,clientId,providerU
     const current=chart.find(row=>codeOf(row)===code);
     const justification=record.justification || (index===0 && note ? frozenPrimaryJustification : '');
     const currentReview=current?.review || {evidenceVerified:false};
-    const candidateMonth = String(record.stressorEventMonth ?? record.review?.stressor_event_month
-      ?? currentReview.stressor_event_month ?? '').trim();
+    const acknowledgedAtSignature = !unsigned && Array.isArray(intakeAcknowledgedCodes) && intakeAcknowledgedCodes.includes(code);
+    const candidateMonth = String(record.stressorEventMonth ?? record.stressor_event_month ?? record.review?.stressor_event_month
+      ?? (acknowledgedAtSignature ? '' : currentReview.stressor_event_month) ?? '').trim();
     const month = /^\d{4}-(?:0[1-9]|1[0-2])$/.test(candidateMonth) && candidateMonth <= date.slice(0,7) ? candidateMonth : null;
     const review = {...currentReview,stressor_event_month:month};
-    return {...record,justification,icd10_code:code,is_primary:index===0?1:0,establishedByQualifiedClinician:current?.establishedByQualifiedClinician===true,review,created_at:record.created_at || current?.created_at};
+    // Retain malformed or future input for acknowledgment validation. It must be corrected.
+    const eventMonthForReview = candidateMonth;
+    return {...record,stressorEventMonth:eventMonthForReview,justification,icd10_code:code,is_primary:index===0?1:0,establishedByQualifiedClinician:current?.establishedByQualifiedClinician===true,review,created_at:record.created_at || current?.created_at};
   });
   if(!selected.length)return {ready:false,blockers:['A primary diagnosis with its own clinical justification is required.'],issues:[{code:'diagnosis_primary_required',message:'Add a primary diagnosis and its clinical justification in Diagnoses.',section:'Diagnoses',field:'code'}],warnings:[],alerts:[]};
   const ctx=await providerContext({agencyId,clientId,providerUserId:providerUserId || note?.provider_signed_by_user_id || note?.created_by_user_id});
@@ -95,7 +99,16 @@ export async function evaluateClientDiagnosisPolicy({agencyId,clientId,providerU
   if(!codeOf(selected[0]).startsWith('F')) {
     payerProgram=(await clientPrimaryCoverage({clientId,agencyId,dateOfService:date})).program;
   }
-  return evaluateDiagnosisRules({progressSignature:routineProgress,diagnoses:selected,credentialTier:ctx.credentialTier,supervised:ctx.supervised,nonFAllowed:ctx.nonFAllowed,payerProgram,age:ageOnDate(ctx.client.date_of_birth,date),serviceCode:service,sdohServiceEligible:Array.isArray(ctx.policy.verifiedSdohServiceCodes) ? ctx.policy.verifiedSdohServiceCodes.includes(service) : undefined,asOfDate:date});
+  const result = evaluateDiagnosisRules({progressSignature:routineProgress,diagnoses:selected,credentialTier:ctx.credentialTier,supervised:ctx.supervised,nonFAllowed:ctx.nonFAllowed,payerProgram,age:ageOnDate(ctx.client.date_of_birth,date),serviceCode:service,sdohServiceEligible:Array.isArray(ctx.policy.verifiedSdohServiceCodes) ? ctx.policy.verifiedSdohServiceCodes.includes(service) : undefined,asOfDate:date});
+  if (['90791','90792','H0031'].includes(service) && intakeAcknowledgedCodes?.length) {
+    const missing = unknownIntakeEventCodes(selected);
+    if (!matchesUnknownCodes(intakeAcknowledgedCodes, missing)) throw fail(409,'The diagnosis or event month changed. Review the intake before signing.');
+    result.issues = result.issues.filter(issue => issue.code !== 'adjustment_event_month_required' || !missing.includes(issue.icd10Code));
+    result.blockers = [...new Set(result.issues.map(issue => issue.message))];
+    result.ready = result.blockers.length === 0;
+    result.acknowledgedCodes = missing;
+  }
+  return result;
 }
 export async function assertClientDiagnosisPolicy(args) {
   const result=await evaluateClientDiagnosisPolicy(args);

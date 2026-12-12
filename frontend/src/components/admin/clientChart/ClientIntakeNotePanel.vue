@@ -126,6 +126,7 @@
               <button type="button" class="cdp-btn-primary" :disabled="busy" @click="acceptGuidedDiagnosis">Accept {{ activeDiagnosis.code }}</button>
               <button type="button" class="cdp-btn-soft" @click="reviewStep = ''">Review or edit</button>
             </aside>
+            <IntakeEventWarning v-if="draft.status!=='final' && !isHistoricalView" v-model="unknownAcknowledged" :codes="unknownCodes" />
             <p v-if="diagnosisDisplay.excluded.length" role="status">Administrative payer or invalid entries were excluded from this diagnosis display. The original source is retained. Use the diagnosis amendment to correct the record.</p>
             <p v-if="!activeDiagnosis?.code">No diagnosis is documented in this intake.</p>
             <ul v-else class="cin-diagnoses">
@@ -330,6 +331,7 @@
 </template>
 
 <script setup>
+import IntakeEventWarning from '../../clinical/IntakeEventWarning.vue';
 import ClinicalEventMonth from '../../clinical/ClinicalEventMonth.vue';
 import {reviewedDiagnosisRows} from '../../../utils/diagnosisContent.js';
 import IntakeSectionAmendments from '../../clinical/IntakeSectionAmendments.vue';
@@ -414,6 +416,9 @@ const activeDiagnosis = computed(()=>{const rows=diagnosisDisplay.value.diagnose
 const diagnosisConfirmed = computed(() => draft.value?.diagnosisReviewStatus === 'confirmed'
   || (draft.value?.confirmedDiagnosis?.code && ['confirmed','updated'].includes(draft.value?.diagnosisAction)));
 const eventMonths = ref({});
+const unknownAcknowledged = ref(false);
+const unknownCodes = computed(() => (showDxEdit.value ? [normalizedDxCode(dxEdit.value.code)].filter(isAdjustmentCode) : intakeAdjustmentDiagnoses.value.map(row=>row.code))
+  .filter(code=>!eventMonths.value[code]).sort());
 const normalizedDxCode = code => String(code || '').trim().toUpperCase();
 const isAdjustmentCode = code => /^F43\.2/.test(normalizedDxCode(code));
 const eventMonthLimit = computed(() => (draft.value?.dateOfService || new Date().toISOString()).slice(0, 7));
@@ -425,7 +430,7 @@ const intakeAdjustmentDiagnoses = computed(() => {
 });
 const validEventMonth = month => /^\d{4}-(?:0[1-9]|1[0-2])$/.test(month || '') && month <= eventMonthLimit.value;
 const diagnosisTimingNeedsSave = computed(() => intakeAdjustmentDiagnoses.value.some(row =>
-  !diagnosisConfirmed.value || !validEventMonth(row.stressorEventMonth) || eventMonths.value[row.code] !== row.stressorEventMonth
+  !diagnosisConfirmed.value || (!validEventMonth(row.stressorEventMonth) && !(unknownAcknowledged.value && !row.stressorEventMonth)) || (eventMonths.value[row.code] || '') !== (row.stressorEventMonth || '')
 ));
 const diagnosisPending = computed(() => !!activeDiagnosis.value?.code && !diagnosisConfirmed.value);
 const canFinalize = computed(() => {
@@ -682,7 +687,7 @@ async function confirmDx(action) {
     const codes = action === 'updated'
       ? [normalizedDxCode(dxEdit.value.code)].filter(isAdjustmentCode)
       : intakeAdjustmentDiagnoses.value.map(row => row.code);
-    if (codes.some(code => !validEventMonth(eventMonths.value[code]))) {
+    if (codes.some(code => !validEventMonth(eventMonths.value[code]) && !(unknownAcknowledged.value && !eventMonths.value[code]))) {
       error.value = codes.some(code => eventMonths.value[code] > eventMonthLimit.value)
         ? 'The event month is after this intake. Check the event date and the date of service.'
         : 'Enter the documented precipitating event month and year before confirming the diagnosis.';
@@ -690,7 +695,7 @@ async function confirmDx(action) {
       diagnosisAnchor.value?.querySelector('select[aria-label="Event month"]')?.focus();
       return;
     }
-    const body = { action, ...(codes.length ? {
+    const body = { action, ...(unknownAcknowledged.value ? {acknowledgedEventMonths:unknownCodes.value} : {}), ...(codes.length ? {
       stressorEventMonths: Object.fromEntries(codes.map(code => [code, eventMonths.value[code]]))
     } : {}) };
     if (action === 'updated') {
@@ -721,6 +726,7 @@ async function finalize() {
   error.value = '';
   try {
     const r = await api.post(`/clients/${id}/intake-note/${draftId}/finalize`, {
+      ...(unknownAcknowledged.value ? {acknowledgedEventMonths:unknownCodes.value} : {}),
       sourceReview: { fingerprint: draft.value?.sourceReview?.fingerprint, allSectionsReviewed: sourceCompared.value,
         sourceCompared: sourceCompared.value, unsupportedClaimsRemoved: sourceCompared.value, appointmentReviewed: appointmentReviewed.value,
         clinicalSessionId: Number(selectedClinicalSessionId.value) || null }
@@ -824,6 +830,7 @@ function appointmentLabel(option) {
   const when = Number.isFinite(date.getTime()) ? date.toLocaleString(undefined, { timeZone: option.timeZone, timeZoneName: 'short' }) : 'Time unavailable';
   return `${when} · ${option.serviceCode} · ${option.appointmentId ? `Appointment #${option.appointmentId}` : `Event #${option.officeEventId}`}`;
 }
+watch(()=>JSON.stringify([draft.value?.id,unknownCodes.value,draft.value?.sourceReview?.fingerprint]),()=>{unknownAcknowledged.value=false;});
 watch(() => draft.value?.sourceReview?.fingerprint, () => {
   sourceCompared.value = false; appointmentReviewed.value = false;
 });
