@@ -168,6 +168,9 @@ try {
     CREATE TABLE family_receivables(id INT PRIMARY KEY,agency_id INT,client_id INT,source_key VARCHAR(100),status VARCHAR(16),amount_cents INT,source_type VARCHAR(32));
     CREATE TABLE family_receivable_allocations(receivable_id INT,amount_cents INT,paid_cents INT);
     CREATE TABLE client_billing_readiness(agency_id INT,client_id INT,coverage_mode VARCHAR(20));
+    ALTER TABLE clients ADD primary_insurer_name VARCHAR(80);
+    UPDATE clients SET primary_insurer_name='Self Pay' WHERE id=204;
+    INSERT INTO client_billing_readiness VALUES(2,204,'unknown');
     CREATE TABLE client_billing_account_events(agency_id INT,client_id INT,id INT,action VARCHAR(40),created_at DATETIME);
     CREATE TABLE appointment_billing(appointment_id INT,responsible_client_id INT,settlement_mode VARCHAR(20),amount_cents INT,payment_status VARCHAR(20));
     INSERT INTO family_receivables VALUES(911,2,202,'2','open',6500,'clinical_self_pay');
@@ -184,6 +187,7 @@ try {
   assert.equal(linked.length,1);assert.equal(linked[0].source,'TherapyNotes');
   assert.deepEqual(linked[0].claims.sort(),['Claim SYN-A · Synthetic Primary','Claim SYN-B · Synthetic Secondary (secondary)']);
   assert(preview.rows.find(r=>r.sessionId===2).claims.some(c=>c.includes('Self-pay balance #911 · open · $55.00 outstanding')));
+  assert(preview.rows.find(r=>r.sessionId===4).claims.includes('Current self-pay setting · no posted service balance'));
   assert(preview.rows.find(r=>r.importRow===10).claims.includes('TherapyNotes claim TN-SYN'));
   assert(!JSON.stringify(preview).includes('NEVER-DISPLAY'));
   const limited=await payrollPostServices(main,90,false,deps);
