@@ -1,3 +1,4 @@
+import { assertChargeableFunding } from '../clientSelfPayFunding.service.js';
 import {missedNote,completeMissedSessionDocumentation} from '../nonbillableNoteCompletion.service.js';
 import pool from '../../config/database.js';
 import ClinicalNoteDraft from '../../models/ClinicalNoteDraft.model.js';
@@ -114,7 +115,6 @@ export async function requireAttendanceProvider(agencyId, providerUserId, db = p
 // Exact amount comes from signed, staff-verified benefit terms, never a browser,
 // gross fee schedule, eligibility guess, or claim billed charge.
 export async function attendanceCopayTerms(session, db = pool) {
-  const {assertChargeableFunding}=await import('./serviceCharges.js');
   await assertChargeableFunding(session,db);
   await assertClinicalWorkActive({ clinical_session_id: session.id, appointment_id: session.appointment_id }, { db });
   const agencyId = session.agency_id, clientId = session.client_id;
@@ -286,7 +286,6 @@ export async function assertAttendanceCopay(receivable, db = pool) {
   const [[decision]] = await db.execute('SELECT * FROM family_copay_attendance WHERE agency_id=? AND clinical_session_id=? FOR UPDATE', [receivable.agency_id, sessionId]);
   if (decision?.attendance !== 'occurred') throw billingError(409, 'This session has not been confirmed as occurring.');
   const session = await sessionFor(receivable.agency_id, sessionId);
-  const {assertChargeableFunding}=await import('./serviceCharges.js');
   await assertChargeableFunding(session,db);
   assertOccurrence(session);
   if (Number(session.client_id) !== Number(receivable.client_id) || Number(session.provider_user_id) !== Number(decision.provider_user_id)) throw billingError(409, 'The session changed. Billing review is required.');

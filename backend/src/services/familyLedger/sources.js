@@ -1,3 +1,4 @@
+import { assertChargeableFunding } from '../clientSelfPayFunding.service.js';
 import { encryptFamilyBilling } from '../familyBillingEncryption.service.js';
 import { insuranceFingerprint } from './readiness.js';
 import { auditBilling } from '../familyBillingPolicy.service.js';
@@ -46,7 +47,6 @@ export async function setClaimResponsibility({agencyId,claimId,clientId,amountCe
     const finalZero = verificationBasis === 'era' && input.amountCents === 0;
     await db.execute('SELECT id FROM clients WHERE id=? AND agency_id=? FOR UPDATE',[input.clientId,agencyId]);
     if(input.amountCents>0){
-      const {assertChargeableFunding}=await import('./serviceCharges.js');
       await assertChargeableFunding(claims[0],db);
     }
     // A same-day attendance copay and the later claim/ERA are one balance.

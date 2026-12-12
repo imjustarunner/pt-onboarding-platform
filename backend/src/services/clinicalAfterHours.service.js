@@ -1,4 +1,4 @@
-import {clientSelfPayFunding} from './clientSelfPayFunding.service.js';
+export { savedClinicalFunding } from './clientSelfPayFunding.service.js';
 import pool from '../config/database.js';
 import {createHash} from 'node:crypto';
 import {evaluate99051Schedule,canonicalAfterHoursAddons,clinicalScheduleInstant,AFTER_HOURS_POLICY_VERSION,LEGACY_AFTER_HOURS_POLICY_VERSION} from '../utils/clinicalAfterHoursPolicy.js';
@@ -130,13 +130,6 @@ export async function reviewClaim99051Policy({claim,note,session,lines,billing},
   // requires the persisted server binding created by the reviewed draft workflow.
   if(!binding)return {decision:null,blockers:[]};
   return {decision,blockers:[]};
-}
-
-export async function savedClinicalFunding(session,{database=pool}={}) {
-  if(session?.scheduled_start_at && (await clientSelfPayFunding(session.agency_id,session.client_id,session.scheduled_start_at,database)).proBono) return {settlement_mode:'pro_bono'};
-  if(!session?.appointment_id)return null;
-  const [[billing]]=await database.execute('SELECT b.* FROM appointment_billing b JOIN appointments a ON a.id=b.appointment_id WHERE a.id=? AND a.agency_id=? AND a.provider_user_id=? LIMIT 1',[session.appointment_id,session.agency_id,session.provider_user_id]);
-  return billing||null;
 }
 
 export function assertNoAutomaticProBonoClaim({session,noteMetadata,billing}) {

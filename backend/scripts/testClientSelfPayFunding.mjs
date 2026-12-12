@@ -11,8 +11,8 @@ await admin.query('CREATE DATABASE '+schema);
 const db=await mysql.createConnection({socketPath,user:'root',database:schema,multipleStatements:true});
 try {
   const {effectiveClientRates,snapshotServiceTerms}=await import('../src/services/familyLedger/serviceRates.js');
-  const {assertTermVisit,assertChargeableFunding,assertNoInsuranceClaim}=await import('../src/services/familyLedger/serviceCharges.js');
-  const {clientSelfPayFunding}=await import('../src/services/clientSelfPayFunding.service.js');
+  const {assertTermVisit,assertNoInsuranceClaim}=await import('../src/services/familyLedger/serviceCharges.js');
+  const {clientSelfPayFunding,assertChargeableFunding}=await import('../src/services/clientSelfPayFunding.service.js');
   await db.query(`CREATE TABLE clients (id INT,agency_id INT,billing_insurance_payload JSON,paper_packet_demo_candidate_enc TEXT,source VARCHAR(30),onboarding_docs_json JSON);
     CREATE TABLE agency_medical_service_codes (agency_id INT,service_code VARCHAR(30),is_active INT);
     CREATE TABLE medical_fee_schedule_rates (id INT,owner_key VARCHAR(50),mode VARCHAR(20),record_type VARCHAR(20),scope_key VARCHAR(50),service_code VARCHAR(30),rate_cents INT,rate_unit VARCHAR(12));

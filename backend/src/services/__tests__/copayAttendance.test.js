@@ -21,7 +21,7 @@ const session={id:30,agency_id:2,client_id:12,provider_user_id:45,office_event_i
 const term={clientId:12,serviceCode:'90834',paymentBasis:'copay',priceBasis:'visit',units:1,totalCents:2500,effectiveFrom:'2026-01-01',effectiveThrough:'2026-12-31'};
 beforeEach(()=>{
  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-01-20T17:00:00Z'));
- vi.clearAllMocks();m.events=[];m.decisions=new Map();m.consent=true;m.terms=[term];m.enabled=true;m.pendingPayment=false;
+ vi.clearAllMocks();m.proBono=false;m.events=[];m.decisions=new Map();m.consent=true;m.terms=[term];m.enabled=true;m.pendingPayment=false;
  m.insurance.mockResolvedValue({primary:{memberId:'synthetic',insurerName:'Commercial'}});
  m.readiness.mockResolvedValue({setup_status:'ready',collection_policy:'verified_copay',automatic_from:'2026-01-01'});
  m.coverage.mockResolvedValue();m.currentTerms.mockResolvedValue();m.testAccount.mockResolvedValue(false);
@@ -58,6 +58,8 @@ beforeEach(()=>{
   if(sql.startsWith('UPDATE family_copay_attendance')||sql.startsWith('UPDATE family_receivables'))return [{affectedRows:1}];
   if(sql.startsWith('SELECT p.id FROM family_ledger_payments'))return [m.pendingPayment?[{id:10}]:[]];
   if(sql.startsWith('SELECT clinical_session_id FROM family_copay_attendance'))return [[...m.decisions].filter(([,row])=>row.attendance==='did_not_occur').map(([id])=>({clinical_session_id:id}))];
+  if(sql.includes('SELECT id,action FROM client_billing_account_events'))return [m.proBono?[{id:54,action:'self_pay_pro_bono'}]:[]];
+  if(sql.includes('FROM appointment_billing b JOIN appointments'))return [[]];
   if(sql.startsWith('SELECT timezone'))return [[{timezone:'America/Denver'}]];
   if(sql.startsWith('SELECT id FROM appointments'))return [[{id:70}]];
   if(sql.startsWith('DELETE FROM family_copay_attendance')){m.decisions.delete(Number(args[1]));return [{affectedRows:1}];}
@@ -68,6 +70,11 @@ beforeEach(()=>{
 });
 afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks();});
 describe('attendance collection boundary',()=>{
+ it('waives the attendance copay for a pro bono clinical visit',async()=>{
+  m.proBono=true;
+  await expect(attendanceCopayTerms(session)).rejects.toThrow(/Pro bono care has no client charge/);
+  expect(m.pay).not.toHaveBeenCalled();
+ });
  it('refuses future, missing, and impossible session end times',()=>{
   const now=new Date('2026-01-20T15:59:59Z');
   for(const end of [null,'garbage','2026-01-20T14:00:00Z','2026-01-20T16:00:00Z'])expect(()=>assertSessionEnded({...session,scheduled_end_at:end},now)).toThrow();
