@@ -264,6 +264,26 @@ export async function resolveClaimModifiers({ agencyId, payerId, providerUserId,
   return resolveModifiersFromEntries({ agencyId, serviceCode, payerId: payerId || null, providerUserId: providerUserId || null, credentialKey: key, entries: latestFeeEntries(rows) });
 }
 
+/** Configured practice prices eligible for explicit self-pay service terms. */
+export async function practicePatientFeeRates(agencyId, db = pool) {
+  const [codes, rates, legacy] = await Promise.all([
+    db.execute('SELECT service_code FROM agency_medical_service_codes WHERE agency_id=? AND is_active=1',[agencyId]),
+    ledgerRows(agencyId,db), legacyRows(agencyId,'self_pay',{main:db})
+  ]);
+  const entries=latestFeeEntries(rates), result=[];
+  for (const row of codes[0]) {
+    const serviceCode=normalizeFeeCode(row.service_code);
+    const rate=resolveFeeFromEntries({agencyId,mode:'self_pay',scope:'practice',serviceCode,entries,
+      legacy:legacyFeeContext(legacy,{mode:'self_pay',serviceCode})});
+    // A platform starter or another practice's price is not an agreed practice price.
+    if (rate.rateCents > 0 && ['practice','legacy_practice','legacy_catalog'].includes(rate.source)) {
+      result.push({serviceCode,amountCents:rate.rateCents,priceBasis:rate.rateUnit==='session'?'visit':rate.rateUnit,
+        revision:rate.rateRevisionId || 0,rateSource:'Practice fee schedule'});
+    }
+  }
+  return result;
+}
+
 /** Batched self-pay display for existing service editors/public profile consumers.
  * Services without an active canonical code stay with their existing nonclinical
  * rate system (for example tutoring's format/subject tiers). */

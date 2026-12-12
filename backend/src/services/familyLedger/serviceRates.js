@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { practicePatientFeeRates } from '../feeSchedule.service.js';
+import { clientSelfPayFunding } from '../clientSelfPayFunding.service.js';
 import pool from '../../config/database.js';
 import { billingError, positiveId, auditBilling } from '../familyBillingPolicy.service.js';
 import { readClientInsurance } from '../clientInsurance.service.js';
@@ -24,6 +27,19 @@ export async function listClientServiceRates(agencyId, clientId, db = pool) {
   const [rows] = await db.execute('SELECT service_code AS serviceCode,amount_cents AS amountCents,price_basis AS priceBasis,revision FROM client_patient_service_rates WHERE agency_id=? AND client_id=? ORDER BY service_code', [positiveId(agencyId), positiveId(clientId)]);
   return rows;
 }
+export async function effectiveClientRates(agencyId, clientId, db = pool) {
+  const [practice, agreed, overrides] = await Promise.all([
+    practicePatientFeeRates(agencyId,db), listServiceRates(agencyId,db), listClientServiceRates(agencyId,clientId,db)
+  ]);
+  const byCode=new Map();
+  for(const rate of [...practice,...agreed.map(r=>({...r,rateSource:'Practice service price'})),
+    ...overrides.map(r=>({...r,rateSource:'Client override'}))]) {
+    const version=createHash('sha256').update(JSON.stringify([Number(agencyId),Number(clientId),rate.serviceCode,
+      rate.rateSource,rate.revision,rate.amountCents,rate.priceBasis])).digest('hex');
+    byCode.set(rate.serviceCode,{...rate,rateVersion:version});
+  }
+  return [...byCode.values()].sort((a,b)=>a.serviceCode.localeCompare(b.serviceCode));
+}
 export async function saveServiceRate({ agencyId, serviceCode: code, amountCents, priceBasis, revision = 0, reason, actorUserId }) {
   code = serviceCode(code);
   const amount = amountCents === null ? null : cents(amountCents);
@@ -44,7 +60,7 @@ export async function saveServiceRate({ agencyId, serviceCode: code, amountCents
 // never trusted for self-pay, and estimates never become collectible balances here.
 export async function snapshotServiceTerms({ agencyId, clientIds, serviceTerms = [] }, db = pool) {
   if (!Array.isArray(serviceTerms) || serviceTerms.length > 30) throw billingError(400, 'Select at most 30 service terms');
-  const rates = serviceTerms.length ? await listServiceRates(agencyId, db) : [];
+  const perClient = new Map();
   const seen = new Set(), result = [];
   for (const input of serviceTerms) {
     const clientId = positiveId(input.clientId), code = serviceCode(input.serviceCode);
@@ -55,17 +71,29 @@ export async function snapshotServiceTerms({ agencyId, clientIds, serviceTerms =
     if (hasMedicaidCoverage(insurance)) throw billingError(409, 'Do not assign patient service charges to Medicaid-protected care');
     if (input.paymentBasis === 'self_pay' && (insurance?.primary?.memberId || insurance?.secondary?.memberId)) throw billingError(409, 'Resolve recorded coverage before assigning self-pay terms');
     if (input.paymentBasis === 'copay' && (!insurance?.primary?.memberId || insurance?.secondary)) throw billingError(409, 'Verify primary benefits; secondary coverage requires final payer responsibility review');
-    const rate = input.paymentBasis === 'self_pay'
-      ? (await listClientServiceRates(agencyId, clientId, db)).find(r => r.serviceCode === code)
-      : rates.find(r => r.serviceCode === code);
-    if (input.paymentBasis === 'self_pay' && rate?.amountCents == null) throw billingError(409, `Enter this client’s explicit self-pay override for ${code} in Account → Billing & insurance first`);
-    if (input.paymentBasis === 'self_pay' && Number(input.rateRevision) !== Number(rate.revision)) throw billingError(409, 'The service price changed. Refresh and review it before creating the task.');
+    let rate;
+    if(input.paymentBasis === 'self_pay'){
+      if ((await clientSelfPayFunding(agencyId,clientId,null,db)).proBono) throw billingError(409,'Pro bono care has no client charge.');
+      if(!perClient.has(clientId)) perClient.set(clientId,await effectiveClientRates(agencyId,clientId,db));
+      rate=perClient.get(clientId).find(r=>r.serviceCode===code);
+      if(!(rate?.amountCents>0)) throw billingError(409,'Set a practice price or client override for this service before requesting payment terms.');
+      const current=input.rateVersion ? input.rateVersion===rate.rateVersion :
+        rate.rateSource==='Client override' && Number(input.rateRevision)===Number(rate.revision);
+      if(!current) throw billingError(409,'The service price changed. Refresh and review it before creating the task.');
+    }
     if (!String(input.evidence || '').trim()) throw billingError(400, 'Document the agreed self-pay terms or verified copay benefit');
     const amount = input.paymentBasis === 'self_pay' ? Number(rate.amountCents) : cents(input.amountCents);
     const basis = input.paymentBasis === 'self_pay' ? rate.priceBasis : 'visit';
     const units = input.paymentBasis === 'copay' ? 1 : Number(input.units || 1);
+    let totalCents;
+    if(basis==='hour'){
+      const minutes=Number(input.minutes);
+      if(!Number.isSafeInteger(minutes)||minutes<1||minutes>1440) throw billingError(400,'Enter the authorized minutes for this hourly service.');
+      totalCents=cents(Math.round(amount*minutes/60));
+    } else totalCents=serviceTotal(amount,basis,units);
     result.push({ clientId, serviceCode: code, paymentBasis: input.paymentBasis, amountCents: amount,
-      priceBasis: basis, units, totalCents: serviceTotal(amount,basis,units),
+      priceBasis: basis, units: basis==='hour'?1:units, totalCents, ...(basis==='hour'?{minutes:Number(input.minutes)}:{}),
+      ...(rate?{rateSource:rate.rateSource,rateVersion:rate.rateVersion}:{}),
       effectiveFrom: dateOnly(input.effectiveFrom), effectiveThrough: dateOnly(input.effectiveThrough),
       rateRevision: input.paymentBasis === 'self_pay' ? rate.revision : null,
       insuranceFingerprint: insuranceFingerprint(insurance), evidence: String(input.evidence).trim().slice(0,2000) });

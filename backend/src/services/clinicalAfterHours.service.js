@@ -1,3 +1,4 @@
+import {clientSelfPayFunding} from './clientSelfPayFunding.service.js';
 import pool from '../config/database.js';
 import {createHash} from 'node:crypto';
 import {evaluate99051Schedule,canonicalAfterHoursAddons,clinicalScheduleInstant,AFTER_HOURS_POLICY_VERSION,LEGACY_AFTER_HOURS_POLICY_VERSION} from '../utils/clinicalAfterHoursPolicy.js';
@@ -113,6 +114,8 @@ export async function deriveApproved99051Decision({note,session,billing},overrid
 /** Recomputed by prepareClaimReview, including its final call under transmission
  * locks. Historic claim amounts and signed clinical metadata are never changed. */
 export async function reviewClaim99051Policy({claim,note,session,lines,billing},overrides={}) {
+  if(billing?.settlement_mode==='pro_bono' || billing?.settlementMode==='pro_bono')
+    return {decision:null,blockers:['This visit is pro bono. Review its funding before submitting an insurance claim.']};
   const binding=parse(claim?.metadata_json)?.scheduleDerived99051;
   const actual=addonCount(lines),metadata=parse(note?.metadata_json)||{};
   const expected=(Array.isArray(metadata.billingAddons)?metadata.billingAddons:[]).filter(addon=>code(addon.code||addon.serviceCode||addon.service_code)==='99051');
@@ -130,6 +133,7 @@ export async function reviewClaim99051Policy({claim,note,session,lines,billing},
 }
 
 export async function savedClinicalFunding(session,{database=pool}={}) {
+  if(session?.scheduled_start_at && (await clientSelfPayFunding(session.agency_id,session.client_id,session.scheduled_start_at,database)).proBono) return {settlement_mode:'pro_bono'};
   if(!session?.appointment_id)return null;
   const [[billing]]=await database.execute('SELECT b.* FROM appointment_billing b JOIN appointments a ON a.id=b.appointment_id WHERE a.id=? AND a.agency_id=? AND a.provider_user_id=? LIMIT 1',[session.appointment_id,session.agency_id,session.provider_user_id]);
   return billing||null;
