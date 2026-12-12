@@ -21,12 +21,12 @@ beforeAll(async()=>{
   'CREATE TABLE support_tickets(id INT PRIMARY KEY,agency_id INT,school_organization_id INT,claimed_by_user_id INT,status VARCHAR(20),priority VARCHAR(20),created_at DATETIME,updated_at DATETIME)',
   'CREATE TABLE support_ticket_messages(id INT PRIMARY KEY,ticket_id INT,created_at DATETIME)',
   'CREATE TABLE clinical_sessions(id INT PRIMARY KEY,agency_id INT,appointment_id INT)',
-  'CREATE TABLE clinical_notes(id INT PRIMARY KEY,clinical_session_id INT,is_deleted INT DEFAULT 0,provider_signed_at DATETIME)',
+  'CREATE TABLE clinical_notes(id INT PRIMARY KEY,clinical_session_id INT,note_type VARCHAR(64) NULL,is_deleted INT DEFAULT 0,provider_signed_at DATETIME)',
   'CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50))',
   'CREATE TABLE user_activity_log(id INT PRIMARY KEY,agency_id INT,user_id INT,created_at DATETIME,action_type VARCHAR(80),metadata JSON)',
   "INSERT INTO agencies VALUES(2,'QA school B'),(9,'QA school A')",
   "INSERT INTO clinical_sessions VALUES(1,2,17),(2,9,18),(3,2,19)",
-  "INSERT INTO clinical_notes VALUES(1,1,0,'2027-01-01'),(2,2,1,'2027-01-01'),(3,3,0,NULL)",
+  "INSERT INTO clinical_notes(id,clinical_session_id,is_deleted,provider_signed_at) VALUES(1,1,0,'2027-01-01'),(2,2,1,'2027-01-01'),(3,3,0,NULL)",
   "INSERT INTO users VALUES(7,'Synthetic','Staff'),(8,'Synthetic','Updater')",
   `INSERT INTO user_activity_log VALUES(1,2,7,'2027-01-01','appointment_created',JSON_OBJECT('appointmentId',17,'before',JSON_OBJECT('startAt','original','privateNarrative','exclude'),'after',JSON_OBJECT('startAt','corrected','privateNarrative','exclude'))),(2,9,8,'2027-01-02','appointment_updated',JSON_OBJECT('appointmentId',17,'patch',JSON_OBJECT('roomId',99)))`
  ])await state.db.query(sql);

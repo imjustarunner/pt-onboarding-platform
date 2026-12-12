@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
+vi.mock('../../config/database.js', () => ({ onTableWrite: vi.fn(), default: { execute: vi.fn() } }));
 vi.mock('../familyBillingPolicy.service.js', async original => ({
   ...await original(),
   requireBillingLink:vi.fn(),
