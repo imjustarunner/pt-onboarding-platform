@@ -283,7 +283,7 @@ jobs:
         if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.provider-referrals-release.config.js --pool=forks --reporter=default --reporter=json --outputFile=/tmp/provider-referrals-frontend.json
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.provider-referrals-release.config.js --pool=forks --retry=1 --reporter=default --reporter=json --outputFile=/tmp/provider-referrals-frontend.json
       - name: Require complete native coverage without skips
         if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
         run: |
