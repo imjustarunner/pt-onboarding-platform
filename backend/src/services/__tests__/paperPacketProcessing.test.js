@@ -233,7 +233,7 @@ it('blocks unauthorized school-staff ROI grants server-side when ROI is missing 
  expect(deps.staff.setAccessState).toHaveBeenCalledWith(expect.objectContaining({schoolStaffUserId:99,nextState:'packet'}));
  expect(client.roi_expires_at).toBeUndefined();
 
- // 3. Complete enrollment with outstanding ROI -> enrollmentCompletedAt set, authorizationCompletedAt null, no markSignatures/acknowledgeRoi/signatureSourceDocumentId
+ // 3. Complete enrollment with outstanding ROI -> enrollmentCompletedAt set, authorizationCompletedAt null, verified disclosure recorded independently (paperRoiSignedDate: null), no acknowledgeRoi/signatureSourceDocumentId
  const completed = await completePaperProcessing({
    clientId:4,actorId:8,signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,sendInvitations:false
  },deps);
@@ -249,7 +249,10 @@ it('blocks unauthorized school-staff ROI grants server-side when ROI is missing 
    roiAuthorized:false,
    schoolStaffGrantsPermitted:false
  });
- expect(deps.markSignatures).not.toHaveBeenCalled();
+ expect(deps.markSignatures).toHaveBeenCalledWith(expect.objectContaining({
+   clientId:4,
+   paperRoiSignedDate:null
+ }));
  expect(deps.acknowledgeRoi).not.toHaveBeenCalled();
 });
 
@@ -284,6 +287,10 @@ it('supports declined optional school ROI with verified disclosure while strictl
    disclosureAuthorized:true,
    schoolStaffGrantsPermitted:false
  });
+ expect(deps.markSignatures).toHaveBeenCalledWith(expect.objectContaining({
+   clientId:4,
+   paperRoiSignedDate:null
+ }));
  expect(deps.acknowledgeRoi).not.toHaveBeenCalled();
 });
 

@@ -398,8 +398,14 @@ async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirm
       state.roiAuthorizationVerified = roiVerified;
       state.disclosureAuthorizationVerified = disclosureVerified;
 
-      if (roiVerified && disclosureVerified) {
-        await deps.markSignatures({clientId:client.id,actorUserId:actorId,packetVersionLabel:state.consentReview?.versionLabel||vision.detected_version_label,packetLocale:state.consentReview?.locale||'en',paperRoiSignedDate:state.consentReview?.roi?.signedDate||null});
+      if (disclosureVerified) {
+        await deps.markSignatures({
+          clientId: client.id,
+          actorUserId: actorId,
+          packetVersionLabel: state.consentReview?.versionLabel || vision.detected_version_label,
+          packetLocale: state.consentReview?.locale || 'en',
+          paperRoiSignedDate: roiVerified ? (state.consentReview?.roi?.signedDate || null) : null
+        });
       }
       await deps.markDocuments({clientId:client.id,actorUserId:actorId,items:[{key:'roi',status:roiVerified ? 'present' : (roiDeclined ? 'declined' : 'missing')}]});
       if (roiVerified) {
