@@ -10,6 +10,7 @@ import {
 import {
   QA_AUDITOR_AGENCY_ID,
   QA_AUDITOR_ROLE,
+  detectCrossAgencyResponseLeak,
   normalizeRequestPath,
   qaAuditorAgencyScopeMatches,
   qaAuditorCapabilities,
@@ -181,9 +182,34 @@ export function createQaAuditorBoundary({
     };
   }
 
+  function installResponseLeakGuard(req, res) {
+    if (res.__qaAuditorResponseGuarded || typeof res.json !== 'function') return;
+    res.__qaAuditorResponseGuarded = true;
+    const originalJson = res.json.bind(res);
+    res.json = function guardedJson(payload) {
+      res.set?.('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.set?.('Pragma', 'no-cache');
+      res.set?.('Referrer-Policy', 'no-referrer');
+      const check = detectCrossAgencyResponseLeak(payload, QA_AUDITOR_AGENCY_ID);
+      if (check.leaked) {
+        return res.status(403), originalJson({
+          error: {
+            code: 'QA_AUDITOR_AGENCY_ISOLATION',
+            message: 'Response blocked: cross-agency record detected outside AuricWell QA Demo (Agency ID 450).',
+            readOnly: true,
+            qaAuditor: true
+          }
+        });
+      }
+      return originalJson(payload);
+    };
+  }
+
   async function enforce(req, res, next, identity, { interceptIdentity = true, verifyResources = true } = {}) {
     bind(req, identity);
-    res.set?.('Cache-Control', 'no-store');
+    res.set?.('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set?.('Pragma', 'no-cache');
+    res.set?.('Referrer-Policy', 'no-referrer');
 
     const path = normalizeRequestPath(req.originalUrl || req.path);
     const decision = qaAuditorRoutePolicy(req.method, path, {
@@ -243,6 +269,7 @@ export function createQaAuditorBoundary({
 
     if (decision.kind === 'read' || decision.kind === 'shell') {
       pinReadOnlyAgency450Query(req);
+      installResponseLeakGuard(req, res);
       if (verifyResources) {
         const scopeCheck = await verifyResource(req);
         if (!scopeCheck?.ok) {

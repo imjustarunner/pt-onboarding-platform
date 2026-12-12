@@ -26,6 +26,7 @@ describe('QA Auditor administration & Agency 450 synthetic hygiene', () => {
     const report = await verifyAgency450SyntheticHygiene(db);
     expect(report.verified).toBe(true);
     expect(report.clean).toBe(true);
+    expect(report.checks).toHaveLength(8);
     expect(report.checks.every((c) => c.passed)).toBe(true);
   });
 

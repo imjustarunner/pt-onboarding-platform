@@ -11,6 +11,73 @@ const defaultClinicalDb = async () => (await import('../config/clinicalDatabase.
 
 const LAST_USED_THROTTLE_MS = 60_000;
 const _lastUsedTouchCache = new Map();
+const RUNTIME_HYGIENE_TTL_MS = process.env.NODE_ENV === 'test' ? 0 : 60_000;
+let _runtimeHygieneCache = null;
+
+export function invalidateQaAuditorRuntimeHygieneCache() {
+  _runtimeHygieneCache = null;
+}
+
+/**
+ * Lightweight runtime synthetic-hygiene check so Agency 450 protection does not rely
+ * solely on the qaSandbox.syntheticOnly feature flag if data changes after provisioning.
+ */
+export async function checkAgency450RuntimeHygiene({ db } = {}) {
+  const executor = db || await defaultDb();
+  const useCache = !db && RUNTIME_HYGIENE_TTL_MS > 0;
+  if (useCache && _runtimeHygieneCache && _runtimeHygieneCache.expiresAt > Date.now()) {
+    return _runtimeHygieneCache.result;
+  }
+
+  const safeCount = async (sql, params = []) => {
+    try {
+      const [[r]] = await executor.execute(sql, params);
+      return Number(r?.cnt || 0);
+    } catch (err) {
+      if (isKnownMissingSchema(err)) return 0;
+      throw err;
+    }
+  };
+
+  const [realStaffCount, crossAgencyClients] = await Promise.all([
+    safeCount(
+      `SELECT COUNT(DISTINCT u.id) AS cnt
+       FROM user_agencies ua
+       JOIN users u ON u.id = ua.user_id
+       WHERE ua.agency_id = ?
+         AND COALESCE(ua.is_active, 1) = 1
+         AND COALESCE(u.is_demo, 0) = 0
+         AND COALESCE(u.is_qa_auditor, 0) = 0
+         AND LOWER(COALESCE(u.role, '')) NOT IN ('super_admin', 'qa_auditor')
+         AND COALESCE(u.is_archived, 0) = 0`,
+      [QA_AUDITOR_AGENCY_ID]
+    ),
+    safeCount(
+      `SELECT COUNT(DISTINCT c.id) AS cnt
+       FROM clients c
+       JOIN client_agency_assignments ca ON ca.client_id = c.id
+         AND ca.agency_id <> ?
+         AND COALESCE(ca.is_active, 1) = 1
+       WHERE c.agency_id = ?`,
+      [QA_AUDITOR_AGENCY_ID, QA_AUDITOR_AGENCY_ID]
+    )
+  ]);
+
+  const clean = realStaffCount === 0 && crossAgencyClients === 0;
+  const result = {
+    clean,
+    reason: clean
+      ? null
+      : (realStaffCount > 0
+          ? 'Agency 450 contains non-synthetic staff records; QA Auditor access is suspended.'
+          : 'Agency 450 contains cross-agency client assignments; QA Auditor access is suspended.')
+  };
+
+  if (useCache) {
+    _runtimeHygieneCache = { result, expiresAt: Date.now() + RUNTIME_HYGIENE_TTL_MS };
+  }
+  return result;
+}
 
 function isKnownMissingSchema(err) {
   return ['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'].includes(err?.code);
@@ -107,6 +174,8 @@ export async function loadQaAuditorIdentity(userId, { db } = {}) {
     && !isArchivedFlag(agency.is_archived)
     && isAuricwellQaAgency(agency);
 
+  const runtimeHygiene = agencyVerified ? await checkAgency450RuntimeHygiene({ db: executor }) : { clean: false, reason: null };
+
   const expiresAt = row.expires_at ? new Date(row.expires_at) : null;
   const isExpired = !!(expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt.getTime() <= Date.now());
   const isRevoked = row.qa_status === 'revoked' || !!row.revoked_at;
@@ -121,6 +190,7 @@ export async function loadQaAuditorIdentity(userId, { db } = {}) {
     && !isExpired
     && userActive
     && agencyVerified
+    && runtimeHygiene.clean
   );
 
   let unavailableReason = null;
@@ -129,6 +199,7 @@ export async function loadQaAuditorIdentity(userId, { db } = {}) {
     else if (isRevoked) unavailableReason = 'QA Auditor access has been revoked.';
     else if (isExpired || row.qa_status === 'expired') unavailableReason = 'QA Auditor access has expired.';
     else if (!agencyVerified) unavailableReason = 'AuricWell QA Demo (Agency 450) synthetic boundary verification failed.';
+    else if (!runtimeHygiene.clean) unavailableReason = runtimeHygiene.reason || 'Agency 450 synthetic hygiene verification failed.';
     else unavailableReason = 'QA Auditor account is inactive.';
   }
 
@@ -268,12 +339,16 @@ export async function verifyQaAuditorResourceScope(req, { db, clinicalDb } = {})
     [/^\/api\/assessment-deliverables\/clients\/([1-9]\d*)(?:\/|$)/, 'clients'],
     [/^\/api\/(?:auricwell-preview\/portal|portal-admin)\/clients\/([1-9]\d*)(?:\/|$)/, 'clients'],
     [/^\/api\/auricwell-preview\/my-clients\/([1-9]\d*)(?:\/|$)/, 'clients'],
+    [/^\/api\/clinical-document-requests\/clients\/([1-9]\d*)(?:\/|$)/, 'clients'],
+    [/^\/api\/messages\/thread\/[1-9]\d*\/([1-9]\d*)$/, 'clients'],
     [/^\/api\/clinical-notes\/drafts\/([1-9]\d*)(?:\/|$)/, 'clinical_note_drafts'],
     [/^\/api\/appointments\/([1-9]\d*)(?:\/|$)/, 'appointments'],
     [/^\/api\/payroll\/periods\/([1-9]\d*)(?:\/|$)/, 'payroll_periods'],
     [/^\/api\/support-tickets\/([1-9]\d*)(?:\/|$)/, 'support_tickets'],
     [/^\/api\/clinical-forms\/([1-9]\d*)(?:\/|$)/, 'clinical_form_records'],
     [/^\/api\/offices\/([1-9]\d*)(?:\/|$)/, 'office_locations'],
+    [/^\/api\/office-schedule\/locations\/([1-9]\d*)(?:\/|$)/, 'office_locations'],
+    [/^\/api\/notifications\/([1-9]\d*)(?:\/|$)/, 'notifications'],
     [/^\/api\/tasks\/([1-9]\d*)(?:\/|$)/, 'tasks']
   ];
 
@@ -329,7 +404,10 @@ export async function verifyQaAuditorResourceScope(req, { db, clinicalDb } = {})
     /^\/api\/clients\/for-user\/([1-9]\d*)$/,
     /^\/api\/payroll\/users\/([1-9]\d*)(?:\/|$)/,
     /^\/api\/payroll\/periods\/[1-9]\d*\/actual-hours\/([1-9]\d*)$/,
-    /^\/api\/medical-billing\/providers\/([1-9]\d*)(?:\/|$)/
+    /^\/api\/medical-billing\/providers\/([1-9]\d*)(?:\/|$)/,
+    /^\/api\/supervisor-assignments\/(?:supervisor|supervisee)\/([1-9]\d*)(?:\/|$)/,
+    /^\/api\/availability\/providers\/([1-9]\d*)(?:\/|$)/,
+    /^\/api\/messages\/thread\/([1-9]\d*)\/[1-9]\d*$/
   ];
   const referencedUserIds = new Set();
   for (const pattern of userIdPaths) {

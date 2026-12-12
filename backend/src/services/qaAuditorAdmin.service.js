@@ -132,7 +132,51 @@ export async function verifyAgency450SyntheticHygiene(db = pool) {
     count: crossAgencyClientCount
   });
 
-  // 4. Payroll summaries in Agency 450 referencing non-demo users
+  // 4. Guardians linked to Agency 450 clients must be synthetic and not linked to non-450 clients
+  const crossAgencyGuardianCount = await safeCount(
+    `SELECT COUNT(DISTINCT cg.guardian_user_id) AS cnt
+     FROM client_guardians cg
+     JOIN clients c450 ON c450.id = cg.client_id AND c450.agency_id = ?
+     JOIN users u ON u.id = cg.guardian_user_id
+     WHERE COALESCE(u.is_demo, 0) = 0
+        OR EXISTS (
+          SELECT 1 FROM client_guardians cg_other
+          JOIN clients c_other ON c_other.id = cg_other.client_id
+          WHERE cg_other.guardian_user_id = cg.guardian_user_id
+            AND c_other.agency_id <> ?
+        )`,
+    [QA_AUDITOR_AGENCY_ID, QA_AUDITOR_AGENCY_ID]
+  );
+  checks.push({
+    key: 'no_real_or_cross_agency_guardians',
+    label: 'Guardians linked to Agency 450 clients are synthetic and isolated from other agencies',
+    passed: crossAgencyGuardianCount === 0,
+    count: crossAgencyGuardianCount
+  });
+
+  // 5. Documents & insurance cards in Agency 450 must reference only Agency 450 clients
+  const crossAgencyDocCount = await safeCount(
+    `SELECT COUNT(*) AS cnt
+     FROM client_phi_documents d
+     JOIN clients c ON c.id = d.client_id
+     WHERE d.agency_id = ? AND c.agency_id <> ?`,
+    [QA_AUDITOR_AGENCY_ID, QA_AUDITOR_AGENCY_ID]
+  );
+  const crossAgencyInsuranceCardCount = await safeCount(
+    `SELECT COUNT(*) AS cnt
+     FROM client_insurance_cards ic
+     JOIN clients c ON c.id = ic.client_id
+     WHERE ic.agency_id = ? AND c.agency_id <> ?`,
+    [QA_AUDITOR_AGENCY_ID, QA_AUDITOR_AGENCY_ID]
+  );
+  checks.push({
+    key: 'no_cross_agency_documents_or_insurance_cards',
+    label: 'Agency 450 documents and insurance cards reference only Agency 450 synthetic clients',
+    passed: (crossAgencyDocCount + crossAgencyInsuranceCardCount) === 0,
+    count: crossAgencyDocCount + crossAgencyInsuranceCardCount
+  });
+
+  // 6. Payroll summaries & import rows in Agency 450 referencing non-demo users
   const nonDemoPayrollCount = await safeCount(
     `SELECT COUNT(DISTINCT ps.user_id) AS cnt
      FROM payroll_summaries ps
@@ -142,11 +186,46 @@ export async function verifyAgency450SyntheticHygiene(db = pool) {
        AND COALESCE(u.is_demo, 0) = 0`,
     [QA_AUDITOR_AGENCY_ID]
   );
+  const nonDemoPayrollImportCount = await safeCount(
+    `SELECT COUNT(DISTINCT pir.user_id) AS cnt
+     FROM payroll_import_rows pir
+     JOIN payroll_periods pp ON pp.id = pir.payroll_period_id
+     JOIN users u ON u.id = pir.user_id
+     WHERE pp.agency_id = ?
+       AND pir.user_id IS NOT NULL
+       AND COALESCE(u.is_demo, 0) = 0`,
+    [QA_AUDITOR_AGENCY_ID]
+  );
   checks.push({
     key: 'no_real_employee_payroll_fixtures',
-    label: 'Agency 450 payroll fixtures reference only synthetic demo users',
-    passed: nonDemoPayrollCount === 0,
-    count: nonDemoPayrollCount
+    label: 'Agency 450 payroll summaries and import rows reference only synthetic demo users',
+    passed: (nonDemoPayrollCount + nonDemoPayrollImportCount) === 0,
+    count: nonDemoPayrollCount + nonDemoPayrollImportCount
+  });
+
+  // 7. Communications & shared resources (support tickets / document shares) in Agency 450
+  const crossAgencyTicketCount = await safeCount(
+    `SELECT COUNT(*) AS cnt
+     FROM support_tickets st
+     JOIN clients c ON c.id = st.client_id
+     WHERE st.agency_id = ? AND c.agency_id <> ?`,
+    [QA_AUDITOR_AGENCY_ID, QA_AUDITOR_AGENCY_ID]
+  );
+  const crossAgencyCommCount = await safeCount(
+    `SELECT COUNT(*) AS cnt
+     FROM user_communications uc
+     JOIN users u ON u.id = uc.user_id
+     WHERE uc.agency_id = ?
+       AND COALESCE(u.is_demo, 0) = 0
+       AND COALESCE(u.is_qa_auditor, 0) = 0
+       AND LOWER(COALESCE(u.role, '')) <> 'super_admin'`,
+    [QA_AUDITOR_AGENCY_ID]
+  );
+  checks.push({
+    key: 'no_cross_agency_communications_or_shared_resources',
+    label: 'Agency 450 communications and shared resources contain no real staff or cross-agency clients',
+    passed: (crossAgencyTicketCount + crossAgencyCommCount) === 0,
+    count: crossAgencyTicketCount + crossAgencyCommCount
   });
 
   const clean = checks.every((c) => c.passed);

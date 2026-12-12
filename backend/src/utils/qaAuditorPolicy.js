@@ -1,14 +1,15 @@
 /**
- * AuricWell QA Auditor — Default-Deny Read-Only Policy
+ * AuricWell QA Auditor — Strict Default-Deny Read-Only Policy
  *
  * Strictly confines dedicated external QA Auditor accounts to:
  *  - AuricWell QA Demo (Agency ID 450, slug 'auricwell-qa-demo', qaSandbox.syntheticOnly === true)
- *  - Explicitly allow-listed GET/HEAD read routes across clinical, billing, payroll,
- *    scheduling, and communications inspection domains
- *  - Session lifecycle POST routes only (login/identify/logout/session-lock)
+ *  - Explicitly verified read-only GET/HEAD routes across clinical, billing, payroll,
+ *    scheduling, and communications inspection domains (no broad wildcard catch-alls)
+ *  - Session lifecycle POST routes only (login/identify/logout/session-lock/heartbeat)
  *
- * All writes, exports, downloads, credentials/infrastructure/platform routes,
- * impersonation/test-account switching, and cross-agency queries are hard-denied.
+ * All writes, binary downloads/exports/PDFs, kiosk/external integration token endpoints,
+ * credentials/infrastructure/platform routes, impersonation/test-account switching,
+ * and cross-agency queries are hard-denied.
  */
 
 export const QA_AUDITOR_ROLE = 'qa_auditor';
@@ -115,22 +116,39 @@ const HARD_DENY_PATTERNS = [
   /\/record-pdf$/i,
   /\/pdf$/i,
   /\/download(?:\/|$)/i,
+  /\/attachments\/[1-9]\d*(?:\/|$)/i,
+  /\/filed-files(?:\/|$)/i,
+  /\/documents\/[1-9]\d*\/view$/i,
+  /\/medical-history\/[1-9]\d*\/view$/i,
+  /\/school-roi-documents\/[1-9]\d*\/view$/i,
+  /\/kiosk-(?:users|access|assignments)(?:\/|$)/i,
+  /\/rtc-token$/i,
+  /\/external-lookup$/i,
+  /\/ehr-sync-health$/i,
+  /\/debug-events$/i,
+  /^\/api\/uploads(?:\/|$)/i,
+  /^\/api\/phi-documents(?:\/|$)/i,
   /^\/api\/auth\/(?:test-accounts|demo-)/i,
   /^\/api\/(?:admin-actions|platform|email-settings|email-senders|security-evidence|privacy-review|hiring|contracts|evaluations|employee-relations|user-accounts|approved-employees|assistant-|codex-assistant|noteworthy|plotline|summit-stats|schoolcarebridge|strava|garmin|bulk-import|bulk-client-upload|bulk-school-upload|billing-reports|executive-report|platform-revenue|directory|provider-search|qa-auditor-accounts)(?:\/|$)/i,
   /^\/api\/users(?:\/|$)/i // handled separately for /me, /me/agencies, and /:ownId/preferences
 ];
 
-// Read-only GET allowlist grouped by scope.
+// Explicitly verified shell/chrome read-only GET endpoints (no open wildcards).
 const SHELL_READ_PATTERNS = [
   /^\/api\/agencies\/450(?:\/(?:branding|settings|departments|schools|feature-flags|summary|overview))?$/,
-  /^\/api\/(?:branding-templates|platform-branding|icons|logos|fonts)(?:\/|$)/,
+  /^\/api\/branding-templates(?:\/[1-9]\d*)?$/,
+  /^\/api\/platform-branding$/,
+  /^\/api\/icons\/[1-9]\d*$/,
+  /^\/api\/logos\/[1-9]\d*$/,
+  /^\/api\/fonts\/(?:public|families)$/,
   /^\/api\/auricwell-preview(?:\/(?:context|providers|workspace-scope|agenda|directory|my-clients(?:\/[1-9]\d*(?:\/preview)?)?|tasks|notifications|toasts\/active))?$/,
   /^\/api\/me\/notes-to-sign(?:\/count)?$/,
-  /^\/api\/client-settings(?:\/|$)/,
-  /^\/api\/provider-settings(?:\/|$)/,
-  /^\/api\/task-types(?:\/|$)/
+  /^\/api\/client-settings$/,
+  /^\/api\/provider-settings$/,
+  /^\/api\/task-types$/
 ];
 
+// Explicitly verified read-only GET endpoints grouped by inspection scope.
 const SCOPED_READ_PATTERNS = {
   clinical: [
     /^\/api\/clients(?:\/(?:onboarding-queue|provider-onboarding-queue|inactive|archived|name-duplicates|duplicates))?$/,
@@ -138,45 +156,45 @@ const SCOPED_READ_PATTERNS = {
     /^\/api\/clients\/[1-9]\d*(?:\/(?:demographics|demographic-updates|clinical-responses|care-overview|overview-essentials|chart-setup|chart-types|chart-appointments|program-participation|provider-assignments|affiliations|agency-affiliations|guardians|relationships|contacts|history|paperwork-history|document-status|onboarding-checklist|checklist-evidence|notes|daily-notes|intake-note(?:\/[1-9]\d*\/amendments)?|agency-intake|lifecycle-history|service-enrollments(?:\/[1-9]\d*\/return-requests)?|disclosure|client-alerts(?:\/pending)?|operational-status|account-support(?:\/insurance)?|insurance-card|coverage-readiness|care-billing-summary|care-insurance-labels|after-hours-self-pay|admin-note|quick-view-tasks|linked-charts|access-log|records-copy-blocks|termination-workflow(?:\/[1-9]\d*\/note)?|termination-notes\/[1-9]\d*|termination-providers|enrollment-followup|closure-review|paper-packet-documents|paper-packet-processing(?:\/(?:duplicates|history))?|school-roi-access|chart-import\/(?:drafts(?:\/[a-z0-9_-]+)?|records|payer-readiness|medical-history|responsible-billing-contact|contacts\/preview)))?$/i,
     /^\/api\/clinical-notes\/(?:context|programs|recent|work-queue|termination-outcomes|termination-treatment-history|appointment-alerts|contact-documentation(?:\/(?:email|secure)\/[1-9]\d*)?|drafts\/[1-9]\d*\/(?:review|history(?:\/[1-9]\d*)?|appointment)|clients\/[1-9]\d*\/(?:confidential-entries(?:\/[1-9]\d*)?|enrollment-sections))$/,
     /^\/api\/clinical-data\/(?:sessions\/[1-9]\d*\/artifacts|diagnosis-review(?:\/list\/[^/]+)?)$/,
-    /^\/api\/medical-billing\/(?:clients\/[1-9]\d*\/(?:clinical-context|chart|treatment-plans|mse-history|provider-treatment-plans|diagnoses|notes|encounters|objective-ratings)|treatment-plans(?:\/authoring-context|\/[1-9]\d*(?:\/(?:approval|goal-progress))?)?|treatment-frequencies|notes(?:\/review-work|\/[1-9]\d*(?:\/versions(?:\/[1-9]\d*)?)?)?|diagnoses\/review|providers\/[1-9]\d*\/diagnosis-policy|service-reference\/[^/]+|service-code-eligibility|agencies\/450\/treatment-plan-renewal|screening-sessions\/[1-9]\d*\/(?:review|documents))$/,
+    /^\/api\/medical-billing\/(?:clients\/[1-9]\d*\/(?:clinical-context|chart|treatment-plans|mse-history|provider-treatment-plans|diagnoses|notes|encounters|objective-ratings)|treatment-plans(?:\/authoring-context|\/[1-9]\d*(?:\/(?:approval|goal-progress))?)?|treatment-frequencies|notes(?:\/review-work|\/[1-9]\d*(?:\/versions(?:\/[1-9]\d*)?)?)?|diagnoses\/review|providers\/[1-9]\d*\/diagnosis-policy|service-reference\/[a-z0-9_-]+|service-code-eligibility|agencies\/450\/treatment-plan-renewal|screening-sessions\/[1-9]\d*\/(?:review|documents))$/i,
     /^\/api\/outcome-measures\/(?:catalog|clients\/[1-9]\d*)$/,
     /^\/api\/assessment-deliverables\/clients\/[1-9]\d*$/,
     /^\/api\/clinical-forms(?:\/template|\/[1-9]\d*)?$/,
     /^\/api\/note-aid\/(?:catalog|tools)$/,
-    /^\/api\/supervisor-assignments(?:\/|$)/,
+    /^\/api\/supervisor-assignments\/(?:agency\/450|supervisor\/[1-9]\d*|supervisee\/[1-9]\d*(?:\/history)?)$/,
     /^\/api\/tasks(?:\/[1-9]\d*)?$/
   ],
   billing: [
     /^\/api\/medical-billing\/(?:status|workspace(?:\/(?:dashboard-summary|transactions|insurance-verification))?|planned-services|payer-setup-requests|billing-rules|service-supervisors|supervised-payer-policies|supervised-provider-readiness|service-fees|service-locations|service-codes|config|provider-rollout|eligibility-automation|payer-eft(?:\/[1-9]\d*\/history)?|fee-schedule\/canonical|sessions\/[1-9]\d*\/appointment-billing|clients\/[1-9]\d*\/(?:insurance|coordination-of-benefits(?:\/payers)?|insurance-discovery(?:\/[1-9]\d*)?|documentation-readiness|coverage)|claims(?:\/undrafted-notes|\/[1-9]\d*(?:\/(?:primary-proof|secondary-review|external-remittance))?)?|claimmd\/(?:claims\/[1-9]\d*\/(?:review|history|service-changes|draft)|remittances(?:\/[1-9]\d*)?|payers|billing-offices|enrollments)|encounters(?:\/[1-9]\d*)?)$/,
-    /^\/api\/billing-policy(?:\/|$)/
+    /^\/api\/billing-policy$/
   ],
   payroll: [
     /^\/api\/payroll\/(?:periods(?:\/unpaid-drafts-report|\/[1-9]\d*(?:\/(?:staging|runs|runs-side-by-side|imports|raw-audit|carryover\/preview|correction-review|correction-resolutions|post\/preview|auricwell-service-report|auricwell-sessions|school-support-review|actual-hours\/[1-9]\d*|manual-pay-lines|todos|compliance-digest|adjustments|wizard-progress|report-email|reports\/[a-z0-9-]+))?)?|import-rows\/[1-9]\d*\/audit-notes|rates|rate-cards|rate-templates(?:\/[1-9]\d*)?|service-code-rules|excess-compensation-rules|mileage-rates|mileage-claims|mileage-annual-summary|medcancel-policy|medcancel-claims|holiday-pay-policy|percentage-pay-policy|holidays|reimbursement-claims|company-card-expenses|expenses|time-claims(?:\/[1-9]\d*(?:\/meeting-attendance)?)?|event-time-submissions|holiday-bonus-claims|pto-policy|pto-accounts|pto-requests|supervision-policy|supervision-accounts|supervision-sheet|compensation-levels|pay-system\/(?:status|rates|assignments)|agency-users|schedule-settings|pending-submissions-summary|other-rate-titles|event-type-rate-maps|office-locations|agency-schools|indirect-service-types(?:\/assigned-users)?|meeting-attendance|users\/[1-9]\d*\/(?:periods|compensation-level|current-tier|pto-account|pto-balances|salary-positions|recurring-payments|assigned-schools|assigned-offices|log-time-duties))$/
   ],
   scheduling: [
-    /^\/api\/appointments(?:\/(?:booking-jobs(?:\/[^/]+)?|booking-access|booking-rollout|waiver-reviews|staff-alerts|cancellation-operations|replacement-slots\/[1-9]\d*|[1-9]\d*(?:\/(?:office-reservations|staff-tools|reschedule|change(?:\/(?:school-support|replacement-options|cancellation-options|cancellations\/[^/]+))?|replacement-history|no-show-review|timeline|communications\/[1-9]\d*\/email|notification-plan|pending-update|guardian-requests))?))?$/,
-    /^\/api\/office-schedule(?:\/|$)/,
-    /^\/api\/offices(?:\/|$)/,
-    /^\/api\/office-review(?:\/|$)/,
-    /^\/api\/availability(?:\/|$)/,
-    /^\/api\/provider-scheduling(?:\/|$)/,
-    /^\/api\/schedule-block-assignments(?:\/|$)/,
-    /^\/api\/schedule-hold-reasons(?:\/|$)/
+    /^\/api\/appointments(?:\/(?:booking-jobs(?:\/[a-z0-9_-]+)?|booking-access|booking-rollout|waiver-reviews|staff-alerts|cancellation-operations|replacement-slots\/[1-9]\d*|[1-9]\d*(?:\/(?:office-reservations|staff-tools|reschedule|change(?:\/(?:school-support|replacement-options|cancellation-options|cancellations\/[a-z0-9_-]+))?|replacement-history|no-show-review|timeline|communications\/[1-9]\d*\/email|notification-plan|pending-update|guardian-requests))?))?$/i,
+    /^\/api\/office-schedule\/(?:locations(?:\/[1-9]\d*(?:\/(?:rooms|providers|availability|weekly-grid|assignment-options))?)?|booking-metadata|booking-locations|booking-requests\/(?:pending|[1-9]\d*\/context)|requests\/pending|approvals|scheduling-policies|usage-reviews|provider-schedule-list|admin\/(?:pending-queue-summary|pending-intake-requests|slot-conflicts|schedule-audit|coverage-flags))$/,
+    /^\/api\/offices(?:\/archived|\/[1-9]\d*(?:\/(?:rooms|room-types))?)?$/,
+    /^\/api\/office-review\/me\/summary$/,
+    /^\/api\/availability\/(?:providers\/[1-9]\d*\/(?:week|services|workspace|virtual-working-hours|school-weekdays|enrollment-waitlist)|admin\/(?:providers|office-requests|school-requests|provider-availability-dashboard|public-appointment-requests|enrollment-waitlist|pending-counts|intake-cards))$/,
+    /^\/api\/provider-scheduling\/(?:providers|assignments|report)$/,
+    /^\/api\/schedule-block-assignments$/,
+    /^\/api\/schedule-hold-reasons$/
   ],
   communications: [
     /^\/api\/clients\/[1-9]\d*\/(?:communications(?:\/(?:conversations\/[a-z0-9_-]+|email\/[1-9]\d*\/body))?|notification-history|secure-messages(?:\/[1-9]\d*)?|sms-audit|reminder-text-consent|renewals|updates(?:\/catalog)?)$/i,
-    /^\/api\/clinical-document-requests(?:\/|$)/,
+    /^\/api\/clinical-document-requests\/clients\/[1-9]\d*(?:\/related)?$/,
     /^\/api\/(?:auricwell-preview\/portal|portal-admin)\/clients\/[1-9]\d*\/accounts(?:\/[1-9]\d*\/(?:read|activity))?$/,
-    /^\/api\/enrollment-portal(?:\/|$)/,
-    /^\/api\/enrollment-foundations(?:\/|$)/,
-    /^\/api\/intake-links(?:\/|$)/,
+    /^\/api\/enrollment-portal\/status$/,
+    /^\/api\/enrollment-foundations$/,
+    /^\/api\/intake-links(?:\/[1-9]\d*)?$/,
     /^\/api\/communications\/(?:pending-count|categories|pending|[1-9]\d*\/detail|qa-email-inbox(?:\/[1-9]\d*)?)$/,
-    /^\/api\/notifications(?:\/|$)/,
-    /^\/api\/support-tickets(?:\/(?:mine|client-thread|client-tickets|count|metrics|assignees|[1-9]\d*(?:\/(?:messages|actions|response-plan|attachments|client-assigned-providers|email-receipts\/[1-9]\d*\/preview))?))?$/,
+    /^\/api\/notifications(?:\/(?:counts|feed|sms-logs|[1-9]\d*\/detail))?$/,
+    /^\/api\/support-tickets(?:\/(?:mine|client-thread|client-tickets|count|metrics|assignees|[1-9]\d*(?:\/(?:messages|actions|response-plan|client-assigned-providers|email-receipts\/[1-9]\d*\/preview))?))?$/,
     /^\/api\/secure-session-comments\/(?:today|history|badges|appointments\/[1-9]\d*)$/,
     /^\/api\/secure-family-sharing-notice$/,
-    /^\/api\/messages(?:\/|$)/,
-    /^\/api\/client-updates(?:\/|$)/
+    /^\/api\/messages\/(?:dashboard-summary|threads|care-thread|recent|thread\/[1-9]\d*\/[1-9]\d*)$/,
+    /^\/api\/client-updates$/
   ]
 };
 
@@ -237,7 +255,7 @@ export function qaAuditorRoutePolicy(method, rawPath, { ownUserId = null, scopes
     }
   }
 
-  // Hard deny exports, PDFs, downloads, platform/credentials/impersonation/global directory routes.
+  // Hard deny exports, PDFs, downloads, attachments, kiosk/RTC/platform/credentials/impersonation/global directories.
   if (HARD_DENY_PATTERNS.some((rx) => rx.test(path))) {
     return {
       allowed: false,
@@ -331,6 +349,46 @@ export function qaAuditorAgencyScopeMatches(req, expectedAgencyId = QA_AUDITOR_A
   };
 
   return [req.query, req.body, req.params].every((container) => inspect(container));
+}
+
+/**
+ * Response-level cross-agency leakage detector.
+ * Scans a serialized/object response payload for any record carrying an explicit
+ * agency_id or agencyId belonging to an agency other than Agency 450.
+ * Returns { leaked: true, foreignAgencyId } if any cross-agency record is found.
+ */
+export function detectCrossAgencyResponseLeak(payload, expectedAgencyId = QA_AUDITOR_AGENCY_ID) {
+  const expected = Number(expectedAgencyId);
+  let visited = 0;
+  const MAX_NODES = 10_000;
+  const MAX_DEPTH = 16;
+
+  function scan(node, depth = 0) {
+    if (node == null || typeof node !== 'object' || depth > MAX_DEPTH || ++visited > MAX_NODES) {
+      return null;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = scan(item, depth + 1);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    for (const [key, val] of Object.entries(node)) {
+      if ((key === 'agency_id' || key === 'agencyId') && val != null && val !== '') {
+        const num = Number(val);
+        if (Number.isSafeInteger(num) && num > 0 && num !== expected) {
+          return { leaked: true, foreignAgencyId: num, field: key };
+        }
+      } else if (val && typeof val === 'object') {
+        const hit = scan(val, depth + 1);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  return scan(payload) || { leaked: false };
 }
 
 /**

@@ -3,11 +3,13 @@ import { createQaAuditorBoundary } from '../qaAuditorBoundary.middleware.js';
 import {
   QA_AUDITOR_AGENCY_ID,
   QA_AUDITOR_ROLE,
+  detectCrossAgencyResponseLeak,
   qaAuditorCapabilities,
   qaAuditorRoutePolicy,
   qaAuditorAgencyScopeMatches
 } from '../../utils/qaAuditorPolicy.js';
 import { verifyQaAuditorResourceScope } from '../../services/qaAuditorIdentity.service.js';
+import { sanitizeRequestBody } from '../../utils/sanitizeRequest.js';
 
 function makeIdentity(overrides = {}) {
   return {
@@ -127,11 +129,11 @@ describe('QA Auditor policy & boundary middleware', () => {
       ['payroll', '/api/payroll/periods/77/post/preview'],
       ['payroll', '/api/payroll/periods/77/auricwell-sessions'],
       ['scheduling', '/api/appointments'],
-      ['scheduling', '/api/office-schedule'],
-      ['scheduling', '/api/office-review'],
+      ['scheduling', '/api/office-schedule/locations'],
+      ['scheduling', '/api/office-review/me/summary'],
       ['communications', '/api/clients/101/communications'],
       ['communications', '/api/clients/101/reminder-text-consent'],
-      ['communications', '/api/clinical-document-requests'],
+      ['communications', '/api/clinical-document-requests/clients/101'],
       ['communications', '/api/support-tickets']
     ])('permits authorized %s GET route %s and pins agencyId=450 & readOnly=1', async (scope, url) => {
       const req = {
@@ -357,6 +359,78 @@ describe('QA Auditor policy & boundary middleware', () => {
         { db: mainDb, clinicalDb: mainDb }
       );
       expect(realEmployeeDenied.ok).toBe(false);
+    });
+  });
+
+  describe('Hardened allowlist, response leak guard, and setup token redaction', () => {
+    it('denies attachments, binary document views, kiosk credentials, debug logs, and external integration tokens', () => {
+      const blocked = [
+        '/api/clients/100/attachments/55',
+        '/api/clients/100/filed-files',
+        '/api/clients/100/documents/12/view',
+        '/api/clients/100/medical-history/9/view',
+        '/api/school-roi-documents/4/view',
+        '/api/uploads/private-file.pdf',
+        '/api/phi-documents/19',
+        '/api/office-schedule/kiosk-users',
+        '/api/office-schedule/kiosk-access',
+        '/api/video-meetings/10/rtc-token',
+        '/api/clinical-notes/external-lookup',
+        '/api/clinical-notes/ehr-sync-health',
+        '/api/clinical-notes/debug-events',
+        '/api/payroll/10/export',
+        '/api/clients/100/record-pdf'
+      ];
+      for (const p of blocked) {
+        const res = qaAuditorRoutePolicy('GET', p);
+        expect(res.allowed, `expected ${p} to be denied`).toBe(false);
+      }
+    });
+
+    it('detects cross-agency records in nested JSON responses and blocks them in middleware res.json', async () => {
+      expect(detectCrossAgencyResponseLeak({
+        agencyId: 450,
+        items: [{ id: 1, agency_id: 450 }, { id: 2, agencyId: 450 }]
+      }, 450)).toEqual({ leaked: false });
+
+      const leak = detectCrossAgencyResponseLeak({
+        agencyId: 450,
+        nested: { records: [{ id: 9, agency_id: 1 }] }
+      }, 450);
+      expect(leak.leaked).toBe(true);
+      expect(leak.foreignAgencyId).toBe(1);
+
+      const req = {
+        method: 'GET',
+        originalUrl: '/api/clients?agencyId=450',
+        path: '/api/clients',
+        headers: { authorization: 'Bearer auditor-jwt' },
+        query: { agencyId: '450' },
+        params: {},
+        body: {},
+        user: { id: 9001, role: 'qa_auditor' }
+      };
+      const res = makeRes();
+      const next = vi.fn();
+      await boundary.authenticated(req, res, next);
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(res.headers['Cache-Control']).toContain('no-store');
+      expect(res.headers['Referrer-Policy']).toBe('no-referrer');
+
+      // Simulate controller accidentally returning a foreign agency record
+      res.json({ items: [{ id: 99, agency_id: 2, name: 'Real Production Client' }] });
+      expect(res.statusCode).toBe(403);
+      expect(res.body?.error?.code).toBe('QA_AUDITOR_AGENCY_ISOLATION');
+    });
+
+    it('redacts setupToken and setupPath in sanitizeRequestBody', () => {
+      const sanitized = sanitizeRequestBody({
+        email: 'qa@example.com',
+        setupToken: 'raw-secret-token',
+        setupPath: '/initial-setup/raw-secret-token'
+      });
+      expect(sanitized.setupToken).toBe('[REDACTED]');
+      expect(sanitized.setupPath).toBe('[REDACTED]');
     });
   });
 });

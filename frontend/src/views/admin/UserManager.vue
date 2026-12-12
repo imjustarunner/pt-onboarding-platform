@@ -41,8 +41,18 @@
           class="btn btn-secondary"
           @click="identityReviewMode = 'tests'"
         >Show Tests</button>
+        <button
+          v-if="!isSscSstcTenant && user?.role === 'super_admin'"
+          type="button"
+          class="btn btn-secondary"
+          :aria-pressed="showQaAuditorsSection"
+          data-testid="toggle-qa-auditors-section"
+          @click="showQaAuditorsSection = !showQaAuditorsSection"
+        >{{ showQaAuditorsSection ? 'Hide QA Auditors' : 'QA Auditors' }}</button>
       </div>
     </div>
+
+    <QaAuditorAccountsPanel v-if="showQaAuditorsSection && user?.role === 'super_admin'" />
     
     <!-- Only show full loading screen on first load (no data yet) -->
     <div v-if="loading && users.length === 0" class="loading">Loading users…</div>
@@ -1772,6 +1782,7 @@
 <script setup>
 import { isAgencyOrganization } from '../../utils/agencyOrganization.js';
 import BusinessCardsDialog from '../../components/admin/BusinessCardsDialog.vue';
+import QaAuditorAccountsPanel from '../../components/admin/account/QaAuditorAccountsPanel.vue';
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
@@ -1947,6 +1958,7 @@ const rosterProfileBase = computed(() => {
 const statusSort = ref('ACTIVE_EMPLOYEE');
 const agencySort = ref('');
 const showBusinessCards = ref(false);
+const showQaAuditorsSection = ref(false);
 watch([agencySort, () => route.fullPath], closeUmQuickView);
 const organizationSort = ref('');
 const roleSort = ref('');

@@ -75,6 +75,10 @@ export function sanitizeRequestBody(body) {
     'passwordlessToken',
     'invitation_token',
     'invitationToken',
+    'setupToken',
+    'setup_token',
+    'setupPath',
+    'setup_path',
     'resetToken',
     'reset_token',
     'auth_token',
@@ -116,6 +120,7 @@ export function sanitizeRequestBody(body) {
 
 export function redactPrivateBillingUrl(value) {
   const url = String(value || '');
+  if (/\/initial-setup\//.test(url)) return url.replace(/(\/initial-setup\/)[^/?#]+/g, '$1[REDACTED]').split(/[?#]/)[0];
   if (/\/public\/portal-transition-texts\//.test(url)) return url.replace(/(\/public\/portal-transition-texts\/)[^/?#]+/g,'$1[REDACTED]').split(/[?#]/)[0];
   if (/\/public\/hiring\/reference\//.test(url)) return url.replace(/(\/public\/hiring\/reference\/(?:open\/)?)[^/?#]+/g,'$1[REDACTED]').split(/[?#]/)[0];
   if (/\/tutoring\/invite\//.test(url)) return url.replace(/(\/tutoring\/invite\/)[^/?#]+/g,'$1[REDACTED]').split(/[?#]/)[0];
