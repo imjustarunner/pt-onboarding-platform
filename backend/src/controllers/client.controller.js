@@ -3298,6 +3298,10 @@ export const updateClient = async (req, res, next) => {
       });
     }
 
+    if ((req.body.client_status_id !== undefined || req.body.status !== undefined) && !isBackofficeRole(userRole)) {
+      return res.status(403).json({ error: { message: 'Backoffice access is required to change client status.' } });
+    }
+
     const currentClientType = normalizeClientType(currentClient.client_type, 'basic_nonclinical');
     const requestedClientTypeRaw =
       req.body?.client_type === undefined || req.body?.client_type === null
@@ -3991,6 +3995,10 @@ export const updateClientStatus = async (req, res, next) => {
           error: { message: 'You do not have access to this client' } 
         });
       }
+    }
+
+    if (!isBackofficeRole(userRole)) {
+      return res.status(403).json({ error: { message: 'Backoffice access is required to change client status.' } });
     }
 
     // Validate status
