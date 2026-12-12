@@ -137,8 +137,10 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
 
   await state.pool.query("ALTER TABLE client_guardians ADD relationship_title VARCHAR(100)");
   await state.pool.query(await readFile(new URL('../../../../database/migrations/1910_client_merge_operations.sql',import.meta.url),'utf8'));
-  const paperworkDDL=await readFile(new URL('../../../../database/migrations/127_bulk_client_upload_foundation.sql',import.meta.url),'utf8');
-  await state.pool.query(paperworkDDL.match(/CREATE TABLE IF NOT EXISTS paperwork_statuses[\s\S]*?;/)[0]);
+  const clientUploadDDL=await readFile(new URL('../../../../database/migrations/127_bulk_client_upload_foundation.sql',import.meta.url),'utf8');
+  await state.pool.query(clientUploadDDL.match(/CREATE TABLE IF NOT EXISTS paperwork_statuses[\s\S]*?;/)[0]);
+  await state.pool.query(clientUploadDDL.match(/CREATE TABLE IF NOT EXISTS insurance_types[\s\S]*?;/)[0]);
+  await state.pool.query('ALTER TABLE clients ADD insurance_type_id INT NULL REFERENCES insurance_types(id)');
   await state.pool.query(await readFile(new URL('../../../../database/migrations/273_create_client_paperwork_items.sql',import.meta.url),'utf8'));
   for(const file of ['540_client_school_staff_roi_access.sql','542_client_school_staff_roi_access_add_docs_level.sql','549_client_school_staff_roi_access_add_limited_level.sql'])
    await state.pool.query(await readFile(new URL('../../../../database/migrations/'+file,import.meta.url),'utf8'));
@@ -234,6 +236,8 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
  });
  it('only queues pending enrollments, classifies demos, and clears active or accepted records', async () => {
   await state.pool.query(`
+    INSERT INTO insurance_types(id, agency_id, insurance_key, label) VALUES (1,450,'fixture','Synthetic coverage');
+    UPDATE clients SET insurance_type_id=1 WHERE id=1;
     UPDATE clients SET client_type='clinical', source='PUBLIC_OFFICE_INTAKE' WHERE id IN (1,2);
     UPDATE clients SET is_demo=1 WHERE id=2;
     INSERT INTO clients (id, agency_id, client_type, status, client_status_id, provider_id) VALUES
@@ -246,6 +250,8 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
       (1,450,4,8,NOW(),NULL), (2,450,5,8,NOW(),NULL), (3,450,7,8,NOW(),NOW());
   `);
   const queue = await listPendingOfficeClients({ agencyId: 450, includeSchool: true });
+  expect(queue.find(row => row.id === 1)?.insuranceLabel).toBe('Synthetic coverage');
+  expect(queue.find(row => row.id === 2)?.insuranceLabel).toBeNull();
   expect(queue.map(({ id, isDemo }) => ({ id, isDemo })).sort((a,b) => a.id-b.id))
     .toEqual([{ id: 1, isDemo: false }, { id: 2, isDemo: true }]);
   const referred = await listPendingAcceptanceClients({ agencyId: 450 });
