@@ -41,8 +41,10 @@ describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET && !process.env.AURICWELL_
    for(const statement of sql.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
   }
   await fixture.db.query(`CREATE TABLE clinical_diagnoses(id BIGINT AUTO_INCREMENT PRIMARY KEY,agency_id INT,client_id INT,clinical_session_id BIGINT,clinical_note_id BIGINT,icd10_code VARCHAR(20),description VARCHAR(500),concern_kind VARCHAR(50),justification TEXT,is_primary INT,is_active INT,created_by_user_id INT,documentation_date DATE,onset_date DATE,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
-  const chronology=await readFile(new URL('../../../../database/clinical_migrations/049_diagnosis_recorded_at.sql',import.meta.url),'utf8');
-  for(const statement of chronology.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
+  for(const file of ['028_diagnosis_review_controls.sql','049_diagnosis_recorded_at.sql','056_diagnosis_set_provenance.sql']){
+   const sql=await readFile(new URL('../../../../database/clinical_migrations/'+file,import.meta.url),'utf8');
+   for(const statement of sql.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
+  }
   await fixture.db.query('CREATE TABLE clinical_treatment_plans(id BIGINT PRIMARY KEY,agency_id INT,client_id INT,created_by_user_id INT,status VARCHAR(32))');
   await fixture.db.query('CREATE TABLE clinical_treatment_plan_goals(id BIGINT PRIMARY KEY,treatment_plan_id BIGINT,goal_text TEXT,goal_index INT)');
   await fixture.db.query('CREATE TABLE clinical_treatment_plan_objectives(id BIGINT PRIMARY KEY,goal_id BIGINT,objective_text TEXT,objective_index INT,scale_start INT,scale_target INT,scale_current INT,measurement_method TEXT,scale_direction VARCHAR(12),superseded_at TIMESTAMP NULL)');
