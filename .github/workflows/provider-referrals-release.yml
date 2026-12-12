@@ -281,7 +281,9 @@ jobs:
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.provider-referrals-release.config.js --reporter=default --reporter=json --outputFile=/tmp/provider-referrals-backend.json
       - name: Combined clinical, provider referrals, school and People Ops interfaces
         if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
-        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.provider-referrals-release.config.js --reporter=default --reporter=json --outputFile=/tmp/provider-referrals-frontend.json
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.provider-referrals-release.config.js --pool=forks --reporter=default --reporter=json --outputFile=/tmp/provider-referrals-frontend.json
       - name: Require complete native coverage without skips
         if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
         run: |
