@@ -1,6 +1,6 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 const m=vi.hoisted(()=>({policies:vi.fn(),used:vi.fn(),snapshot:vi.fn()}));
-vi.mock('../../config/database.js',()=>({default:{},onTableWrite:()=>{}}));
+vi.mock('../../config/database.js',()=>({default:{execute:async()=>[[]]},onTableWrite:()=>{}}));
 vi.mock('../../models/BookingCancellationPolicy.model.js',()=>({default:{listForAgency:m.policies,countComplimentaryUsed:m.used}}));
 vi.mock('../../models/Appointment.model.js',()=>({default:{getBilling:async()=>null}}));
 vi.mock('../qaAppointmentBilling.service.js',()=>({qaAttendancePolicy:m.snapshot}));
