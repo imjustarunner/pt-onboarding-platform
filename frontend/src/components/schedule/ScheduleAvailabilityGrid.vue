@@ -981,6 +981,8 @@
       </div>
     </div>
 
+    <ScheduleBookingJobs ref="bookingJobs" :actor-user-id="Number(authStore.user?.id || 0)" @completed="onBackgroundBookingCompleted" @appointments-saved="projectBackgroundBooking" @write-note="openBookedSessionNote" />
+
     <!-- Office layout view (room-by-room weekly board) -->
     <div v-if="!hideOfficeAndCalendarIntegration && viewMode === 'office_layout'" class="sched-grid-wrap" data-tour="my-schedule-office-layout-panel">
       <div v-if="!isOfficeScopeSpecific && showOfficeLocationSelect" class="hint" style="margin-top: 10px;">
@@ -1105,7 +1107,6 @@
           </div>
         </div>
       </div>
-      <ScheduleBookingJobs ref="bookingJobs" :actor-user-id="Number(authStore.user?.id || 0)" @completed="onBackgroundBookingCompleted" @appointments-saved="projectBackgroundBooking" @write-note="openBookedSessionNote" />
       <div v-for="job in appointmentChange.seriesJobs.value" :key="job.id" class="schedule-cancellation-progress" role="status">
         <div><strong>{{ job.status==='completed' ? 'Recurring visits canceled' : job.status==='failed' ? 'Cancellations need review' : 'Canceling recurring visits' }}</strong><span>{{ job.completed }} / {{ job.count }} completed · {{ job.officeReservationDisposition==='keep' ? 'Keep office reservations' : 'Release associated office time' }}</span><progress v-if="['queued','processing'].includes(job.status)" :value="job.completed" :max="job.count" aria-label="Appointment cancellation progress"></progress></div>
         <button type="button" class="btn btn-secondary btn-sm" @click="appointmentChange.openWizard({appointmentId:job.appointmentId})">View progress</button>
@@ -13963,8 +13964,9 @@ function chooseBookingConflicts(review) {
     };
   });
 }
-const postOfficeBooking = (payload, { background = false } = {}) =>
-  withBookingConflictReview({ ...payload, backgroundBooking: background, clientRequestId: crypto.randomUUID(), reviewReservedRoom: !!sessionReservationContext.value }, body => submitOfficeBooking(api, body,
+let lastOfficeSessionSubmission = null;
+const postOfficeBooking = (payload, { background = false, clientRequestId = crypto.randomUUID(), reviewReservedRoom = !!sessionReservationContext.value } = {}) =>
+  withBookingConflictReview({ ...payload, backgroundBooking: background, clientRequestId, reviewReservedRoom }, body => submitOfficeBooking(api, body,
     { background, onProgress: message => { officeBookingProgress.value = message; } }));
 const postScheduledAppointments = payload =>
   withBookingConflictReview({...payload,backgroundBooking:true,clientRequestId:crypto.randomUUID()}, body => api.post('/appointments', body, { skipGlobalLoading: true }));
@@ -24552,8 +24554,18 @@ const completePlatformVirtualSessionBooking = async ({
 
 };
 
+let requestSubmissionInFlight = false;
 const submitRequest = async () => {
-  if (submitting.value) return;
+  if (requestSubmissionInFlight || submitting.value) return;
+  requestSubmissionInFlight = true;
+  try {
+    await submitScheduleRequest();
+  } finally {
+    requestSubmissionInFlight = false;
+  }
+};
+
+const submitScheduleRequest = async () => {
   if(!await reviewBookingDurationCode())return;
   if (virtualSessionBookingResult.value) {
     if (virtualSessionBookingResult.value.linked) {
@@ -25233,23 +25245,19 @@ const submitRequest = async () => {
         ? Number(editorPreferredRoomId.value) || null
         : Number(editorRoomId.value || selectedOfficeRoomId.value || matchingRoom?.roomId || 0) || null;
       const { recurrence, occurrenceCount } = sessionRoomSeriesParams();
-      const selected = sortedSelectedActionSlots();
-      const targets = selected.length > 1 ? selected : [{ dateYmd: editorDateYmd.value, hour: h }];
-      await withdrawEditorPriorOfficeRequests();
-      for (const t of targets) {
-        const timeZone = scheduleMeetingTimeZone();
-        const wallStartAt = wallDatetimeFromParts(t.dateYmd, Number(t.hour ?? h), startMinute);
-        const adjustedEndHour = Number(t.hour ?? h) + (endH - h);
-        const wallEndAt = sessionEndWall(t.dateYmd,adjustedEndHour,endMinute);
-        const startAt = wallDatetimeLocalToSummaryIso(wallStartAt, timeZone);
-        const endAt = wallDatetimeLocalToSummaryIso(wallEndAt, timeZone);
-        if (!startAt || !endAt || endAt <= startAt || toZonedDatetimeLocalValue(startAt, timeZone) !== wallStartAt.slice(0, 16)
-          || toZonedDatetimeLocalValue(endAt, timeZone) !== wallEndAt.slice(0, 16)) {
-          throw new Error('Choose a valid start and end time for the session.');
-        }
-        const preferred = Number(editorPreferredRoomId.value || roomId || 0) || roomId;
-        // eslint-disable-next-line no-await-in-loop
-        const r = await postOfficeBooking({
+      // The grid selection describes the room block. The editor describes one session or series.
+      const dateYmd = editorDateYmd.value;
+      const timeZone = scheduleMeetingTimeZone();
+      const wallStartAt = wallDatetimeFromParts(dateYmd, h, startMinute);
+      const wallEndAt = sessionEndWall(dateYmd, endH, endMinute);
+      const startAt = wallDatetimeLocalToSummaryIso(wallStartAt, timeZone);
+      const endAt = wallDatetimeLocalToSummaryIso(wallEndAt, timeZone);
+      if (!startAt || !endAt || endAt <= startAt || toZonedDatetimeLocalValue(startAt, timeZone) !== wallStartAt.slice(0, 16)
+        || toZonedDatetimeLocalValue(endAt, timeZone) !== wallEndAt.slice(0, 16)) {
+        throw new Error('Choose a valid start and end time for the session.');
+      }
+      const preferred = Number(editorPreferredRoomId.value || roomId || 0) || roomId;
+      const payload = {
         roomType: requestedOfficeRoomType.value,
           officeLocationId: officeId,
           roomId: preferred,
@@ -25261,40 +25269,45 @@ const submitRequest = async () => {
           notes: requestNotes.value || '',
           ...normalizeBookingSelectionPayload(),
           ...requestedProviderPayload()
-        }, { background: true });
-        const bookingReqId = Number(r?.data?.request?.id || 0);
-        if (bookingReqId) editorLastOfficeBookingRequestId.value = bookingReqId;
-        if (r?.data?.kind === 'booking_job') {
-          bookingJobs.value?.track(r.data.job, { restore: true, clientLabel: primarySessionClientLabel.value });
-          ensureScheduleAgencyVisible(Number(editorAgencyId.value || effectiveAgencyId.value));
-          refreshInBackground = true;
-        } else if (r?.data?.kind === 'auto_booked') {
-          ensureScheduleAgencyVisible(Number(r.data.agencyId || editorAgencyId.value || effectiveAgencyId.value));
-          if (r.data.appointment) projectSavedVirtualAppointments({
-            agencyId: r.data.appointment.agencyId,
-            appointments: [r.data.appointment],
-            clientLabel: primarySessionClientLabel.value
-          });
-          window.dispatchEvent(new Event('appointment-schedule-saved'));
-          const count = r.data.appointmentIds?.length || occurrenceCount || 1;
-          const reference=r.data.appointmentIds?.[0]?` · Appointment #${r.data.appointmentIds[0]}`:'';
-          const resultLabel=r.data.confirmationReason==='retrospective'?'Past tutoring booking recorded':`${count} session${count===1?'':'s'} scheduled`;
-          const roomTime = roomBufferLabel(r.data.roomReservation);
-          showBookingReceipt({ title: resultLabel, when: formatBookingReceiptWhen({
-            dateYmd: String(t.dateYmd).slice(0, 10), startHour: Number(t.hour ?? h), startMinute, endHour: adjustedEndHour, endMinute
-          }) + reference + (roomTime ? ` · Office reserved ${roomTime}` : '') });
-          officeReminderToast.value=resultLabel+reference;
-          setTimeout(() => { officeReminderToast.value = ''; }, 10000);
-          refreshInBackground = true;
-          needsOfficeRefresh = true;
-        } else if (r?.data?.kind === 'request') {
-          officeReminderToast.value = `Office request #${bookingReqId} is waiting for an office reviewer. A session is created when the request is confirmed.`;
-          setTimeout(() => { officeReminderToast.value = ''; }, 7000);
-        }
+      };
+      const reviewReservedRoom = !!sessionReservationContext.value;
+      const fingerprint = JSON.stringify({ ...payload, reviewReservedRoom });
+      if (lastOfficeSessionSubmission?.fingerprint !== fingerprint) {
+        lastOfficeSessionSubmission = { fingerprint, clientRequestId: crypto.randomUUID() };
       }
-      // Optional: also request office when virtual + office already selected (user opted in).
-      if (isVirtualIndividual && officeId && sessionAlsoRequestOffice.value) {
-        // Office booking-request above already covers the room; no separate request needed.
+      await withdrawEditorPriorOfficeRequests();
+      const r = await postOfficeBooking(payload, {
+        background: true, clientRequestId: lastOfficeSessionSubmission.clientRequestId, reviewReservedRoom
+      });
+      lastOfficeSessionSubmission = null;
+      const bookingReqId = Number(r?.data?.request?.id || 0);
+      if (bookingReqId) editorLastOfficeBookingRequestId.value = bookingReqId;
+      if (r?.data?.kind === 'booking_job') {
+        bookingJobs.value?.track(r.data.job, { restore: true, clientLabel: primarySessionClientLabel.value });
+        ensureScheduleAgencyVisible(Number(editorAgencyId.value || effectiveAgencyId.value));
+        refreshInBackground = true;
+      } else if (r?.data?.kind === 'auto_booked') {
+        ensureScheduleAgencyVisible(Number(r.data.agencyId || editorAgencyId.value || effectiveAgencyId.value));
+        if (r.data.appointment) projectSavedVirtualAppointments({
+          agencyId: r.data.appointment.agencyId,
+          appointments: [r.data.appointment],
+          clientLabel: primarySessionClientLabel.value
+        });
+        window.dispatchEvent(new Event('appointment-schedule-saved'));
+        const count = r.data.appointmentIds?.length || occurrenceCount || 1;
+        const reference=r.data.appointmentIds?.[0]?` · Appointment #${r.data.appointmentIds[0]}`:'';
+        const resultLabel=r.data.confirmationReason==='retrospective'?'Past tutoring booking recorded':`${count} session${count===1?'':'s'} scheduled`;
+        const roomTime = roomBufferLabel(r.data.roomReservation);
+        showBookingReceipt({ title: resultLabel, when: formatBookingReceiptWhen({
+          dateYmd, startHour: h, startMinute, endHour: endH, endMinute
+        }) + reference + (roomTime ? ` · Office reserved ${roomTime}` : '') });
+        officeReminderToast.value=resultLabel+reference;
+        setTimeout(() => { officeReminderToast.value = ''; }, 10000);
+        refreshInBackground = true;
+        needsOfficeRefresh = true;
+      } else if (r?.data?.kind === 'request') {
+        officeReminderToast.value = `Office request #${bookingReqId} is waiting for an office reviewer. A session is created when the request is confirmed.`;
+        setTimeout(() => { officeReminderToast.value = ''; }, 7000);
       }
     } else if (requestType.value === 'portal_intake' || requestType.value === 'attach_open_for_booking') {
       const agencyId = Number(editorAgencyId.value || effectiveAgencyId.value || 0);

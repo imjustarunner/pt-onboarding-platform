@@ -1,9 +1,11 @@
 import mysql from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { removeCancelledAppointmentOfficeCopies } from '../appointmentGoogleCancellation.service.js';
 import { markOfficeCopyForRemoval } from '../../utils/officeGoogleCancellation.js';
 import { bookSessionInOwnedOffice, reviewOwnedOfficeRoom } from '../ownedOfficeSession.service.js';
+import { existingOwnedOfficeSessionJob, processOwnedOfficeSessionJobs, queueOwnedOfficeSession } from '../ownedOfficeSessionJobs.service.js';
 import { bindOfficeEventToAppointment } from '../officeAppointmentBinding.service.js';
 import { ensureAppointmentClinicalLink } from '../appointmentClinicalLink.service.js';
 import { scheduleSessionNotifications } from '../sessionNotification.service.js';
@@ -21,6 +23,12 @@ vi.mock('../sessionNotification.service.js', () => ({ scheduleSessionNotificatio
 vi.mock('../appointmentScheduleNotice.service.js', () => ({ appointmentScheduleNotices: { queue: vi.fn() } }));
 vi.mock('../providerAssignmentGoogleSync.service.js', () => ({ queueOfficeEventGoogleSync: vi.fn() }));
 vi.mock('../appointmentNotificationCustomization.service.js', () => ({ normalizeCustomSessionReminders: () => [], validateCustomReminderChannels: vi.fn() }));
+vi.mock('../schedulingWorkerGate.js', () => ({ canRunSchedulingMaintenance: async () => false }));
+vi.mock('../../models/User.model.js', () => ({ default: {
+  findById: async id => ({ id, role: 'provider' }),
+  getAgencies: async () => [{ id: 2 }]
+} }));
+vi.mock('../../models/OfficeLocation.model.js', () => ({ default: { findById: async id => ({ id, timezone: 'UTC' }) } }));
 vi.mock('../../models/OfficeEvent.model.js', () => ({ default: { lockNameForSlot: () => 'fixture-owned-room', findById: async id => ({ id }) } }));
 vi.mock('../../models/Appointment.model.js', () => ({
   default: {
@@ -67,6 +75,7 @@ describe.skipIf(!socketPath && !ciPort)('owned room buffers in disposable MySQL'
         room_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(30),source VARCHAR(100),service_code VARCHAR(20));
       CREATE TABLE appointment_participants (appointment_id INT, client_id INT);
     `);
+    await state.db.query(await readFile(new URL('../../../../database/migrations/1817_owned_office_session_jobs.sql', import.meta.url), 'utf8'));
   });
   afterAll(async () => {
     if (state.db) await state.db.end();
@@ -100,6 +109,32 @@ describe.skipIf(!socketPath && !ciPort)('owned room buffers in disposable MySQL'
     expect(parts[1].session_context_json.officeSessionLeadEventId).toBe(101);
     expect(parts[3].session_context_json.officeSessionLeadEventId).toBe(visits[1].office_event_id);
     expect(parts[4].session_context_json.officeSessionBufferEventId).toBe(visits[1].office_event_id);
+  });
+  it.each([['ONCE', 1, 30], ['WEEKLY', 2, 31]])('runs duplicate %s requests as one job with only the intended visits', async (recurrence, occurrenceCount, roomId) => {
+    const firstDay = Date.now() + 86400000;
+    const days = Array.from({ length: occurrenceCount }, (_, index) =>
+      new Date(firstDay + index * 7 * 86400000).toISOString().slice(0, 10));
+    for (const day of days) {
+      await state.db.execute(`INSERT INTO office_events (office_location_id,room_id,start_at,end_at,status,slot_state,assigned_provider_id,booked_provider_id)
+        VALUES (1,?,?,?,'BOOKED','ASSIGNED_BOOKED',9,9),(1,?,?,?,'BOOKED','ASSIGNED_BOOKED',9,9)`,
+      [roomId, day+' 16:00:00', day+' 17:00:00', roomId, day+' 17:00:00', day+' 18:00:00']);
+    }
+    const input = { office: { id: 1, timezone: 'UTC' }, roomId, providerId: 9, actorUserId: 9, clientId: 24,
+      agencyId: 2, startAt: days[0]+' 16:30:00', endAt: days[0]+' 17:30:00', serviceCode: '90837',
+      recurrence, occurrenceCount, modality: 'IN_PERSON' };
+    scheduleSessionNotifications.mockClear();
+    const [first, duplicate] = await Promise.all([queueOwnedOfficeSession(input), queueOwnedOfficeSession(input)]);
+    expect(first.job).toMatchObject({ status: 'queued', total: occurrenceCount });
+    expect(duplicate.job.id).toBe(first.job.id);
+    expect((await state.db.query("SELECT id FROM owned_office_session_jobs WHERE status='queued'"))[0]).toEqual([{ id: first.job.id }]);
+    expect((await state.db.execute('SELECT id FROM appointments WHERE room_id=?', [roomId]))[0]).toEqual([]);
+    await processOwnedOfficeSessionJobs();
+    const completed = await existingOwnedOfficeSessionJob(input);
+    expect(completed.job).toMatchObject({ id: first.job.id, status: 'completed', completed: occurrenceCount });
+    expect(completed.job.result.appointmentIds).toHaveLength(occurrenceCount);
+    const [visits] = await state.db.execute('SELECT start_at,end_at FROM appointments WHERE room_id=? ORDER BY start_at', [roomId]);
+    expect(visits).toEqual(days.map(day => ({ start_at: day+' 16:30:00', end_at: day+' 17:30:00' })));
+    expect(scheduleSessionNotifications).toHaveBeenCalledTimes(occurrenceCount);
   });
   it('recovers the same partially saved clinical series using the exact room segments', async () => {
     const date = new Date(Date.now() + 24 * 86400000);

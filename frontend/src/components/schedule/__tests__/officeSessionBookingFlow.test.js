@@ -99,6 +99,108 @@ it('uses the viewed provider’s reserved room when a staff member opens Book Se
   expect(s.scheduleActorUserId).toBe(9);
 });
 
+async function openWholeOfficeBlockSession(dateYmd, recurrence) {
+  mocks.user = { id: 7, role: 'provider' };
+  mocks.agency = { id: 2, organization_type: 'agency', timezone: 'America/Denver' };
+  const baseGet = mocks.get.getMockImplementation();
+  mocks.get.mockImplementation((url, ...args) => url.includes('/virtual-session-clients')
+    ? Promise.resolve({ data: { clients: [{ id: 81, displayName: 'Synthetic assigned client' }] } })
+    : baseGet(url, ...args));
+  const track = vi.fn();
+  wrapper = shallowMount(Grid, { props: { userId: 7, agencyId: 2, weekStartYmd: dateYmd }, global: { stubs: {
+    Teleport: false, RouterLink: true,
+    ClinicalWorkspaceFrame: { template: '<div><slot /></div>' },
+    ScheduleBookingJobs: { template: '<div/>', setup: (_, { expose }) => { expose({ track }); return {}; } }
+  } } });
+  await flushPromises();
+  const state = wrapper.vm.$.setupState;
+  state.viewMode = 'office_layout';
+  state.selectedOfficeLocationId = 8;
+  await flushPromises();
+  const slots = [16, 17].map((hour, index) => ({
+    id: 40 + index, eventId: 40 + index, date: dateYmd, hour, roomId: 10, buildingId: 8,
+    state: 'assigned_available', assignedProviderId: 7, agencyId: 2, standingAssignmentId: 104,
+    roomNumber: 10, assignedFrequency: 'WEEKLY', buildingTimezone: 'America/Denver'
+  }));
+  state.officeGrid = { location: { id: 8 }, rooms: [{ id: 10, room_number: 10 }], slots };
+  state.openOfficeOccupiedHourAction({
+    key: `${dateYmd}|16|10`, dateYmd, dayName: 'Monday', hour: 16, roomId: 10, buildingId: 8, slot: slots[0]
+  });
+  await flushPromises();
+  expect(state.officeSelectionChoice.rows.map(slot => slot.hour)).toEqual([16, 17]);
+  state.chooseOfficeSelection('block');
+  await flushPromises();
+  await state.onQuickActionSelect({ id: 'individual_session' });
+  await flushPromises();
+  state.modalStartHour = 16;
+  state.modalStartMinute = 30;
+  state.modalEndHour = 17;
+  state.modalEndMinute = 30;
+  state.virtualSessionSelectedClientIds = [81];
+  await flushPromises();
+  state.bookingServiceCode = '90837';
+  state.editorRecurrenceFrequency = recurrence;
+  if (recurrence === 'WEEKLY') {
+    state.editorRecurrenceEndMode = 'count';
+    state.editorRecurrenceOccurrenceCount = 3;
+  }
+  await nextTick();
+  expect(state.bookingClassificationInvalidReason).toBe('');
+  expect(state.primarySessionClientId).toBe(81);
+  expect(state.editorStartTime).toBe('16:30');
+  expect(state.editorEndTime).toBe('17:30');
+  return { state, track };
+}
+
+const submittedOfficeBookings = () => mocks.post.mock.calls
+  .filter(([path]) => path === '/office-schedule/booking-requests').map(([, payload]) => payload);
+
+it.each([
+  ['ONCE', '2026-12-14', '2026-12-15', undefined],
+  ['WEEKLY', '2026-12-21', '2026-12-22', 3]
+])('submits one %s booking for the exact edited time from the whole office block', async (recurrence, dateYmd, nextDay, bookedOccurrenceCount) => {
+  const { state, track } = await openWholeOfficeBlockSession(dateYmd, recurrence);
+  mocks.post.mockImplementation(async () => ({ data: { kind: 'booking_job',
+    job: { id: `job-${submittedOfficeBookings().length}`, status: 'queued' } } }));
+  const submit = new DOMWrapper(document.querySelector('.nr-btn-submit'));
+  expect(submit.text()).toBe('Schedule session');
+  await submit.trigger('click');
+  await flushPromises();
+  expect(state.modalError).toBe('');
+  expect(submittedOfficeBookings()).toEqual([expect.objectContaining({
+    agencyId: 2, requestedProviderId: 7, clientId: 81, officeLocationId: 8, roomId: 10,
+    startAt: `${dateYmd}T23:30:00.000Z`, endAt: `${nextDay}T00:30:00.000Z`,
+    recurrence, ...(bookedOccurrenceCount ? { bookedOccurrenceCount } : {}),
+    asyncOwnedSession: true, backgroundBooking: true
+  })]);
+  if (!bookedOccurrenceCount) expect(submittedOfficeBookings()[0]).not.toHaveProperty('bookedOccurrenceCount');
+  expect(track).toHaveBeenCalledExactlyOnceWith({ id: 'job-1', status: 'queued' }, expect.objectContaining({ restore: true }));
+});
+
+it('accepts one submission when Schedule session is activated twice before validation finishes', async () => {
+  const { state, track } = await openWholeOfficeBlockSession('2026-12-14', 'ONCE');
+  const job = { id: 'job-1', status: 'queued' };
+  mocks.post.mockResolvedValue({ data: { kind: 'booking_job', job } });
+  await Promise.all([state.submitRequest(), state.submitRequest()]);
+  expect(submittedOfficeBookings()).toHaveLength(1);
+  expect(track).toHaveBeenCalledExactlyOnceWith(job, expect.objectContaining({ restore: true }));
+});
+
+it('reuses the exact weekly request after the server response is lost', async () => {
+  const { state, track } = await openWholeOfficeBlockSession('2026-12-21', 'WEEKLY');
+  const job = { id: 'existing-job', status: 'queued' };
+  mocks.post.mockRejectedValueOnce(new Error('Network disconnected after submission'))
+    .mockResolvedValueOnce({ data: { kind: 'booking_job', job } });
+  await state.submitRequest();
+  expect(state.showRequestModal).toBe(true);
+  expect(track).not.toHaveBeenCalled();
+  const [original] = submittedOfficeBookings();
+  expect(original.clientRequestId).toEqual(expect.any(String));
+  await state.submitRequest();
+  expect(submittedOfficeBookings()).toEqual([original, original]);
+  expect(track).toHaveBeenCalledExactlyOnceWith(job, expect.objectContaining({ restore: true }));
+});
+
 it('shows only checked rooms and explains the wider room window', async () => {
   mocks.user = { id: 7, role: 'provider' };
   mocks.agency = { id: 2, organization_type: 'agency', timezone: 'America/Denver' };
