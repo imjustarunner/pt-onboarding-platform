@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { isolatedWorkflowMysql, recoveryMysqlEnabled } from './fixtures/isolatedWorkflowMysql.js';
 
 const m = vi.hoisted(() => ({ db: null, send: vi.fn() }));
-vi.mock('../../config/database.js', () => ({ default: {
+vi.mock('../../config/database.js', () => ({ onTableWrite: vi.fn(), default: {
   execute: (...args) => m.db.execute(...args),
   getConnection: () => m.db.getConnection()
 } }));
@@ -29,6 +29,7 @@ vi.mock('../clientPortalContext.service.js', () => ({ clientPortalInviteUrl: () 
 // This fixture has existing nonclinical portal access; credential provisioning
 // is covered by the separate portal-setup suite, not this transport test.
 vi.mock('../clinicalPortalSetupEmail.service.js', () => ({ clinicalEmailPortalLink: async () => null }));
+import '../assessmentDeliverable.service.js';
 import { existingDisclosureItems, createClientUpdate, sendClientUpdate, resolveClientUpdatePacketBinding } from '../clientUpdate.service.js';
 
 describe.skipIf(!recoveryMysqlEnabled)('saved client updates on isolated MySQL', () => {
