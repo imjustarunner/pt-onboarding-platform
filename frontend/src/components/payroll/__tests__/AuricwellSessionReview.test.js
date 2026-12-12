@@ -190,3 +190,35 @@ it('shows patient-safe match evidence only on the unresolved services and previe
   expect(w.text()).toContain('Held unpaid');
   w.unmount();
 });
+
+it('lets payroll hold a finalized multi-note encounter or verify one visit after comparing the notes', async () => {
+  const note = { id: 21, userId: draft.userId, type: 'PROGRESS_NOTE', status: 'Finalized',
+    serviceDate: draft.serviceDate, serviceCode: draft.serviceCode };
+  const item = { ...draft, clinicalStatus: 'Finalized', decision: null, needsAttention: true, canHoldForReview: true,
+    noteReview: { canVerifyOneVisit: true, notes: [note, { ...note, id: 22 }] },
+    otherPay: [{ kind: 'carryover', service_code: '90834', quantity: 8 }] };
+  const result = { enabled: true, items: [item], exceptions: [], hasImport: true };
+  api.get.mockResolvedValue({ data: result });
+  api.post.mockResolvedValue({ data: { ...result, items: [{ ...item, decision: 'defer', needsAttention: false,
+    serviceContext: { payrollHoldReason: 'service_review' } }] } });
+  const w = mount(Review, { props: { periodId: 91 } });
+  await flushPromises();
+  const select = w.get('form select');
+  expect(w.text()).toContain('Note #22');
+  await select.setValue('pay');
+  expect(w.get('form input[type=number]').element.value).toBe('1');
+  expect(w.get('form input[type=number]').element.readOnly).toBe(true);
+  const acknowledgments = w.findAll('form input[type=checkbox]');
+  expect(acknowledgments).toHaveLength(2);
+  await Promise.all(acknowledgments.map(box => box.setValue(true)));
+  await select.setValue('defer');
+  const confirmHold = w.get('form input[type=checkbox]');
+  expect(confirmHold.element.checked).toBe(false);
+  await confirmHold.setValue(true);
+  await w.get('form').trigger('submit');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/payroll/periods/91/auricwell-sessions',
+    expect.objectContaining({ disposition: 'defer', confirmOneVisit: false, confirmDistinct: true }));
+  expect(w.emitted('readiness').at(-1)[0]).toMatchObject({ ready: true, pendingCount: 0 });
+  w.unmount();
+});

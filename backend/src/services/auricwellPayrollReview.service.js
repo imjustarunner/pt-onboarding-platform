@@ -133,7 +133,22 @@ export function nativeSessionRows({ sessions, drafts, end }) {
     if (!signed && ds.some((d) => !d.archived_at && Number(d.user_id) !== userId))
       problems.push('Verify the rendering provider');
     if (s.not_started) problems.push('Verify the service has occurred');
-    if (s.multiple_notes) problems.push('Verify multiple service notes on the encounter');
+    const notes = s.serviceNotes;
+    let noteReview;
+    if (notes?.length > 1) {
+      const canVerifyOneVisit =
+        singleVisitCodes.has(serviceCode) &&
+        (!Number(s.billed_units) || Number(s.billed_units) === 1) &&
+        notes.every(n =>
+          n.status === 'Finalized' && !n.nonBillable && n.userId === userId &&
+          n.serviceCode === serviceCode && n.serviceDate === date &&
+          (n.documentedUnits === null || n.documentedUnits === 1)
+        );
+      noteReview = { notes, canVerifyOneVisit };
+      if (!canVerifyOneVisit) {
+        problems.push('The notes do not establish one finalized visit with the same provider, date, code and quantity. Hold the service for payroll review.');
+      }
+    }
     const item = {
       sessionId: Number(s.id),
       clientId: Number(s.client_id),
@@ -141,6 +156,7 @@ export function nativeSessionRows({ sessions, drafts, end }) {
       serviceDate: date,
       serviceCode,
       clinicalStatus: missingNote ? 'No note' : serviceNoteStatus(s, signed),
+      ...(noteReview ? { noteReview } : {}),
       archivedDraftOnly: !note && ds.length > 0 && ds.every((d) => d.archived_at),
       documentedUnits: Number(s.billed_units) > 0 ? Number(s.billed_units) : null,
       minuteBased: minuteService(serviceCode),
@@ -172,7 +188,11 @@ async function loadNative(agencyId, end, db, clinical) {
     n.metadata_json->'$.reviewRequests' review_requests,n.id clinical_note_id,n.provider_signed_at,n.supervisor_cosigned_at,nh.pending_revision_id,ap.approved_at,
     COALESCE(rev.requires_supervisor_cosign,n.metadata_json->>'$.supervisionPolicyAtSignature.requiresSupervisorCosign',n.metadata_json->>'$.requiresSupervisorCosign') cosign_required,
     n.provider_signed_by_user_id,n.covering_rendered_by_user_id,n.created_by_user_id author_id,
-    n.note_type,n.metadata_json->>'$.source' note_source,
+    n.note_type,n.metadata_json->>'$.source' note_source,nh.effective_revision_id,
+    COALESCE(NULLIF(rev.snapshot_json->>'$.encounterContext.billingPrimaryUnits','null'),NULLIF(rev.snapshot_json->>'$.metadataJson.billingPrimaryUnits','null'),
+      NULLIF(rev.snapshot_json->>'$.encounterContext.billedUnits','null'),NULLIF(n.metadata_json->>'$.billingPrimaryUnits','null')) note_units,
+    COALESCE(rev.snapshot_json->>'$.isBillable',n.is_billable) note_billable,
+    COALESCE(rev.snapshot_json->>'$.metadataJson.nonBillable',n.metadata_json->>'$.nonBillable') note_nonbillable,
     COALESCE(rev.snapshot_json->>'$.metadataJson.serviceCode',n.metadata_json->>'$.serviceCode',n.metadata_json->>'$.selectedServiceCode') note_code,
     COALESCE(rev.snapshot_json->>'$.metadataJson.structuredChart.durationMinutes',rev.snapshot_json->>'$.metadataJson.durationMinutes',
       n.metadata_json->>'$.structuredChart.durationMinutes',n.metadata_json->>'$.durationMinutes') documented_minutes,
@@ -184,9 +204,15 @@ async function loadNative(agencyId, end, db, clinical) {
     LEFT JOIN clinical_note_revision_approvals ap ON ap.revision_id=rev.id AND ap.agency_id=rev.agency_id
     WHERE s.agency_id=? AND (s.scheduled_start_at BETWEEN DATE_SUB(?,INTERVAL 1 DAY) AND DATE_ADD(?,INTERVAL 2 DAY)
       OR s.metadata_json->>'$.serviceDate' BETWEEN ? AND ?
-      OR COALESCE(rev.snapshot_json->>'$.encounterContext.dateOfService',n.metadata_json->>'$.dateOfService',n.metadata_json->>'$.date_of_service') BETWEEN ? AND ?
+      OR EXISTS (SELECT 1 FROM clinical_notes dn
+        LEFT JOIN clinical_note_revision_heads dh ON dh.clinical_note_id=dn.id AND dh.agency_id=dn.agency_id
+        LEFT JOIN clinical_note_revisions dr ON dr.id=dh.effective_revision_id AND dr.agency_id=dn.agency_id
+        WHERE dn.agency_id=s.agency_id AND dn.clinical_session_id=s.id AND dn.client_id=s.client_id
+        AND dn.is_deleted=0 AND (dn.provider_signed_at IS NOT NULL OR dn.note_payload IS NOT NULL)
+        AND COALESCE(dr.snapshot_json->>'$.encounterContext.dateOfService',dn.metadata_json->>'$.dateOfService',dn.metadata_json->>'$.date_of_service') BETWEEN ? AND ?)
       ${ds.length ? "OR s.id IN (SELECT jt.id FROM JSON_TABLE(?,'$[*]' COLUMNS (id BIGINT PATH '$')) jt) OR s.office_event_id IN (SELECT jt.id FROM JSON_TABLE(?,'$[*]' COLUMNS (id BIGINT PATH '$')) jt)" : ''})
-    ORDER BY s.id,n.provider_signed_at IS NOT NULL DESC,n.id DESC`,
+    ORDER BY s.id,(COALESCE(rev.snapshot_json->>'$.encounterContext.dateOfService',n.metadata_json->>'$.dateOfService',n.metadata_json->>'$.date_of_service',
+      s.metadata_json->>'$.serviceDate', DATE(s.scheduled_start_at)) BETWEEN ? AND ?) DESC,n.provider_signed_at IS NOT NULL DESC,n.id DESC`,
     [
       agencyId,
       payrollCutover,
@@ -201,10 +227,13 @@ async function loadNative(agencyId, end, db, clinical) {
             JSON.stringify(ds.map((d) => d.office_event_id).filter(Boolean)),
           ]
         : []),
+      payrollCutover,
+      end,
     ],
   );
   const active = await visibleClinicalWork(sessions, { db, kind: 'clinical_session' });
   const selected = new Map();
+  const noteGroups = new Map();
   for (const s of active) {
     if (excludedKind(s.note_type) || importSource(s.note_source)) {
       if (!selected.has(s.id)) selected.set(s.id, { ...s, clinical_note_id: null, excluded_note: true });
@@ -212,7 +241,25 @@ async function loadNative(agencyId, end, db, clinical) {
     }
     const old = selected.get(s.id);
     if (!old?.clinical_note_id) selected.set(s.id, s);
-    else if (old.clinical_note_id !== s.clinical_note_id) old.multiple_notes = true;
+    if (s.clinical_note_id) {
+      const group = noteGroups.get(s.id) || new Map();
+      group.set(Number(s.clinical_note_id), {
+        id: Number(s.clinical_note_id),
+        revisionId: Number(s.effective_revision_id) || null,
+        type: s.note_type,
+        status: serviceNoteStatus(s, Boolean(s.provider_signed_at)),
+        userId: Number(s.covering_rendered_by_user_id || s.provider_signed_by_user_id) || null,
+        serviceDate: day(s.note_date),
+        serviceCode: code(s.note_code),
+        documentedUnits: s.note_units == null ? null : Number(s.note_units),
+        nonBillable: ['false', '0'].includes(String(s.note_billable)) ||
+          ['true', '1'].includes(String(s.note_nonbillable)) || s.note_type === 'APPOINTMENT_WAIVER',
+      });
+      noteGroups.set(s.id, group);
+    }
+  }
+  for (const [id, notes] of noteGroups) {
+    if (notes.size > 1) selected.get(id).serviceNotes = [...notes.values()].sort((a, b) => a.id - b.id);
   }
   const appIds = [...new Set(active.map((s) => s.appointment_id).filter(Boolean))];
   if (appIds.length) {
@@ -269,7 +316,7 @@ export function reconcileNative({
   const activePeriod = Number(period.id),
     start = day(period.period_start);
   // Include previously held services after signature and check later imports against paid sessions.
-  for (const source of [
+  for (const row of [
     ...services,
     ...allocations
       .filter((a) => !present.has(Number(a.clinical_session_id)))
@@ -283,6 +330,7 @@ export function reconcileNative({
         problems: [],
       })),
   ]) {
+    const source = { ...row };
     const paid = previous.get(source.sessionId);
     if (paid)
       Object.assign(source, {
@@ -291,6 +339,10 @@ export function reconcileNative({
         serviceCode: paid.service_code,
         serviceDate: day(paid.service_date),
       });
+    const priorReviewHold = !paid && priorHolds.find(r =>
+      Number(r.clinical_session_id) === source.sessionId && Number(r.payroll_review_hold) === 1
+    );
+    if (priorReviewHold) source.heldForReviewSincePeriod = Number(priorReviewHold.payroll_period_id);
     const inPeriod = source.serviceDate >= start;
     const datedRows = importsByDate.get(source.serviceDate) || [];
     const undatedRows = (importsByDate.get('') || []).filter(
@@ -352,6 +404,7 @@ export function reconcileNative({
     if (
       !paid &&
       !inPeriod &&
+      !priorReviewHold &&
       source.clinicalStatus !== 'Finalized' &&
       priorHolds.some((r) => Number(r.clinical_session_id) === source.sessionId) &&
       !candidates.some((r) => r.periodId === activePeriod)
@@ -392,6 +445,8 @@ export function reconcileNative({
     const decision = last && [evidence, legacyEvidence].includes(last.evidence_hash) ? last : null;
     const match = candidates.length === 1 ? candidates[0] : null;
     const automatic =
+      !source.noteReview &&
+      !priorReviewHold &&
       !paid &&
       !last &&
       !codingConflicts.length &&
@@ -411,6 +466,8 @@ export function reconcileNative({
       !otherPay.length &&
       (!source.minuteBased || (source.documentedMinutes === match.units && match.units <= 1440));
     const uncontested =
+      !source.noteReview &&
+      !priorReviewHold &&
       !paid &&
       !last &&
       !candidates.length &&
@@ -434,6 +491,8 @@ export function reconcileNative({
     result.push({
       ...source,
       codingConflicts,
+      canHoldForReview: !paid && Boolean(source.noteReview || priorReviewHold ||
+        (source.clinicalStatus === 'Finalized' && otherPay.length)),
       policyDecision: Boolean(policyPay || policyHold),
       // An earlier election retains its quantity, but an unresolved payable overlap must be
       // checked against the narrowed comparison before another payroll can include it.
@@ -584,9 +643,11 @@ export async function payrollSourceReview(
     [aid, pid, aid, pid, aid, pid],
   );
   const [priorHolds] = await db.execute(
-    `SELECT r.clinical_session_id FROM payroll_session_reviews r JOIN payroll_periods p ON p.id=r.payroll_period_id AND p.agency_id=r.agency_id
+    `SELECT r.clinical_session_id,r.payroll_period_id,
+      COALESCE(r.service_context->>'$.payrollHoldReason','')='service_review' payroll_review_hold
+      FROM payroll_session_reviews r JOIN payroll_periods p ON p.id=r.payroll_period_id AND p.agency_id=r.agency_id
     WHERE r.agency_id=? AND p.status IN ('posted','finalized') AND p.period_end>=? AND p.period_end<? AND r.disposition='defer'
-    AND r.id=(SELECT MAX(x.id) FROM payroll_session_reviews x WHERE x.agency_id=r.agency_id AND x.payroll_period_id=r.payroll_period_id AND x.clinical_session_id=r.clinical_session_id)`,
+    AND r.id=(SELECT MAX(x.id) FROM payroll_session_reviews x WHERE x.agency_id=r.agency_id AND x.payroll_period_id=r.payroll_period_id AND x.clinical_session_id=r.clinical_session_id) ORDER BY p.period_end DESC,r.id DESC`,
     [aid, payrollCutover, day(period.period_start)],
   );
   const items = reconcileNative({
@@ -670,21 +731,10 @@ export async function payrollSourceReview(
       r.clientReference =
         initials.get(r.clientId) || (r.clientId ? 'Chart ' + r.clientId : 'Client unconfirmed');
     }
-    s.needsAttention =
-      s.decision !== 'unpaid' &&
-      (s.verifyPriorElection ||
-        !s.decision ||
-        (s.problems.length > 0 && s.decision !== 'defer') ||
-        s.candidates.some(
-          (r) =>
-            r.payable &&
-            r.serviceDate === s.serviceDate &&
-            r.userId === s.userId &&
-            r.clientId &&
-            r.clientId === s.clientId &&
-            (r.periodStatus === 'current' || r.verifiedSummaryUnits !== null) &&
-            !linkedImports.has(r.id),
-        ));
+    s.needsBillingLink = (s.candidates || []).some(r => exactPayableVisit(s, r) && !linkedImports.has(r.id));
+    s.needsAttention = s.decision !== 'unpaid' && Boolean(
+      s.verifyPriorElection || !s.decision || (s.problems.length && s.decision !== 'defer') || s.needsBillingLink
+    );
   }
   return {
     enabled: true,
@@ -885,6 +935,10 @@ export function validateDecision(item, input) {
       );
     return { action, units: null, rowId: null };
   }
+  if (action === 'defer' && item.canHoldForReview) {
+    if (input.confirmDistinct !== true) fail('Confirm this service will be held unpaid for payroll review.');
+    return { action, units: null, rowId: null, context: { payrollHoldReason: 'service_review' } };
+  }
   if (
     action === 'defer' &&
     item.clinicalStatus !== 'Finalized' &&
@@ -892,6 +946,13 @@ export function validateDecision(item, input) {
   )
     return { action, units: null, rowId: null };
   if (item.problems.length) fail(item.problems.join('. '));
+  let noteConfirmation;
+  if (item.noteReview) {
+    if (!item.noteReview.canVerifyOneVisit || input.confirmOneVisit !== true)
+      fail('Verify that all listed notes document the same single visit before assigning payment.');
+    noteConfirmation = { verifiedNoteIds: item.noteReview.notes.map(n => n.id) };
+    if (action === 'pay' && Number(input.units) !== 1) fail('This verified encounter counts as one payroll unit.');
+  }
   let minutes = null;
   if (item.minuteBased && ['pay', 'import'].includes(action)) {
     minutes = Number(input.actualMinutes);
@@ -923,7 +984,8 @@ export function validateDecision(item, input) {
       );
     if (input.confirmDistinct !== true)
       fail('Verify the import row and any other possible payments before linking it.');
-    return { action, units: r.units, rowId: r.id, actualMinutes: minutes };
+    if (noteConfirmation && r.units !== 1) fail('The matching billing row must represent one verified visit.');
+    return { action, units: r.units, rowId: r.id, actualMinutes: minutes, ...(noteConfirmation && { context: noteConfirmation }) };
   }
   if (action !== 'pay')
     fail('Choose a valid payroll disposition. A payable import must be reconciled before deferring a draft.');
@@ -954,8 +1016,15 @@ export function validateDecision(item, input) {
     units: minutes ?? Number(input.units),
     rowId: null,
     actualMinutes,
-    context: actualMinutes !== null ? context : null,
+    context: actualMinutes !== null || noteConfirmation ? { ...context, ...noteConfirmation } : null,
   };
+}
+
+function exactPayableVisit(service, row) {
+  return row.payable && row.serviceDate === service.serviceDate &&
+    (row.periodStatus === 'current' || row.verifiedSummaryUnits !== null) &&
+    service.clientId && row.clientId === service.clientId &&
+    row.userId === service.userId && row.code === service.serviceCode;
 }
 
 // A checkbox cannot clear a payable row for the same chart, provider, day and code.
@@ -967,16 +1036,7 @@ export function assertSingleSource(items) {
     assignments.set(s.importRowId, s.sessionId);
   }
   for (const s of items.filter((s) => ['pay', 'distinct', 'defer', 'import'].includes(s.decision))) {
-    const exact = s.candidates.filter(
-      (r) =>
-        r.payable &&
-        r.serviceDate === s.serviceDate &&
-        (r.periodStatus === 'current' || r.verifiedSummaryUnits !== null) &&
-        s.clientId &&
-        r.clientId === s.clientId &&
-        r.userId === s.userId &&
-        r.code === s.serviceCode,
-    );
+    const exact = s.candidates.filter(r => exactPayableVisit(s, r));
     if (exact.some((r) => !assignments.has(r.id)))
       fail(
         'A payable billing row matches the same chart, provider, service and date. Link the matching session or correct duplicate billing rows before closing payroll.',
