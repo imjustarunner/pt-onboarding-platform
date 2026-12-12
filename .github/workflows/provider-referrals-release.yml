@@ -397,6 +397,7 @@ jobs:
       GUARDIAN_INVITE_TEST_MYSQL_HOST: 127.0.0.1
       MEETING_COMMUNICATIONS_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
       MEETING_RESERVATIONS_TEST_SOCKET: /private/tmp/pt-release-mysql-four-handoff-20261206/mysql.sock
+      BILLING_TEST_MYSQL_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
       PROVIDER_REFERRAL_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
       CHART_CARE_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
       CONVERSA_TEST_MYSQL_SOCKET: /tmp/conversa-candidate-mysql-release-20261206/mysql.sock
