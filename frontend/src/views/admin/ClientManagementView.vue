@@ -458,7 +458,7 @@
             </button>
           </div>
 
-          <div class="bulk-group">
+          <div v-if="canBackofficeEdit" class="bulk-group">
             <select v-model="bulkClientStatusId" class="filter-select">
               <option value="">Set client status…</option>
               <option v-for="s in clientStatuses" :key="s.id" :value="String(s.id)">{{ s.label }}</option>
@@ -3200,7 +3200,7 @@ const bulkMoveAffiliation = async () => {
 
 const bulkSetClientStatus = async () => {
   const csId = bulkClientStatusId.value ? parseInt(String(bulkClientStatusId.value), 10) : null;
-  if (!csId) return;
+  if (!canBackofficeEdit.value || !csId) return;
   await runBulk((id) => api.put(`/clients/${id}`, { client_status_id: csId }));
 };
 

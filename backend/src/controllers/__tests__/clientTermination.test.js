@@ -14,7 +14,7 @@ vi.mock('../../services/clientAccessLog.service.js', () => ({ logClientAccess: h
 vi.mock('../../services/clientSchedulingGuard.service.js',()=>({withClientSchedulingLock:async(ids,work)=>work()}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:h.clinical}}));
 import {clientClosureReview} from '../../services/clientClosureReview.service.js';
-import { getClientTerminationWorkflow, getClientTerminationWorkflowNote, postClientTerminationWorkflow, markClientInactive, getClientTerminationProviders, terminateClient, updateClient,reactivateClient } from '../client.controller.js';
+import { getClientTerminationWorkflow, getClientTerminationWorkflowNote, postClientTerminationWorkflow, markClientInactive, getClientTerminationProviders, terminateClient, updateClient, updateClientStatus,reactivateClient } from '../client.controller.js';
 
 let req, res, next;
 describe('manual reactivation access and attribution',()=>{
@@ -149,4 +149,29 @@ it('blocks the ordinary update endpoint from bypassing the inactive review',asyn
 it('blocks terminated and inactive catalog choices in ordinary profile updates',async()=>{
  req.body={client_status_id:10};h.execute.mockResolvedValue([[{id:10,status_key:'inactive',label:'Inactive'}]]);await updateClient(req,res,next);expect(res.status).toHaveBeenCalledWith(400);expect(h.update).not.toHaveBeenCalled();
  expect(res.json.mock.calls[0][0].error.message).toContain('bottom of the profile');
+});
+
+describe('chart status authorization', () => {
+  it.each([
+    ['assigned provider', 'provider', 2],
+    ['read-only school staff', 'school_staff', 2],
+    ['support at another agency', 'support', 99]
+  ])('denies a status write for %s', async (_label, role, agencyId) => {
+    req.user.role = role;
+    h.agencies.mockResolvedValue([{id:agencyId}]);
+    h.find.mockResolvedValue({id:51, agency_id:2, provider_id:8, client_status_id:3});
+    for (const [handler, payload] of [
+      [updateClient, {client_status_id:7}],
+      [updateClient, {status:'ACTIVE'}],
+      [updateClientStatus, {status:'ACTIVE'}]
+    ]) {
+      res.status.mockClear();
+      req.body = payload;
+      await handler(req, res, next);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).not.toHaveBeenCalled();
+      expect(h.update).not.toHaveBeenCalled();
+      expect(h.history).not.toHaveBeenCalled();
+    }
+  });
 });

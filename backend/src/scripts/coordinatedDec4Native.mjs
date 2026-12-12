@@ -7,9 +7,67 @@ try{const[[v]]=await admin.query('SELECT VERSION() v');assert.match(v.v,/^8\.0\.
  f=await fresh('apply');dbs=f.dbs;await dbs.clinical.query("INSERT INTO clinical_client_context(agency_id,client_id,presenting_problem,revision,updated_by_user_id) VALUES(2,7,'Synthetic existing concern',5,12)");await dbs.main.query("INSERT INTO client_portal_share_events(agency_id,client_id,recipient_user_id,kind,reference_id) VALUES(2,7,20,'assessment','synthetic-old')");const[[old]]=await dbs.clinical.query('SELECT * FROM clinical_client_context');
  await check('verify mode performs no DDL in either database',async()=>{assert.equal((await runDec4Migrations(dbs,{manifest,databases:f.databases})).ready,false);});await check('both source migrations execute with MySQL8 INSTANT and preserve prior fields',async()=>{const r=await runDec4Migrations(dbs,{manifest,databases:f.databases,mode:'apply'});assert.ok(r.ready&&r.migrations.every(m=>m.applied));const[[row]]=await dbs.clinical.query('SELECT * FROM clinical_client_context');for(const k of Object.keys(old))assert.equal(row[k],old[k]);assert.equal(row.medications_json,null);assert.equal(row.diagnoses_explicitly_set,0);const[[event]]=await dbs.main.query('SELECT assigned_by_user_id FROM client_portal_share_events');assert.equal(event.assigned_by_user_id,null);});await check('successful migration history never replays',async()=>{const r=await runDec4Migrations(dbs,{manifest,databases:f.databases,mode:'apply'});assert.ok(r.migrations.every(m=>m.alreadyApplied&&!m.applied));});
  await dbs.clinical.query('CREATE TABLE clinical_diagnoses(id BIGINT AUTO_INCREMENT PRIMARY KEY,agency_id INT,client_id INT,clinical_note_id BIGINT,clinical_session_id BIGINT,icd10_code VARCHAR(20),description TEXT,concern_kind VARCHAR(50),justification TEXT,onset_date DATE,is_primary INT,is_active INT,created_by_user_id INT,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,documentation_date DATE)');
- // The actual current chart service also requires the separately tested049 chronology column.
- for(const statement of splitSqlStatements(stripSqlLineComments(fs.readFileSync(new URL('../../../database/clinical_migrations/049_diagnosis_recorded_at.sql',import.meta.url),'utf8'))))await dbs.clinical.query(statement);
- process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64=Buffer.alloc(32,71).toString('base64');const crypto=await import('../services/clinicalNoteCrypto.service.js');const pool=mysql.createPool({...opts,database:f.databases.clinical,connectionLimit:3});try{const service=await loadSource(new URL('../services/clientClinicalContext.service.js',import.meta.url),{'./clinicalNoteCrypto.service.js':crypto,'../config/clinicalDatabase.js':{default:pool},'./clinicalDiagnosisAttach.service.js':{upsertClinicalDiagnosis:async()=>{throw Error('Unexpected diagnosis insertion')}},'./treatmentPlanPrecedence.service.js':{normalizeTreatmentPlanDiagnoses:x=>x}});await check('actual chart service encrypts medications and preserves existing presenting problem',async()=>{const r=await service.saveClientClinicalContext({agencyId:2,clientId:7,actorUserId:12,input:{revision:5,medications:{items:[{name:'Synthetic medication'}],commentsHtml:''}}});assert.equal(r.presentingProblem,old.presenting_problem);assert.equal(r.medications.items[0].name,'Synthetic medication');const[[row]]=await dbs.clinical.query('SELECT medications_json FROM clinical_client_context');assert.ok(!row.medications_json.includes('Synthetic medication'));assert.equal(JSON.parse(crypto.maybeDecryptNotePayload(row.medications_json)).items[0].name,'Synthetic medication');});await check('stale chart revision rolls back without partial medication writes',async()=>{await assert.rejects(service.saveClientClinicalContext({agencyId:2,clientId:7,actorUserId:12,input:{revision:5,medications:{items:[],commentsHtml:''}}}),e=>e.status===409);});await check('explicit empty diagnosis list is recorded without deleting diagnosis history',async()=>{await service.saveClientClinicalContext({agencyId:2,clientId:7,actorUserId:12,input:{revision:6,diagnoses:[]}});const[[row]]=await dbs.clinical.query('SELECT diagnoses_explicitly_set FROM clinical_client_context');assert.equal(row.diagnoses_explicitly_set,1);});}finally{await pool.end();}
+ // Install the chart service's prerequisites only in the disposable clinical fixture.
+ for (const filename of [
+   '028_diagnosis_review_controls.sql',
+   '049_diagnosis_recorded_at.sql',
+   '050_clinical_diagnosis_sets.sql',
+   '056_diagnosis_set_provenance.sql'
+ ]) {
+   const sql = fs.readFileSync(new URL('../../../database/clinical_migrations/' + filename, import.meta.url), 'utf8');
+   for (const statement of splitSqlStatements(stripSqlLineComments(sql))) await dbs.clinical.query(statement);
+ }
+ process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64 = Buffer.alloc(32,71).toString('base64');
+ const crypto = await import('../services/clinicalNoteCrypto.service.js');
+ const pool = mysql.createPool({...opts, database:f.databases.clinical, connectionLimit:3});
+ try {
+   const chartDependencies = {
+     '../config/clinicalDatabase.js': {default:pool},
+     './clinicalNoteCrypto.service.js': crypto,
+     './clinicalDiagnosisCatalog.js': await import('../services/clinicalDiagnosisCatalog.js'),
+     './treatmentPlanPrecedence.service.js': await import('../services/treatmentPlanPrecedence.service.js'),
+     '../../../frontend/src/utils/diagnosisContent.js': await import('../../../frontend/src/utils/diagnosisContent.js')
+   };
+   const diagnosisSets = await loadSource(new URL('../services/clinicalDiagnosisSets.service.js', import.meta.url), {
+     ...chartDependencies,
+     'node:crypto': await import('node:crypto')
+   });
+   const service = await loadSource(new URL('../services/clientClinicalContext.service.js', import.meta.url), {
+     ...chartDependencies,
+     './clinicalDiagnosisSets.service.js': diagnosisSets,
+     './clinicalDiagnosisAttach.service.js': {upsertClinicalDiagnosis:async()=>{throw Error('Unexpected diagnosis insertion')}},
+     './clinicalDiagnosisPolicy.service.js': {saveDiagnosisReview:async()=>{throw Error('Unexpected diagnosis review')}}
+   });
+   await check('actual chart service encrypts medications and preserves existing presenting problem',async()=>{const r=await service.saveClientClinicalContext({agencyId:2,clientId:7,actorUserId:12,input:{revision:5,medications:{items:[{name:'Synthetic medication'}],commentsHtml:''}}});assert.equal(r.presentingProblem,old.presenting_problem);assert.equal(r.medications.items[0].name,'Synthetic medication');const[[row]]=await dbs.clinical.query('SELECT medications_json FROM clinical_client_context');assert.ok(!row.medications_json.includes('Synthetic medication'));assert.equal(JSON.parse(crypto.maybeDecryptNotePayload(row.medications_json)).items[0].name,'Synthetic medication');});await check('stale chart revision rolls back without partial medication writes',async()=>{await assert.rejects(service.saveClientClinicalContext({agencyId:2,clientId:7,actorUserId:12,input:{revision:5,medications:{items:[],commentsHtml:''}}}),e=>e.status===409);});
+   await check('explicit empty diagnosis list is recorded without deleting diagnosis history', async () => {
+     await dbs.clinical.execute(`INSERT INTO clinical_diagnoses
+       (agency_id,client_id,icd10_code,description,justification,is_primary,is_active)
+       VALUES (2,7,'F41.9','Synthetic prior diagnosis','Synthetic rationale',1,1)`);
+     await dbs.clinical.execute(`UPDATE clinical_client_context SET diagnoses_recorded_at='2026-12-01 10:00:00'
+       WHERE agency_id=2 AND client_id=7`);
+     const result = await service.saveClientClinicalContext({agencyId:2,clientId:7,actorUserId:12,input:{revision:6,diagnoses:[]}});
+     assert.ok(result.diagnosesExplicitlySet);
+     assert.equal(result.diagnoses.length,0);
+     const [sets] = await dbs.clinical.execute(`SELECT * FROM clinical_diagnosis_sets
+       WHERE agency_id=2 AND client_id=7 ORDER BY id`);
+     assert.equal(sets.length,2);
+     const [prior, cleared] = sets;
+     assert.equal(prior.source_ref,'legacy_chart');
+     assert.equal(prior.recorded_by_user_id,null);
+     assert.equal(JSON.parse(prior.diagnoses_enc)._enc,true);
+     const [diagnosis] = JSON.parse(crypto.maybeDecryptNotePayload(prior.diagnoses_enc));
+     assert.equal(diagnosis.icd10Code,'F41.9');
+     assert.equal(diagnosis.justification,'Synthetic rationale');
+     assert.equal(cleared.recorded_by_user_id,12);
+     assert.equal(JSON.parse(cleared.diagnoses_enc)._enc,true);
+     assert.deepEqual(JSON.parse(crypto.maybeDecryptNotePayload(cleared.diagnoses_enc)),[]);
+     assert.equal(JSON.parse(cleared.change_details_enc)._enc,true);
+     const changes = JSON.parse(crypto.maybeDecryptNotePayload(cleared.change_details_enc));
+     assert.equal(changes.removed[0].icd10Code,'F41.9');
+     const [[row]] = await dbs.clinical.execute('SELECT is_active FROM clinical_diagnoses WHERE agency_id=2 AND client_id=7');
+     assert.equal(row.is_active,0);
+   });
+ }finally{await pool.end();}
  await check('future share attribution does not infer a historical human actor',async()=>{await dbs.main.query("INSERT INTO client_portal_share_events(agency_id,client_id,recipient_user_id,kind,reference_id,assigned_by_user_id) VALUES(2,7,20,'assessment','synthetic-new',12)");const[rows]=await dbs.main.query('SELECT assigned_by_user_id FROM client_portal_share_events ORDER BY id');assert.deepEqual(rows.map(r=>r.assigned_by_user_id),[null,12]);});await close();
  f=await fresh('failed');dbs=f.dbs;await dbs.main.query("INSERT INTO migrations_log VALUES('1929_original_failure',0,0,'original evidence')");await check('original failed main history blocks BOTH schemas before DDL',async()=>{await assert.rejects(runDec4Migrations(dbs,{manifest,databases:f.databases,mode:'apply'}));assert.ok(!(await shape(dbs.clinical,definitions[0])).columns.some(c=>c.name==='medications_json'));const[[row]]=await dbs.main.query('SELECT error_message FROM migrations_log');assert.equal(row.error_message,'original evidence');});await close();
  f=await fresh('partial');dbs=f.dbs;await dbs.clinical.query('ALTER TABLE clinical_client_context ADD COLUMN medications_json LONGTEXT NULL');await check('partial or unreceipted schema is never silently adopted or replayed',async()=>assert.rejects(runDec4Migrations(dbs,{manifest,databases:f.databases,mode:'apply'})));proof.passed=true;
