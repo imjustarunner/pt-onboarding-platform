@@ -31,6 +31,8 @@ test('attendance copays use real SQL locks and one payment through note retries 
       CREATE TABLE claimmd_responsibility_jobs(id BIGINT PRIMARY KEY,clinical_claim_id BIGINT,agency_id INT,status VARCHAR(30));
       CREATE TABLE claimmd_remittances(id BIGINT PRIMARY KEY,status VARCHAR(30));
       CREATE TABLE claimmd_remittance_items(id BIGINT PRIMARY KEY,clinical_claim_id BIGINT,agency_id INT,remittance_id BIGINT,status VARCHAR(30));
+      CREATE TABLE IF NOT EXISTS client_billing_account_events(id BIGINT AUTO_INCREMENT PRIMARY KEY,agency_id INT NOT NULL,client_id INT NOT NULL,actor_user_id INT NOT NULL DEFAULT 0,action VARCHAR(80) NOT NULL,evidence_encrypted LONGTEXT NULL,created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,INDEX client_billing_events (agency_id,client_id,id));
+      ALTER TABLE clinical_sessions ADD COLUMN metadata_json JSON NULL;
       UPDATE agencies SET feature_flags=JSON_OBJECT('familyBillingAutomationEnabled',true,'attendanceCopaysEnabled',true) WHERE id=1;
       INSERT INTO users(id,first_name,last_name,role,email) VALUES(45,'Synthetic','Provider','provider','provider@example.invalid');
       INSERT INTO user_agencies(user_id,agency_id,is_active) VALUES(45,1,1);`);
