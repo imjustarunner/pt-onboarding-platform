@@ -1,3 +1,4 @@
+import {clientSelfPayFunding} from './clientSelfPayFunding.service.js';
 import { qaAttendancePolicy } from './qaAppointmentBilling.service.js';
 import {attendanceFeeRuleMatches,attendanceFeeSpecificity,providerAttendanceFeeContext,attendanceFundingType} from './attendanceFeeRuleContext.service.js';
 /**
@@ -257,7 +258,9 @@ export async function evaluateCancel({
   }
 
   const proBono=isProBonoFunding({serviceCode:appt.serviceCode,billing:appt.billing})
-    ||isProBonoFunding({serviceCode:appt.serviceCode,billing:await Appointment.getBilling(appt.id)});
+    ||isProBonoFunding({serviceCode:appt.serviceCode,billing:await Appointment.getBilling(appt.id)})
+    || ((appt.clinicalSessionId || ['mental_health','healthcare'].includes(appt.businessType)) && appt.startAt &&
+      (await clientSelfPayFunding(appt.agencyId,clientId,appt.startAt)).proBono);
   if(proBono){recommendedFeeCents=0;recommendedPackageAction='release';}
 
   return {

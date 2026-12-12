@@ -1,3 +1,4 @@
+import {clientSelfPayFunding} from './clientSelfPayFunding.service.js';
 import { qaAttendancePolicy } from './qaAppointmentBilling.service.js';
 import {isProBonoFunding,proBonoClientBilling} from '../utils/clinicalFundingPolicy.js';
 import { resolvePolicyForAppointmentContext } from './bookingCancellationPolicy.service.js';
@@ -85,7 +86,9 @@ export async function settleAppointmentOutcome(appointmentId, {
   const packageEntitlementId = safeInt(
     appointment.packageEntitlementId || billing?.packageEntitlementId
   );
-  if(isProBonoFunding({serviceCode:appointment.serviceCode,billing})){
+  if(isProBonoFunding({serviceCode:appointment.serviceCode,billing}) ||
+      ((appointment.clinicalSessionId || ['mental_health','healthcare'].includes(appointment.businessType)) && appointment.startAt &&
+        (await clientSelfPayFunding(agencyId,clientId,appointment.startAt)).proBono)){
     if(['paid','invoiced','fee_pending','package_consumed','forfeited'].includes(String(billing?.paymentStatus||'')))return {settled:false,reason:'ALREADY_SETTLED',paymentStatus:billing.paymentStatus};
     if(packageEntitlementId)return {settled:false,reason:'PRO_BONO_PACKAGE_REVIEW_REQUIRED',paymentStatus:'review'};
     await Appointment.upsertBilling(id,proBonoClientBilling(billing||{}));

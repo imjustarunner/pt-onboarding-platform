@@ -4,7 +4,8 @@ import TenantService from '../models/TenantService.model.js';
 import pool from '../config/database.js';
 import { billingError, positiveId, requireBillingLink, requireBillingPartyLink, linkAllowsBilling, isPersonalBillingLink } from './familyBillingPolicy.service.js';
 import { requireClient, transaction } from './familyLedger/policy.js';
-import { serviceCode, serviceTotal } from './familyLedger/serviceRates.js';
+import { clientSelfPayFunding } from './clientSelfPayFunding.service.js';
+import { effectiveClientRates, serviceCode, serviceTotal } from './familyLedger/serviceRates.js';
 import { encryptFamilyBilling, decryptFamilyBilling } from './familyBillingEncryption.service.js';
 import { readClientInsurance } from './clientInsurance.service.js';
 import { hasMedicaidCoverage } from '../utils/insurancePaymentPolicy.js';
@@ -30,10 +31,25 @@ async function billingPartyDetails(agencyId, clientId, db = pool, staff = false)
 
 export async function clientBillingAccount(agencyId, clientId, db = pool) {
   const partyDetails = await billingPartyDetails(agencyId, clientId, db,true);
-  const [rates] = await db.execute('SELECT service_code AS serviceCode,amount_cents AS amountCents,price_basis AS priceBasis,revision FROM client_patient_service_rates WHERE agency_id=? AND client_id=? ORDER BY service_code', [agencyId, clientId]);
+  const [effectiveRates,funding]=await Promise.all([effectiveClientRates(agencyId,clientId,db),clientSelfPayFunding(agencyId,clientId,null,db)]);
+  const rates=effectiveRates.filter(r=>r.rateSource==='Client override');
   const [services] = await db.execute('SELECT service_code AS code, description FROM agency_medical_service_codes WHERE agency_id=? AND is_active=1 ORDER BY service_code', [agencyId]);
   const proBonoServices = await TenantService.listProBonoRates(agencyId, db);
-  return { services: [...services.filter(service => !isProBonoServiceCode(service.code)), ...proBonoServices], ...partyDetails, rates };
+  return { services: [...services.filter(service => !isProBonoServiceCode(service.code)), ...proBonoServices], ...partyDetails, rates, effectiveRates, funding };
+}
+
+export async function saveClientSelfPayFunding({ agencyId, clientId, proBono, revision, reason, actorUserId }) {
+  if(typeof proBono!=='boolean'||!String(reason||'').trim()) throw billingError(400,'Choose a funding option and record the reason.');
+  return transaction(async db=>{
+    await requireClient(agencyId,clientId,db);
+    await db.execute('SELECT id FROM clients WHERE id=? AND agency_id=? FOR UPDATE',[clientId,agencyId]);
+    const current=await clientSelfPayFunding(agencyId,clientId,null,db);
+    if(Number(revision)!==current.revision) throw billingError(409,'Funding changed. Refresh the client settings.');
+    if(current.proBono===proBono)return current;
+    const [saved]=await db.execute('INSERT INTO client_billing_account_events (agency_id,client_id,actor_user_id,action,evidence_encrypted) VALUES (?,?,?,?,?)',
+      [agencyId,clientId,actorUserId,proBono?'self_pay_pro_bono':'self_pay_standard',encryptFamilyBilling({reason:String(reason).trim().slice(0,2000)},context(agencyId,clientId))]);
+    return {proBono,revision:Number(saved.insertId)};
+  });
 }
 
 export async function proposeResponsibleBillingContact({ agencyId, clientId, affiliationId, actorUserId }) {

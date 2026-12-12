@@ -1,3 +1,4 @@
+import { assertChargeableFunding } from '../clientSelfPayFunding.service.js';
 import pool from '../../config/database.js';
 import { managedBillingAgencies } from '../managedBillingAccess.service.js';
 import clinicalPool from '../../config/clinicalDatabase.js';
@@ -90,13 +91,14 @@ export async function assertCollectible(receivable, db = pool) {
     const {assertAttendanceCopay}=await import('./copayAttendance.js');await assertAttendanceCopay(receivable,db);
   }
   if(receivable.source_type==='claim_responsibility') {
-    const [claims]=await clinicalPool.execute(`SELECT c.id,c.clinical_session_id,s.encounter_status,c.claim_status,c.claim_lifecycle,
+    const [claims]=await clinicalPool.execute(`SELECT c.id,c.clinical_session_id,s.encounter_status,c.claim_status,c.claim_lifecycle,s.agency_id,s.client_id,s.appointment_id,s.scheduled_start_at,s.service_code,s.claim_blocked_reason,s.metadata_json,s.provider_user_id,
       (SELECT COALESCE(MAX(cr.id),0) FROM clinical_claim_change_requests cr WHERE cr.agency_id=c.agency_id AND cr.clinical_session_id=c.clinical_session_id) AS latest_change_id,
       EXISTS(SELECT 1 FROM clinical_claim_change_requests cr WHERE cr.agency_id=c.agency_id AND cr.clinical_session_id=c.clinical_session_id AND cr.status IN ('pending','reconciliation_required')) AS correction_pending
       FROM clinical_claims c JOIN clinical_sessions s ON s.id=c.clinical_session_id AND s.agency_id=c.agency_id AND s.client_id=c.client_id
       WHERE c.id=? AND c.agency_id=? AND c.client_id=? AND c.is_deleted=0`,[receivable.source_key,receivable.agency_id,receivable.client_id]);
     const claim=claims[0];
     if(!claim||claim.claim_lifecycle==='void'||claim.encounter_status!=='completed'||['VOID','VOIDED','CANCELLED','CANCELED'].includes(String(claim.claim_status).toUpperCase())||Number(claim.correction_pending))throw billingError(409,'The visit or claim needs review before collecting patient responsibility');
+    await assertChargeableFunding(claim,db);
     const {assertSessionAttendanceNotSuppressed}=await import('./copayAttendance.js');
     await assertSessionAttendanceNotSuppressed({agencyId:receivable.agency_id,clientId:receivable.client_id,sessionId:claim.clinical_session_id},db);
     const payload=receivable.source_payload?decryptFamilyBilling(receivable.source_payload,`receivable:${receivable.agency_id}:${receivable.client_id}`):{};

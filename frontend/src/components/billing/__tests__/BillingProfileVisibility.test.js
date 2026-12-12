@@ -24,3 +24,14 @@ it('does not transfer another agency’s billing permission into the client prof
 it('removes the workspace and its rates when billing access is revoked',async()=>{
  state.auth.user={id:5,role:'billing',billingAgencyIds:[2]};const w=mount(Settings,{props:{clientId:8,agencyId:2},global:{stubs}});await flushPromises();state.auth.user.billingAgencyIds=[];await flushPromises();expect(w.find('client-insurance-editor-stub').exists()).toBe(false);expect(w.find('form').exists()).toBe(false);expect(w.text()).toContain('Visible insurer');w.unmount();
 });
+
+it('shows the practice price and saves an explicit pro bono setting through the scoped chart',async()=>{
+ state.auth.user={id:9,role:'admin',billingAgencyIds:[2],agencyAccess:{agencyId:2,permissions:{has_billing_access:true}}};
+ api.get.mockResolvedValue({data:{rates:[],effectiveRates:[{serviceCode:'90834',amountCents:8500,priceBasis:'visit',rateSource:'Practice fee schedule'}],funding:{proBono:false,revision:0}}});
+ api.put.mockResolvedValue({data:{proBono:true,revision:7}});
+ const w=mount(Settings,{props:{clientId:8,agencyId:2},global:{stubs}});await flushPromises();
+ expect(w.text()).toContain('$85.00 per visit');
+ const form=w.findAll('form')[0];await form.get('select').setValue('true');await form.get('textarea').setValue('Synthetic agreement');await form.trigger('submit');await flushPromises();
+ expect(api.put).toHaveBeenCalledWith('/family-billing/account/clients/8/self-pay-funding',{agencyId:2,proBono:true,revision:0,reason:'Synthetic agreement'});
+ expect(w.text()).toContain('Pro bono is active');w.unmount();
+});

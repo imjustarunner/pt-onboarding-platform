@@ -1,3 +1,4 @@
+import { assertChargeableFunding } from '../clientSelfPayFunding.service.js';
 import { encryptFamilyBilling } from '../familyBillingEncryption.service.js';
 import { insuranceFingerprint } from './readiness.js';
 import { auditBilling } from '../familyBillingPolicy.service.js';
@@ -29,7 +30,7 @@ export async function setClaimResponsibility({agencyId,claimId,clientId,amountCe
   if (verificationBasis === 'era') { amountCents = amountCents ?? 0; responsibilityType ||= 'patient_balance'; }
   if(!['copay','deductible','coinsurance','patient_balance'].includes(responsibilityType)||!String(reason||'').trim())throw billingError(400,'Select the patient responsibility type and document verification');
   if(!['benefit','era'].includes(verificationBasis)|| (verificationBasis!=='era'&&responsibilityType!=='copay'))throw billingError(400,'Deductible, coinsurance and final patient balances require a verified payer remittance');
-  const [claims]=await clinicalPool.execute('SELECT c.id,c.clinical_session_id,c.parent_claim_id,c.payer_sequence,c.destination_payer_id,c.claimmd_submitted_at,c.claim_lifecycle,c.claim_status,c.agency_id,c.client_id,s.scheduled_start_at,s.encounter_status FROM clinical_claims c JOIN clinical_sessions s ON s.id=c.clinical_session_id AND s.agency_id=c.agency_id AND s.client_id=c.client_id WHERE c.id=? AND c.agency_id=? AND c.is_deleted=0',[positiveId(claimId),agencyId]);if(!claims.length)throw billingError(404,'Claim not found in this organization');if(clientId&&Number(clientId)!==Number(claims[0].client_id))throw billingError(409,'The claim belongs to a different client');
+  const [claims]=await clinicalPool.execute('SELECT c.id,c.clinical_session_id,c.parent_claim_id,c.payer_sequence,c.destination_payer_id,c.claimmd_submitted_at,c.claim_lifecycle,c.claim_status,c.agency_id,c.client_id,s.scheduled_start_at,s.encounter_status,s.service_code,s.metadata_json,s.appointment_id,s.provider_user_id,s.claim_blocked_reason FROM clinical_claims c JOIN clinical_sessions s ON s.id=c.clinical_session_id AND s.agency_id=c.agency_id AND s.client_id=c.client_id WHERE c.id=? AND c.agency_id=? AND c.is_deleted=0',[positiveId(claimId),agencyId]);if(!claims.length)throw billingError(404,'Claim not found in this organization');if(clientId&&Number(clientId)!==Number(claims[0].client_id))throw billingError(409,'The claim belongs to a different client');
   if(claims[0].claim_lifecycle==='void'||['VOID','VOIDED','CANCELLED','CANCELED'].includes(String(claims[0].claim_status).toUpperCase()))throw billingError(409,'Reconcile the voided claim before posting responsibility');
   const serviceDate=claims[0].scheduled_start_at?dateOnly(claims[0].scheduled_start_at):null;
   if(claims[0].encounter_status!=='completed'||!serviceDate||serviceDate>new Date().toISOString().slice(0,10))throw billingError(409,'Patient responsibility can be posted only for a completed visit');
@@ -45,6 +46,9 @@ export async function setClaimResponsibility({agencyId,claimId,clientId,amountCe
     // Primary and secondary use one balance; final zero closes it through an audited adjustment.
     const finalZero = verificationBasis === 'era' && input.amountCents === 0;
     await db.execute('SELECT id FROM clients WHERE id=? AND agency_id=? FOR UPDATE',[input.clientId,agencyId]);
+    if(input.amountCents>0){
+      await assertChargeableFunding(claims[0],db);
+    }
     // A same-day attendance copay and the later claim/ERA are one balance.
     // Adopt its source without replacing allocations, payments, or receipts.
     const [[visitCopay]]=await db.execute("SELECT * FROM family_receivables WHERE agency_id=? AND client_id=? AND source_type='clinical_copay' AND source_key=? FOR UPDATE",[agencyId,input.clientId,String(claims[0].clinical_session_id)]);

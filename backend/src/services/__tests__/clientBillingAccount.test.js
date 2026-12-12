@@ -1,12 +1,12 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 const m=vi.hoisted(()=>({execute:vi.fn(),insurance:vi.fn(),billingLink:vi.fn(),requireClient:vi.fn()}));
-vi.mock('../../config/database.js',()=>({default:{execute:m.execute}}));
+vi.mock('../../config/database.js',()=>({default:{execute:m.execute},onTableWrite:vi.fn()}));
 vi.mock('../clientInsurance.service.js',()=>({readClientInsurance:m.insurance}));
 vi.mock('../familyBillingEncryption.service.js',()=>({encryptFamilyBilling:value=>JSON.stringify(value),decryptFamilyBilling:value=>value?JSON.parse(value):null}));
 vi.mock('../familyBillingPolicy.service.js',async original=>({...await original(),requireBillingLink:m.billingLink,requireBillingPartyLink:m.billingLink}));
 vi.mock('../familyLedger/policy.js',()=>({transaction:async fn=>fn({execute:m.execute}),requireClient:m.requireClient,cents:value=>{const n=Number(value);if(!Number.isSafeInteger(n)||n<1)throw Object.assign(new Error('Invalid amount'),{status:400});return n;},dateOnly:value=>value}));
-import {normalizeResponsibleParty,saveResponsibleParty,proposeResponsibleBillingContact,pendingResponsibleBillingContact,guardianResponsibleParty,saveClientServiceRate} from '../clientBillingAccount.service.js';
-import {snapshotServiceTerms} from '../familyLedger/serviceRates.js';
+import {normalizeResponsibleParty,saveResponsibleParty,proposeResponsibleBillingContact,pendingResponsibleBillingContact,guardianResponsibleParty,saveClientServiceRate,saveClientSelfPayFunding} from '../clientBillingAccount.service.js';
+import {effectiveClientRates,snapshotServiceTerms} from '../familyLedger/serviceRates.js';
 const contact={fullName:'Synthetic Other',email:'other@example.test',phone:'3035550100',address:'1 Sample St',city:'Denver',state:'CO',postalCode:'80202'};
 beforeEach(()=>{vi.clearAllMocks();m.execute.mockImplementation(async sql=>sql.includes('FROM agency_medical_service_codes')?[[{id:7}]]:[[]]);m.insurance.mockResolvedValue(null);m.billingLink.mockResolvedValue({});});
 it('requires a complete contact for an outside responsible party and one valid mailbox',()=>{expect(normalizeResponsibleParty({kind:'other',contact})).toMatchObject({kind:'other',userId:null,contact});for(const key of Object.keys(contact))expect(()=>normalizeResponsibleParty({kind:'other',contact:{...contact,[key]:''}})).toThrow();expect(()=>normalizeResponsibleParty({kind:'other',contact:{...contact,email:'one@example.test,two@example.test'}})).toThrow();});
@@ -42,4 +42,30 @@ it('submits a chart-bound contact for billing review and preserves the current p
   latestEvent.action = 'responsible_party_selected';
   expect(await pendingResponsibleBillingContact(2,8)).toBeNull();
   await expect(proposeResponsibleBillingContact({...input,clientId:9})).rejects.toMatchObject({status:404});
+});
+
+it('uses the reviewed practice price and rejects a replacement price source even at the same revision',async()=>{
+  const rate={serviceCode:'90834',amountCents:8500,priceBasis:'visit',revision:1};
+  let override=false;
+  m.execute.mockImplementation(async sql=>sql.includes('FROM agency_patient_service_rates')?[[rate]]:
+    sql.includes('FROM client_patient_service_rates')&&override?[[{...rate,amountCents:6000}]]:[[]]);
+  const [offer]=await effectiveClientRates(2,8,{execute:m.execute});
+  const terms={agencyId:2, clientIds:[8],serviceTerms:[{clientId:8,serviceCode:'90834',paymentBasis:'self_pay',rateVersion:offer.rateVersion,units:1,effectiveFrom:'2026-12-11',effectiveThrough:'2027-01-01',evidence:'Synthetic authorization'}]};
+  const [signed]=await snapshotServiceTerms(terms,{execute:m.execute});
+  expect(signed).toMatchObject({totalCents:8500,rateSource:'Practice service price'});
+  override=true;
+  await expect(snapshotServiceTerms(terms,{execute:m.execute})).rejects.toMatchObject({status:409});
+});
+it('persists an audited prospective pro bono election and rejects stale or duplicate changes',async()=>{
+  let state=null;
+  m.execute.mockImplementation(async (sql,args)=>{
+    if(sql.includes('SELECT id,action'))return [state?[state]:[]];
+    if(sql.startsWith('INSERT INTO client_billing_account_events')){state={id:14,action:args[3]};return [{insertId:14}];}
+    return [[]];
+  });
+  const input={agencyId:2,clientId:8,proBono:true,reason:'Synthetic authorization',actorUserId:5,revision:0};
+  expect(await saveClientSelfPayFunding(input)).toEqual({proBono:true,revision:14});
+  await expect(saveClientSelfPayFunding({...input,proBono:false})).rejects.toMatchObject({status:409});
+  expect(await saveClientSelfPayFunding({...input,revision:14})).toEqual({proBono:true,revision:14});
+  expect(m.execute.mock.calls.filter(([sql])=>sql.startsWith('INSERT')).length).toBe(1);
 });

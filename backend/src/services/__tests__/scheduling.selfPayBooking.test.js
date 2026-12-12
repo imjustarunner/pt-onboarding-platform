@@ -49,6 +49,36 @@ beforeEach(() => {
   Appointment.listParticipants.mockResolvedValue(args.participants); Appointment.getBilling.mockResolvedValue({});
 });
 describe('self-pay booking integration', () => {
+  it('waives a client-designated pro bono visit while retaining the documented procedure',async()=>{
+    const {assertAppointmentClients}=await import('../appointmentClinicalLink.service.js');
+    assertAppointmentClients.mockResolvedValueOnce([{id:8,client_type:'clinical'}]);
+    pool.execute.mockImplementation(async sql=>sql.includes('SELECT c.id,c.agency_id,c.client_type')?[[{id:8,agency_id:1,client_type:'clinical'}]]:sql.includes('SELECT id,action FROM client_billing_account_events')?[[{id:25,action:'self_pay_pro_bono'}]]:[[]]);
+    await createAppointment({...args,serviceCode:'90837',billing:{amountCents:12500}});
+    expect(Appointment.upsertBilling).toHaveBeenCalledWith(20,expect.objectContaining({settlementMode:'pro_bono',amountCents:0,paymentStatus:'waived'}));
+    expect(Appointment.setServiceCodes).toHaveBeenCalledWith(20,expect.objectContaining({serviceCode:'90837'}));
+  });
+  it('quotes a practice price for a self-pay clinical appointment booked by service code alone',async()=>{
+    const {assertAppointmentClients}=await import('../appointmentClinicalLink.service.js');
+    assertAppointmentClients.mockResolvedValueOnce([{id:8,client_type:'clinical'}]);
+    getAgencySelfPayOnly.mockResolvedValue(false);resolveSelfPayQuote.mockResolvedValue(null);TenantService.listForAgency.mockResolvedValueOnce([]);
+    pool.execute.mockImplementation(async sql=>{
+      if(sql.includes('SELECT c.id,c.agency_id,c.client_type'))return [[{id:8,agency_id:1,client_type:'clinical'}]];
+      if(sql.includes('SELECT coverage_mode'))return [[{coverage_mode:'self_pay'}]];
+      if(sql.includes('FROM agency_patient_service_rates'))return [[{serviceCode:'90837',amountCents:11500,priceBasis:'visit',revision:1}]];
+      return [[]];
+    });
+    await createAppointment({...args,businessType:'mental_health',tenantServiceId:null,serviceCode:'90837'});
+    expect(Appointment.upsertBilling).toHaveBeenCalledWith(20,expect.objectContaining({settlementMode:'self_pay_only',amountCents:11500}));
+  });
+  it('keeps an intake self-pay visit unpriced when the only quote is a platform starter',async()=>{
+    const {assertAppointmentClients}=await import('../appointmentClinicalLink.service.js');
+    assertAppointmentClients.mockResolvedValueOnce([{id:8,agency_id:1,client_type:'clinical',primary_insurer_name:'Self Pay'}]);
+    getAgencySelfPayOnly.mockResolvedValue(false);
+    resolveSelfPayQuote.mockResolvedValueOnce({amountCents:18000,source:'platform_starter'});
+    pool.execute.mockImplementation(async sql=>sql.includes('SELECT c.id,c.agency_id,c.client_type')?[[{id:8,agency_id:1,client_type:'clinical'}]]:sql.includes('SELECT coverage_mode')?[[{coverage_mode:'unknown'}]]:[[]]);
+    await createAppointment({...args,businessType:'mental_health',serviceCode:'90837',billing:{amountCents:12345}});
+    expect(Appointment.upsertBilling).toHaveBeenCalledWith(20,expect.objectContaining({settlementMode:'self_pay_only',amountCents:null}));
+  });
   it('books tutoring without the clinical transition gate and snapshots its custom price',async()=>{
     TenantService.findById.mockResolvedValue({id:10,isActive:true,businessType:'tutoring',serviceCode:'TUTORING',allowsIndividual:true,billingMethod:'self_pay'});
     getAgencySelfPayOnly.mockResolvedValue(false);
