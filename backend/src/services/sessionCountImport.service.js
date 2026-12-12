@@ -1,3 +1,4 @@
+import { billingLookupKey } from './billingLookupKey.js';
 import crypto from 'node:crypto';
 import pool from '../config/database.js';
 import {getBillingImportMetadata} from '../utils/payrollBillingImportMetadata.js';
@@ -5,7 +6,11 @@ import {enrichExistingClientsFromBillingRows} from './billingClientProfileEnrich
 import {codeOf,isMentalHealthCode,isNonStandaloneVisitCode,clinicalToday} from './clientFiscalSessions.service.js';
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const nameKey=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'');
-function digest(value){const key=Buffer.from(process.env.BILLING_ENCRYPTION_KEY_BASE64||process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64||'','base64');if(key.length!==32)throw fail('Billing source encryption is unavailable.',503);return crypto.createHmac('sha256',key).update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');}
+function digest(value) {
+  const key = billingLookupKey();
+  if (!key) throw fail('Billing source encryption is unavailable.', 503);
+  return crypto.createHmac('sha256', key).update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
+}
 export async function previewSessionCountImport({agencyId,rows,sourceKey,providerMap={}},db=pool){
   if(!Array.isArray(rows)||rows.length>100000)throw fail('Use a billing report with at most 100,000 service rows.');
   const [providers]=await db.execute(`SELECT u.id,u.first_name,u.last_name FROM users u JOIN user_agencies ua ON ua.user_id=u.id WHERE ua.agency_id=? AND u.role NOT IN ('client','client_guardian')`,[agencyId]);

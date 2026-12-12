@@ -1,3 +1,4 @@
+import { billingLookupKey } from './billingLookupKey.js';
 import {saveSessionCountEvidence} from './sessionCountImport.service.js';
 import {codeOf,isMentalHealthCode,isNonStandaloneVisitCode} from './clientFiscalSessions.service.js';
 import crypto from 'node:crypto';
@@ -7,8 +8,8 @@ import { resolveSchoolClientRowEvidence } from './schoolClientLeaveBasis.service
 import { getBillingImportMetadata } from '../utils/payrollBillingImportMetadata.js';
 
 function sourceFingerprint(row, source) {
-  const key = Buffer.from(process.env.BILLING_ENCRYPTION_KEY_BASE64 || process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64 || '', 'base64');
-  if (key.length !== 32) throw Object.assign(new Error('Billing source encryption is unavailable.'), { code: 'BILLING_SOURCE_KEY_UNAVAILABLE' });
+  const key = billingLookupKey();
+  if (!key) throw Object.assign(new Error('Billing source encryption is unavailable.'), { code: 'BILLING_SOURCE_KEY_UNAVAILABLE' });
   return crypto.createHmac('sha256', key).update(JSON.stringify({ fingerprint: row.rowFingerprint, sourceRowNumber: source.sourceRowNumber, providerUserId: row.userId ?? source.providerUserId ?? null, providerName: row.providerName ?? source.providerName ?? null, serviceDate: row.serviceDate ?? source.serviceDate ?? null, placeOfService: source.placeOfService, location: row.location ?? source.location ?? null, profile: source.profileFields })).digest('hex');
 }
 

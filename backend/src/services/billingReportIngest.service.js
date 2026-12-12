@@ -1,3 +1,4 @@
+import { billingLookupKey } from './billingLookupKey.js';
 import {loadAgencyFiscalSessions,clinicalToday} from './clientFiscalSessions.service.js';
 import crypto from 'crypto';
 import { parse } from 'csv-parse/sync';
@@ -18,14 +19,7 @@ import OrganizationAffiliation from '../models/OrganizationAffiliation.model.js'
 
 const CHUNK = 200;
 
-function getKeyMaterial() {
-  const b64 =
-    process.env.BILLING_ENCRYPTION_KEY_BASE64 ||
-    process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;
-  if (!b64) return null;
-  const buf = Buffer.from(b64, 'base64');
-  return buf.length === 32 ? buf : null;
-}
+
 
 function hmacHex(keyMaterial, payload) {
   return crypto.createHmac('sha256', keyMaterial).update(String(payload || ''), 'utf8').digest('hex');
@@ -622,8 +616,8 @@ async function findClientByIdentity({ agencyId, patientNameHash, patientDobHash,
         const dob = formatYmd(c.date_of_birth);
         const nm = normalizeNameKey(c.full_name);
         if (!dob || !nm) continue;
-        const nh = hmacHex(getKeyMaterial(), `agency:${agencyId}|patient:${nm}`);
-        const dh = hmacHex(getKeyMaterial(), `agency:${agencyId}|dob:${dob}`);
+        const nh = hmacHex(billingLookupKey(), `agency:${agencyId}|patient:${nm}`);
+        const dh = hmacHex(billingLookupKey(), `agency:${agencyId}|dob:${dob}`);
         if (nh === patientNameHash && dh === patientDobHash) matches.push(c);
       }
       const picked = pickBillingClientMatch(matches, preferSchool);
@@ -1523,7 +1517,7 @@ export async function ingestBillingReport({
     err.status = 500;
     throw err;
   }
-  const keyMaterial = getKeyMaterial();
+  const keyMaterial = billingLookupKey();
   if (!keyMaterial) {
     const err = new Error('Billing encryption key not configured');
     err.status = 500;

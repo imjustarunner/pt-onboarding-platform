@@ -1,3 +1,4 @@
+import { decodeAesKey, decryptWithKeyRing, encryptionKeyRing } from './encryptionKeyRing.js';
 import crypto from 'crypto';
 import { encryptChatText, decryptChatText, isChatEncryptionConfigured } from './chatEncryption.service.js';
 import { extractPaperPacketDemographics } from '../utils/paperPacketDemographics.util.js';
@@ -7,33 +8,18 @@ import { extractPaperPacketDemographics } from '../utils/paperPacketDemographics
  * Prefer CLIENT_PHI_ENCRYPTION_KEY_BASE64 when set (falls through to chat key via encryptChatText).
  */
 
-function getPhiKeyMaterial() {
-  const phi = process.env.CLIENT_PHI_ENCRYPTION_KEY_BASE64;
-  if (phi) {
-    try {
-      let raw = String(phi).trim();
-      if (
-        (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2)
-        || (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2)
-      ) {
-        raw = raw.slice(1, -1).trim();
-      }
-      const buf = Buffer.from(raw, 'base64');
-      if (buf.length === 32) return buf;
-    } catch {
-      // fall through
-    }
-  }
-  return null;
+function phiKeys() {
+  return encryptionKeyRing(process.env.CLIENT_PHI_ENCRYPTION_KEY_ID || 'phi-v1',
+    decodeAesKey(process.env.CLIENT_PHI_ENCRYPTION_KEY_BASE64), process.env.CLIENT_PHI_ENCRYPTION_KEYS_JSON);
 }
 
 export function isDemographicsEncryptionConfigured() {
-  return !!getPhiKeyMaterial() || isChatEncryptionConfigured();
+  return !!phiKeys().active || isChatEncryptionConfigured();
 }
 
 export function encryptDemographicsPayload(obj) {
   const plaintext = JSON.stringify(obj || {});
-  const phiKey = getPhiKeyMaterial();
+  const phiKey = phiKeys().active;
   if (phiKey) {
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', phiKey, iv);
@@ -52,15 +38,13 @@ export function encryptDemographicsPayload(obj) {
 export function decryptDemographicsPayload(envelope) {
   if (!envelope) return null;
   const env = typeof envelope === 'string' ? JSON.parse(envelope) : envelope;
-  const phiKey = getPhiKeyMaterial();
-  if (phiKey && env?.ciphertextB64) {
+  const ring = phiKeys();
+  if (ring.byId.size && env?.ciphertextB64) {
     try {
       const iv = Buffer.from(String(env.ivB64 || ''), 'base64');
       const tag = Buffer.from(String(env.authTagB64 || ''), 'base64');
       const ciphertext = Buffer.from(String(env.ciphertextB64 || ''), 'base64');
-      const decipher = crypto.createDecipheriv('aes-256-gcm', phiKey, iv);
-      decipher.setAuthTag(tag);
-      const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+      const plaintext = decryptWithKeyRing({ ciphertext, iv, tag, keyId: env.keyId }, ring, { legacyLabels: true });
       return JSON.parse(plaintext.toString('utf8'));
     } catch {
       // fall through to chat key ring

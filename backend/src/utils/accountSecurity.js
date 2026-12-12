@@ -1,3 +1,4 @@
+import { decodeAesKey, decryptWithKeyRing, encryptionKeyRing } from '../services/encryptionKeyRing.js';
 import crypto from 'node:crypto';
 import { TOTP, Secret } from 'otpauth';
 
@@ -11,25 +12,25 @@ export function verifiedCounter(secret, code, lastCounter = -1, now = Date.now()
   const counter = Math.floor(now / 30000) + (delta ?? 0);
   return delta !== null && counter > Number(lastCounter ?? -1) ? counter : null;
 }
-function encryptionKey() {
-  const key = Buffer.from(process.env.MFA_ENCRYPTION_KEY_BASE64 || '', 'base64');
-  if (key.length !== 32) throw securityError('MFA_UNAVAILABLE', 'Two-step verification setup is temporarily unavailable. Contact your administrator.', 503);
-  return key;
+function mfaKeys() {
+  return encryptionKeyRing(process.env.MFA_ENCRYPTION_KEY_ID || 'v1',
+    decodeAesKey(process.env.MFA_ENCRYPTION_KEY_BASE64), process.env.MFA_ENCRYPTION_KEYS_JSON);
 }
 export function sealMfaSecret(secret, userId) {
+  const key = mfaKeys().active;
+  if (!key) throw securityError('MFA_UNAVAILABLE', 'Two-step verification setup is temporarily unavailable. Contact your administrator.', 503);
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   cipher.setAAD(Buffer.from(`account-mfa:${userId}`));
   const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
-  return JSON.stringify({ v: 1, iv: iv.toString('base64'), data: encrypted.toString('base64'), tag: cipher.getAuthTag().toString('base64') });
+  return JSON.stringify({ v: 1, keyId: process.env.MFA_ENCRYPTION_KEY_ID || 'v1', iv: iv.toString('base64'),
+    data: encrypted.toString('base64'), tag: cipher.getAuthTag().toString('base64') });
 }
 export function openMfaSecret(raw, userId) {
   const item = JSON.parse(raw);
   if (item.v !== 1) throw securityError('MFA_UNAVAILABLE', 'Unsupported authenticator key version.', 503);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(item.iv, 'base64'));
-  decipher.setAAD(Buffer.from(`account-mfa:${userId}`));
-  decipher.setAuthTag(Buffer.from(item.tag, 'base64'));
-  return Buffer.concat([decipher.update(Buffer.from(item.data, 'base64')), decipher.final()]).toString('utf8');
+  return decryptWithKeyRing({ ciphertext: Buffer.from(item.data, 'base64'), iv: Buffer.from(item.iv, 'base64'),
+    tag: Buffer.from(item.tag, 'base64'), keyId: item.keyId, aad: Buffer.from(`account-mfa:${userId}`) }, mfaKeys()).toString('utf8');
 }
 export function makeRecoveryCodes() {
   const codes = Array.from({ length: 10 }, () => crypto.randomBytes(16).toString('hex').match(/.{1,8}/g).join('-'));

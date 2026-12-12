@@ -65,3 +65,7 @@ backend/uploads/*
 frontend/uploads/
 
 secrets/
+
+# Keep incident evidence and raw revision snapshots out of build contexts.
+artifacts/security-assessment-*/
+artifacts/**/pre-deploy-onboarding-backend.json

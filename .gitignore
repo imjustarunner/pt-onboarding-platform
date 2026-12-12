@@ -108,3 +108,7 @@ frontend/native/auricwell/ios/App/App/config.xml
 
 # Ignore reused development dependency symlinks as well as directories.
 **/node_modules
+
+# Incident evidence and raw deployment snapshots can contain live credentials.
+/artifacts/security-assessment-*/
+/artifacts/**/pre-deploy-onboarding-backend.json

@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
+import { decodeAesKey, encryptionKeyRing } from './encryptionKeyRing.js';
 
 function keyFor(id) {
   const currentId = process.env.FAMILY_BILLING_ENCRYPTION_KEY_ID || 'v1';
-  const previous = JSON.parse(process.env.FAMILY_BILLING_PREVIOUS_KEYS_JSON || '{}');
-  const encoded = id === currentId ? process.env.FAMILY_BILLING_ENCRYPTION_KEY_BASE64 : previous[id];
-  const key = Buffer.from(encoded || '', 'base64');
-  if (key.length !== 32) throw new Error('Family billing encryption key is unavailable');
+  const active = decodeAesKey(process.env.FAMILY_BILLING_ENCRYPTION_KEY_BASE64);
+  const ring = encryptionKeyRing(currentId, active, process.env.FAMILY_BILLING_PREVIOUS_KEYS_JSON);
+  const key = id === currentId ? active : ring.byId.get(id);
+  if (!key) throw new Error('Family billing encryption key is unavailable');
   return key;
 }
 
@@ -22,7 +23,7 @@ export function decryptFamilyBilling(raw, context) {
   if (!raw) return null;
   const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (data.v !== 1) throw new Error('Unsupported family billing encryption version');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', keyFor(data.keyId), Buffer.from(data.iv, 'base64'));
+  const decipher = crypto.createDecipheriv('aes-256-gcm', keyFor(data.keyId), Buffer.from(data.iv, 'base64'), { authTagLength: 16 });
   decipher.setAAD(Buffer.from(String(context)));
   decipher.setAuthTag(Buffer.from(data.tag, 'base64'));
   return JSON.parse(Buffer.concat([decipher.update(Buffer.from(data.ciphertext, 'base64')), decipher.final()]).toString('utf8'));

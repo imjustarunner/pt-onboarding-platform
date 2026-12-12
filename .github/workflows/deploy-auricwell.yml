@@ -10,6 +10,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  CLOUDSDK_CORE_DISABLE_FILE_LOGGING: 'true'
+  CLOUDSDK_CORE_LOG_HTTP: 'false'
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   REGION: us-west3
   SERVICE_NAME: auricwell
@@ -71,11 +73,11 @@ jobs:
         run: |
           set -euo pipefail
           revision="${SERVICE_NAME}-${CANDIDATE_SUFFIX}"
-          candidate_url=$(gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format=json \
+          candidate_url=$(gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format='json(status.traffic)' \
             | jq -er --arg tag "$CANDIDATE_TAG" --arg revision "$revision" \
               '[.status.traffic[]? | select(.tag == $tag and .revisionName == $revision)]
                | select(length == 1) | .[0].url | select(type == "string" and startswith("https://"))')
-          gcloud run revisions describe "$revision" --project "$PROJECT_ID" --region "$REGION" --format=json \
+          gcloud run revisions describe "$revision" --project "$PROJECT_ID" --region "$REGION" --format='json(metadata.name,status.imageDigest,status.conditions)' \
             | jq -e --arg revision "$revision" --arg image "$CANDIDATE_IMAGE" \
               '.metadata.name == $revision and .status.imageDigest == $image
                and any(.status.conditions[]?; .type == "Ready" and .status == "True")' >/dev/null
@@ -83,7 +85,7 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 30 "$candidate_url/app" --output /dev/null
           gcloud run services update-traffic "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" \
             --to-revisions="${revision}=100"
-          gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format=json \
+          gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format='json(status.traffic)' \
             | jq -e --arg revision "$revision" \
               '([.status.traffic[]? | select((.percent // 0) > 0)] | length > 0)
                and all(.status.traffic[]?; (.percent // 0) == 0 or .revisionName == $revision)
@@ -105,7 +107,7 @@ jobs:
         run: |
           set -euo pipefail
           revision="${SERVICE_NAME}-${CANDIDATE_SUFFIX}"
-          routes=$(gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format=json)
+          routes=$(gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format='json(status.traffic)')
           if jq -e --arg tag "$CANDIDATE_TAG" --arg revision "$revision" \
             'any(.status.traffic[]?; .tag == $tag and .revisionName == $revision)' <<< "$routes" >/dev/null; then
             gcloud run services update-traffic "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" \

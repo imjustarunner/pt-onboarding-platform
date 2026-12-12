@@ -44,11 +44,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const call = args => {
       const r = spawnSync(process.env.GCLOUD_BIN || 'gcloud', [...args, `--project=${config.project}`,
         ...(process.env.GCLOUD_ACCOUNT ? [`--account=${process.env.GCLOUD_ACCOUNT}`] : []), '--quiet', '--format=json'],
-      { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+      { env: { ...process.env, CLOUDSDK_CORE_DISABLE_FILE_LOGGING: 'true', CLOUDSDK_CORE_LOG_HTTP: 'false' }, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
       // Cloud errors can contain service configuration; do not echo raw output.
       if (r.status !== 0) throw new Error(`Cloud operation failed (${args.slice(0, 3).join(' ')}). Check login and IAM permissions.`);
       return JSON.parse(r.stdout || '{}');
     };
     console.log(JSON.stringify(provisionClaimMd({ call, config, apply: process.argv.includes('--apply') }), null, 2));
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  } catch (error) { console.error('Claim.MD provisioning failed. Verify configuration and IAM.'); process.exitCode = 1; }
 }

@@ -60,7 +60,7 @@ export function provisionMfaSecret({ call, service, region, makeKey = () => rand
 }
 
 function cloudCall(args, { input, raw = false } = {}) {
-  const result = spawnSync('gcloud', [...args, '--quiet', ...(raw ? [] : ['--format=json'])], { input, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  const result = spawnSync('gcloud', [...args, '--quiet', ...(raw ? [] : ['--format=json'])], { input, env: { ...process.env, CLOUDSDK_CORE_DISABLE_FILE_LOGGING: 'true', CLOUDSDK_CORE_LOG_HTTP: 'false' }, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   if (result.status !== 0) throw new Error(`Cloud operation failed: ${args.join(' ')}. Check the deployment account's permissions. Secret values have not been logged.`);
   return raw ? result.stdout : JSON.parse(result.stdout || '{}');
 }
@@ -68,5 +68,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const result = provisionMfaSecret({ call: cloudCall, service: process.env.SERVICE_NAME || 'onboarding-backend', region: process.env.REGION || 'us-west3' });
     console.log(JSON.stringify({ ...result, note: 'Only the reference is reported. No encryption key was logged.' }));
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  } catch (error) { console.error('MFA provisioning failed. Verify the existing binding and IAM.'); process.exitCode = 1; }
 }

@@ -1,3 +1,4 @@
+import { billingLookupKey } from '../services/billingLookupKey.js';
 import {loadAgencyFiscalSessions,clinicalToday,fiscalPeriod} from '../services/clientFiscalSessions.service.js';
 import {notifyPsychotherapyThresholdsFromEncounters} from '../services/payrollCompliance.service.js';
 import multer from 'multer';
@@ -32,15 +33,7 @@ const PSYCHOTHERAPY_CODES = new Set([
 
 const PSYCHOTHERAPY_MIN_SERVICE_YMD = '2025-07-01';
 
-function getKeyMaterial() {
-  const b64 =
-    process.env.BILLING_ENCRYPTION_KEY_BASE64 ||
-    process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64; // dev fallback
-  if (!b64) return null;
-  const buf = Buffer.from(b64, 'base64');
-  if (buf.length !== 32) return null;
-  return buf;
-}
+
 
 function normalizeHeaderKey(key) {
   return String(key || '')
@@ -332,7 +325,7 @@ export const uploadPsychotherapyComplianceReport = [
       if (!(await requirePayrollAccess(req, res, agencyId))) return;
       if (!req.file) return res.status(400).json({ error: { message: 'file is required' } });
 
-      const keyMaterial = getKeyMaterial();
+      const keyMaterial = billingLookupKey();
       if (!keyMaterial) {
         return res.status(500).json({
           error: { message: 'Hash key not configured (BILLING_ENCRYPTION_KEY_BASE64)' }

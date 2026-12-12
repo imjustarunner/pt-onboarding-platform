@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { decodeAesKey, decryptWithKeyRing, encryptionKeyRing } from './encryptionKeyRing.js';
 
 /**
  * Column-level AES-256-GCM encryption for intake_submissions payload + signer PII.
@@ -27,77 +28,21 @@ const SENSITIVE_KEYS = Object.freeze([
   'signer_phone'
 ]);
 
-function decodeKeyMaterialFromBase64(b64) {
-  if (!b64) return null;
-  try {
-    let raw = String(b64).trim();
-    if (
-      (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2)
-      || (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2)
-    ) {
-      raw = raw.slice(1, -1).trim();
-    }
-    const buf = Buffer.from(raw, 'base64');
-    if (buf.length !== 32) return null;
-    return buf;
-  } catch {
-    return null;
-  }
-}
-
-function parseKeyRingJson() {
-  const raw = process.env.INTAKE_RESPONSES_ENCRYPTION_KEYS_JSON;
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    return new Map(
-      Object.entries(parsed)
-        .filter(([k, v]) => typeof k === 'string' && typeof v === 'string' && v)
-    );
-  } catch {
-    return null;
-  }
-}
-
 function getPrimaryKeyMaterial() {
   // Fall back to the existing guardian-intake key so a single secret can cover
   // both the guardian profile blob and the new submission payload.
-  return decodeKeyMaterialFromBase64(
+  return decodeAesKey(
     process.env.INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64
     || process.env.GUARDIAN_INTAKE_ENCRYPTION_KEY_BASE64
   );
 }
 
-function getKeyMaterialById(keyId) {
-  const ring = parseKeyRingJson();
-  if (!ring) return null;
-  const b64 = ring.get(String(keyId || ''));
-  return decodeKeyMaterialFromBase64(b64);
-}
-
-function getAllCandidateKeyMaterials(preferredKeyId = null) {
-  const candidates = [];
-  if (preferredKeyId) {
-    const byId = getKeyMaterialById(preferredKeyId);
-    if (byId) candidates.push(byId);
-  }
-  const primary = getPrimaryKeyMaterial();
-  if (primary && !candidates.some((c) => c.equals(primary))) candidates.push(primary);
-  const ring = parseKeyRingJson();
-  if (ring) {
-    for (const [, b64] of ring.entries()) {
-      const k = decodeKeyMaterialFromBase64(b64);
-      if (!k) continue;
-      if (candidates.some((c) => c.equals(k))) continue;
-      candidates.push(k);
-    }
-  }
-  return candidates;
+function configuredKeys(options) {
+  return encryptionKeyRing(getIntakeResponsesEncryptionKeyId(), getPrimaryKeyMaterial(), process.env.INTAKE_RESPONSES_ENCRYPTION_KEYS_JSON, options);
 }
 
 export function isIntakeResponsesEncryptionConfigured() {
-  return !!getPrimaryKeyMaterial();
+  return !!configuredKeys().active;
 }
 
 export function getIntakeResponsesEncryptionKeyId() {
@@ -130,7 +75,7 @@ export function buildIntakePayloadEnvelope(input = {}) {
 }
 
 export function encryptIntakePayload(envelope) {
-  const key = getPrimaryKeyMaterial();
+  const key = configuredKeys().active;
   if (!key) {
     throw new Error(
       'Intake responses encryption key not configured (INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64 or GUARDIAN_INTAKE_ENCRYPTION_KEY_BASE64)'
@@ -155,24 +100,8 @@ export function decryptIntakePayload({ ciphertext, ivB64, authTagB64, keyId = nu
   const ctBuf = Buffer.isBuffer(ciphertext)
     ? ciphertext
     : Buffer.from(String(ciphertext || ''), 'base64');
-  const candidates = getAllCandidateKeyMaterials(keyId);
-  if (!candidates.length) {
-    throw new Error(
-      'Intake responses encryption key not configured (INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64 or INTAKE_RESPONSES_ENCRYPTION_KEYS_JSON)'
-    );
-  }
-  let lastErr = null;
-  for (const key of candidates) {
-    try {
-      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-      decipher.setAuthTag(tag);
-      const plaintext = Buffer.concat([decipher.update(ctBuf), decipher.final()]);
-      return JSON.parse(plaintext.toString('utf8'));
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  throw lastErr || new Error('Unable to decrypt intake responses payload');
+  const plaintext = decryptWithKeyRing({ ciphertext: ctBuf, iv, tag, keyId }, configuredKeys({ legacyRead: true }), { legacyLabels: true });
+  return JSON.parse(plaintext.toString('utf8'));
 }
 
 /**

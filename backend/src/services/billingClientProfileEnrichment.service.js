@@ -1,3 +1,4 @@
+import { billingLookupKey } from './billingLookupKey.js';
 import crypto from 'node:crypto';
 import pool from '../config/database.js';
 import { encryptFamilyBilling, decryptFamilyBilling } from './familyBillingEncryption.service.js';
@@ -94,13 +95,9 @@ function sanitizeFields(input = {}) {
   fields.sex = ({m:'M',male:'M',f:'F',female:'F',u:'U',unknown:'U'})[fields.sex.toLowerCase()] || '';
   return fields;
 }
-function billingKey() {
-  const encoded = process.env.BILLING_ENCRYPTION_KEY_BASE64 || process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;
-  const key = Buffer.from(encoded || '', 'base64');
-  return key.length === 32 ? key : null;
-}
+
 function memberHash(agencyId, memberId) {
-  const key = billingKey();
+  const key = billingLookupKey();
   // Match the existing canonical identity hash exactly; do not invent another key ring.
   return key ? crypto.createHmac('sha256', key).update(`agency:${agencyId}|member:${text(memberId).toLowerCase()}`).digest('hex') : null;
 }
@@ -155,7 +152,7 @@ function selectMatch(records, fields, agencyId, providerUserId = null) {
   if (dob && knownDobs.some(existingDob => dob !== existingDob)) return {status:'conflict',reason:'date_of_birth_conflict'};
   if(fields.explicitMemberId && selected.insuranceUnavailable && !selected.members.size && !selected.storedMemberHash)return {status:'conflict',reason:'member_identifier_unverifiable'};
   if (fields.explicitMemberId && (selected.members.size || selected.storedMemberHash) && !hasMember(selected,fields,agencyId)) {
-    return {status:'conflict',reason:selected.storedMemberHash && !selected.members.size && !billingKey() ? 'member_identifier_unverifiable' : 'member_id_conflict'};
+    return {status:'conflict',reason:selected.storedMemberHash && !selected.members.size && !billingLookupKey() ? 'member_identifier_unverifiable' : 'member_id_conflict'};
   }
   return {status:'matched',record:selected,method};
 }

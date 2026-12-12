@@ -1,17 +1,19 @@
 import crypto from 'crypto';
+import { decodeAesKey, decryptWithKeyRing, encryptionKeyRing } from './encryptionKeyRing.js';
 
 function getKeyMaterial() {
   const b64 =
     process.env.BILLING_ENCRYPTION_KEY_BASE64 ||
     process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64; // dev fallback
-  if (!b64) return null;
-  const buf = Buffer.from(b64, 'base64');
-  if (buf.length !== 32) return null;
-  return buf;
+  return decodeAesKey(b64);
+}
+
+function configuredKeys(options) {
+  return encryptionKeyRing(getBillingEncryptionKeyId(), getKeyMaterial(), process.env.BILLING_ENCRYPTION_KEYS_JSON, options);
 }
 
 export function isBillingEncryptionConfigured() {
-  return !!getKeyMaterial();
+  return !!configuredKeys().active;
 }
 
 export function getBillingEncryptionKeyId() {
@@ -19,7 +21,7 @@ export function getBillingEncryptionKeyId() {
 }
 
 export function encryptBillingSecret(plaintext) {
-  const key = getKeyMaterial();
+  const key = configuredKeys().active;
   if (!key) {
     throw new Error('Billing encryption key not configured (BILLING_ENCRYPTION_KEY_BASE64)');
   }
@@ -35,17 +37,10 @@ export function encryptBillingSecret(plaintext) {
   };
 }
 
-export function decryptBillingSecret({ ciphertextB64, ivB64, authTagB64 }) {
-  const key = getKeyMaterial();
-  if (!key) {
-    throw new Error('Billing encryption key not configured (BILLING_ENCRYPTION_KEY_BASE64)');
-  }
+export function decryptBillingSecret({ ciphertextB64, ivB64, authTagB64, keyId = null }) {
   const iv = Buffer.from(String(ivB64 || ''), 'base64');
   const tag = Buffer.from(String(authTagB64 || ''), 'base64');
   const ciphertext = Buffer.from(String(ciphertextB64 || ''), 'base64');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(tag);
-  const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  return plaintext.toString('utf8');
+  return decryptWithKeyRing({ ciphertext, iv, tag, keyId }, configuredKeys({ legacyRead: true }), { legacyLabels: true }).toString('utf8');
 }
 
