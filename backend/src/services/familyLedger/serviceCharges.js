@@ -1,5 +1,4 @@
-import { savedClinicalFunding } from '../clinicalAfterHours.service.js';
-import { isProBonoFunding } from '../../utils/clinicalFundingPolicy.js';
+import { assertChargeableFunding } from '../clientSelfPayFunding.service.js';
 import pool from '../../config/database.js';
 import clinicalPool from '../../config/clinicalDatabase.js';
 import { billingError, positiveId, requireResponsiblePayer } from '../familyBillingPolicy.service.js';
@@ -32,10 +31,6 @@ export function assertTermVisit(term, session) {
   const code = session.effective_service_code || session.service_code;
   if (code !== term.serviceCode || (term.priceBasis === 'unit' && Number(session.billed_units) !== term.units)) throw billingError(409, 'The visit code or units differ from the signed terms. Review the service before billing.');
   return date;
-}
-export async function assertChargeableFunding(session, db=pool) {
-  if(/^PRO_BONO:/.test(session.claim_blocked_reason||'') || isProBonoFunding({serviceCode:session.effective_service_code||session.service_code,metadata:session.metadata_json,billing:await savedClinicalFunding(session,{database:db})}))
-    throw billingError(409,'Pro bono care has no client charge.');
 }
 export async function listSignedServiceVisits(input) {
   const {term} = await signedServiceTerm(input);
