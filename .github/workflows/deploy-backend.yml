@@ -11,6 +11,7 @@ on:
       - 'database/migrations/**'
       - 'database/clinical_migrations/**'
       - 'scripts/preserve-deploy-secrets*'
+      - 'scripts/cloud-run-bindings*'
       - 'scripts/provision-mfa-secret*'
       - '.dockerignore'
       - 'scripts/build-backend-image*'
@@ -35,6 +36,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  CLOUDSDK_CORE_DISABLE_FILE_LOGGING: 'true'
+  CLOUDSDK_CORE_LOG_HTTP: 'false'
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   SERVICE_NAME: onboarding-backend
   REGION: us-west3
@@ -220,15 +223,8 @@ jobs:
           set -euo pipefail
           node --test scripts/preserve-deploy-secrets.test.mjs
           node --test scripts/provision-mfa-secret.test.mjs
-          node scripts/provision-mfa-secret.mjs
-          # Inspect the reference only; never retrieve or print the encryption key.
-          # The provisioner preserves existing key material and pins the reference.
-          KEY_REF=$(gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format=json \
-            | jq -ce '[.spec.template.spec.containers[0].env[]? | select(.name == "MFA_ENCRYPTION_KEY_BASE64") | .valueFrom.secretKeyRef] | if length == 1 then .[0] else null end')
-          if ! jq -e '(.name | type == "string" and length > 0) and (.key | type == "string" and test("^[1-9][0-9]*$"))' <<< "$KEY_REF" >/dev/null; then
-            echo 'A dedicated MFA encryption key with a pinned Secret Manager version must be provisioned before deployment.'
-            exit 1
-          fi
+          node --test scripts/cloud-run-bindings.test.mjs
+          node scripts/cloud-run-bindings.mjs >/dev/null
           # Each run probes and promotes its own revision, never whichever happens to be latest.
           echo "CANDIDATE_TAG=verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
           echo "CANDIDATE_SUFFIX=g${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
@@ -263,23 +259,11 @@ jobs:
         env:
           # Explicit operator attestation; unset preserves the deployed setting.
           CLINICAL_AI_PRIVACY_APPROVED: ${{ vars.CLINICAL_AI_PRIVACY_APPROVED }}
-          FAMILY_BILLING_ENCRYPTION_KEY_BASE64: ${{ secrets.FAMILY_BILLING_ENCRYPTION_KEY_BASE64 }}
-          FAMILY_BILLING_ENCRYPTION_KEY_ID: ${{ secrets.FAMILY_BILLING_ENCRYPTION_KEY_ID }}
-          FAMILY_BILLING_PREVIOUS_KEYS_JSON: ${{ secrets.FAMILY_BILLING_PREVIOUS_KEYS_JSON }}
-          CLIENT_CHAT_ENCRYPTION_KEY_ID: ${{ secrets.CLIENT_CHAT_ENCRYPTION_KEY_ID }}
-          CLIENT_CHAT_ENCRYPTION_KEY_BASE64: ${{ secrets.CLIENT_CHAT_ENCRYPTION_KEY_BASE64 }}
-          INTAKE_RESPONSES_ENCRYPTION_KEY_ID: ${{ secrets.INTAKE_RESPONSES_ENCRYPTION_KEY_ID }}
-          INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64: ${{ secrets.INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64 }}
-          GUARDIAN_INTAKE_ENCRYPTION_KEY_ID: ${{ secrets.GUARDIAN_INTAKE_ENCRYPTION_KEY_ID }}
-          GUARDIAN_INTAKE_ENCRYPTION_KEY_BASE64: ${{ secrets.GUARDIAN_INTAKE_ENCRYPTION_KEY_BASE64 }}
           CLOUD_SQL_CONNECTION_NAME: ${{ secrets.CLOUD_SQL_CONNECTION_NAME }}
           GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           GCS_BUCKET_NAME: ${{ secrets.GCS_BUCKET_NAME }}
           DB_USER: ${{ secrets.DB_USER }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
           JWT_EXPIRES_IN: ${{ secrets.JWT_EXPIRES_IN }}
-          GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON_BASE64 }}
           GOOGLE_WORKSPACE_IMPERSONATE_USER: ${{ secrets.GOOGLE_WORKSPACE_IMPERSONATE_USER }}
           # Directory authentication needs a primary user, never a correspondence Group.
           GOOGLE_WORKSPACE_DIRECTORY_IMPERSONATE_USER: ${{ vars.GOOGLE_WORKSPACE_DIRECTORY_IMPERSONATE_USER || 'michael@plottwistco.com' }}
@@ -292,23 +276,17 @@ jobs:
           EXPENSE_RECEIPTS_DRIVE_FOLDER_ID: ${{ secrets.EXPENSE_RECEIPTS_DRIVE_FOLDER_ID }}
           RECAPTCHA_SITE_KEY: ${{ secrets.RECAPTCHA_SITE_KEY }}
           RECAPTCHA_SITE_KEY_INTAKE: ${{ secrets.RECAPTCHA_SITE_KEY_INTAKE }}
-          RECAPTCHA_ENTERPRISE_API_KEY: ${{ secrets.RECAPTCHA_ENTERPRISE_API_KEY }}
           RECAPTCHA_ENTERPRISE_PROJECT_ID: ${{ secrets.RECAPTCHA_ENTERPRISE_PROJECT_ID }}
           RECAPTCHA_ENTERPRISE_USE_ADC: ${{ secrets.RECAPTCHA_ENTERPRISE_USE_ADC }}
-          RECAPTCHA_SECRET_KEY: ${{ secrets.RECAPTCHA_SECRET_KEY }}
           RECAPTCHA_MIN_SCORE: ${{ secrets.RECAPTCHA_MIN_SCORE }}
           RECAPTCHA_MIN_SCORE_INTAKE: ${{ secrets.RECAPTCHA_MIN_SCORE_INTAKE }}
           RECAPTCHA_REQUIRED_ORG_NAMES: ${{ secrets.RECAPTCHA_REQUIRED_ORG_NAMES }}
           RECAPTCHA_REQUIRED_FOR_ALL: ${{ secrets.RECAPTCHA_REQUIRED_FOR_ALL }}
-          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
-          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
           GOOGLE_OAUTH_REDIRECT_URI: ${{ secrets.GOOGLE_OAUTH_REDIRECT_URI }}
           GOOGLE_OAUTH_ALLOWED_REDIRECT_HOSTS: ${{ secrets.GOOGLE_OAUTH_ALLOWED_REDIRECT_HOSTS }}
-          GOOGLE_OAUTH_STATE_SECRET: ${{ secrets.GOOGLE_OAUTH_STATE_SECRET }}
           EMAIL_AI_STATUS_DRAFTS_ENABLED: ${{ secrets.EMAIL_AI_STATUS_DRAFTS_ENABLED }}
           META_APP_ID: ${{ secrets.META_APP_ID }}
-          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
           META_INSTAGRAM_REDIRECT_URI: ${{ secrets.META_INSTAGRAM_REDIRECT_URI }}
           BACKEND_PUBLIC_URL: ${{ secrets.BACKEND_PUBLIC_URL }}
           CLINICAL_KB_BUCKET: ${{ secrets.CLINICAL_KB_BUCKET }}
@@ -316,9 +294,7 @@ jobs:
           CLINICAL_DIRECTOR_AGENT_URL: ${{ secrets.CLINICAL_DIRECTOR_AGENT_URL }}
           CLINICAL_DIRECTOR_ADK_APP_NAME: ${{ secrets.CLINICAL_DIRECTOR_ADK_APP_NAME }}
           TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
-          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
           TWILIO_API_KEY_SID: ${{ secrets.TWILIO_API_KEY_SID }}
-          TWILIO_API_KEY_SECRET: ${{ secrets.TWILIO_API_KEY_SECRET }}
           TWILIO_SMS_WEBHOOK_URL: ${{ secrets.TWILIO_SMS_WEBHOOK_URL }}
           TWILIO_VOICE_WEBHOOK_URL: ${{ secrets.TWILIO_VOICE_WEBHOOK_URL }}
           TWILIO_VIDEO_WEBHOOK_URL: ${{ secrets.TWILIO_VIDEO_WEBHOOK_URL }}
@@ -331,16 +307,11 @@ jobs:
           TWILIO_SMS_ALERT_THRESHOLD: ${{ secrets.TWILIO_SMS_ALERT_THRESHOLD }}
           TWILIO_CALL_MINUTES_ALERT_THRESHOLD: ${{ secrets.TWILIO_CALL_MINUTES_ALERT_THRESHOLD }}
           # Vonage SMS (primary provider)
-          VONAGE_API_KEY: ${{ secrets.VONAGE_API_KEY }}
-          VONAGE_API_SECRET: ${{ secrets.VONAGE_API_SECRET }}
           VONAGE_SMS_WEBHOOK_URL: ${{ secrets.VONAGE_SMS_WEBHOOK_URL }}
           VONAGE_FROM: ${{ secrets.VONAGE_FROM }}
           VONAGE_DEFAULT_FROM: ${{ secrets.VONAGE_DEFAULT_FROM }}
           VONAGE_VALIDATE_SIGNATURE: ${{ secrets.VONAGE_VALIDATE_SIGNATURE }}
-          VONAGE_SIGNATURE_SECRET: ${{ secrets.VONAGE_SIGNATURE_SECRET }}
           VONAGE_APPLICATION_ID: ${{ secrets.VONAGE_APPLICATION_ID }}
-          VONAGE_PRIVATE_KEY: ${{ secrets.VONAGE_PRIVATE_KEY }}
-          VONAGE_VIDEO_CALLBACK_SECRET: ${{ secrets.VONAGE_VIDEO_CALLBACK_SECRET }}
           AUDIT_LOG_COLD_STORAGE_ENABLED: ${{ secrets.AUDIT_LOG_COLD_STORAGE_ENABLED }}
           AUDIT_LOG_HOT_DAYS: ${{ secrets.AUDIT_LOG_HOT_DAYS }}
           AUDIT_LOG_COLD_STORAGE_BATCH_SIZE: ${{ secrets.AUDIT_LOG_COLD_STORAGE_BATCH_SIZE }}
@@ -350,20 +321,13 @@ jobs:
           CLINICAL_DB_PORT: ${{ secrets.CLINICAL_DB_PORT }}
           CLINICAL_DB_NAME: ${{ secrets.CLINICAL_DB_NAME }}
           CLINICAL_DB_USER: ${{ secrets.CLINICAL_DB_USER }}
-          CLINICAL_DB_PASSWORD: ${{ secrets.CLINICAL_DB_PASSWORD }}
           CLINICAL_AUDIO_BUCKET: ${{ secrets.CLINICAL_AUDIO_BUCKET }}
           DEMO_MODE_ENABLED: ${{ secrets.DEMO_MODE_ENABLED }}
           DEMO_MODE_USER_ALLOWLIST: ${{ secrets.DEMO_MODE_USER_ALLOWLIST }}
           DEMO_MODE_FAKE_AGENCY_IDS: ${{ secrets.DEMO_MODE_FAKE_AGENCY_IDS }}
-          LEARNING_BILLING_RENEWAL_SECRET: ${{ secrets.LEARNING_BILLING_RENEWAL_SECRET }}
-          BILLING_JOB_SECRET: ${{ secrets.BILLING_JOB_SECRET }}
-          BILLING_ENCRYPTION_KEY_BASE64: ${{ secrets.BILLING_ENCRYPTION_KEY_BASE64 }}
-          BILLING_ENCRYPTION_KEY_ID: ${{ secrets.BILLING_ENCRYPTION_KEY_ID }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           REFERRAL_KMS_KEY: ${{ secrets.REFERRAL_KMS_KEY }}
           DOCUMENTS_KMS_KEY: ${{ secrets.DOCUMENTS_KMS_KEY }}
-          ADMIN_ACTIONS_TOKEN: ${{ secrets.ADMIN_ACTIONS_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_FORCE_API_KEY: ${{ secrets.GEMINI_FORCE_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
           VERTEX_AUTH_SOURCE: ${{ secrets.VERTEX_AUTH_SOURCE }}
@@ -378,24 +342,16 @@ jobs:
           VERTEX_AGENT_ENGINE_ID: ${{ secrets.VERTEX_AGENT_ENGINE_ID }}
           VERTEX_AI_AGENT_MODEL: ${{ secrets.VERTEX_AI_AGENT_MODEL }}
           PROJECT_ID: ${{ secrets.PROJECT_ID }}
-          VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
           CLINICAL_KB_PREFIX: ${{ secrets.CLINICAL_KB_PREFIX }}
           EMAIL_SENDING_MODE: ${{ secrets.EMAIL_SENDING_MODE }}
           QUICKBOOKS_CLIENT_ID: ${{ secrets.QUICKBOOKS_CLIENT_ID }}
-          QUICKBOOKS_CLIENT_SECRET: ${{ secrets.QUICKBOOKS_CLIENT_SECRET }}
           QUICKBOOKS_REDIRECT_URI: ${{ secrets.QUICKBOOKS_REDIRECT_URI }}
-          QUICKBOOKS_OAUTH_STATE_SECRET: ${{ secrets.QUICKBOOKS_OAUTH_STATE_SECRET }}
           QUICKBOOKS_ENV: ${{ secrets.QUICKBOOKS_ENV }}
           QBO_VENDOR_DISPLAY_NAME: ${{ secrets.QBO_VENDOR_DISPLAY_NAME }}
           CLOUD_RUN_SA_EMAIL: ${{ secrets.CLOUD_RUN_SA_EMAIL }}
           STRAVA_CLIENT_ID: ${{ secrets.STRAVA_CLIENT_ID }}
-          STRAVA_CLIENT_SECRET: ${{ secrets.STRAVA_CLIENT_SECRET }}
           STRAVA_REDIRECT_URI: ${{ secrets.STRAVA_REDIRECT_URI }}
-          STRAVA_OAUTH_STATE_SECRET: ${{ secrets.STRAVA_OAUTH_STATE_SECRET }}
-          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
-          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
-          STRIPE_CONNECT_WEBHOOK_SECRET: ${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET }}
           STRIPE_CONNECT_RETURN_URL: ${{ secrets.STRIPE_CONNECT_RETURN_URL }}
           STRIPE_CONNECT_REFRESH_URL: ${{ secrets.STRIPE_CONNECT_REFRESH_URL }}
         run: |
@@ -434,31 +390,11 @@ jobs:
           ENV_VARS="${ENV_VARS}|DB_PORT=3306"
           ENV_VARS="${ENV_VARS}|DB_NAME=onboarding_stage"
           if [ -n "${DB_USER}" ]; then ENV_VARS="${ENV_VARS}|DB_USER=${DB_USER}"; fi
-          if [ -n "${DB_PASSWORD}" ]; then ENV_VARS="${ENV_VARS}|DB_PASSWORD=${DB_PASSWORD}"; fi
           # Keep both pools below the Cloud Run per-instance connection ceiling.
           ENV_VARS="${ENV_VARS}|DB_CONNECTION_LIMIT=20|DB_MAX_PREPARED_STATEMENTS=8"
           ENV_VARS="${ENV_VARS}|CLINICAL_DB_CONNECTION_LIMIT=10|CLINICAL_DB_MAX_PREPARED_STATEMENTS=8"
 
-          # Dedicated family billing key. Missing GitHub values preserve existing Cloud Run
-          # configuration (including manually configured Secret Manager references).
-          # Never print secret material, and never substitute the intake/chat key.
-          if [ -n "${FAMILY_BILLING_ENCRYPTION_KEY_BASE64}" ]; then
-            python3 - <<'PYKEY'
-          import os, base64, binascii
-          try:
-              key = base64.b64decode(os.environ["FAMILY_BILLING_ENCRYPTION_KEY_BASE64"].strip(), validate=True)
-              if len(key) != 32:
-                  raise ValueError()
-          except (ValueError, binascii.Error):
-              raise SystemExit("FAMILY_BILLING_ENCRYPTION_KEY_BASE64 must be base64 for exactly 32 bytes; deployment stopped.")
-          PYKEY
-            ENV_VARS="${ENV_VARS}|FAMILY_BILLING_ENCRYPTION_KEY_BASE64=${FAMILY_BILLING_ENCRYPTION_KEY_BASE64}"
-          fi
-          if [ -n "${FAMILY_BILLING_ENCRYPTION_KEY_ID}" ]; then ENV_VARS="${ENV_VARS}|FAMILY_BILLING_ENCRYPTION_KEY_ID=${FAMILY_BILLING_ENCRYPTION_KEY_ID}"; fi
-          if [ -n "${FAMILY_BILLING_PREVIOUS_KEYS_JSON}" ]; then ENV_VARS="${ENV_VARS}|FAMILY_BILLING_PREVIOUS_KEYS_JSON=${FAMILY_BILLING_PREVIOUS_KEYS_JSON}"; fi
-
           # JWT (required for auth).
-          if [ -n "${JWT_SECRET}" ]; then ENV_VARS="${ENV_VARS}|JWT_SECRET=${JWT_SECRET}"; fi
           if [ -n "${JWT_EXPIRES_IN}" ]; then ENV_VARS="${ENV_VARS}|JWT_EXPIRES_IN=${JWT_EXPIRES_IN}"; fi
           ENV_VARS="${ENV_VARS}|STORAGE_TYPE=gcs"
           ENV_VARS="${ENV_VARS}|GCS_PROJECT_ID=${GCP_PROJECT_ID}"
@@ -471,20 +407,6 @@ jobs:
           ENV_VARS="${ENV_VARS}|GCS_BUCKET_NAME=${GCS_BUCKET_NAME}"
           ENV_VARS="${ENV_VARS}|PTONBOARDFILES=${GCS_BUCKET_NAME}"
 
-          if [ -n "${CLIENT_CHAT_ENCRYPTION_KEY_ID}" ]; then ENV_VARS="${ENV_VARS}|CLIENT_CHAT_ENCRYPTION_KEY_ID=${CLIENT_CHAT_ENCRYPTION_KEY_ID}"; fi
-          if [ -n "${CLIENT_CHAT_ENCRYPTION_KEY_BASE64}" ]; then ENV_VARS="${ENV_VARS}|CLIENT_CHAT_ENCRYPTION_KEY_BASE64=${CLIENT_CHAT_ENCRYPTION_KEY_BASE64}"; fi
-          # Intake PHI encryption (intake_submissions.payload_encrypted + signer PII).
-          # Without these vars the backend can't decrypt any column that was written
-          # encrypted by migration 725 + backfill, and the Clinical / Demographics
-          # tabs will read as empty. Keep INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64 set.
-          if [ -n "${INTAKE_RESPONSES_ENCRYPTION_KEY_ID}" ]; then ENV_VARS="${ENV_VARS}|INTAKE_RESPONSES_ENCRYPTION_KEY_ID=${INTAKE_RESPONSES_ENCRYPTION_KEY_ID}"; fi
-          if [ -n "${INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64}" ]; then ENV_VARS="${ENV_VARS}|INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64=${INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64}"; fi
-          # Guardian intake profile encryption. The intake-responses service falls
-          # back to this key if INTAKE_RESPONSES_* isn't set, so one or the other
-          # (or both) must be present.
-          if [ -n "${GUARDIAN_INTAKE_ENCRYPTION_KEY_ID}" ]; then ENV_VARS="${ENV_VARS}|GUARDIAN_INTAKE_ENCRYPTION_KEY_ID=${GUARDIAN_INTAKE_ENCRYPTION_KEY_ID}"; fi
-          if [ -n "${GUARDIAN_INTAKE_ENCRYPTION_KEY_BASE64}" ]; then ENV_VARS="${ENV_VARS}|GUARDIAN_INTAKE_ENCRYPTION_KEY_BASE64=${GUARDIAN_INTAKE_ENCRYPTION_KEY_BASE64}"; fi
-          if [ -n "${GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON_BASE64}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON_BASE64=${GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON_BASE64}"; fi
           if [ -n "${GOOGLE_WORKSPACE_IMPERSONATE_USER}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_WORKSPACE_IMPERSONATE_USER=${GOOGLE_WORKSPACE_IMPERSONATE_USER}"; fi
           if [ -n "${GOOGLE_WORKSPACE_DIRECTORY_IMPERSONATE_USER}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_WORKSPACE_DIRECTORY_IMPERSONATE_USER=${GOOGLE_WORKSPACE_DIRECTORY_IMPERSONATE_USER}"; fi
           if [ -n "${GOOGLE_WORKSPACE_DRIVE_IMPERSONATE_USER}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_WORKSPACE_DRIVE_IMPERSONATE_USER=${GOOGLE_WORKSPACE_DRIVE_IMPERSONATE_USER}"; fi
@@ -496,23 +418,17 @@ jobs:
           if [ -n "${EXPENSE_RECEIPTS_DRIVE_FOLDER_ID}" ]; then ENV_VARS="${ENV_VARS}|EXPENSE_RECEIPTS_DRIVE_FOLDER_ID=${EXPENSE_RECEIPTS_DRIVE_FOLDER_ID}"; fi
           if [ -n "${RECAPTCHA_SITE_KEY}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_SITE_KEY=${RECAPTCHA_SITE_KEY}"; fi
           if [ -n "${RECAPTCHA_SITE_KEY_INTAKE}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_SITE_KEY_INTAKE=${RECAPTCHA_SITE_KEY_INTAKE}"; fi
-          if [ -n "${RECAPTCHA_ENTERPRISE_API_KEY}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_ENTERPRISE_API_KEY=${RECAPTCHA_ENTERPRISE_API_KEY}"; fi
           if [ -n "${RECAPTCHA_ENTERPRISE_PROJECT_ID}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_ENTERPRISE_PROJECT_ID=${RECAPTCHA_ENTERPRISE_PROJECT_ID}"; fi
           if [ -n "${RECAPTCHA_ENTERPRISE_USE_ADC}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_ENTERPRISE_USE_ADC=${RECAPTCHA_ENTERPRISE_USE_ADC}"; fi
-          if [ -n "${RECAPTCHA_SECRET_KEY}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_SECRET_KEY=${RECAPTCHA_SECRET_KEY}"; fi
           if [ -n "${RECAPTCHA_MIN_SCORE}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_MIN_SCORE=${RECAPTCHA_MIN_SCORE}"; fi
           if [ -n "${RECAPTCHA_MIN_SCORE_INTAKE}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_MIN_SCORE_INTAKE=${RECAPTCHA_MIN_SCORE_INTAKE}"; fi
           if [ -n "${RECAPTCHA_REQUIRED_ORG_NAMES}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_REQUIRED_ORG_NAMES=${RECAPTCHA_REQUIRED_ORG_NAMES}"; fi
           if [ -n "${RECAPTCHA_REQUIRED_FOR_ALL}" ]; then ENV_VARS="${ENV_VARS}|RECAPTCHA_REQUIRED_FOR_ALL=${RECAPTCHA_REQUIRED_FOR_ALL}"; fi
-          if [ -n "${GOOGLE_MAPS_API_KEY}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY}"; fi
           if [ -n "${GOOGLE_OAUTH_CLIENT_ID}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID}"; fi
-          if [ -n "${GOOGLE_OAUTH_CLIENT_SECRET}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET}"; fi
           if [ -n "${GOOGLE_OAUTH_REDIRECT_URI}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_OAUTH_REDIRECT_URI=${GOOGLE_OAUTH_REDIRECT_URI}"; fi
           if [ -n "${GOOGLE_OAUTH_ALLOWED_REDIRECT_HOSTS}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_OAUTH_ALLOWED_REDIRECT_HOSTS=${GOOGLE_OAUTH_ALLOWED_REDIRECT_HOSTS}"; fi
-          if [ -n "${GOOGLE_OAUTH_STATE_SECRET}" ]; then ENV_VARS="${ENV_VARS}|GOOGLE_OAUTH_STATE_SECRET=${GOOGLE_OAUTH_STATE_SECRET}"; fi
           if [ -n "${EMAIL_AI_STATUS_DRAFTS_ENABLED}" ]; then ENV_VARS="${ENV_VARS}|EMAIL_AI_STATUS_DRAFTS_ENABLED=${EMAIL_AI_STATUS_DRAFTS_ENABLED}"; fi
           if [ -n "${META_APP_ID}" ]; then ENV_VARS="${ENV_VARS}|META_APP_ID=${META_APP_ID}"; fi
-          if [ -n "${META_APP_SECRET}" ]; then ENV_VARS="${ENV_VARS}|META_APP_SECRET=${META_APP_SECRET}"; fi
           if [ -n "${META_INSTAGRAM_REDIRECT_URI}" ]; then ENV_VARS="${ENV_VARS}|META_INSTAGRAM_REDIRECT_URI=${META_INSTAGRAM_REDIRECT_URI}"; fi
           if [ -n "${BACKEND_PUBLIC_URL}" ]; then ENV_VARS="${ENV_VARS}|BACKEND_PUBLIC_URL=${BACKEND_PUBLIC_URL}"; fi
           if [ -n "${CLINICAL_KB_BUCKET}" ]; then ENV_VARS="${ENV_VARS}|CLINICAL_KB_BUCKET=${CLINICAL_KB_BUCKET}"; fi
@@ -520,9 +436,7 @@ jobs:
           if [ -n "${CLINICAL_DIRECTOR_AGENT_URL}" ]; then ENV_VARS="${ENV_VARS}|CLINICAL_DIRECTOR_AGENT_URL=${CLINICAL_DIRECTOR_AGENT_URL}"; fi
           if [ -n "${CLINICAL_DIRECTOR_ADK_APP_NAME}" ]; then ENV_VARS="${ENV_VARS}|CLINICAL_DIRECTOR_ADK_APP_NAME=${CLINICAL_DIRECTOR_ADK_APP_NAME}"; fi
           if [ -n "${TWILIO_ACCOUNT_SID}" ]; then ENV_VARS="${ENV_VARS}|TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}"; fi
-          if [ -n "${TWILIO_AUTH_TOKEN}" ]; then ENV_VARS="${ENV_VARS}|TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}"; fi
           if [ -n "${TWILIO_API_KEY_SID}" ]; then ENV_VARS="${ENV_VARS}|TWILIO_API_KEY_SID=${TWILIO_API_KEY_SID}"; fi
-          if [ -n "${TWILIO_API_KEY_SECRET}" ]; then ENV_VARS="${ENV_VARS}|TWILIO_API_KEY_SECRET=${TWILIO_API_KEY_SECRET}"; fi
           if [ -n "${TWILIO_SMS_WEBHOOK_URL}" ]; then ENV_VARS="${ENV_VARS}|TWILIO_SMS_WEBHOOK_URL=${TWILIO_SMS_WEBHOOK_URL}"; fi
           if [ -n "${TWILIO_VOICE_WEBHOOK_URL}" ]; then ENV_VARS="${ENV_VARS}|TWILIO_VOICE_WEBHOOK_URL=${TWILIO_VOICE_WEBHOOK_URL}"; fi
           if [ -n "${TWILIO_VIDEO_WEBHOOK_URL}" ]; then ENV_VARS="${ENV_VARS}|TWILIO_VIDEO_WEBHOOK_URL=${TWILIO_VIDEO_WEBHOOK_URL}"; fi
@@ -534,25 +448,12 @@ jobs:
           if [ -n "${SMS_VOICE_RETENTION_DAYS}" ]; then ENV_VARS="${ENV_VARS}|SMS_VOICE_RETENTION_DAYS=${SMS_VOICE_RETENTION_DAYS}"; fi
           if [ -n "${TWILIO_SMS_ALERT_THRESHOLD}" ]; then ENV_VARS="${ENV_VARS}|TWILIO_SMS_ALERT_THRESHOLD=${TWILIO_SMS_ALERT_THRESHOLD}"; fi
           if [ -n "${TWILIO_CALL_MINUTES_ALERT_THRESHOLD}" ]; then ENV_VARS="${ENV_VARS}|TWILIO_CALL_MINUTES_ALERT_THRESHOLD=${TWILIO_CALL_MINUTES_ALERT_THRESHOLD}"; fi
-          if [ -n "${VONAGE_API_KEY}" ]; then ENV_VARS="${ENV_VARS}|VONAGE_API_KEY=${VONAGE_API_KEY}"; fi
-          if [ -n "${VONAGE_API_SECRET}" ]; then ENV_VARS="${ENV_VARS}|VONAGE_API_SECRET=${VONAGE_API_SECRET}"; fi
           if [ -n "${VONAGE_SMS_WEBHOOK_URL}" ]; then ENV_VARS="${ENV_VARS}|VONAGE_SMS_WEBHOOK_URL=${VONAGE_SMS_WEBHOOK_URL}"; fi
           if [ -n "${VONAGE_FROM}" ]; then ENV_VARS="${ENV_VARS}|VONAGE_FROM=${VONAGE_FROM}"; fi
           if [ -n "${VONAGE_DEFAULT_FROM}" ]; then ENV_VARS="${ENV_VARS}|VONAGE_DEFAULT_FROM=${VONAGE_DEFAULT_FROM}"; fi
           if [ -n "${VONAGE_VALIDATE_SIGNATURE}" ]; then ENV_VARS="${ENV_VARS}|VONAGE_VALIDATE_SIGNATURE=${VONAGE_VALIDATE_SIGNATURE}"; fi
-          if [ -n "${VONAGE_SIGNATURE_SECRET}" ]; then ENV_VARS="${ENV_VARS}|VONAGE_SIGNATURE_SECRET=${VONAGE_SIGNATURE_SECRET}"; fi
           if [ -n "${VONAGE_APPLICATION_ID}" ]; then ENV_VARS="${ENV_VARS}|VONAGE_APPLICATION_ID=${VONAGE_APPLICATION_ID}"; fi
-          if [ -n "${VONAGE_VIDEO_CALLBACK_SECRET}" ]; then ENV_VARS="${ENV_VARS}|VONAGE_VIDEO_CALLBACK_SECRET=${VONAGE_VIDEO_CALLBACK_SECRET}"; fi
           
-          # Handle Vonage Private Key (Base64 or Plain)
-          if [ -n "${VONAGE_PRIVATE_KEY}" ]; then
-            # Cloud Run doesn't support secrets as files natively via this deploy script yet.
-            # Backend service will look for VONAGE_PRIVATE_KEY as an env var first, 
-            # and we will write it to a file during service startup if needed.
-            # For now, pass it as an environment variable directly.
-            ENV_VARS="${ENV_VARS}|VONAGE_PRIVATE_KEY=${VONAGE_PRIVATE_KEY}"
-          fi
-
           if [ -n "${AUDIT_LOG_COLD_STORAGE_ENABLED}" ]; then ENV_VARS="${ENV_VARS}|AUDIT_LOG_COLD_STORAGE_ENABLED=${AUDIT_LOG_COLD_STORAGE_ENABLED}"; fi
           if [ -n "${AUDIT_LOG_HOT_DAYS}" ]; then ENV_VARS="${ENV_VARS}|AUDIT_LOG_HOT_DAYS=${AUDIT_LOG_HOT_DAYS}"; fi
           if [ -n "${AUDIT_LOG_COLD_STORAGE_BATCH_SIZE}" ]; then ENV_VARS="${ENV_VARS}|AUDIT_LOG_COLD_STORAGE_BATCH_SIZE=${AUDIT_LOG_COLD_STORAGE_BATCH_SIZE}"; fi
@@ -562,20 +463,13 @@ jobs:
           if [ -n "${CLINICAL_DB_PORT}" ]; then ENV_VARS="${ENV_VARS}|CLINICAL_DB_PORT=${CLINICAL_DB_PORT}"; fi
           if [ -n "${CLINICAL_DB_NAME}" ]; then ENV_VARS="${ENV_VARS}|CLINICAL_DB_NAME=${CLINICAL_DB_NAME}"; fi
           if [ -n "${CLINICAL_DB_USER}" ]; then ENV_VARS="${ENV_VARS}|CLINICAL_DB_USER=${CLINICAL_DB_USER}"; fi
-          if [ -n "${CLINICAL_DB_PASSWORD}" ]; then ENV_VARS="${ENV_VARS}|CLINICAL_DB_PASSWORD=${CLINICAL_DB_PASSWORD}"; fi
           if [ -n "${CLINICAL_AUDIO_BUCKET}" ]; then ENV_VARS="${ENV_VARS}|CLINICAL_AUDIO_BUCKET=${CLINICAL_AUDIO_BUCKET}"; fi
           if [ -n "${DEMO_MODE_ENABLED}" ]; then ENV_VARS="${ENV_VARS}|DEMO_MODE_ENABLED=${DEMO_MODE_ENABLED}"; fi
           if [ -n "${DEMO_MODE_USER_ALLOWLIST}" ]; then ENV_VARS="${ENV_VARS}|DEMO_MODE_USER_ALLOWLIST=${DEMO_MODE_USER_ALLOWLIST}"; fi
           if [ -n "${DEMO_MODE_FAKE_AGENCY_IDS}" ]; then ENV_VARS="${ENV_VARS}|DEMO_MODE_FAKE_AGENCY_IDS=${DEMO_MODE_FAKE_AGENCY_IDS}"; fi
-          if [ -n "${LEARNING_BILLING_RENEWAL_SECRET}" ]; then ENV_VARS="${ENV_VARS}|LEARNING_BILLING_RENEWAL_SECRET=${LEARNING_BILLING_RENEWAL_SECRET}"; fi
-          if [ -n "${BILLING_JOB_SECRET}" ]; then ENV_VARS="${ENV_VARS}|BILLING_JOB_SECRET=${BILLING_JOB_SECRET}"; fi
-          if [ -n "${BILLING_ENCRYPTION_KEY_BASE64}" ]; then ENV_VARS="${ENV_VARS}|BILLING_ENCRYPTION_KEY_BASE64=${BILLING_ENCRYPTION_KEY_BASE64}"; fi
-          if [ -n "${BILLING_ENCRYPTION_KEY_ID}" ]; then ENV_VARS="${ENV_VARS}|BILLING_ENCRYPTION_KEY_ID=${BILLING_ENCRYPTION_KEY_ID}"; fi
           if [ -n "${VAPID_PUBLIC_KEY}" ]; then ENV_VARS="${ENV_VARS}|VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY}"; fi
           if [ -n "${REFERRAL_KMS_KEY}" ]; then ENV_VARS="${ENV_VARS}|REFERRAL_KMS_KEY=${REFERRAL_KMS_KEY}"; fi
           if [ -n "${DOCUMENTS_KMS_KEY}" ]; then ENV_VARS="${ENV_VARS}|DOCUMENTS_KMS_KEY=${DOCUMENTS_KMS_KEY}"; fi
-          if [ -n "${ADMIN_ACTIONS_TOKEN}" ]; then ENV_VARS="${ENV_VARS}|ADMIN_ACTIONS_TOKEN=${ADMIN_ACTIONS_TOKEN}"; fi
-          if [ -n "${GEMINI_API_KEY}" ]; then ENV_VARS="${ENV_VARS}|GEMINI_API_KEY=${GEMINI_API_KEY}"; fi
           if [ -n "${GEMINI_FORCE_API_KEY}" ]; then ENV_VARS="${ENV_VARS}|GEMINI_FORCE_API_KEY=${GEMINI_FORCE_API_KEY}"; fi
           if [ -n "${GEMINI_MODEL}" ]; then ENV_VARS="${ENV_VARS}|GEMINI_MODEL=${GEMINI_MODEL}"; fi
           if [ -n "${VERTEX_AUTH_SOURCE}" ]; then ENV_VARS="${ENV_VARS}|VERTEX_AUTH_SOURCE=${VERTEX_AUTH_SOURCE}"; fi
@@ -590,30 +484,21 @@ jobs:
           if [ -n "${VERTEX_AGENT_ENGINE_ID}" ]; then ENV_VARS="${ENV_VARS}|VERTEX_AGENT_ENGINE_ID=${VERTEX_AGENT_ENGINE_ID}"; fi
           if [ -n "${VERTEX_AI_AGENT_MODEL}" ]; then ENV_VARS="${ENV_VARS}|VERTEX_AI_AGENT_MODEL=${VERTEX_AI_AGENT_MODEL}"; fi
           if [ -n "${PROJECT_ID}" ]; then ENV_VARS="${ENV_VARS}|PROJECT_ID=${PROJECT_ID}"; fi
-          if [ -n "${VIRUSTOTAL_API_KEY}" ]; then ENV_VARS="${ENV_VARS}|VIRUSTOTAL_API_KEY=${VIRUSTOTAL_API_KEY}"; fi
           if [ -n "${CLINICAL_KB_PREFIX}" ]; then ENV_VARS="${ENV_VARS}|CLINICAL_KB_PREFIX=${CLINICAL_KB_PREFIX}"; fi
           if [ -n "${EMAIL_SENDING_MODE}" ]; then ENV_VARS="${ENV_VARS}|EMAIL_SENDING_MODE=${EMAIL_SENDING_MODE}"; fi
           if [ -n "${QUICKBOOKS_CLIENT_ID}" ]; then ENV_VARS="${ENV_VARS}|QUICKBOOKS_CLIENT_ID=${QUICKBOOKS_CLIENT_ID}"; fi
-          if [ -n "${QUICKBOOKS_CLIENT_SECRET}" ]; then ENV_VARS="${ENV_VARS}|QUICKBOOKS_CLIENT_SECRET=${QUICKBOOKS_CLIENT_SECRET}"; fi
           if [ -n "${QUICKBOOKS_REDIRECT_URI}" ]; then ENV_VARS="${ENV_VARS}|QUICKBOOKS_REDIRECT_URI=${QUICKBOOKS_REDIRECT_URI}"; fi
-          if [ -n "${QUICKBOOKS_OAUTH_STATE_SECRET}" ]; then ENV_VARS="${ENV_VARS}|QUICKBOOKS_OAUTH_STATE_SECRET=${QUICKBOOKS_OAUTH_STATE_SECRET}"; fi
           if [ -n "${QUICKBOOKS_ENV}" ]; then ENV_VARS="${ENV_VARS}|QUICKBOOKS_ENV=${QUICKBOOKS_ENV}"; fi
           if [ -n "${QBO_VENDOR_DISPLAY_NAME}" ]; then ENV_VARS="${ENV_VARS}|QBO_VENDOR_DISPLAY_NAME=${QBO_VENDOR_DISPLAY_NAME}"; fi
           if [ -n "${STRAVA_CLIENT_ID}" ]; then ENV_VARS="${ENV_VARS}|STRAVA_CLIENT_ID=${STRAVA_CLIENT_ID}"; fi
-          if [ -n "${STRAVA_CLIENT_SECRET}" ]; then ENV_VARS="${ENV_VARS}|STRAVA_CLIENT_SECRET=${STRAVA_CLIENT_SECRET}"; fi
           if [ -n "${STRAVA_REDIRECT_URI}" ]; then ENV_VARS="${ENV_VARS}|STRAVA_REDIRECT_URI=${STRAVA_REDIRECT_URI}"; fi
-          if [ -n "${STRAVA_OAUTH_STATE_SECRET}" ]; then ENV_VARS="${ENV_VARS}|STRAVA_OAUTH_STATE_SECRET=${STRAVA_OAUTH_STATE_SECRET}"; fi
-          if [ -n "${STRIPE_SECRET_KEY}" ]; then ENV_VARS="${ENV_VARS}|STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}"; fi
           if [ -n "${STRIPE_PUBLISHABLE_KEY}" ]; then ENV_VARS="${ENV_VARS}|STRIPE_PUBLISHABLE_KEY=${STRIPE_PUBLISHABLE_KEY}"; fi
-          if [ -n "${STRIPE_WEBHOOK_SECRET}" ]; then ENV_VARS="${ENV_VARS}|STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}"; fi
-          if [ -n "${STRIPE_CONNECT_WEBHOOK_SECRET}" ]; then ENV_VARS="${ENV_VARS}|STRIPE_CONNECT_WEBHOOK_SECRET=${STRIPE_CONNECT_WEBHOOK_SECRET}"; fi
           if [ -n "${STRIPE_CONNECT_RETURN_URL}" ]; then ENV_VARS="${ENV_VARS}|STRIPE_CONNECT_RETURN_URL=${STRIPE_CONNECT_RETURN_URL}"; fi
           if [ -n "${STRIPE_CONNECT_REFRESH_URL}" ]; then ENV_VARS="${ENV_VARS}|STRIPE_CONNECT_REFRESH_URL=${STRIPE_CONNECT_REFRESH_URL}"; fi
 
           # Keep existing Secret Manager references, including the dedicated MFA key.
           # Do not create an intermediate revision with database/auth credentials removed.
-          SECRET_NAMES=$(gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format=json \
-            | jq -ce '[.spec.template.spec.containers[0].env[]? | select(.valueFrom.secretKeyRef) | .name]')
+          SECRET_NAMES=$(node scripts/cloud-run-bindings.mjs)
           ENV_VARS=$(printf '%s' "$SECRET_NAMES" | DEPLOY_ENV_VARS="$ENV_VARS" node scripts/preserve-deploy-secrets.mjs)
 
           # Service-level minimums keep production warm without keeping each preview alive.
@@ -657,7 +542,7 @@ jobs:
         run: |
           set -euo pipefail
           CANDIDATE_REVISION="${SERVICE_NAME}-${CANDIDATE_SUFFIX}"
-          SERVICE_URL=$(gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format=json \
+          SERVICE_URL=$(gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format='json(status.traffic)' \
             | jq -er --arg tag "$CANDIDATE_TAG" --arg revision "$CANDIDATE_REVISION" \
               '.status.traffic[] | select(.tag == $tag and .revisionName == $revision) | .url | select(type == "string" and startswith("https://"))')
           # Restricted ingress requires a runner with a permitted network path.
@@ -703,11 +588,11 @@ jobs:
         run: |
           CANDIDATE_REVISION="${SERVICE_NAME}-${CANDIDATE_SUFFIX}"
           gcloud run revisions describe "$CANDIDATE_REVISION" --region "$REGION" \
-            --format='yaml(status.conditions)' || true
+            --flatten='status.conditions[]' --format='table(status.conditions.type,status.conditions.status)' || true
           # Do not dump environment variables/secrets; show only this candidate's boot diagnostics.
           gcloud logging read \
             "resource.type=\"cloud_run_revision\" AND resource.labels.revision_name=\"${CANDIDATE_REVISION}\" AND (severity>=ERROR OR textPayload:\"startup:\" OR textPayload:\"Migration\" OR textPayload:\"Failed to load application\")" \
-            --freshness=1h --limit=80 --format='table(timestamp,severity,textPayload,jsonPayload.code,jsonPayload.component,jsonPayload.requiredMigration)' || true
+            --freshness=1h --limit=80 --format='table(timestamp,severity,insertId)' || true
 
       - name: Remove temporary candidate URL
         if: always() && env.CANDIDATE_TAG != ''
@@ -717,20 +602,18 @@ jobs:
 
       - name: Verify env vars on Cloud Run
         run: |
-          echo "=== Env vars deployed to Cloud Run (names only) ==="
-          gcloud run services describe $SERVICE_NAME --region $REGION --format=json \
-            | jq -r '.spec.template.spec.containers[0].env[]?.name // empty' 2>/dev/null | sort || echo "(run 'gcloud run services describe onboarding-backend --region us-west3 --format=json' locally to inspect)"
-          echo "=== Compare to .github/DEPLOY_SECRETS_CHECKLIST.md ==="
+          node scripts/cloud-run-bindings.mjs >/dev/null
+          echo "Verified pinned credential references."
 
       - name: Verify scheduling worker revision isolation
         run: |
           set -euo pipefail
           node --test scripts/check-scheduling-revisions.test.mjs
           # Retain only traffic/scaling metadata; never serialize service secrets.
-          gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format=json \
-            | jq '{spec:{template:{metadata:{annotations:.spec.template.metadata.annotations}}},status:{traffic:.status.traffic}}' > /tmp/scheduling-service.json
-          gcloud run revisions list --service="$SERVICE_NAME" --region "$REGION" --format=json \
-            | jq '[.[] | {metadata:{name:.metadata.name,annotations:.metadata.annotations},status:{conditions:.status.conditions}}]' > /tmp/scheduling-revisions.json
+          gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format='json(spec.template.metadata.annotations,status.traffic)' \
+            | jq '{spec:{template:{metadata:{annotations:{"autoscaling.knative.dev/minScale":.spec.template.metadata.annotations["autoscaling.knative.dev/minScale"]}}}},status:{traffic:.status.traffic}}' > /tmp/scheduling-service.json
+          gcloud run revisions list --service="$SERVICE_NAME" --region "$REGION" --format='json(metadata.name,metadata.annotations,status.conditions)' \
+            | jq '[.[] | {metadata:{name:.metadata.name,annotations:{"autoscaling.knative.dev/minScale":.metadata.annotations["autoscaling.knative.dev/minScale"]}},status:{conditions:[.status.conditions[]? | {type,status}]}}]' > /tmp/scheduling-revisions.json
           node scripts/check-scheduling-revisions.mjs /tmp/scheduling-service.json /tmp/scheduling-revisions.json
 
   scoped-worker-drain:
