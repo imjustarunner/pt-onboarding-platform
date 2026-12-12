@@ -1,0 +1,87 @@
+name: Public website availability
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Public URL coverage
+        type: choice
+        options: [critical, all]
+        default: critical
+  schedule:
+    - cron: '*/15 * * * *'
+    - cron: '0 9 * * *'
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: public-site-availability-${{ github.event.schedule == '0 9 * * *' && 'all' || inputs.scope || 'critical' }}
+  cancel-in-progress: false
+jobs:
+  monitor:
+    # Release coordinator enables this only after configuring scoped log-writer
+    # authentication and the operations email channel/policy. No deploy capability.
+    if: vars.PUBLIC_SITE_MONITOR_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    # Two bounded 35-minute sweeps plus setup, artifact retention and alerting.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Read public pages and render their actual app files
+        id: check
+        continue-on-error: true
+        env:
+          INPUT_SCOPE: ${{ inputs.scope }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          scope="${INPUT_SCOPE:-critical}"
+          # One complete registry sweep daily; the hosted tenant pages and main
+          # entry points run every fifteen minutes. Browser links add public jobs
+          # and providers; no forms or authenticated records are submitted.
+          if [ "$EVENT_SCHEDULE" = "0 9 * * *" ]; then scope=all; fi
+          discovery=""
+          if [ "$scope" = all ]; then discovery="--discover"; fi
+          mkdir -p artifacts/public-site-check
+          if node scripts/public-sites/monitor.mjs --scope "$scope" --browser $discovery --out artifacts/public-site-check/attempt-1; then
+            cp artifacts/public-site-check/attempt-1/report.json artifacts/public-site-check/report.json
+          else
+            sleep 30
+            set +e
+            node scripts/public-sites/monitor.mjs --scope "$scope" --browser $discovery --out artifacts/public-site-check/attempt-2
+            result=$?
+            set -e
+            if [ -f artifacts/public-site-check/attempt-2/report.json ]; then
+              cp artifacts/public-site-check/attempt-2/report.json artifacts/public-site-check/report.json
+            else
+              echo '{"ok":false,"phase":"monitor-error","readOnly":true}' > artifacts/public-site-check/report.json
+            fi
+            exit "$result"
+          fi
+      - uses: google-github-actions/auth@v2
+        if: always()
+        with:
+          workload_identity_provider: ${{ vars.PUBLIC_SITE_MONITOR_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PUBLIC_SITE_MONITOR_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        if: always()
+      - name: Publish bounded status for the operations email alert
+        if: always()
+        env:
+          MONITOR_PROJECT: ${{ vars.PUBLIC_SITE_MONITOR_PROJECT }}
+        run: node scripts/public-sites/publish-result.mjs artifacts/public-site-check/report.json "$MONITOR_PROJECT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-site-check
+          path: artifacts/public-site-check
+          retention-days: 14
+      - name: Preserve check failure in workflow status
+        if: steps.check.outcome == 'failure'
+        run: exit 1

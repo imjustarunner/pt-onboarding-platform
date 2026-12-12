@@ -18,6 +18,7 @@ const config=`${dist}/itsco-public.nginx.conf`;
 const page=(slug,name,html)=>{mkdirSync(`${dist}/_public-sites/${slug}`,{recursive:true});writeFileSync(`${dist}/_public-sites/${slug}/${name}.html`,html);return `/_public-sites/${slug}/${name}.html`;};
 const location=(path,file)=>`location = ${path} { add_header Cache-Control "no-cache"; try_files ${file} =404; }`;
 const shared=`root /usr/share/nginx/html;
+ location = /version.json { add_header Cache-Control "no-store, no-cache, must-revalidate" always; try_files $uri =404; }
  add_header X-Content-Type-Options nosniff always;
  location = /api { return 404; }
  location ^~ /api/ { return 404; }

@@ -1,0 +1,6 @@
+{
+  "name": "public_site_monitor_runs",
+  "description": "Read-only public website monitor heartbeat, including passing and failing runs",
+  "filter": "logName=\"projects/PROJECT_ID/logs/public-site-availability\" AND jsonPayload.event=\"public_site_availability\"",
+  "metricDescriptor": {"metricKind": "DELTA", "valueType": "INT64", "unit": "1"}
+}

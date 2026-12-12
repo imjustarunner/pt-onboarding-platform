@@ -1,0 +1,8 @@
+{
+  "displayName": "Public website monitor has stopped reporting",
+  "documentation": {"content": "No public website monitor heartbeat for two hours. Check the GitHub schedule, runner, Workload Identity configuration and log-writer permission. An absent monitor is not evidence that the websites are healthy.", "mimeType": "text/markdown"},
+  "combiner": "OR",
+  "conditions": [{"displayName": "No scheduled checks for two hours", "conditionAbsent": {"filter": "resource.type=\"global\" AND metric.type=\"logging.googleapis.com/user/public_site_monitor_runs\"", "duration": "7200s", "aggregations": [{"alignmentPeriod": "900s", "perSeriesAligner": "ALIGN_RATE"}], "trigger": {"count": 1}}}],
+  "notificationChannels": ["projects/PROJECT_ID/notificationChannels/CHANNEL_ID"],
+  "enabled": true
+}
