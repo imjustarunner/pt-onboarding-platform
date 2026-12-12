@@ -15,16 +15,16 @@ beforeEach(()=>{
  api.post.mockImplementation(async url=>{if(url==='/clients/51/inactive')clients=clients.filter(c=>c.id!==51);return {data:{id:51,status:'ARCHIVED',client_status_key:'inactive'}};});
 });
 afterEach(()=>wrapper?.unmount());
-async function open(){wrapper=mount(Panel,{attachTo:document.body,global:{stubs:{Teleport:true,QuickPostClientToExchange:true,ClientDisplayModeToggle:true}}});await flushPromises();await wrapper.get('.oiq-card').trigger('click');await flushPromises();await wrapper.get('.oiq-btn--terminate').trigger('click');await flushPromises();}
+async function open(){wrapper=mount(Panel,{attachTo:document.body,global:{stubs:{Teleport:true,QuickPostClientToExchange:true,ClientDisplayModeToggle:true}}});await flushPromises();await wrapper.get('.oiq-tr, .oiq-card').trigger('click');await flushPromises();await wrapper.get('.oiq-btn--terminate').trigger('click');await flushPromises();}
 async function decide(){await wrapper.get('#termination-reason').setValue('Did not start services');await wrapper.get('#termination-note-required').setValue('no');await wrapper.get('#termination-note-exemption').setValue('No services were provided.');}
 async function review(){await wrapper.get('[role=dialog]').trigger('submit');await flushPromises();}
 it('requires a documentation decision and a separate confirmation before changing the client',async()=>{
  await open();expect(wrapper.get('.termination-submit').element.disabled).toBe(true);await decide();await review();expect(api.post).not.toHaveBeenCalled();expect(wrapper.get('.termination-confirmation').text()).toContain('Are you sure');await review();
  expect(api.post).toHaveBeenCalledWith('/clients/51/inactive',expect.objectContaining({confirmClientClosure:true,closureReviewToken:'review',termination_note_required:false,termination_note_not_required_reason:'No services were provided.'}),{headers:{'X-Agency-Id':'2'}});
- expect(wrapper.find('[role=dialog]').exists()).toBe(false);expect(wrapper.findAll('.oiq-card')).toHaveLength(1);expect(wrapper.text()).toContain('marked inactive');
+ expect(wrapper.find('[role=dialog]').exists()).toBe(false);expect(wrapper.findAll('.oiq-tr, .oiq-card')).toHaveLength(1);expect(wrapper.text()).toContain('marked inactive');
 });
 it('keeps failed changes and the entered details available for review',async()=>{
- await open();await decide();api.post.mockRejectedValueOnce({response:{data:{error:{message:'Withdraw the referral first.'}}}});await review();await review();expect(wrapper.text()).toContain('Withdraw the referral first.');expect(wrapper.get('#termination-note-exemption').element.value).toBe('No services were provided.');expect(wrapper.findAll('.oiq-card')).toHaveLength(2);
+ await open();await decide();api.post.mockRejectedValueOnce({response:{data:{error:{message:'Withdraw the referral first.'}}}});await review();await review();expect(wrapper.text()).toContain('Withdraw the referral first.');expect(wrapper.get('#termination-note-exemption').element.value).toBe('No services were provided.');expect(wrapper.findAll('.oiq-tr, .oiq-card')).toHaveLength(2);
 });
 it('can cancel without changing any client',async()=>{await open();await wrapper.get('[role=dialog]').trigger('keydown',{key:'Escape'});expect(api.post).not.toHaveBeenCalled();expect(wrapper.find('[role=dialog]').exists()).toBe(false);});
 it('does not assume a missing termination note means one is unnecessary',async()=>{await open();expect(wrapper.get('#termination-note-required').element.value).toBe('');expect(wrapper.get('.termination-submit').element.disabled).toBe(true);});

@@ -188,3 +188,121 @@ it('accepts a second parent as a saved contact without a portal account',async()
  expect(paperProcessingState(client)).toMatchObject({guardian2Id:null,guardian2ContactId:30});
  const state=await completePaperProcessing({...input,sendInvitations:false},deps);expect(state.processedAt).toBeTruthy();expect(deps.send).not.toHaveBeenCalled();
 });
+
+it('never allows verbal acknowledgment to satisfy a signed school ROI requirement',async()=>{
+ ready();
+ await expect(savePaperProcessingStep({
+   clientId:4,actorId:8,step:'consents',
+   data:{signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,
+     evidenceReview:{...humanReview(),roi:{status:'verbal_acknowledgment'}}}
+ },deps)).rejects.toThrow(/Verbal acknowledgment cannot satisfy a signed school ROI/i);
+ expect(deps.staff.setAccessState).not.toHaveBeenCalled();
+});
+
+it('rejects uncertain ROI or disclosure signatures even when incomplete authorization is allowed and never coerces to missing',async()=>{
+ ready();
+ for (const patch of [{roi:{status:'uncertain_signature'}},{roi:{status:'unclear'}},{disclosure:{status:'uncertain_signature'}}]) {
+   await expect(savePaperProcessingStep({
+     clientId:4,actorId:8,step:'consents',
+     data:{signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,
+       staffChanges:[{schoolStaffUserId:99,nextState:'roi_docs'}],
+       evidenceReview:{...humanReview(),...patch}}
+   },deps)).rejects.toThrow(/Uncertain signatures cannot be confirmed/i);
+ }
+ expect(deps.staff.setAccessState).not.toHaveBeenCalled();
+});
+
+it('blocks unauthorized school-staff ROI grants server-side when ROI is missing or declined, while permitting enrollment completion without ROI access',async()=>{
+ ready();
+ // 1. Attempt to grant roi_docs when ROI is missing -> rejected with 400 and no grants written
+ await expect(savePaperProcessingStep({
+   clientId:4,actorId:8,step:'consents',
+   data:{signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,
+     staffChanges:[{schoolStaffUserId:99,nextState:'roi_docs'}],
+     evidenceReview:{...humanReview(),roi:{status:'missing_signature'}}}
+ },deps)).rejects.toThrow(/verified signed ROI is required/i);
+ expect(deps.staff.setAccessState).not.toHaveBeenCalled();
+
+ // 2. Save missing ROI with no-ROI ('packet') only -> succeeds without granting ROI access
+ await savePaperProcessingStep({
+   clientId:4,actorId:8,step:'consents',
+   data:{signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,
+     staffChanges:[{schoolStaffUserId:99,nextState:'packet'}],
+     evidenceReview:{...humanReview(),roi:{status:'missing_signature'}}}
+ },deps);
+ expect(deps.staff.setAccessState).toHaveBeenCalledWith(expect.objectContaining({schoolStaffUserId:99,nextState:'packet'}));
+ expect(client.roi_expires_at).toBeUndefined();
+
+ // 3. Complete enrollment with outstanding ROI -> enrollmentCompletedAt set, authorizationCompletedAt null, no markSignatures/acknowledgeRoi/signatureSourceDocumentId
+ const completed = await completePaperProcessing({
+   clientId:4,actorId:8,signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,sendInvitations:false
+ },deps);
+ expect(completed.enrollmentCompletedAt).toBeTruthy();
+ expect(completed.authorizationCompletedAt).toBeNull();
+ expect(completed.roiAuthorizationVerified).toBe(false);
+ expect(completed.signatureSourceDocumentId).toBeNull();
+ expect(completed.authorizationSummary).toMatchObject({
+   enrollmentCompleted:true,
+   authorizationCompleted:false,
+   roiState:'missing_signature',
+   disclosureState:'verified_paper_signature',
+   roiAuthorized:false,
+   schoolStaffGrantsPermitted:false
+ });
+ expect(deps.markSignatures).not.toHaveBeenCalled();
+ expect(deps.acknowledgeRoi).not.toHaveBeenCalled();
+});
+
+it('supports declined optional school ROI with verified disclosure while strictly preventing school-staff ROI grants',async()=>{
+ ready();
+ await expect(savePaperProcessingStep({
+   clientId:4,actorId:8,step:'consents',
+   data:{signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,
+     staffChanges:[{schoolStaffUserId:99,nextState:'roi'}],
+     evidenceReview:{...humanReview(),roi:{status:'declined_optional_authorization'}}}
+ },deps)).rejects.toThrow(/verified signed ROI is required/i);
+ expect(deps.staff.setAccessState).not.toHaveBeenCalled();
+
+ await savePaperProcessingStep({
+   clientId:4,actorId:8,step:'consents',
+   data:{signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,
+     staffChanges:[],
+     evidenceReview:{...humanReview(),roi:{status:'declined_optional_authorization'}}}
+ },deps);
+ const completed = await completePaperProcessing({
+   clientId:4,actorId:8,signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,sendInvitations:false
+ },deps);
+ expect(completed.enrollmentCompletedAt).toBeTruthy();
+ expect(completed.authorizationCompletedAt).toBeTruthy();
+ expect(completed.roiAuthorizationVerified).toBe(false);
+ expect(completed.signatureSourceDocumentId).toBeNull();
+ expect(completed.authorizationSummary).toMatchObject({
+   enrollmentCompleted:true,
+   authorizationCompleted:true,
+   roiState:'declined_optional_authorization',
+   roiAuthorized:false,
+   disclosureAuthorized:true,
+   schoolStaffGrantsPermitted:false
+ });
+ expect(deps.acknowledgeRoi).not.toHaveBeenCalled();
+});
+
+it('distinguishes missing disclosure acknowledgment and never calls markSignatures when disclosure is missing or verbal-only',async()=>{
+ ready();
+ await savePaperProcessingStep({
+   clientId:4,actorId:8,step:'consents',
+   data:{signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,
+     staffChanges:[],
+     evidenceReview:{...humanReview(),disclosure:{status:'verbal_acknowledgment'}}}
+ },deps);
+ const completed = await completePaperProcessing({
+   clientId:4,actorId:8,signaturesConfirmed:false,allowIncompleteAuthorization:true,staffRoiConfirmed:true,sendInvitations:false
+ },deps);
+ expect(completed.enrollmentCompletedAt).toBeTruthy();
+ expect(completed.authorizationCompletedAt).toBeNull();
+ expect(completed.disclosureAuthorizationVerified).toBe(false);
+ expect(completed.authorizationSummary.outstandingRequiredAuthorizations).toEqual([
+   expect.objectContaining({key:'disclosure_signature',state:'verbal_acknowledgment'})
+ ]);
+ expect(deps.markSignatures).not.toHaveBeenCalled();
+});

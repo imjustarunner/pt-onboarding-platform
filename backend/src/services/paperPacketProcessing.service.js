@@ -1,4 +1,11 @@
 import {paperReadingForStaff,reviewedPaperReadingPatch} from './paperPacketReading.service.js';
+import {
+  AUTHORIZATION_EVIDENCE_STATES,
+  normalizeAuthorizationEvidenceState,
+  isVerifiedSignatureState,
+  isSchoolRoiGrantState,
+  buildAuthorizationSummary
+} from '../utils/paperPacketAuthorization.js';
 import ClientContactAffiliation from '../models/ClientContactAffiliation.model.js';
 import { normalizePaperClinicalData } from '../utils/paperPacketClinicalProjection.js';
 import { contactReminderPhoneHash } from '../utils/contactReminderConsent.js';
@@ -314,7 +321,7 @@ export async function completePaperProcessing(input, overrides = {}) {
   const deps = dependencies(overrides);
   return withPacketLock(input.clientId, deps, () => complete(input, deps));
 }
-async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirmed, sendInvitations = false}, deps) {
+async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirmed, allowIncompleteAuthorization = false, sendInvitations = false}, deps) {
     let client = await readClient(clientId, deps), state = { ...paperProcessingState(client) };
     if (!state.processedAt && PAPER_PROCESSING_STEPS.some(step => !(state.completedSteps || []).includes(step))) throw fail('Complete each packet-processing step first.');
     await sourceDocument(client, state.documentId, deps);
@@ -322,51 +329,93 @@ async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirm
     if (!state.processedAt) {
       const insurance=await inspectPaperInsurance(client, client.insurance_type_id, deps);
       state.insuranceReview={...(state.insuranceReview||{}),categoryId:Number(insurance.type.id),missingFields:insurance.missingFields,followUpRequired:insurance.missingFields.length>0,coverageVerifiedByThisStep:false,fingerprint:insurance.fingerprint};
-      if (signaturesConfirmed !== true || staffRoiConfirmed !== true) throw fail('Confirm the existing paper signatures and matched staff ROI selections.');
-      assertPacketMatch(client, state, vision);
-      if(state.consentReview?.kind==='human_source_review'){const current=await deps.staff.listSchoolStaffRosterForClient({clientId:client.id,schoolOrganizationId:client.organization_id,roiExpiresAt:client.roi_expires_at});const key=rows=>JSON.stringify(rows.map(row=>({schoolStaffUserId:Number(row.schoolStaffUserId||row.school_staff_user_id),state:row.state||row.effective_access_state||row.access_level||'packet'})).sort((a,b)=>a.schoolStaffUserId-b.schoolStaffUserId));if(key(current)!==key(state.consentReview.staffSelections))throw fail('School staff selections changed after the paper review. Review and save the release step again.',409);}
+      const hasHumanConsentReview = state.consentReview?.kind === 'human_source_review';
+      const roiState = hasHumanConsentReview
+        ? normalizeAuthorizationEvidenceState(state.consentReview?.roi?.evidenceState || state.consentReview?.roi?.status)
+        : AUTHORIZATION_EVIDENCE_STATES.VERIFIED_PAPER_SIGNATURE;
+      const disclosureState = hasHumanConsentReview
+        ? normalizeAuthorizationEvidenceState(state.consentReview?.disclosure?.evidenceState || state.consentReview?.disclosure?.status)
+        : AUTHORIZATION_EVIDENCE_STATES.VERIFIED_PAPER_SIGNATURE;
+      const roiVerified = isVerifiedSignatureState(roiState);
+      const disclosureVerified = isVerifiedSignatureState(disclosureState);
+      const roiDeclined = roiState === AUTHORIZATION_EVIDENCE_STATES.DECLINED_OPTIONAL_AUTHORIZATION;
+
+      if (roiState === AUTHORIZATION_EVIDENCE_STATES.UNCERTAIN_SIGNATURE || disclosureState === AUTHORIZATION_EVIDENCE_STATES.UNCERTAIN_SIGNATURE) {
+        throw fail('Uncertain signatures cannot be completed. Resolve the signature evidence first.');
+      }
+      if (roiState === AUTHORIZATION_EVIDENCE_STATES.VERBAL_ACKNOWLEDGMENT) {
+        throw fail('Verbal acknowledgment cannot satisfy a signed school ROI requirement.');
+      }
+
+      const incompleteRequested = allowIncompleteAuthorization === true || (!roiVerified || !disclosureVerified);
+      if (incompleteRequested && allowIncompleteAuthorization !== true) {
+        throw fail('Confirm the existing paper signatures and matched staff ROI selections.');
+      }
+      if (!incompleteRequested && (signaturesConfirmed !== true || staffRoiConfirmed !== true)) {
+        throw fail('Confirm the existing paper signatures and matched staff ROI selections.');
+      }
+      if (incompleteRequested && staffRoiConfirmed !== true) {
+        throw fail('Confirm the school staff release review before continuing.');
+      }
+      if (!incompleteRequested) {
+        assertPacketMatch(client, state, vision);
+      } else {
+        if (!vision || Number(vision.phi_document_id) !== Number(state.documentId) || !hasHumanConsentReview || Number(state.consentReview.evaluationId) !== Number(vision.id)) {
+          throw fail('The packet reading changed. Reopen and review the current source before completing.', 409);
+        }
+      }
+      if(hasHumanConsentReview){const current=await deps.staff.listSchoolStaffRosterForClient({clientId:client.id,schoolOrganizationId:client.organization_id,roiExpiresAt:roiVerified ? client.roi_expires_at : null});const key=rows=>JSON.stringify(rows.map(row=>({schoolStaffUserId:Number(row.schoolStaffUserId||row.school_staff_user_id),state:row.state||row.effective_access_state||row.access_level||'packet'})).sort((a,b)=>a.schoolStaffUserId-b.schoolStaffUserId));if(key(current)!==key(state.consentReview.staffSelections))throw fail('School staff selections changed after the paper review. Review and save the release step again.',409);}
       if(state.guardian2ContactId){const contact=await deps.contacts.findById(state.guardian2ContactId);if(!contact||Number(contact.client_id)!==Number(client.id)||Number(contact.agency_id)!==Number(client.agency_id))throw fail('The other parent’s contact changed. Review the contacts step again.',409);}
       else if(state.guardian2ContactIds?.length){const contacts=await deps.contacts.listForClient(client.id);if(state.guardian2ContactIds.some(id=>!contacts.some(row=>Number(row.id)===Number(id))))throw fail('The other parent’s contact changed. Review the contacts step again.',409);}
       if (!['yes', 'no'].includes(state.sharedCustody)) throw fail('Clarify custody/decision-making rights before finishing this packet.');
       if ((!state.guardian1Id && !state.guardian1ContactId) || (state.guardian2Id && Number(state.guardian1Id) === Number(state.guardian2Id))) throw fail('Save distinct contacts for the parent or client.');
       if (state.sharedCustody === 'yes' && !state.guardian2Id && !state.guardian2ContactId && !state.guardian2ContactIds?.length) throw fail('Complete the second guardian’s portal contact.');
-      const roiSigStatus = state.consentReview?.roi?.status || 'present';
-      const disclosureSigStatus = state.consentReview?.disclosure?.status || 'present';
+
       const pendingSignatureTasks = [];
       const nowIso = new Date().toISOString();
-      if (roiSigStatus !== 'present') {
+      if (!roiVerified && !roiDeclined) {
         pendingSignatureTasks.push({
           key: 'roi_signature',
-          label: 'School ROI signature missing — provider verbal acknowledgment or signed ROI required',
+          label: 'Signed school ROI required — verbal acknowledgment cannot authorize school-staff access',
           status: 'pending',
-          signatureStatus: roiSigStatus,
+          evidenceState: roiState || AUTHORIZATION_EVIDENCE_STATES.OUTSTANDING_REQUIRED_AUTHORIZATION,
           createdAt: nowIso
         });
       }
-      if (disclosureSigStatus !== 'present') {
+      if (!disclosureVerified) {
         pendingSignatureTasks.push({
           key: 'consent_signature',
-          label: 'Packet consent signature missing — provider verbal acknowledgment or signed consent required',
+          label: disclosureState === AUTHORIZATION_EVIDENCE_STATES.VERBAL_ACKNOWLEDGMENT
+            ? 'Packet consent verbal acknowledgment recorded — written signature still required'
+            : 'Signed packet consent/disclosure required',
           status: 'pending',
-          signatureStatus: disclosureSigStatus,
+          evidenceState: disclosureState || AUTHORIZATION_EVIDENCE_STATES.OUTSTANDING_REQUIRED_AUTHORIZATION,
           createdAt: nowIso
         });
       }
-      const hasMissingSignatures = pendingSignatureTasks.length > 0;
+      const authorizationComplete = disclosureVerified && (roiVerified || roiDeclined);
       state.pendingSignatureTasks = pendingSignatureTasks;
+      state.roiAuthorizationVerified = roiVerified;
+      state.disclosureAuthorizationVerified = disclosureVerified;
 
-      if (roiSigStatus === 'present' || disclosureSigStatus === 'present') {
+      if (roiVerified && disclosureVerified) {
         await deps.markSignatures({clientId:client.id,actorUserId:actorId,packetVersionLabel:state.consentReview?.versionLabel||vision.detected_version_label,packetLocale:state.consentReview?.locale||'en',paperRoiSignedDate:state.consentReview?.roi?.signedDate||null});
       }
-      await deps.markDocuments({clientId:client.id,actorUserId:actorId,items:[{key:'roi',status:roiSigStatus === 'present' ? 'present' : 'missing'}]});
-      if (roiSigStatus === 'present') {
+      await deps.markDocuments({clientId:client.id,actorUserId:actorId,items:[{key:'roi',status:roiVerified ? 'present' : (roiDeclined ? 'declined' : 'missing')}]});
+      if (roiVerified) {
         await deps.acknowledgeRoi({clientId:client.id,actorUserId:actorId});
       }
       client = await readClient(clientId, deps);
       state.processedAt = nowIso; state.processedByUserId = actorId;
+      state.enrollmentCompletedAt = nowIso;
+      state.authorizationCompletedAt = authorizationComplete ? nowIso : null;
+      state.authorizationSummary = buildAuthorizationSummary({ roiState, disclosureState, enrollmentCompletedAt: nowIso });
       state.verifiedGuardianIds = [state.guardian1Id,state.guardian2Id].filter(Boolean).map(Number);
-      state.signatureSourceDocumentId = Number(state.documentId); state.packetEvaluationId = Number(vision.id);delete state.workingDraftEnc;
-      const verifiedDocSignedDate = calendar(state.consentReview?.disclosure?.signedDate) || calendar(state.consentReview?.roi?.signedDate) || null;
+      state.signatureSourceDocumentId = roiVerified ? Number(state.documentId) : null;
+      state.packetEvaluationId = Number(vision.id); delete state.workingDraftEnc;
+      const verifiedDocSignedDate = (disclosureVerified && calendar(state.consentReview?.disclosure?.signedDate))
+        || (roiVerified && calendar(state.consentReview?.roi?.signedDate))
+        || null;
       await deps.clients.update(
         client.id,
         {
@@ -378,15 +427,17 @@ async function complete({clientId, actorId, signaturesConfirmed, staffRoiConfirm
       state.followUpStatus = null;
       await writeState(client, state, actorId, deps);
       // Advance status accurately:
-      // - Both signatures present -> Needs Day Assignment (ready for school day + provider assignment)
-      // - Any signature missing/unclear -> Pending Corrections (provider can still be assigned & complete verbal acknowledgment)
+      // - Required authorizations complete (disclosure verified AND ROI verified or explicitly declined-optional) -> Needs Day Assignment
+      // - Outstanding required authorization -> Pending Corrections (without granting unauthorized school-staff ROI access)
       if (typeof deps.setLifecycleStatus === 'function' && (deps.clients === Client || overridesHasStatus(deps))) {
-        const targetStatusKey = hasMissingSignatures
-          ? LIFECYCLE_STATUS_KEYS.PENDING_CORRECTIONS
-          : LIFECYCLE_STATUS_KEYS.NEEDS_DAY_ASSIGNMENT;
-        const statusNote = hasMissingSignatures
-          ? 'Paper packet processed with missing document signature(s) — pending provider verbal acknowledgment or signed documents'
-          : 'Paper packet processed with all signatures verified; ready for day and provider assignment';
+        const targetStatusKey = authorizationComplete
+          ? LIFECYCLE_STATUS_KEYS.NEEDS_DAY_ASSIGNMENT
+          : LIFECYCLE_STATUS_KEYS.PENDING_CORRECTIONS;
+        const statusNote = authorizationComplete
+          ? (roiDeclined
+            ? 'Paper packet enrollment completed with optional school ROI declined (no school-staff ROI access granted); ready for day and provider assignment'
+            : 'Paper packet processed with all signatures verified; ready for day and provider assignment')
+          : 'Paper packet enrollment completed with outstanding required authorization(s) — no unauthorized school-staff ROI access granted';
         await deps.setLifecycleStatus({
           clientId: client.id,
           statusKey: targetStatusKey,
@@ -576,7 +627,7 @@ async function saveWorkingDraft(client,data,actorId,deps){
  await writeState(client,state,actorId,deps);return {...publicState(state),workingDraftSavedAt:savedAt};
 }
 const calendar=value=>{const raw=String(value||'');return /^\d{4}-\d{2}-\d{2}$/.test(raw)&&Number.isFinite(Date.parse(raw+'T12:00:00Z'))&&new Date(raw+'T12:00:00Z').toISOString().slice(0,10)===raw?raw:null;};
-async function validateHumanEvidence(client,state,vision,evidence,deps,actorId){
+async function validateHumanEvidence(client,state,vision,evidence,deps,actorId,{allowIncompleteAuthorization=false}={}){
  if(!vision||Number(vision.phi_document_id)!==Number(state.documentId)||Number(evidence.evaluationId)!==Number(vision.id)||Number(evidence.documentId)!==Number(state.documentId)||!['applied','needs_review'].includes(vision.status))throw fail('The packet reading changed. Reopen and review the current source before confirming it.',409);
  if(evidence.sourceViewed!==true||evidence.denyReviewed!==true)throw fail('Review this source PDF, its printed version, and every DENY selection before confirming.');
  const documents = await deps.documents.findSchoolPaperPacketsForClient(client.id);
@@ -587,31 +638,45 @@ async function validateHumanEvidence(client,state,vision,evidence,deps,actorId){
  const version=versionLabel?await deps.versions(client.organization_id,locale,versionLabel):null;
  const allowLegacyPreVersioned = evidence.legacyPreVersioned === true && evidence.legacyAttestation === true;
  if(!version?.id && !allowLegacyPreVersioned)throw fail('The printed packet version could not be matched for this school. Leave it pending and obtain the correct packet.');
- const signatures={};for(const key of ['roi','disclosure']) {
+ const signatures={};
+ for(const key of ['roi','disclosure']) {
    const signature=evidence[key]||{}, hint=defaults[key];
-   const status = ['present', 'missing', 'unclear'].includes(String(signature.status || '').toLowerCase())
-     ? String(signature.status).toLowerCase()
-     : 'missing';
+   const evidenceState = normalizeAuthorizationEvidenceState(signature.evidenceState || signature.status);
+   if (!evidenceState) throw fail('Record a recognized authorization evidence state for both school ROI and packet consent.');
+   if (evidenceState === AUTHORIZATION_EVIDENCE_STATES.UNCERTAIN_SIGNATURE) {
+     throw fail('Uncertain signatures cannot be confirmed. Review the source packet or leave authorization pending.');
+   }
+   if (key === 'roi' && evidenceState === AUTHORIZATION_EVIDENCE_STATES.VERBAL_ACKNOWLEDGMENT) {
+     throw fail('Verbal acknowledgment cannot satisfy a signed school ROI requirement.');
+   }
+   if (key === 'disclosure' && evidenceState === AUTHORIZATION_EVIDENCE_STATES.DECLINED_OPTIONAL_AUTHORIZATION) {
+     throw fail('Packet consent/disclosure is a required authorization and cannot be declined as optional.');
+   }
+   const isVerified = isVerifiedSignatureState(evidenceState);
+   if (!allowIncompleteAuthorization && !isVerified) {
+     throw fail('Confirm the existing signature for the school ROI and the packet consent bundle. Missing or uncertain signatures stay pending.');
+   }
    const signerName=String(signature.signerName || defaults.signerName || '').trim().slice(0,255);
-   if (status === 'present') {
+   const page=Number(signature.page || hint.page) || null;
+   if (page !== null && (!Number.isInteger(page) || page < 1 || page > 100)) throw fail('The detected source page is invalid. Recheck the packet.');
+   if (isVerified) {
      if (signature.signedDate && !calendar(signature.signedDate)) throw fail('Use a valid signed date from the packet.');
      const signedDate=calendar(signature.signedDate) || hint.signedDate;
      if (!signedDate) throw fail('The paper date and submission date are unavailable. Review this packet date.');
-     const page=Number(signature.page || hint.page) || null;
-     if (page !== null && (!Number.isInteger(page) || page < 1 || page > 100)) throw fail('The detected source page is invalid. Recheck the packet.');
-     signatures[key]={status:'present',signerName:signerName || null,signedDate,dateSource:signature.signedDate && signature.dateSource !== 'submission' ? 'paper' : hint.dateSource || 'paper',page,verbalAckRequired:false};
+     signatures[key]={status:'present',evidenceState,signerName:signerName || null,signedDate,dateSource:signature.signedDate && signature.dateSource !== 'submission' ? 'paper' : hint.dateSource || 'paper',page};
    } else {
-     const page=Number(signature.page || hint.page) || null;
-     if (page !== null && (!Number.isInteger(page) || page < 1 || page > 100)) throw fail('The detected source page is invalid. Recheck the packet.');
-     signatures[key]={status,signerName:signerName || null,signedDate:null,dateSource:null,page,verbalAckRequired:true};
+     signatures[key]={status:evidenceState,evidenceState,signerName:signerName || null,signedDate:null,dateSource:null,page};
    }
  }
- const expiresAt = signatures.roi.signedDate ? paperPacketRoiExpiresAtYmd(signatures.roi.signedDate) : null;
+ const roiVerified = isVerifiedSignatureState(signatures.roi.evidenceState);
+ const expiresAt = roiVerified && signatures.roi.signedDate ? paperPacketRoiExpiresAtYmd(signatures.roi.signedDate) : null;
  const staff=await deps.staff.listSchoolStaffRosterForClient({clientId:client.id,schoolOrganizationId:client.organization_id,roiExpiresAt:expiresAt});
  if(!staff.length)throw fail('Review the school staff list before confirming the paper release.');
  return {
    kind:'human_source_review',
    roiExpiresAt:expiresAt,
+   roiAuthorized:roiVerified,
+   disclosureAuthorized:isVerifiedSignatureState(signatures.disclosure.evidenceState),
    versionId: version?.id ? Number(version.id) : null,
    versionLabel: version?.version_label || versionLabel || 'legacy-pre-versioned',
    legacyPreVersioned: !version?.id && allowLegacyPreVersioned,
@@ -626,7 +691,9 @@ async function validateHumanEvidence(client,state,vision,evidence,deps,actorId){
 
 /** Consent review, paper-date expiry, and explicit staff edits commit as one source-bound operation. */
 async function saveReviewedConsent({client,state,data,actorId,deps}){
- if(data.signaturesConfirmed!==true||data.staffRoiConfirmed!==true)throw fail('Review the paper consents, signatures and staff release selections.');
+ const allowIncompleteAuthorization = data.allowIncompleteAuthorization === true;
+ if(!allowIncompleteAuthorization && (data.signaturesConfirmed!==true||data.staffRoiConfirmed!==true))throw fail('Review the paper consents, signatures and staff release selections.');
+ if(allowIncompleteAuthorization && data.staffRoiConfirmed!==true)throw fail('Review the paper consents, signatures and staff release selections.');
  const atomic=deps.clients===Client,connection=deps.packetConnection;let transaction=false;
  try{
   if(atomic){
@@ -638,11 +705,18 @@ async function saveReviewedConsent({client,state,data,actorId,deps}){
    const [[evaluation]]=await connection.execute('SELECT id,phi_document_id FROM client_paper_packet_vision_evals WHERE client_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE',[client.id]);if(Number(evaluation?.id)!==Number(data.evidenceReview?.evaluationId)||Number(evaluation?.phi_document_id)!==Number(state.documentId))throw fail('The packet reading changed. Reopen the current source.',409);
   }
   await sourceDocument(client,state.documentId,deps);
-  const vision=await deps.vision(client.id),manual=data.evidenceReview?await validateHumanEvidence(client,state,vision,data.evidenceReview,deps,actorId):null;
+  const vision=await deps.vision(client.id),manual=data.evidenceReview?await validateHumanEvidence(client,state,vision,data.evidenceReview,deps,actorId,{allowIncompleteAuthorization}):null;
   if(!manual)throw fail('Record the printed packet version, source review and signature presence before saving the paper release.');
   const changes=Array.isArray(data.staffChanges)?data.staffChanges:[],allowed=new Set(manual.staffSelections.map(row=>Number(row.schoolStaffUserId))),seen=new Set();
   if(changes.length>allowed.size)throw fail('Review the current school staff list.');
-  for(const change of changes){const id=Number(change.schoolStaffUserId);if(!allowed.has(id)||seen.has(id)||!['packet','limited','roi','roi_docs'].includes(change.nextState))throw fail('A staff selection does not belong to the current school.');seen.add(id);}
+  for(const change of changes){
+    const id=Number(change.schoolStaffUserId);
+    if(!allowed.has(id)||seen.has(id)||!['packet','limited','roi','roi_docs'].includes(change.nextState))throw fail('A staff selection does not belong to the current school.');
+    if(!manual.roiAuthorized && isSchoolRoiGrantState(change.nextState)){
+      throw fail('A verified signed ROI is required before granting school-staff access. Missing, uncertain, verbal, or declined ROI cannot authorize school access.');
+    }
+    seen.add(id);
+  }
   const scoped=atomic?{...deps,database:connection}:deps;
   state.consentReview={...manual,documentId:state.documentId,evaluationId:vision.id,reviewedByUserId:actorId,reviewedAt:new Date().toISOString()};
   if (data.remindersAndLocation && typeof data.remindersAndLocation === 'object') {
