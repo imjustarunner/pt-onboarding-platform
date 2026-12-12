@@ -11,6 +11,17 @@ async function render(section='',host=''){const router=createRouter({history:pub
 beforeEach(()=>{branding={};fail=false;vi.clearAllMocks();api.get.mockImplementation(async url=>{if(url==='/public/marketing-pages/partners')return{data:{partners:[]}};if(url==='/public/marketing-pages/nlu'){if(fail)throw{response:{status:404}};return{data:{page:{slug:'nlu',branding}}};}return{data:{providers:[provider]}};});});
 afterEach(()=>wrapper?.unmount());
 describe('Next Level Up website',()=>{
+ it('renders a Services overview with the existing service details and enrollment paths',async()=>{
+  await render('services','nextleveluplcc.com');
+  expect(wrapper.get('h1').text()).toBe('Explore our services');
+  const services=wrapper.get('[data-analytics-id="service-paths"]');
+  expect(services.findAll('article')).toHaveLength(3);
+  for(const slug of ['tutoring','counseling','therapy-tutoring'])expect(services.find(`a[href="/${slug}"]`).exists()).toBe(true);
+  expect(services.find('a[href="/join/nlu/counseling"]').exists()).toBe(true);
+  expect(services.find('a[href="/join/nlu/learning?program=bridge"]').exists()).toBe(true);
+  expect(wrapper.text()).not.toContain('Page not found');
+  expect(api.post).not.toHaveBeenCalled();
+ });
  it('links the top navigation and footer to /careers and retains NLU when opened',async()=>{
   const router=await render('', 'nextleveluplcc.com');
   const link=wrapper.get('nav[aria-label="Primary"] a[href="/careers"]');

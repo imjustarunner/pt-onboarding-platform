@@ -55,7 +55,18 @@
           <section class="scb-section"><p class="scb-eyebrow">{{content.label}}</p><h2>{{content.heading}}</h2><div class="scb-capability-grid"><article v-for="(card,i) in content.cards" :key="card[0]"><span :class="`scb-icon-tone-${i%4}`" aria-hidden="true">{{['⌂','◎','▤','↗'][i%4]}}</span><h3>{{card[0]}}</h3><p>{{card[1]}}</p></article></div></section>
           <section v-if="section==='for-schools'" class="scb-split-section scb-section scb-soft-band"><div><p class="scb-eyebrow">Built for school staff</p><h2>Everything starts<br/>with your school.</h2><p>A SchoolCareBridge workspace keeps your school and care partners visible. Open the tools you need without searching across separate agency workspaces.</p><ul class="scb-check-list"><li>Provider cards and school schedules</li><li>Student rosters and school staff access</li><li>Digital forms, printable forms and packet uploads</li><li>Messages and configured school documents</li></ul><router-link class="scb-button" :to="schoolCareBridgePath()">Find your school →</router-link></div><SchoolCareBridgePortalPreview/></section>
           <section v-else-if="section==='for-agencies'" class="scb-split-section scb-section scb-soft-band"><div><p class="scb-eyebrow">A focused operations workspace</p><h2>School partnerships,<br/>without the extra layers.</h2><p>Start with the essentials: school portals, clients, providers and a few settings. Your agency identity stays visible in the directory and in the schools you serve.</p><ul class="scb-check-list"><li>Your agency’s branded SchoolCareBridge entry</li><li>Authorized school portals in one overview</li><li>School rosters, providers and shared workflows</li><li>Additional features by future agreement</li></ul><router-link class="scb-button" :to="path('partners')">Meet our partners →</router-link></div><SchoolCareBridgePortalPreview agency/></section>
-          <template v-else><section class="scb-home-paths scb-section"><article><img src="/assets/itsco/students-hero.png" alt="Students at school"/><div><p class="scb-eyebrow">For schools</p><h2>More connection.<br/>A clearer next step.</h2><p>A familiar school portal for providers, schedules, enrollment and communication.</p><router-link :to="path('for-schools')">Explore the school experience →</router-link></div></article><article><img src="/assets/itsco/counseling-hero.png" alt="A supportive counseling conversation"/><div><p class="scb-eyebrow">For agencies</p><h2>Your partnerships.<br/>Working together.</h2><p>Bring your schools and care teams into a focused coordination workspace.</p><router-link :to="path('for-agencies')">Explore the agency experience →</router-link></div></article></section><section class="scb-section scb-compact-process"><div><p class="scb-eyebrow">How it works</p><h2>A connected path.</h2><router-link :to="path('how-it-works')">Follow the process →</router-link></div><article v-for="(step,i) in process.slice(0,4)" :key="step[0]"><span>{{i+1}}</span><h3>{{step[0]}}</h3><p>{{step[1]}}</p></article></section></template>
+          <section v-else-if="section==='for-families'" class="scb-split-section scb-section scb-soft-band scb-family-next">
+            <div><p class="scb-eyebrow">Your family’s next step</p><h2>Start with the people who know your school.</h2><p>Ask your school’s care team which agency serves your child and how to begin. Use the school-specific enrollment link or packet they provide. The care provider reviews your information, discusses options and confirms next steps with you.</p><router-link class="scb-button" :to="path('contact')">Contact the program team →</router-link></div>
+            <div class="scb-soft-panel"><h3>Already receiving services?</h3><p>Use the family portal link or invitation from your care agency for your child’s forms, appointments and communication. School staff sign in through their school portal; that does not replace a parent or guardian’s own account.</p><router-link :to="path('partners')">Meet the partner agencies →</router-link><p><router-link :to="path('security')">Understand access and privacy →</router-link></p></div>
+          </section>
+          <section v-else-if="section==='pricing'" class="scb-split-section scb-section scb-soft-band scb-pricing-next">
+            <div><p class="scb-eyebrow">A scope that fits your community</p><h2>Talk through your schools, agencies and programs.</h2><p>Tell us how many schools you support, which workflows you need and whether you are interested in programs or workshops. We’ll help you identify the appropriate scope and request pricing before you commit.</p><router-link class="scb-button" :to="path('contact')">Request pricing →</router-link></div>
+            <div class="scb-soft-panel"><h3>Clinical care is discussed with your provider</h3><p>SchoolCareBridge coordination and program pricing do not establish the cost of counseling or other clinical services. Your care agency explains its fees, insurance participation and any family responsibility before services begin.</p><router-link :to="path('programs')">Explore published programs →</router-link></div>
+          </section>
+          <section v-else-if="section==='contact'" class="scb-section">
+            <PublicWebsiteContactForm id="contact-form" agency-slug="mh4kidz" title="Talk with the SchoolCareBridge program team" initial-message="I have a question about SchoolCareBridge." />
+          </section>
+          <template v-else-if="!section"><section class="scb-home-paths scb-section"><article><img src="/assets/itsco/students-hero.png" alt="Students at school"/><div><p class="scb-eyebrow">For schools</p><h2>More connection.<br/>A clearer next step.</h2><p>A familiar school portal for providers, schedules, enrollment and communication.</p><router-link :to="path('for-schools')">Explore the school experience →</router-link></div></article><article><img src="/assets/itsco/counseling-hero.png" alt="A supportive counseling conversation"/><div><p class="scb-eyebrow">For agencies</p><h2>Your partnerships.<br/>Working together.</h2><p>Bring your schools and care teams into a focused coordination workspace.</p><router-link :to="path('for-agencies')">Explore the agency experience →</router-link></div></article></section><section class="scb-section scb-compact-process"><div><p class="scb-eyebrow">How it works</p><h2>A connected path.</h2><router-link :to="path('how-it-works')">Follow the process →</router-link></div><article v-for="(step,i) in process.slice(0,4)" :key="step[0]"><span>{{i+1}}</span><h3>{{step[0]}}</h3><p>{{step[1]}}</p></article></section></template>
         </template>
         <section v-if="section!=='partners'&&partners.length" class="scb-partner-ribbon scb-section"><div><p class="scb-eyebrow">Partner agencies</p><h2>Connected through care.</h2></div><router-link v-for="partner in partners" :key="partner.id" :to="schoolCareBridgePartnerPath(partner.slug)" :aria-label="`${partner.name} SchoolCareBridge workspace`"><img v-if="partnerLogo(partner)" :src="partnerLogo(partner)" :alt="partner.name" @error="$event.target.style.display='none'"/><strong v-else>{{partner.name}}</strong></router-link><router-link :to="path('partners')">Meet our partners →</router-link></section>
         <section v-if="!section" class="scb-section"><p class="scb-eyebrow">Explore the working product</p><h2>The portal your school actually uses.</h2><p class="scb-section-intro">Open a provider’s full profile, browse the roster, and move through the school schedule. These examples run the real school interface with fictional providers and seeded students.</p><SchoolCareBridgePortalPreview/><p><a :href="demoUrl+'?view=overview'">Explore the actual agency school overview →</a></p></section>
@@ -64,7 +75,7 @@
       <p v-if="previewNotice" class="scb-status" role="status">{{previewNotice}}</p>
     </main>
     <ServiceUseNotice school-portal />
-    <footer class="scb-footer"><SchoolCareBridgeBrand/><div><strong>Connecting schools. Supporting students.</strong><p>A Plot Twist Co. product · Program operated by MH4Kidz.</p><AuricWellPartnerBadge partner="schoolcarebridge" name="SchoolCareBridge" /></div><nav aria-label="Footer"><router-link :to="path('partners')">Partners</router-link><router-link :to="path('security')">Access & privacy</router-link><a href="https://plottwistco.com/products#schoolcarebridge">Plot Twist Co. products ↗</a><a href="https://mh4kidz.org/about">Learn about MH4Kidz ↗</a><a class="scb-button" href="https://mh4kidz.org/donate">Donate now</a></nav></footer>
+    <footer class="scb-footer"><SchoolCareBridgeBrand/><div><strong>Connecting schools. Supporting students.</strong><p>A Plot Twist Co. product · Program operated by MH4Kidz.</p><AuricWellPartnerBadge partner="schoolcarebridge" name="SchoolCareBridge" /></div><nav aria-label="Footer"><router-link :to="path('for-families')">For families</router-link><router-link :to="path('pricing')">Pricing</router-link><router-link :to="path('contact')">Contact</router-link><router-link :to="path('partners')">Partners</router-link><router-link :to="path('security')">Access & privacy</router-link><a href="https://plottwistco.com/products#schoolcarebridge">Plot Twist Co. products ↗</a><a href="https://mh4kidz.org/about">Learn about MH4Kidz ↗</a><a class="scb-button" href="https://mh4kidz.org/donate">Donate now</a></nav></footer>
   </div>
 </template>
 <script setup>
@@ -80,6 +91,7 @@ import SchoolCareBridgePortalPreview from '../../components/schoolcarebridge/Sch
 import SchoolCareBridgeProgramCatalog from '../../components/schoolcarebridge/SchoolCareBridgeProgramCatalog.vue';
 import SchoolCareBridgeBrand from '../../components/schoolcarebridge/SchoolCareBridgeBrand.vue';
 import ServiceUseNotice from '../../components/legal/ServiceUseNotice.vue';
+import PublicWebsiteContactForm from '../../components/public/PublicWebsiteContactForm.vue';
 import { useStandalonePublicWebsite, publicWebsiteUrl as safe } from '../../composables/useStandalonePublicWebsite';
 import '../../styles/schoolCareBridge.css';
 import '../../styles/schoolCareBridgeWebsite.css';
@@ -97,11 +109,44 @@ onUnmounted(() => canonical?.remove());
 const nav=[['For Schools','for-schools'],['For Agencies','for-agencies'],['How It Works','how-it-works'],['About','about'],['Partners','partners'],['Programs','programs'],['Resources','resources'],['Security','security']];
 const settings=computed(()=>page.value?.branding?.schoolcarebridgeWebsite||{});
 const mh4Contact=ref('');
-const contactUrl=computed(()=>safe(settings.value.demoUrl||settings.value.contactUrl||settings.value.partnerUrl||mh4Contact.value));
+const contactUrl=computed(()=>section.value==='contact'?'#contact-form':safe(settings.value.demoUrl||settings.value.contactUrl||settings.value.partnerUrl||mh4Contact.value)||path('contact'));
 onMounted(async()=>{try{const {data}=await api.get('/public/marketing-pages/mh4kidz',{skipAuthRedirect:true,skipGlobalLoading:true});mh4Contact.value=data?.page?.branding?.mh4kidzWebsite?.contactUrl||'';}catch{/* Configured destinations are optional. */}});
 const custom=computed(()=>page.value?.branding?.contentPages?.find(p=>p.slug===section.value));
 const customHtml=computed(()=>DOMPurify.sanitize(marked.parse(custom.value?.body||''),{FORBID_TAGS:['form','input','button','textarea','select','style','iframe']}));
 const pages={
+ 'for-families': {
+  eyebrow: 'For families', title: 'A clearer path to support for your family.',
+  description: 'Connect with your school’s care partners, understand enrollment and find the right place for your family’s next step.',
+  label: 'Support around your child', heading: 'Your school and care team, working together.',
+  cards: [
+   ['Find your care partner', 'Ask your school which agency and providers serve your child’s school community.'],
+   ['Begin enrollment', 'Follow the school-specific enrollment link or paper-packet process provided by your school or care agency.'],
+   ['Make informed choices', 'Review services, consent and information-sharing choices with the care team before services begin.'],
+   ['Keep your own account', 'Use your agency’s family portal and your own parent or guardian invitation for the information you are authorized to access.']
+  ]
+ },
+ pricing: {
+  eyebrow: 'Pricing & partnerships', title: 'Plan the right support for your school community.',
+  description: 'Discuss your school coordination needs, agency partnerships and program interests with the SchoolCareBridge team.',
+  label: 'Understand your options', heading: 'Clear scope before you get started.',
+  cards: [
+   ['School coordination', 'Review the schools, agency relationships and portal workflows your organization needs.'],
+   ['Programs & workshops', 'Explore published programs and discuss presenter availability, format and pricing with the program team.'],
+   ['Agency partnerships', 'Agree on the services, responsibilities and organization-specific pricing before entering a partnership.'],
+   ['Family costs', 'Discuss clinical fees, insurance and any out-of-pocket responsibility directly with the agency providing care.']
+  ]
+ },
+ contact: {
+  eyebrow: 'Let’s connect', title: 'Contact SchoolCareBridge',
+  description: 'Ask about school partnerships, agency coordination, programs or getting started. MH4Kidz operates the SchoolCareBridge program.',
+  label: 'Choose your next step', heading: 'A conversation that starts in the right place.',
+  cards: [
+   ['School partnerships', 'Tell us about your school community and the coordination support you are looking for.'],
+   ['Agency coordination', 'Ask about connecting your agency and school relationships through SchoolCareBridge.'],
+   ['Programs & pricing', 'Discuss programs, workshops and a scope that fits your organization.'],
+   ['Family questions', 'Ask where to begin. For private clinical questions, use your care agency’s established family portal.']
+  ]
+ },
  programs:{eyebrow:'Programs & workshops',title:'More support for your school community.',description:'Discover original, partner, managed and sponsored programs. Connect with presenters in your region and arrange the support your school needs.',cards:[]},
  partners:{eyebrow:'Our partners',title:'Agencies and schools. Connected by care.',description:'Meet the agency partners bringing SchoolCareBridge to their school communities.',label:'Our partners',heading:'Care starts with connection.',cards:[]},
  '':{eyebrow:'Connecting schools. Supporting students.',title:'A bridge between schools and the care students need.',description:'Coordinate school-based mental health services with trusted agency partners through one school-centered experience.',label:'Built around your school',heading:'Less searching. More working together.',cards:[['Your school’s portal','A familiar home with your school’s name, colors, and affiliated agencies.'],['Connected care teams','Find providers, view schedules, and communicate with the people supporting your school.'],['Enrollment in one place','Use digital forms or upload completed packets through existing school workflows.'],['Access that fits your role','Work with the information and tools your account is authorized to use.']]},
