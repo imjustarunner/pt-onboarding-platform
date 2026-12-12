@@ -156,6 +156,7 @@
             </div>
           </div>
         </div>
+        <PayrollPostServiceSources :period-id="periodId" :user-id="userId" />
       </div>
     </template>
   </div>
@@ -165,6 +166,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import api from '../../services/api.js';
 import { isPayrollServiceCodeKey } from '../../utils/payrollBreakdownDisplay.js';
+import PayrollPostServiceSources from './PayrollPostServiceSources.vue';
 import PayrollActualHoursReview from './PayrollActualHoursReview.vue';
 
 const props = defineProps({

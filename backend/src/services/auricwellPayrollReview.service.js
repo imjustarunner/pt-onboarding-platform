@@ -787,6 +787,35 @@ export async function supplementalServiceReport(period, deps = {}) {
   };
 }
 
+export async function serviceClaimLinks(agency, services, db, clinical, includePayer = false) {
+  const payerFields = includePayer ? 'c.claim_number,c.payer_name,c.destination_payer_id,c.payer_sequence,c.claim_lifecycle,' : '';
+  const ids = JSON.stringify(services.map((s) => s.sessionId));
+  const requested = "WITH requested AS (SELECT id FROM JSON_TABLE(?,'$[*]' COLUMNS (id BIGINT PATH '$')) j)";
+  const [links] = await clinical.execute(
+    requested +
+      ` SELECT c.id,${payerFields}c.client_id,c.clinical_session_id FROM requested r
+    JOIN clinical_claims c ON c.clinical_session_id=r.id WHERE c.agency_id=? AND c.is_deleted=0`,
+    [ids, agency],
+  );
+  let groupLinksAvailable = true;
+  try {
+    const [grouped] = await clinical.execute(
+      requested +
+        ` SELECT c.id,${payerFields}c.client_id,cs.clinical_session_id FROM requested r
+      JOIN clinical_claim_sessions cs ON cs.clinical_session_id=r.id JOIN clinical_claims c ON c.id=cs.clinical_claim_id AND c.agency_id=cs.agency_id
+      WHERE c.agency_id=? AND c.is_deleted=0`,
+      [ids, agency],
+    );
+    links.push(...grouped);
+  } catch (error) {
+    if (error.code !== 'ER_NO_SUCH_TABLE' || !String(error.message).includes('clinical_claim_sessions'))
+      throw error;
+    groupLinksAvailable = false;
+  }
+  const activeLinks = await visibleClinicalWork(links, { db, kind: 'claim' });
+  return { activeLinks, groupLinksAvailable };
+}
+
 // The unit of this report is a clinical service. Multiple claim attempts or payer sequences
 // can refer to one service. They never create additional compensation.
 export async function payrollServiceReport(period, { db = pool, clinical = clinicalPool } = {}) {
@@ -823,30 +852,7 @@ export async function payrollServiceReport(period, { db = pool, clinical = clini
   const names = new Map(
     users.map((u) => [Number(u.id), [u.first_name, u.last_name].filter(Boolean).join(' ')]),
   );
-  const ids = JSON.stringify(services.map((s) => s.sessionId));
-  const requested = "WITH requested AS (SELECT id FROM JSON_TABLE(?,'$[*]' COLUMNS (id BIGINT PATH '$')) j)";
-  const [links] = await clinical.execute(
-    requested +
-      ` SELECT c.id,c.client_id,c.clinical_session_id FROM requested r
-    JOIN clinical_claims c ON c.clinical_session_id=r.id WHERE c.agency_id=? AND c.is_deleted=0`,
-    [ids, agency],
-  );
-  let groupLinksAvailable = true;
-  try {
-    const [grouped] = await clinical.execute(
-      requested +
-        ` SELECT c.id,c.client_id,cs.clinical_session_id FROM requested r
-      JOIN clinical_claim_sessions cs ON cs.clinical_session_id=r.id JOIN clinical_claims c ON c.id=cs.clinical_claim_id AND c.agency_id=cs.agency_id
-      WHERE c.agency_id=? AND c.is_deleted=0`,
-      [ids, agency],
-    );
-    links.push(...grouped);
-  } catch (error) {
-    if (error.code !== 'ER_NO_SUCH_TABLE' || !String(error.message).includes('clinical_claim_sessions'))
-      throw error;
-    groupLinksAvailable = false;
-  }
-  const activeLinks = await visibleClinicalWork(links, { db, kind: 'claim' });
+  const {activeLinks, groupLinksAvailable} = await serviceClaimLinks(agency, services, db, clinical);
   const linked = new Set(activeLinks.map((l) => [l.clinical_session_id, l.client_id].join('/')));
   const details = services
     .map((s) => ({
