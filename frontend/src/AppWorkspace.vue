@@ -1,5 +1,6 @@
 <template>
   <BrandingProvider>
+    <QaAuditorBanner v-if="isAuthenticated && isQaAuditorSession" :user="user" />
     <AccountSecurityNotice v-if="isAuthenticated && (hideGlobalNavForSchoolStaff || isImmersiveJoinRoute || route.meta?.familyCommandCenter)" class="security-fallback" />
     <FamilySharingNoticeHost v-if="isAuthenticated && user?.id && !isLoginEntry && !secureCommunicationRouteExcluded && !isPublicOfficeRoute" :user-id="user.id" :scope-key="secureCommentsScopeGeneration" :enabled="!sessionLockStore.isLocked && !sessionLockStore.warningActive" />
     <SecureSessionCommentsHost v-if="isAuthenticated && canUseSessionComments(user?.role) && user?.id && !isLoginEntry && !secureCommunicationRouteExcluded && !isPublicOfficeRoute && !route.meta?.publicMarketingHub && !route.meta?.fundthred" :user-id="user.id" :family="isFamilyPortalAccount" :scope-key="secureCommentsScopeGeneration" :enabled="!sessionLockStore.isLocked && !sessionLockStore.warningActive" />
@@ -2317,6 +2318,8 @@ const isNative = Capacitor.isNativePlatform();
 import { useAuthStore } from './store/auth';
 import EmailComposerDock from './components/messages/EmailComposerDock.vue';
 import AccountSecurityNotice from './components/AccountSecurityNotice.vue';
+import QaAuditorBanner from './components/common/QaAuditorBanner.vue';
+import { isQaAuditorUser } from './utils/qaAuditor.js';
 import { newQueueItems } from './utils/queueAttention.js';
 import InsuranceVerificationGate from './components/billing/InsuranceVerificationGate.vue';
 import SchoolContactPlanSplash from './components/school/SchoolContactPlanSplash.vue';
@@ -3274,14 +3277,15 @@ const demoAllowlistedEmails = computed(() => {
   const csv = String(import.meta.env.VITE_DEMO_MODE_USER_ALLOWLIST || 'williams@itsco.health');
   return new Set(csv.split(',').map((v) => String(v || '').trim().toLowerCase()).filter(Boolean));
 });
+const isQaAuditorSession = computed(() => isQaAuditorUser(authStore.user));
 const canUseDemoViewSwitch = computed(() => {
-  if (!isAuthenticated.value) return false;
+  if (!isAuthenticated.value || isQaAuditorSession.value) return false;
   const email = String(authStore.user?.email || '').trim().toLowerCase();
   if (!email) return false;
   return demoAllowlistedEmails.value.has(email);
 });
 const activeDemoRole = computed(() => String(authStore.user?.role || '').trim().toLowerCase());
-const canOpenBrandMenu = computed(() => canSwitchBrand.value || canUseDemoViewSwitch.value);
+const canOpenBrandMenu = computed(() => !isQaAuditorSession.value && (canSwitchBrand.value || canUseDemoViewSwitch.value));
 
 const toggleBrandMenu = async () => {
   if (!canOpenBrandMenu.value) return;

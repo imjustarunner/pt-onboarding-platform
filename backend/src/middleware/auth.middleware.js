@@ -20,6 +20,8 @@ import { enforceAccountSecurity } from './accountSecurity.middleware.js';
 import { enforceSchoolCareBridgeScope } from './schoolCareBridgeScope.middleware.js';
 import { recordAccountSession } from '../services/personalSessionHistory.service.js';
 import { assistantBoundary } from './assistantBoundary.middleware.js';
+import { qaAuditorBoundary } from './qaAuditorBoundary.middleware.js';
+import { isQaAuditorIdentity, QA_AUDITOR_AGENCY_ID, QA_AUDITOR_ROLE } from '../utils/qaAuditorPolicy.js';
 import { isIndependentPracticeOwner } from '../utils/independentPracticeOwner.js';
 import {assertNonclinicalWorkspaceBoundary} from './nonclinicalWorkspace.middleware.js';
 import plotlineCompanyPolicy from '../services/plotlineCompanyPolicy.service.js';
@@ -45,7 +47,7 @@ const finishAuthentication = async (req,res,next) => {
   catch(error){if(error.status)return res.status(error.status).json({error:{code:error.code,message:error.message}});return next(error);}
   try { await assertNonclinicalWorkspaceBoundary(req); }
   catch(error){if(error.status)return res.status(error.status).json({error:{code:error.code,message:error.message}});return next(error);}
-  return runWithAgencyAccess(req.user?.scopedAgencyId, () => assistantBoundary(req,res,error => error ? next(error) : requireUnexpiredGuardianTestAccess(req,res,error => error ? next(error) : enforceDependentPortalScope(req,res,error => error ? next(error) : enforceSchoolCareBridgeScope(req,res,error => error ? next(error) : enforceAccountSecurity(req,res,next))))), {userId:req.user?.id,access:req.user?.agencyAccess});
+  return runWithAgencyAccess(req.user?.scopedAgencyId, () => assistantBoundary(req,res,error => error ? next(error) : qaAuditorBoundary(req,res,error => error ? next(error) : requireUnexpiredGuardianTestAccess(req,res,error => error ? next(error) : enforceDependentPortalScope(req,res,error => error ? next(error) : enforceSchoolCareBridgeScope(req,res,error => error ? next(error) : enforceAccountSecurity(req,res,next)))))), {userId:req.user?.id,access:req.user?.agencyAccess});
 };
 
 /** Normalize role strings for authorization (JWT quirks / legacy variants). */
@@ -75,6 +77,12 @@ async function resolveEffectiveRole(req) {
   if (req.assistantIdentity) {
     req.user.role = 'assistant';
     req.user.effectiveRole = 'assistant';
+    return;
+  }
+  if (req.qaAuditorIdentity || isQaAuditorIdentity(req.user)) {
+    req.user.role = QA_AUDITOR_ROLE;
+    req.user.effectiveRole = QA_AUDITOR_ROLE;
+    req.user.agencyId = QA_AUDITOR_AGENCY_ID;
     return;
   }
 
@@ -738,7 +746,7 @@ export const requireGuardianListAccess = async (req, res, next) => {
       clientId,
       client
     });
-    if (access.ok && (access.isAssignedClinician || ['admin', 'super_admin', 'support'].includes(req.user.role))) {
+    if (access.ok && (access.isAssignedClinician || ['admin', 'super_admin', 'support'].includes(req.user.role) || (req.qaAuditor && ['GET', 'HEAD'].includes(String(req.method || '').toUpperCase()) && Number(client.agency_id) === QA_AUDITOR_AGENCY_ID))) {
       return next();
     }
 
@@ -1006,6 +1014,16 @@ export const requireAgencyAccess = async (req, res, next) => {
     if (req.user.role === 'super_admin' || req.user.role === 'admin' || req.user.role === 'support') {
       return next();
     }
+
+    // QA Auditor has strictly read-only access to Agency 450 only.
+    if (req.qaAuditor && isQaAuditorIdentity(req.user)) {
+      const verb = String(req.method || '').toUpperCase();
+      const targetAgencyId = parseInt(req.params.agencyId || req.body?.agencyId || req.query?.agencyId || QA_AUDITOR_AGENCY_ID, 10);
+      if ((verb === 'GET' || verb === 'HEAD') && targetAgencyId === QA_AUDITOR_AGENCY_ID) {
+        return next();
+      }
+      return res.status(403).json({ error: { code: 'QA_AUDITOR_AGENCY_MISMATCH', message: 'QA Auditor access is read-only and restricted to Agency ID 450.' } });
+    }
     
     // Get agency ID from params or body
     const agencyId = req.params.agencyId || req.body.agencyId || req.query.agencyId;
@@ -1139,6 +1157,19 @@ export const requireActiveStatus = async (req, res, next) => {
       return res.status(401).json({ error: { message: 'User not found' } });
     }
     
+    // QA Auditor: active read-only access strictly bound by qaAuditorBoundary.
+    if (req.qaAuditor && isQaAuditorIdentity(user)) {
+      req.userAccess = {
+        canAccessOnDemand: false,
+        canAccessDashboard: true,
+        canAccessTraining: false,
+        canAccessDocuments: false,
+        canAccessAdmin: false,
+        isQaAuditorReadOnly: true
+      };
+      return next();
+    }
+
     // Superadmins bypass all status checks (except terminal states)
     if (user.role === 'super_admin' && user.status !== 'ARCHIVED' && user.status !== 'INACTIVE_EMPLOYEE') {
       // Give superadmins full access

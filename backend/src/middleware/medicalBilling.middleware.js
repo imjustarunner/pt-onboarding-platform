@@ -5,6 +5,14 @@ import User from '../models/User.model.js';
 import { getMedicalBillingFlags } from '../services/medicalBillingFlags.service.js';
 import { requireStaffPlanActor } from '../utils/planStaffAccess.js';
 import { excludeSupportClinicalContent } from './supportContentAccess.middleware.js';
+import { isQaAuditorIdentity, QA_AUDITOR_AGENCY_ID } from '../utils/qaAuditorPolicy.js';
+
+const isQaAuditorRead = (req, agencyId = null) => Boolean(
+  req?.qaAuditor
+  && isQaAuditorIdentity(req.user)
+  && ['GET', 'HEAD'].includes(String(req.method || '').toUpperCase())
+  && (agencyId == null || Number(agencyId) === QA_AUDITOR_AGENCY_ID)
+);
 
 async function loadAgencyFlags(agencyId) {
   const id = parseInt(agencyId, 10);
@@ -89,12 +97,10 @@ export async function requireMedicalBillingActorAccess(req, res, next) {
     const role = String(req.user?.role || req.user?.effectiveRole || '').toLowerCase();
     if (CLINICAL_BILLING_ROLES.has(role)) return next();
 
+    const agencyId = Number(req.medicalBillingAgencyId || resolveAgencyId(req) || 0);
+    if (isQaAuditorRead(req, agencyId)) return next();
+
     if (role === 'support' || role === 'staff') {
-      const agencyId = Number(
-        req.medicalBillingAgencyId ||
-          resolveAgencyId(req) ||
-          0
-      );
       if (!agencyId) {
         return res.status(400).json({ error: { message: 'agencyId is required' } });
       }
@@ -113,6 +119,11 @@ export async function requireMedicalBillingActorAccess(req, res, next) {
 export async function requireMedicalBillingFinancialAccess(req, res, next) {
   try {
     const agencyId = Number(req.medicalBillingAgencyId || resolveAgencyId(req));
+    if (isQaAuditorRead(req, agencyId)) {
+      req.user = { ...req.user };
+      grantVerifiedBillingScope(req.user, QA_AUDITOR_AGENCY_ID);
+      return next();
+    }
     if (await hasSchedulingBillingAccess(req.user, agencyId)) {
       req.user = { ...req.user };
       grantVerifiedBillingScope(req.user, agencyId);

@@ -5,6 +5,7 @@ import pool from '../config/database.js';
 import { isStaffAccount } from '../utils/staffEligibility.js';
 import { applyAgencyAccess, AGENCY_ACCESS_FIELDS } from '../utils/agencyAccessPolicy.js';
 import { accessProfileSchemaReady, isAccessProfileCompany, readAgencyAccess } from '../services/agencyAccessProfiles.service.js';
+import { isQaAuditorIdentity } from '../utils/qaAuditorPolicy.js';
 
 export const LEGACY_SCOPED_ACCESS_INPUTS = ['companyCardEnabled','companyCarSubmitAccess','companyCarManageAccess',
   'skillBuilderEligible','groupSupervisionEligible','hasPayrollAccess','hasBillingAccess','isMarketingContact',
@@ -37,7 +38,7 @@ function soleDirectAlternative(memberships, preferredId) {
 }
 
 export async function scopeAgencyRequest(req) {
-  if (!req.user?.id || req.user.demoMode || req.assistantIdentity) return;
+  if (!req.user?.id || req.user.demoMode || req.assistantIdentity || req.qaAuditorIdentity || isQaAuditorIdentity(req.user)) return;
   if (!await accessProfileSchemaReady()) return;
   const user = (req.__authSnapshot?.user && Number(req.__authSnapshot.user.id) === Number(req.user.id))
     ? req.__authSnapshot.user

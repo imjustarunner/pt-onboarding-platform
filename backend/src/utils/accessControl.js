@@ -1,6 +1,7 @@
 import { requiresHireActivation } from './hirePortalToken.js';
 import { isAccountDisabled } from './accountAccess.js';
 import { isAssistantIdentity } from './assistantBoundaryPolicy.js';
+import { isQaAuditorIdentity } from './qaAuditorPolicy.js';
 
 /**
  * Access Control Helper
@@ -86,6 +87,16 @@ export function checkAccess(user, { effectiveRole } = {}) {
   const userRole = effectiveRole ?? user.role;
 
   if (isAssistantIdentity(user)) return {
+    canAccessOnDemand: false,
+    canAccessDashboard: ![false, 0, '0'].includes(user.is_active)
+      && ![true, 1, '1'].includes(user.is_archived)
+      && !['ARCHIVED', 'INACTIVE_EMPLOYEE', 'TERMINATED_PENDING', 'TERMINATED'].includes(status),
+    canAccessTraining: false,
+    canAccessDocuments: false,
+    canAccessAdmin: false
+  };
+
+  if (isQaAuditorIdentity(user)) return {
     canAccessOnDemand: false,
     canAccessDashboard: ![false, 0, '0'].includes(user.is_active)
       && ![true, 1, '1'].includes(user.is_archived)

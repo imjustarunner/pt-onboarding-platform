@@ -232,6 +232,14 @@ export async function resolveClientRecordAccess({
     return { ok: true, client: row, isAssignedClinician: false, hasAgencyAccess: true };
   }
 
+  // Dedicated QA Auditor: strictly limited to Agency 450 synthetic clients (read-only enforced by qaAuditorBoundary).
+  if (roleNorm === 'qa_auditor') {
+    if (Number(row.agency_id) === 450) {
+      return { ok: true, client: row, isAssignedClinician: false, hasAgencyAccess: true };
+    }
+    return { ok: false, status: 403, message: 'QA Auditor access is restricted exclusively to Agency ID 450.', client: row };
+  }
+
   // When checking overview membership in a batch for non-clinician staff roles,
   // agency/org scope membership is both necessary and sufficient (provider
   // caseload assignment cannot grant or deny access for those roles).

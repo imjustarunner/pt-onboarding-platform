@@ -18,8 +18,8 @@ export function isQaPreviewIdentity(user) {
   return Number(user?.is_demo) === 1 && Object.hasOwn(roles,String(user?.email||'').toLowerCase())
     && roles[String(user.email).toLowerCase()] === user.role;
 }
-export function assertPreviewActor(user, claims = {}, { qaAgencyId = null } = {}) {
-  const qaAccess = isQaPreviewIdentity(user) && Number.isSafeInteger(qaAgencyId) && qaAgencyId > 0;
+export function assertPreviewActor(user, claims = {}, { qaAgencyId = null, isQaAuditor = false } = {}) {
+  const qaAccess = (isQaPreviewIdentity(user) || isQaAuditor) && Number.isSafeInteger(qaAgencyId) && qaAgencyId > 0;
   if ((user?.role !== 'super_admin' && !qaAccess) || claims.demoMode || claims.testAccountSwitch || !user?.id || !user.is_active || user.is_archived || ['ARCHIVED', 'INACTIVE_EMPLOYEE','TERMINATED_PENDING'].includes(user.status)) {
     throw previewError(403, 'This account does not have access to this AuricWell workspace.');
   }
@@ -38,8 +38,8 @@ export function qaPreviewRouteAllowed(method, path, user, agencyId) {
   if (preferences && Number(preferences[1]) !== Number(user.id)) return false;
   // Address suggestions are a scoped read utility, never clinical writes.
   if (method === 'POST' && /^\/address-lookup\/(suggest|select)$/.test(path)) return true;
-  // Keep the real role downstream. Support does not acquire clinical write access.
-  if (user.role === 'support' && method !== 'GET') return false;
+  // Keep the real role downstream. Support and QA Auditor do not acquire clinical write access.
+  if ((user.role === 'support' || user.role === 'qa_auditor') && method !== 'GET') return false;
   return previewRouteAllowed(method,path);
 }
 export function constrainPreviewInput(input, agencyId) {

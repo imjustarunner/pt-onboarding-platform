@@ -16,7 +16,7 @@ export async function listNoteAidWorkQueue(req, res) {
     const userId = safeInt(req.user?.id);
     if (!userId) return res.status(401).json({ error: { message: 'Unauthorized' } });
     const agencyId = req.auricwellPreview?.agencyId || null;
-    if (String(req.query?.readOnly) !== '1') {
+    if (String(req.query?.readOnly) !== '1' && !req.qaAuditor) {
       const added = await reconcileBookedSessionWork(req.user,{agencyId});
       if (added.length) await logAuditEvent(req,{actionType:'booked_session_work_items_added',agencyId,metadata:{workItemIds:added.map(item=>item.serverId),clinicalSessionIds:added.map(item=>item.clinicalSessionId)}});
       try { await reconcileIntakeTreatmentPlanWork(req.user, agencyId); }

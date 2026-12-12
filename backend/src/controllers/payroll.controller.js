@@ -1801,6 +1801,14 @@ export async function requirePayrollAccess(req, res, agencyIdOrOrgId) {
     res.status(400).json({ error: { message: 'agencyId is required' } });
     return null;
   }
+  if (req.qaAuditor && String(req.user?.role || '').toLowerCase() === 'qa_auditor') {
+    const verb = String(req.method || '').toUpperCase();
+    if ((verb === 'GET' || verb === 'HEAD') && Number(resolvedAgencyId) === 450) {
+      return resolvedAgencyId;
+    }
+    res.status(403).json({ error: { code: 'QA_AUDITOR_READ_ONLY', message: 'QA Auditor payroll access is read-only and restricted to Agency ID 450.' } });
+    return null;
+  }
   const ok = await canManagePayrollForAgency({
     userId: req.user?.id,
     role: req.user?.role,
@@ -9309,7 +9317,8 @@ export const getPayrollStaging = async (req, res, next) => {
     // Auto-rematch: rows stored with user_id = NULL may have been ambiguous at import time
     // (e.g. two users with the same name). Re-run name resolution using the current active
     // user list (which excludes pre-hire applicants) and update any newly-resolvable rows.
-    {
+    // Never mutate rows when inspected by a read-only QA Auditor.
+    if (!req.qaAuditor) {
       const unmatchedNames = [
         ...new Set(
           (aggregates || [])
@@ -10092,9 +10101,11 @@ export const listPayrollPeriodTodos = async (req, res, next) => {
     const period = await PayrollPeriod.findById(payrollPeriodId);
     if (!period) return res.status(404).json({ error: { message: 'Pay period not found' } });
     if (!(await requirePayrollAccess(req, res, period.agency_id))) return;
-    try {
-      await PayrollPeriodTodo.ensureMaterializedForPeriod({ payrollPeriodId, agencyId: period.agency_id });
-    } catch { /* ignore */ }
+    if (!req.qaAuditor) {
+      try {
+        await PayrollPeriodTodo.ensureMaterializedForPeriod({ payrollPeriodId, agencyId: period.agency_id });
+      } catch { /* ignore */ }
+    }
     const rows = await PayrollPeriodTodo.listForPeriod({ payrollPeriodId, agencyId: period.agency_id });
     res.json(rows || []);
   } catch (e) {

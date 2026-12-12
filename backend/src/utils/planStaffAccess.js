@@ -1,4 +1,4 @@
-const STAFF_PLAN_ROLES = new Set(['super_admin', 'admin', 'agency_admin', 'provider', 'provider_plus', 'supervisor', 'clinical_practice_assistant', 'support', 'staff', 'intern', 'intern_plus']);
+const STAFF_PLAN_ROLES = new Set(['super_admin', 'admin', 'agency_admin', 'provider', 'provider_plus', 'supervisor', 'clinical_practice_assistant', 'support', 'staff', 'intern', 'intern_plus', 'qa_auditor']);
 
 // Agency membership alone does not authorize the staff view of every observer.
 export function requireStaffPlanActor(user, {learning = false} = {}) {

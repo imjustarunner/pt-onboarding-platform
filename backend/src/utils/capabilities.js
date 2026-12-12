@@ -7,6 +7,8 @@ import { managedBillingAgencies } from '../services/managedBillingAccess.service
 import { listAgencyIdsInTenantTree, resolveTenantRootAgencyId } from './meDashboardTenantScope.js';
 import { isAssistantIdentity, minimalAssistantCapabilities } from './assistantBoundaryPolicy.js';
 import { loadAssistantIdentity } from '../services/assistantIdentity.service.js';
+import { isQaAuditorIdentity, qaAuditorCapabilities } from './qaAuditorPolicy.js';
+import { loadQaAuditorIdentity } from '../services/qaAuditorIdentity.service.js';
 
 /**
  * Expand credentialed agency IDs to the full tenant tree (parent + affiliated orgs)
@@ -43,6 +45,12 @@ export async function buildAgencyAccessCaps(user, { effectiveRole } = {}) {
     payrollAgencyIds: [], departmentAgencyIds: [], credentialingAgencyIds: [], billingAgencyIds: [],
     billingManagementAgencyIds: [], managedBillingAgencyIds: [],
     capabilities: minimalAssistantCapabilities()
+  };
+  const qaAuditor = isQaAuditorIdentity(user) || (user?.id && await loadQaAuditorIdentity(user.id));
+  if (qaAuditor) return {
+    payrollAgencyIds: [], departmentAgencyIds: [], credentialingAgencyIds: [], billingAgencyIds: [],
+    billingManagementAgencyIds: [], managedBillingAgencyIds: [],
+    capabilities: qaAuditorCapabilities(qaAuditor?.account?.scopes || user?.qaAuditor?.scopes)
   };
   const roleForCaps = effectiveRole ?? user?.role ?? null;
   const userForCaps = user ? { ...user, role: roleForCaps } : null;
@@ -146,6 +154,7 @@ export function getUserCapabilities(user, { effectiveRole } = {}) {
   if (!user) return base;
   if (status === 'ARCHIVED') return base;
   if (isAssistantIdentity(user)) return minimalAssistantCapabilities();
+  if (isQaAuditorIdentity(user)) return qaAuditorCapabilities(user?.qaAuditor?.scopes);
 
   // Guardian portal accounts: non-clinical access.
   // They should be able to access the platform shell + documents + links/materials, but not admin tooling.

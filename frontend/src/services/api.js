@@ -26,6 +26,12 @@ import { requestAgencyId } from '../utils/requestAgencyContext.js';
 import { mobileMainCookieSessionOnly } from '../utils/mobileMainHandoff.js';
 import { isNluPrehireWorkspace } from '../utils/nluPrehireForm.js';
 import { announceConversaReadResponse, conversaUnreadIdentity, responseChangesConversaReadState } from '../utils/conversaUnreadEvents.js';
+import {
+  QA_AUDITOR_AGENCY_ID,
+  QA_AUDITOR_READ_ONLY_MESSAGE,
+  isQaAuditorAllowedRequest,
+  isStoredQaAuditorSession
+} from '../utils/qaAuditor.js';
 
 const api = axios.create({
   baseURL: (typeof window !== 'undefined' && (isProductApiHost(window.location.hostname) || isSchoolCareBridgeHost(window.location.hostname) || (window.location.hostname.replace(/^www\./,'') === 'mh4kidz.org' && isSchoolCareBridgePath(window.location.pathname)))) ? '/api' : getApiBaseUrl(),
@@ -193,6 +199,21 @@ api.interceptors.request.use(
     attachSupervisionAccess(config);
     attachTeamMeetingAccess(config);
     attachCounselingAccess(config);
+
+    // QA Auditor read-only client-side guard (defense-in-depth UX; backend enforces authoritatively).
+    if (isStoredQaAuditorSession()) {
+      config.headers = config.headers || {};
+      config.headers['X-Agency-Id'] = String(QA_AUDITOR_AGENCY_ID);
+      if (!isQaAuditorAllowedRequest(config.method, config.url)) {
+        const err = new Error(QA_AUDITOR_READ_ONLY_MESSAGE);
+        err.code = 'QA_AUDITOR_READ_ONLY';
+        err.response = {
+          status: 403,
+          data: { error: { code: 'QA_AUDITOR_READ_ONLY', message: QA_AUDITOR_READ_ONLY_MESSAGE, readOnly: true, qaAuditor: true } }
+        };
+        return Promise.reject(err);
+      }
+    }
 
     // School-onboarding Hogwarts demo: rewrite school-portal calls to public demo APIs
     // so the real SchoolPortalView can render without a live login.

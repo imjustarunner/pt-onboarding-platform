@@ -3,6 +3,7 @@ import { AGENCY_ACCESS_FIELDS, AGENCY_ACCESS_ROLES, PLATFORM_SERVICE_FIELDS, acc
 import { isStaffAccount } from '../utils/staffEligibility.js';
 import { STAFF_ROLES } from '../utils/staffEligibility.js';
 import { managedBillingAgencies } from './managedBillingAccess.service.js';
+import { getQaAuditorAccountByUserId } from './qaAuditorAdmin.service.js';
 
 export const PLATFORM_DEFAULTS_AGENCY_ID = 1;
 const COMPANY_TYPES = ['agency', 'clinical', 'life_coach', 'consultant', 'learning', 'program'];
@@ -357,6 +358,19 @@ export async function listAgencyAccessCards({ actorUserId, userId }, db = pool) 
   if (!await accessProfileSchemaReady(db)) throw fail(503,'Agency access controls are not available yet. Please try again shortly.');
   const [[actor]] = await db.execute('SELECT id,role FROM users WHERE id=? LIMIT 1', [actorUserId]);
   if (!actor) throw fail(403, 'Sign in to review permissions.');
+  const qaAuditor = await getQaAuditorAccountByUserId(userId, db);
+  if (qaAuditor) {
+    if (actor.role !== 'super_admin' && Number(actorUserId) !== Number(userId)) {
+      throw fail(403, 'Only a superadmin can review QA Auditor accounts.');
+    }
+    return {
+      cards: [],
+      fields: AGENCY_ACCESS_FIELDS,
+      roles: AGENCY_ACCESS_ROLES,
+      platform: { eligible: false, canEdit: false, serviceFields: PLATFORM_SERVICE_FIELDS, services: {}, defaults: { enabled: false, role: null, permissions_json: {}, revision: 0 } },
+      qaAuditor: { ...qaAuditor, canManage: actor.role === 'super_admin' }
+    };
+  }
   const [memberships] = await db.execute(`SELECT a.*,ua.is_active AS membership_active FROM user_agencies ua
     JOIN agencies a ON a.id=ua.agency_id WHERE ua.user_id=? AND a.organization_type IN (${COMPANY_TYPES.map(()=>'?').join(',')}) ORDER BY a.name`, [userId,...COMPANY_TYPES]);
   const [legacy] = await db.execute(`SELECT a.*,1 AS is_legacy_access_only FROM agencies a JOIN user_agency_access_profiles p ON p.agency_id=a.id

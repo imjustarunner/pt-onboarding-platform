@@ -57,6 +57,8 @@ import { requireSecurityReadiness } from './services/securityEvidence.service.js
 import securityEvidenceRoutes from './routes/securityEvidence.routes.js';
 import { assistantGlobalBoundary } from './middleware/assistantBoundary.middleware.js';
 import { assistantWorkRouter, assistantAccountsRouter, assistantReviewsRouter } from './routes/assistantTeams.routes.js';
+import { qaAuditorGlobalBoundary } from './middleware/qaAuditorBoundary.middleware.js';
+import qaAuditorAccountsRoutes from './routes/qaAuditorAccounts.routes.js';
 import privacyReviewRoutes from './routes/privacyReview.routes.js';
 import accountSecurityRoutes from './routes/accountSecurity.routes.js';
 import { accessDebugMiddleware } from './middleware/accessDebug.middleware.js';
@@ -492,11 +494,13 @@ app.use('/api/employment-notice', employmentNoticeRoutes);
 app.use('/api/codex-assistant/mail', codexAssistantMailRoutes);
 app.use('/api/codex-assistant/payroll', codexAssistantPayrollRoutes);
 app.use(assistantGlobalBoundary);
+app.use(qaAuditorGlobalBoundary);
 // Preserve the existing preview boundary on every public clinical entry point.
 app.use('/api', auricwellPreviewBoundary);
 app.use('/api/assistant-work', assistantWorkRouter);
 app.use('/api/assistant-accounts', assistantAccountsRouter);
 app.use('/api/assistant-reviews', assistantReviewsRouter);
+app.use('/api/qa-auditor-accounts', qaAuditorAccountsRoutes);
 // Carrier callbacks authenticate with Vonage signatures, not staff login tokens.
 // Mount before catch-all API authentication and request-body logging.
 app.use('/api/vonage', vonageRoutes);
