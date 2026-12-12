@@ -2,7 +2,7 @@
 
 ## Production Delivery Owner
 
-The implementation is on `codex/clinical-aqc29-documentation`. Its base is `eb8d79b4ce01b61f625507fd43c64fee0e698867`. The QA observations came from the separate candidate `e50e366df`. This change introduces no database migration, worker or configuration flag. It performs no backfill. Older task dates that have already drifted require separate review against their original intake.
+The implementation is on `codex/clinical-aqc29-documentation`. The clinical work began at `eb8d79b4ce01b61f625507fd43c64fee0e698867` and incorporates the public-page changes from main `dedc52adc5cf183a7438b4a4e01e7a247cfab217`. The QA observations came from the separate candidate `e50e366df`. This change introduces no database migration, worker or configuration flag. It performs no backfill. Older task dates that have already drifted require separate review against their original intake.
 
 | Finding | Implementation and synthetic evidence |
 | --- | --- |
@@ -26,7 +26,7 @@ CHROME_PATH=/path/to/chrome node frontend/scripts/diagnosis-editor-browser/run.m
 (cd frontend && NODE_OPTIONS=--max-old-space-size=12288 npm run build)
 ```
 
-The local backend passed 158 cases with disposable MySQL 9.5.0. The frontend passed 354 and plan precedence passed 8. None failed or skipped in those final runs. The Docker shared-import check found all 87 runtime imports. The complete frontend build verified 224 HTML entries and 2,210 modules. A first build exhausted its 6 GB heap. The passing build used the release image's 12 GB setting. Earlier local native failures identified missing clinical tables in the test fixture; the corrected disposable fixture includes the clinical context and diagnosis-set migrations. Chrome used synthetic fixture HTTP and separate native database tests exercised persistence.
+The local backend passed 158 cases with disposable MySQL 9.5.0. The frontend passed 367 and plan precedence passed 8. The initial broader Narriva job caught a fixture that assumed an undated import could be signed immediately. It now verifies that the clinician must choose the missing effective date and that the selected date is submitted. The Narriva plan lifecycle suite passed 37 cases after this correction. None failed or skipped in those final runs. The Docker shared-import check found all 87 runtime imports. The complete frontend build verified 224 HTML entries and 2,210 modules. A first build exhausted its 6 GB heap. The passing build used the release image's 12 GB setting. Earlier local native failures identified missing clinical tables in the test fixture; the corrected disposable fixture includes the clinical context and diagnosis-set migrations. Chrome used synthetic fixture HTTP and separate native database tests exercised persistence.
 
 ## Signed-in staging acceptance still required
 
