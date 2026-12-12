@@ -18,6 +18,7 @@ const out = `${dist}/_public-sites/itsco`;
 mkdirSync(out, {recursive:true});
 const shell = readFileSync(`${dist}/index.html`, 'utf8');
 const locations = [];
+const spaCacheHeaders='add_header Cache-Control "no-store, no-cache, must-revalidate" always;';
 for (const section of [...ITSCO_PUBLIC_SECTIONS.filter(s=>!['enroll','make-a-referral','referral','referrals'].includes(s)), 'careers', ...itscoLegalLinks.map(link => link.path.slice(1))]) {
  const path = `/${section}`;
  const page = itscoPublicResponse('www.itsco.health', path);
@@ -26,7 +27,7 @@ for (const section of [...ITSCO_PUBLIC_SECTIONS.filter(s=>!['enroll','make-a-ref
  const html = legalType ? renderItscoLegalHtml(legalType) : injectPublicFavicon(injectShareMetaIntoHtml(shell,meta), 'itsco.health').replace('</head>',`<link rel="canonical" href="${page.canonical}"></head>`);
  const file = `${(section || 'home').replaceAll('/', '-')}.html`;
  writeFileSync(`${out}/${file}`, html);
- locations.push(`location = ${path} { add_header Cache-Control "no-cache"; ${page.noindex ? 'add_header X-Robots-Tag noindex always;' : ''} ${section === 'providers' ? 'add_header X-Robots-Tag $itsco_filter_robots always;' : ''} try_files /_public-sites/itsco/${file} =404; }`);
+ locations.push(`location = ${path} { ${legalType?'add_header Cache-Control "no-cache";':spaCacheHeaders} ${page.noindex ? 'add_header X-Robots-Tag noindex always;' : ''} ${section === 'providers' ? 'add_header X-Robots-Tag $itsco_filter_robots always;' : ''} try_files /_public-sites/itsco/${file} =404; }`);
 }
 writeFileSync(`${out}/sitemap.xml`, itscoSitemap());
 writeFileSync(`${out}/robots.txt`, `User-agent: *\nAllow: /\nSitemap: ${ITSCO_ORIGIN}/sitemap.xml\n`);
@@ -83,6 +84,7 @@ server {
  listen 8080;
  server_name www.itsco.health;
  root /usr/share/nginx/html;
+ location = /version.json { add_header Cache-Control "no-store, no-cache, must-revalidate" always; try_files $uri =404; }
  location = /manifest.webmanifest { default_type application/manifest+json; add_header Cache-Control "no-cache"; try_files /manifest.webmanifest =404; }
  add_header X-Content-Type-Options nosniff always;
  add_header X-Frame-Options SAMEORIGIN always;
@@ -168,8 +170,9 @@ server {
  listen 8080;
  server_name ${domain} www.${domain};
  root /usr/share/nginx/html;
+ location = /version.json { add_header Cache-Control "no-store, no-cache, must-revalidate" always; try_files $uri =404; }
  location = /manifest.webmanifest { default_type application/manifest+json; add_header Cache-Control "no-cache"; try_files /manifest.webmanifest =404; }
- location = / { add_header Cache-Control "no-cache"; try_files /_public-sites/${slug}/home.html =404; }
+ location = / { ${spaCacheHeaders} try_files /_public-sites/${slug}/home.html =404; }
     location = /auricwell/demo { add_header Cache-Control "no-store"; add_header X-Robots-Tag "noindex, nofollow" always; add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always; try_files /auricwell-demo.html =404; }
     location = /auricwell/demo/ { absolute_redirect off; return 301 /auricwell/demo$is_args$args; }
     location = /auricwell-demo.html { add_header Cache-Control "no-store"; add_header X-Robots-Tag "noindex, nofollow" always; add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always; try_files $uri =404; }
@@ -191,7 +194,7 @@ server {
  location ~ \\.nginx\\.conf$ { return 404; }
  location ~* \\.mjs$ { types { application/javascript mjs; } default_type application/javascript; try_files $uri =404; }
  location ~* \\.(js|css|png|jpg|jpeg|gif|ico|svg|webp|woff|woff2|ttf|eot)$ { try_files $uri =404; }
- location / { add_header Cache-Control "no-cache"; try_files $uri /_public-sites/${slug}/home.html =404; }
+ location / { ${spaCacheHeaders} try_files $uri /_public-sites/${slug}/home.html =404; }
 }
 `;}).join('\n');
 writeFileSync(`${dist}/itsco-public.nginx.conf`, readFileSync(`${dist}/itsco-public.nginx.conf`, 'utf8') + publicServers);
