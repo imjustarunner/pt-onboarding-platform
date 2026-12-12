@@ -168,10 +168,10 @@ export async function enrichEncountersWithNoteSummary(encounters = []) {
   let notes = [];
   try {
     const [rows] = await clinicalPool.execute(
-      `SELECT id, clinical_session_id, title, provider_signed_at, created_at
-       FROM clinical_notes
-       WHERE clinical_session_id IN (${placeholders}) AND is_deleted = 0
-       ORDER BY created_at DESC`,
+      `SELECT n.id,n.clinical_session_id,n.agency_id,n.client_id,n.title,n.provider_signed_at,n.created_at
+       FROM clinical_notes n JOIN clinical_sessions s ON s.id=n.clinical_session_id AND s.agency_id=n.agency_id AND s.client_id=n.client_id
+       WHERE n.clinical_session_id IN (${placeholders}) AND n.is_deleted=0
+       ORDER BY (n.provider_signed_at IS NOT NULL) DESC,n.created_at DESC,n.id DESC`,
       sessionIds
     );
     notes = rows || [];
@@ -191,10 +191,15 @@ export async function enrichEncountersWithNoteSummary(encounters = []) {
       return row;
     }
     const sid = Number(row.clinical_session_id || 0);
-    const note = sid ? latestBySession.get(sid) : null;
+    const candidate = sid ? latestBySession.get(sid) : null;
+    const note = candidate && (!row.agency_id || Number(candidate.agency_id)===Number(row.agency_id)) && (!row.client_id || Number(candidate.client_id)===Number(row.client_id)) ? candidate : null;
     let noteStatus = row.note_status || 'none';
     if (note?.provider_signed_at) noteStatus = 'signed';
     else if (note?.id) noteStatus = 'draft';
+    if (note?.provider_signed_at) {
+      const {draft_id, draft_owner_user_id, ...signed} = row;
+      return {...signed,clinical_note_id:Number(note.id),note_status:'signed',note_title:note.title || row.note_title || null,provider_signed_at:note.provider_signed_at};
+    }
     return {
       ...row,
       clinical_note_id: note?.id ? Number(note.id) : (row.clinical_note_id || null),

@@ -323,7 +323,7 @@
       <p v-if="amendmentPending" role="status">New additions are awaiting supervisor sign-off. Earlier signatures remain on record.</p>
     </section>
 
-    <section v-if="!compact && canOpenClaim" class="ccn-block ccn-audit" aria-label="Signature and claim audit">
+    <section v-if="canOpenClaim" class="ccn-block ccn-audit" aria-label="Signature and claim audit">
       <h4 class="ccn-block-title">Signature & claim data</h4>
       <dl class="ccn-facts-grid">
         <div>
@@ -331,7 +331,7 @@
           <dd>{{ clinicianDisplay || '—' }}</dd>
         </div>
         <div>
-          <dt>Provider NPI</dt>
+          <dt>Signer NPI in credentialing</dt>
           <dd>{{ providerNpi || '—' }}</dd>
         </div>
         <div>
@@ -344,17 +344,19 @@
         </div>
         <div>
           <dt>Billing NPI on claim</dt>
-          <dd>{{ note.linkedClaim?.billingNpi || (note.claimLookupUnavailable ? 'Unavailable' : 'Not recorded on a claim') }}</dd>
+          <dd>{{ note.linkedClaim?.billingNpi || (note.claimLookupUnavailable || note.claimLookupAmbiguous ? 'Unavailable' : 'Not recorded on a claim') }}</dd>
         </div>
         <div>
           <dt>Rendering NPI on claim</dt>
-          <dd>{{ note.linkedClaim?.renderingNpi || (note.claimLookupUnavailable ? 'Unavailable' : 'Not recorded on a claim') }}</dd>
+          <dd>{{ note.linkedClaim?.renderingNpi || (note.claimLookupUnavailable || note.claimLookupAmbiguous ? 'Unavailable' : 'Not recorded on a claim') }}</dd>
         </div>
         <div v-if="note.claimConfiguration && !note.linkedClaim?.billingNpi"><dt>Currently configured billing NPI</dt><dd>{{ note.claimConfiguration.billingNpi || 'Unresolved' }}</dd></div>
         <div v-if="note.claimConfiguration && !note.linkedClaim?.renderingNpi"><dt>Currently configured rendering NPI</dt><dd>{{ note.claimConfiguration.renderingNpi || 'Unresolved' }}</dd></div>
         <div v-if="note.effectiveServiceDetails?.locationAddress"><dt>Documented service address</dt><dd>{{ note.effectiveServiceDetails.locationAddress }}</dd></div>
         <div><dt>Documented service location</dt><dd>{{ locationDisplay || 'Not recorded' }}</dd></div>
         <div><dt>Documented place of service</dt><dd>{{ note.effectiveServiceDetails?.placeOfService || note.sessionTiming?.placeOfService || 'Not recorded' }}</dd></div>
+        <div v-if="note.linkedClaim"><dt>Place of service on claim</dt><dd>{{ note.linkedClaim.placeOfService || 'Not recorded on claim' }}</dd></div>
+        <div v-if="note.linkedClaim?.reference"><dt>Claim reference</dt><dd>{{ note.linkedClaim.reference }} · {{ note.linkedClaim.linkSource === 'note' ? 'Linked clinical note' : 'Linked encounter' }}</dd></div>
         <div>
           <dt>Claim status</dt>
           <dd>{{ claimStatusLabel }}</dd>
@@ -507,9 +509,10 @@ const legacyPendingAmendment = computed(() => (props.note?.serviceDetailAmendmen
 const canSignClinicalEntry = computed(() => typeof props.note?.canSignAddendum === 'boolean' ? props.note.canSignAddendum : ['provider', 'supervisor'].includes(roleNorm.value));
 function onVersionChanged(result) { emit('amended', result); }
 const canAmendBilling = computed(() => canAccessMedicalBilling(authStore.user, props.note?.agencyId || props.note?.agency_id));
-const canOpenClaim = canAmendBilling;
+const canOpenClaim = computed(() => typeof props.note?.canViewClaimData === 'boolean' ? props.note.canViewClaimData : canAmendBilling.value);
 
 const claimStatusLabel = computed(() => {
+  if (props.note?.claimLookupAmbiguous) return 'Multiple possible claims · review in billing';
   if (props.note?.claimLookupUnavailable) return 'Claim details unavailable';
   if (props.note?.linkedClaim?.statusLabel) return props.note.linkedClaim.statusLabel;
   return props.note?.linkedClaim ? 'Waiting' : 'No claim yet';

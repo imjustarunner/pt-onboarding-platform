@@ -54,6 +54,11 @@
             <label>Provider
               <select v-model="providerFilter" data-testid="worklist-provider"><option value="">All providers</option><option v-for="p in worklistProviders" :key="p.id" :value="String(p.id)">{{ p.name }}</option></select>
             </label>
+            <label>Provider group<select v-model="providerGroup" data-testid="worklist-provider-group">
+              <option value="all">All provider groups</option><option value="bachelors">Bachelor’s level</option>
+              <option value="unlicensed">Unlicensed</option><option value="prelicensed">Pre-licensed</option><option value="licensed">Licensed</option>
+              <option value="supervised">Assigned clinical supervisor</option><option value="self">Self billing</option>
+              <option value="billing_supervisor">Bills under a supervisor</option></select></label>
             <button type="button" class="secondary" @click="sortClaims('provider_name')">Sort by provider{{ sortBy==='provider_name' ? (sortDirection==='asc' ? ' ↑' : ' ↓') : '' }}</button>
             <label>Service date from <input type="date" v-model="serviceFrom" :max="serviceTo || undefined" data-testid="worklist-from" /></label>
             <label>Through <input type="date" v-model="serviceTo" :min="serviceFrom || undefined" data-testid="worklist-to" /></label>
@@ -80,7 +85,7 @@
                 {{ submittingSet ? 'Submitting…' : `Check and submit selected initial claims (${initialSubmissionIds.length})` }}
               </button>
             </div>
-            <ClaimBatchModifiers v-if="showBulkModifiers && selectedBatchClaims.size" :items="[...selectedBatchClaims.values()]" :busy="savingModifiers" @save="saveBulkModifiers" @close="showBulkModifiers = false" />
+            <ClaimBatchModifiers :client-display="clientDisplay" v-if="showBulkModifiers && selectedBatchClaims.size" :items="[...selectedBatchClaims.values()]" :busy="savingModifiers" @save="saveBulkModifiers" @close="showBulkModifiers = false" />
             <p v-if="submitSetResult" class="panel-note" role="status">{{ submitSetResult }}</p>
             <details v-if="batchHeld.length" class="panel-note"><summary>Claims needing review ({{ batchHeld.length }})</summary>
               <ul><li v-for="item in batchHeld" :key="item.claimId">{{ item.reference }} · {{ item.message }}</li></ul>
@@ -143,6 +148,9 @@
         <p>Review the payer and plan under Supervised billing &amp; provider mapping.</p>
         <button type="button" class="secondary" @click="openClaimPayerSettings">Open payer billing settings</button>
       </details>
+      <button v-if="canAddModifier" class="secondary" type="button" :disabled="savingSingleModifier" @click="showSingleModifier = !showSingleModifier">Add modifier</button>
+      <ClaimBatchModifiers v-if="canAddModifier && showSingleModifier" single :key="selectedClaimId + ':' + selectedClaim.billing_revision" :items="[selectedClaim]" :client-display="clientDisplay" :busy="savingSingleModifier" @save="saveSingleModifier" @close="showSingleModifier = false" />
+      <p v-if="modifierStatus" role="status">{{ modifierStatus }}</p>
       <section v-if="selectedClaim.service_lines?.length" aria-label="Saved claim service lines"><h3>Saved claim service lines</h3><div class="table-scroll"><table><thead><tr><th>Service date</th><th>Service</th><th>Modifiers</th><th>Units</th><th>Charge</th></tr></thead><tbody><tr v-for="line in selectedClaim.service_lines" :key="line.lineNumber"><td>{{ date(line.serviceDate || selectedClaim.date_of_service) }}</td><td>{{ line.procedureCode }}</td><td>{{ diagnosisList(line.modifiers) || 'None' }}</td><td>{{ line.units }}</td><td>{{ money(line.chargeCents) }}</td></tr></tbody></table></div></section>
       <p class="panel-note">These are saved claim and encounter fields. Claim history preserves billing corrections and the payload approved for each submission attempt. The billing office is separate from where care occurred.</p>
       <div class="panel-toolbar"><a class="secondary" :href="clientBillingLink(selectedClaim)">Client billing profile</a><button class="secondary" :aria-expanded="showClientHistory" @click="showClientHistory = !showClientHistory">{{ showClientHistory ? 'Hide' : 'View' }} client service history</button></div>
@@ -229,7 +237,7 @@ const scopeId = ref(String((route.meta?.auricwellPreview ? agencyStore.currentAg
 const organizations = ref([]), claims = ref([]), total = ref(0), capabilities = ref({}), updatedAt = ref(null), loading = ref(false), error = ref('');
 const includeDemo = ref(false), hiddenTestRecords = ref(0), archiveStatus = ref('active');
 const queueMode = ref('claims'), sortBy = ref('date_of_service'), sortDirection = ref('desc');
-const recordKind=ref('all'), providerFilter=ref(''), serviceFrom=ref(''), serviceTo=ref(''), worklistProviders=ref([]);
+const recordKind=ref('all'), providerFilter=ref(''), providerGroup=ref('all'), serviceFrom=ref(''), serviceTo=ref(''), worklistProviders=ref([]);
 const displayKey='billing-client-display:'+String(authStore.user?.id || 'session');
 const clientDisplay=ref('name');
 try { const saved=localStorage.getItem(displayKey); if(['name','initials','chart','hidden'].includes(saved)) clientDisplay.value=saved; } catch { /* Display preferences are optional. */ }
@@ -327,7 +335,7 @@ function openCompanyQueue(org, filter) { queueMode.value = 'claims'; changeStatu
 function queueParams() {
   return { ...(scopeId.value !== 'all' ? { agencyId: scopeId.value } : {}), ...(includeDemo.value ? { includeDemo: true } : {}),
     archiveStatus: archiveStatus.value, clientId: route.query.clientId || undefined, status: status.value,
-    recordKind:recordKind.value,providerId:providerFilter.value || undefined,serviceFrom:serviceFrom.value || undefined,serviceTo:serviceTo.value || undefined,clientDisplay:clientDisplay.value,
+    recordKind:recordKind.value,providerId:providerFilter.value || undefined,providerGroup:providerGroup.value,serviceFrom:serviceFrom.value || undefined,serviceTo:serviceTo.value || undefined,clientDisplay:clientDisplay.value,
     search: search.value, page: page.value, sortBy: sortBy.value, direction: sortDirection.value };
 }
 function exportParams() {
@@ -369,17 +377,39 @@ async function reload() {
   } catch (e) { if (active && seq === loadSequence) { error.value = e.response?.data?.error?.message || 'Billing data could not be loaded. Refresh to try again.'; organizations.value = []; claims.value = []; total.value = 0; } }
   finally { if (active && seq === loadSequence) loading.value = false; }
 }
-watch([scopeId, () => route.query.clientId], () => { includeDemo.value = false;providerFilter.value='';worklistProviders.value=[]; }, { flush: 'sync' });
+watch([scopeId, () => route.query.clientId], () => { includeDemo.value = false;providerFilter.value='';providerGroup.value='all';worklistProviders.value=[]; }, { flush: 'sync' });
 watch(clientDisplay,value=>{try{localStorage.setItem(displayKey,value);}catch{/* Optional preference. */}});
-watch([recordKind,providerFilter,serviceFrom,serviceTo,clientDisplay,archiveStatus],()=>{page.value=1;exportError.value='';},{flush:'sync'});
-watch([scopeId, status, page, search, sortBy, sortDirection, recordKind, providerFilter, serviceFrom, serviceTo, clientDisplay, includeDemo, archiveStatus, () => route.query.clientId], () => { claims.value = []; closeClaim(); reload(); }, { immediate: true });
+watch([recordKind,providerFilter,providerGroup,serviceFrom,serviceTo,clientDisplay,archiveStatus],()=>{page.value=1;exportError.value='';},{flush:'sync'});
+watch([scopeId, status, page, search, sortBy, sortDirection, recordKind, providerFilter, providerGroup, serviceFrom, serviceTo, clientDisplay, includeDemo, archiveStatus, () => route.query.clientId], () => { claims.value = []; closeClaim(); reload(); }, { immediate: true });
 watch(scopeId, () => { page.value = 1; selectedCompanyId.value = null; router.replace({ query: { ...route.query, billingScope: scopeId.value, billingSection: section.value } }); });
 watch(() => route.query.agencyId, id => { if (id && String(id) !== scopeId.value) scopeId.value = String(id); });
 watch(() => route.query.billingScope, id => { if (id && String(id) !== scopeId.value) scopeId.value = String(id); });
 watch(() => route.query.billingSection, value => { if (navigation.some(item => item.id === value)) section.value = value; });
 watch(() => route.query.billingStatus, value => { status.value=validQueueStatus(value);page.value=1; });
 watch(() => agencyStore.currentAgency?.id, () => { organizations.value = []; claims.value = []; scopeId.value = 'all'; reload(); });
-async function openClaim(claim) { priorFocus = document.activeElement; selectedClaim.value = claim; closureReason.value='';showClientHistory.value = false; claimActionError.value = ''; await nextTick(); claimDialog.value?.focus(); if (workClaimId(claim)) await claimTools.value?.showHistory(workClaimId(claim)); }
+const showSingleModifier = ref(false), savingSingleModifier = ref(false), modifierStatus = ref('');
+const canAddModifier = computed(() => editableClaim.value && selectedClaim.value.batchEditable && capabilities.value.claims);
+async function saveSingleModifier(payload) {
+  const claim = selectedClaim.value;
+  if (!canAddModifier.value || savingSingleModifier.value) return;
+  const claimId = workClaimId(claim);
+  const stillOpen = () => active && selectedClaimId.value === claimId && selectedClaim.value?.agency_id === claim.agency_id;
+  savingSingleModifier.value = true;
+  modifierStatus.value = '';
+  try {
+    const { data } = await api.post('/medical-billing/claims/bulk-modifiers', {agencyId:Number(claim.agency_id), ...payload}, {skipGlobalLoading:true});
+    if (!stillOpen()) return;
+    const updated = data.updated?.find(item => item.claimId === claimId);
+    modifierStatus.value = updated ? (updated.changedLines ? 'Modifier saved.' : 'Selected lines already have this modifier.')
+      : data.held?.[0]?.message || 'Check claim history before retrying.';
+    selectedBatchClaims.value.delete(claimId);
+    showSingleModifier.value = false;
+    await claimUpdated();
+  } catch (error) {
+    if (stillOpen()) modifierStatus.value = error.response?.data?.error?.message || 'Save could not be confirmed. Check claim history before retrying.';
+  } finally { savingSingleModifier.value = false; }
+}
+async function openClaim(claim) { showSingleModifier.value = false; modifierStatus.value = ''; priorFocus = document.activeElement; selectedClaim.value = claim; closureReason.value='';showClientHistory.value = false; claimActionError.value = ''; await nextTick(); claimDialog.value?.focus(); if (workClaimId(claim)) await claimTools.value?.showHistory(workClaimId(claim)); }
 async function closeUnsubmittedClaim(){
   const claim=selectedClaim.value;if(!claim||closingClaim.value)return;
   closingClaim.value=true;claimActionError.value='';
@@ -391,7 +421,7 @@ function clearBatchSelection() {
   selectedBatchClaims.value = new Map();
   showBulkModifiers.value = false;
 }
-watch([scopeId, status, search, recordKind, providerFilter, serviceFrom, serviceTo, clientDisplay, archiveStatus, includeDemo, section, queueMode, () => route.query.clientId], () => {
+watch([scopeId, status, search, recordKind, providerFilter, providerGroup, serviceFrom, serviceTo, clientDisplay, archiveStatus, includeDemo, section, queueMode, () => route.query.clientId], () => {
   batchScopeGeneration++;
   clearBatchSelection();
   submitSetResult.value = '';

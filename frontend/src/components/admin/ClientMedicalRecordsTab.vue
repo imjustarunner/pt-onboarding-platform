@@ -23,7 +23,7 @@
         </p>
       </div>
       <div class="cc-enc-toolbar__actions">
-        <ClinicalRecordDownloads :agency-id="agencyId" :client-id="clientId" :note-id="selectedRow?.clinical_note_id" :draft-id="selectedRow?.draft_id || selectedRow?.intake_draft_id" />
+        <ClinicalRecordDownloads :agency-id="agencyId" :client-id="clientId" :note-id="selectedRow?.clinical_note_id" :draft-id="selectedRow?.note_status === 'signed' ? null : selectedRow?.draft_id || selectedRow?.intake_draft_id" />
         <button
           type="button"
           class="btn btn-secondary btn-sm"
@@ -117,7 +117,7 @@
             :disabled="openingId === encounterKey(selectedRow)"
             @click="openNote(selectedRow)"
           >
-            {{ openingId === encounterKey(selectedRow) ? 'Opening…' : selectedRow.draft_id && Number(selectedRow.draft_owner_user_id)!==Number(draftReviewAuth.user?.id) ? 'Review draft' : noteActionLabel(selectedRow) }}
+            {{ openingId === encounterKey(selectedRow) ? 'Opening…' : reviewableOtherDraft(selectedRow) ? 'Review draft' : noteActionLabel(selectedRow) }}
           </button>
         </div>
 
@@ -153,7 +153,7 @@
               </div>
               <div>
                 <div class="cc-enc-field__label">Setting</div>
-                <div class="cc-enc-field__value">{{ selectedRow.place_of_service ? formatPlaceOfService(selectedRow.place_of_service) : 'Unrecorded' }}</div>
+                <div class="cc-enc-field__value">{{ [selectedRow.service_location_label, selectedRow.place_of_service && formatPlaceOfService(selectedRow.place_of_service)].filter(Boolean).join(' · ') || 'Unrecorded' }}</div>
               </div>
               <div>
                 <div class="cc-enc-field__label">Provider</div>
@@ -483,8 +483,11 @@ function toggleEncounter(row) {
   selectEncounter(row);
 }
 
+function reviewableOtherDraft(row) {
+  return row.note_status !== 'signed' && !row.provider_signed_at && row.draft_id && Number(row.draft_owner_user_id)!==Number(draftReviewAuth.user?.id);
+}
 async function openNote(row) {
-  if(row.draft_id && Number(row.draft_owner_user_id)!==Number(draftReviewAuth.user?.id)){reviewDraftId.value=row.draft_id;return;}
+  if(reviewableOtherDraft(row)){reviewDraftId.value=row.draft_id;return;}
   if (!canOpenNote(row)) return;
   if(row.intake_draft_id){openedIntake.value=row;return;}
   noteOpeningError.value = '';

@@ -43,40 +43,16 @@ export async function listClientMedicalRecordRows({ agencyId, clientId, limit = 
     billing = [];
   }
 
-  let sessions = [];
-  try {
-    const [rows] = await clinicalPool.execute(
-      `SELECT cs.*, u.first_name AS provider_first_name, u.last_name AS provider_last_name
-       FROM clinical_sessions cs
-       LEFT JOIN users u ON u.id = COALESCE(cs.rendering_provider_user_id, cs.provider_user_id)
-       WHERE cs.client_id IN (${clientIn})
-         AND cs.agency_id IN (${inList})
-         AND (cs.scheduled_start_at IS NOT NULL OR JSON_UNQUOTE(JSON_EXTRACT(cs.metadata_json,'$.source'))='h0002_digital_screening')
-         AND COALESCE(cs.scheduled_end_at, cs.scheduled_start_at, cs.created_at) <= UTC_TIMESTAMP()
-       ORDER BY COALESCE(cs.scheduled_start_at,cs.created_at) DESC
-       LIMIT ${lim}`,
-      [...clientIds, ...agencyIds]
-    );
-    sessions = rows || [];
-  } catch (e) {
-    try {
-      const [rows] = await clinicalPool.execute(
-        `SELECT cs.*
-         FROM clinical_sessions cs
-         WHERE cs.client_id IN (${clientIn})
-           AND cs.agency_id IN (${inList})
-           AND (cs.scheduled_start_at IS NOT NULL OR JSON_UNQUOTE(JSON_EXTRACT(cs.metadata_json,'$.source'))='h0002_digital_screening')
-           AND COALESCE(cs.scheduled_end_at, cs.scheduled_start_at, cs.created_at) <= UTC_TIMESTAMP()
-         ORDER BY COALESCE(cs.scheduled_start_at,cs.created_at) DESC
-         LIMIT ${lim}`,
-        [...clientIds, ...agencyIds]
-      );
-      sessions = rows || [];
-    } catch (e2) {
-      console.warn('[medicalRecordTimeline] sessions query failed', e2?.message || e?.message);
-      sessions = [];
-    }
-  }
+  // Users are in the application database. Joining them inside the clinical
+  // connection makes a missing directory table discard the clinical records.
+  const [sessions] = await clinicalPool.execute(
+    `SELECT cs.* FROM clinical_sessions cs
+     WHERE cs.client_id IN (${clientIn}) AND cs.agency_id IN (${inList})
+       AND (cs.scheduled_start_at IS NOT NULL OR JSON_UNQUOTE(JSON_EXTRACT(cs.metadata_json,'$.source'))='h0002_digital_screening')
+       AND COALESCE(cs.scheduled_end_at,cs.scheduled_start_at,cs.created_at) <= UTC_TIMESTAMP()
+     ORDER BY COALESCE(cs.scheduled_start_at,cs.created_at) DESC LIMIT ${lim}`,
+    [...clientIds,...agencyIds]
+  );
 
   const screeningSessions = sessions.filter(session => {
     const meta = typeof session.metadata_json === 'string' ? JSON.parse(session.metadata_json) : session.metadata_json;
@@ -224,32 +200,38 @@ export async function listClientMedicalRecordRows({ agencyId, clientId, limit = 
     scheduleEvents = [];
   }
 
-  let notes = [];
-  try {
-    const [rows] = await clinicalPool.execute(
-      `SELECT n.id, n.agency_id, n.client_id, n.clinical_session_id, n.title, n.note_type,
-              n.provider_signed_at, n.provider_signed_by_user_id, n.created_by_user_id, n.covering_rendered_by_user_id, n.created_at, n.metadata_json,
-              d.icd10_code AS note_diagnosis_code,d.description AS note_diagnosis_description,
-              cs.service_code AS session_service_code,
-              cs.scheduled_start_at AS service_date,
-              u.first_name AS provider_first_name, u.last_name AS provider_last_name
-       FROM clinical_notes n
-       LEFT JOIN clinical_sessions cs ON cs.id = n.clinical_session_id AND cs.agency_id=n.agency_id AND cs.client_id=n.client_id
-       LEFT JOIN clinical_diagnoses d ON d.id=n.primary_diagnosis_id AND d.agency_id=n.agency_id AND d.client_id=n.client_id
-       LEFT JOIN users u ON u.id = COALESCE(n.covering_rendered_by_user_id, n.provider_signed_by_user_id, n.created_by_user_id)
-       WHERE n.client_id IN (${clientIn})
-         AND n.agency_id IN (${inList})
-         AND n.is_deleted = 0
-         AND (cs.scheduled_start_at IS NULL OR COALESCE(cs.scheduled_end_at, cs.scheduled_start_at) <= UTC_TIMESTAMP())
-         AND (n.provider_signed_at IS NOT NULL OR n.clinical_session_id IS NOT NULL)
-       ORDER BY (n.provider_signed_at IS NOT NULL) DESC, COALESCE(n.provider_signed_at, n.updated_at, n.created_at) DESC
-       LIMIT ${lim}`,
-      [...clientIds, ...agencyIds]
-    );
-    notes = rows || [];
-  } catch (e) {
-    console.warn('[medicalRecordTimeline] authored notes query failed', e?.message || e);
-    notes = [];
+  const [notes] = await clinicalPool.execute(
+    `SELECT n.id,n.agency_id,n.client_id,n.clinical_session_id,n.title,n.note_type,
+       n.provider_signed_at,n.provider_signed_by_user_id,n.created_by_user_id,n.covering_rendered_by_user_id,n.created_at,n.metadata_json,
+       r.id AS effective_revision_id,JSON_EXTRACT(r.snapshot_json,'$.metadataJson.structuredChart') AS signed_chart,
+       JSON_EXTRACT(r.snapshot_json,'$.encounterContext') AS signed_encounter,
+       d.icd10_code AS note_diagnosis_code,d.description AS note_diagnosis_description,
+       cs.service_code AS session_service_code,cs.scheduled_start_at AS service_date
+     FROM clinical_notes n
+     LEFT JOIN clinical_sessions cs ON cs.id=n.clinical_session_id AND cs.agency_id=n.agency_id AND cs.client_id=n.client_id
+     LEFT JOIN clinical_note_revision_heads h ON h.clinical_note_id=n.id AND h.agency_id=n.agency_id AND n.provider_signed_at IS NOT NULL
+     LEFT JOIN clinical_note_revisions original ON original.id=h.original_revision_id AND original.clinical_note_id=n.id
+       AND original.agency_id=n.agency_id AND original.revision_number=1
+     LEFT JOIN clinical_note_revisions r ON r.id=h.effective_revision_id AND r.clinical_note_id=n.id AND r.agency_id=n.agency_id AND original.id IS NOT NULL
+     LEFT JOIN clinical_diagnoses d ON d.agency_id=n.agency_id AND d.client_id=n.client_id AND d.id=
+       (CASE WHEN r.id IS NULL THEN n.primary_diagnosis_id ELSE NULLIF(JSON_UNQUOTE(JSON_EXTRACT(r.snapshot_json,'$.primaryDiagnosisId')),'null') END)
+     WHERE n.client_id IN (${clientIn}) AND n.agency_id IN (${inList}) AND n.is_deleted=0
+       AND (cs.scheduled_start_at IS NULL OR COALESCE(cs.scheduled_end_at,cs.scheduled_start_at) <= UTC_TIMESTAMP())
+       AND (n.provider_signed_at IS NOT NULL OR n.clinical_session_id IS NOT NULL)
+     ORDER BY (n.provider_signed_at IS NOT NULL) DESC,COALESCE(n.provider_signed_at,n.updated_at,n.created_at) DESC LIMIT ${lim}`,
+    [...clientIds,...agencyIds]
+  );
+  const providerId = row => Number(row.covering_rendered_by_user_id || row.rendering_provider_user_id || row.provider_user_id || row.provider_signed_by_user_id || row.created_by_user_id);
+  const clinicalRows = [...sessions,...notes];
+  const ids = [...new Set(clinicalRows.map(providerId).filter(Boolean))];
+  if (ids.length) {
+    const [users] = await pool.execute(`SELECT id,first_name,last_name FROM users WHERE id IN (${ids.map(()=>'?').join(',')})`,ids);
+    const names = new Map(users.map(user=>[Number(user.id),user]));
+    for (const row of clinicalRows) {
+      const user = names.get(providerId(row));
+      row.provider_first_name=user?.first_name || null;
+      row.provider_last_name=user?.last_name || null;
+    }
   }
 
   let claims = [];

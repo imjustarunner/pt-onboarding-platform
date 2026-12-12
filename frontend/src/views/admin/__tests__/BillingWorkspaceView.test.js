@@ -282,10 +282,35 @@ it('selects across the filtered initial claim queue and submits only those expli
   } finally {wrapper.unmount();confirm.mockRestore();}
 });
 
+it('adds a modifier from the open claim to one chosen line without posting other billing fields', async () => {
+  mockRoute.query={agencyId:'1',billingSection:'claims'};
+  const payload=data();
+  const item={id:8,claimId:8,agency_id:1,claim_reference:'CLAIM-8',claim_lifecycle:'ready',stage:'ready_to_submit',
+    batchEditable:true,billing_revision:4,service_lines:[{lineNumber:1,procedureCode:'90832'},{lineNumber:2,procedureCode:'90834'}]};
+  payload.claims=[item];
+  api.get.mockResolvedValue({data:payload});
+  api.post.mockResolvedValue({data:{updated:[{claimId:8,changedLines:1}],held:[]}});
+  const w=mount(BillingWorkspaceView);
+  await flushPromises();
+  await w.vm.$.setupState.openClaim(item);
+  await button(w,'Add modifier').trigger('click');
+  const form=w.get('form[aria-label="Claim line modifier"]');
+  await form.get('input[maxlength="2"]').setValue('GT');
+  await form.findAll('.batch-lines input')[1].setValue(true);
+  await form.get('textarea').setValue('Verified selected service line.');
+  await form.get('.batch-attestation input').setValue(true);
+  await form.trigger('submit');await flushPromises();
+  expect(api.post.mock.calls).toEqual([['/medical-billing/claims/bulk-modifiers',
+    {agencyId:1,mode:'manual',modifier:'GT',reason:'Verified selected service line.',attested:true,
+      claims:[{claimId:8,revision:4,lineNumbers:[2]}]}, {skipGlobalLoading:true}]]);
+  expect(w.get('[role="dialog"]').text()).toContain('Modifier saved.');
+  w.unmount();
+});
+
 it('adds the U9 preset to selected service lines through the billing correction route', async () => {
   mockRoute.query={agencyId:'1',billingSection:'claims',billingStatus:'pending_initial_submission'};
   const payload=data();
-  payload.claims=[{id:8,claimId:8,agency_id:1,claim_reference:'CLAIM-8',batchEditable:true,batchInitial:true,billing_revision:4,
+  payload.claims=[{id:8,claimId:8,agency_id:1,claim_reference:'CLAIM-8',batchEditable:true,batchInitial:true,billing_revision:4,date_of_service:'2026-12-10',client_id:33,rendering_provider_name:'Case Rendering',supervisor_name:'Case Supervisor',
     service_lines:[{lineNumber:1,procedureCode:'90837',modifiers:['95']},{lineNumber:2,procedureCode:'99051',modifiers:[]}]}];
   api.get.mockResolvedValue({data:payload});
   api.post.mockResolvedValue({data:{updated:[{claimId:8,changedLines:1}],held:[]}});
@@ -294,6 +319,7 @@ it('adds the U9 preset to selected service lines through the billing correction 
   await wrapper.get('[aria-label="Select CLAIM-8"]').setValue(true);
   await button(wrapper,'Add modifiers').trigger('click');
   const form=wrapper.get('form[aria-label="Bulk claim modifiers"]');
+  expect(form.text()).toContain('Case Rendering');expect(form.text()).toContain('Case Supervisor');expect(form.text()).toContain('Chart #33');
   await form.findAll('select')[0].setValue('colorado_medicaid_u9');
   await form.findAll('select')[1].setValue('90837');
   await button(form,'Select displayed lines').trigger('click');
@@ -319,6 +345,7 @@ it('downloads a filtered provider and date range across pages and can include al
  try{
   await flushPromises();
   await w.get('[data-testid=worklist-provider]').setValue('8');
+  await w.get('[data-testid=worklist-provider-group]').setValue('prelicensed');
   await w.get('[data-testid=worklist-from]').setValue('2026-11-30');
   await w.get('[data-testid=worklist-to]').setValue('2026-12-04');
   await w.get('[data-testid=worklist-display]').setValue('initials');
@@ -326,7 +353,7 @@ it('downloads a filtered provider and date range across pages and can include al
   await button(w,'Pending review').trigger('click');await flushPromises();
   await w.get('[data-testid=worklist-export]').trigger('click');await flushPromises();
   const downloads=()=>api.get.mock.calls.filter(([path])=>path.endsWith('worklist.csv'));
-  expect(downloads()[0][1]).toMatchObject({responseType:'blob',params:{providerId:'8',serviceFrom:'2026-11-30',serviceTo:'2026-12-04',clientDisplay:'initials',sortBy:'provider_name',direction:'asc',status:'pending_review'}});
+  expect(downloads()[0][1]).toMatchObject({responseType:'blob',params:{providerId:'8',providerGroup:'prelicensed',serviceFrom:'2026-11-30',serviceTo:'2026-12-04',clientDisplay:'initials',sortBy:'provider_name',direction:'asc',status:'pending_review'}});
   expect(downloads()[0][1].params.page).toBeUndefined();expect(click).toHaveBeenCalledTimes(1);
   await w.findAll('select').find(s=>s.findAll('option').some(o=>o.text()==='All statuses')).setValue('all');
   await w.get('[data-testid=worklist-export]').trigger('click');await flushPromises();expect(downloads()[1][1].params.status).toBe('all');

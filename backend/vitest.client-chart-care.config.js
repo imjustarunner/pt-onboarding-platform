@@ -25,5 +25,6 @@ export default {root:new URL('.',import.meta.url).pathname,resolve:{alias:{vites
  'src/services/__tests__/chartSetupSchoolParity.test.js',
  'src/services/__tests__/clientExchangeSummary.test.js',
  'src/services/__tests__/medicalRecordList.imports.test.js',
+ 'src/services/__tests__/signedIntakeReadback.mysql.test.js',
  'src/services/__tests__/intakeDraftReview.test.js'
 ]}};

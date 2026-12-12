@@ -101,3 +101,15 @@ it('keeps the current supervisor, signed supervisor, and prepared billing identi
   const csv = worklistCsv([{...unsigned, provider_name:'Riley Clinician'}], [], {columns:'provider_name,assigned_supervisor_names,supervisor_name,billing_provider_name'});
   expect(csv).toContain('"Riley Clinician","Avery Mentor","",""');
 });
+
+it('sorts and searches recorded line modifiers and applies provider groups before pagination',()=>{
+ const base={agency_id:4,client_id:8,claimId:5,provider_user_id:41,claim_lifecycle:'draft',stage:'ready_to_submit',key:'claim:5'};
+ const row={...base,rendering_provider_name:'Synthetic Tester',assigned_supervisor_names:'Synthetic Mentor',
+   provider_billing_mode:'Self billing',license_status:'Pre-licensed',bachelors:true,modifiers:'90832: HQ · 90834: GT'};
+ const other={...base,key:'claim:6',claimId:6,license_status:'Unrecorded',provider_billing_mode:null,modifiers:'90832: AA'};
+ for (const providerGroup of ['self','bachelors','prelicensed','supervised']) expect(filterBillingWorkItems([row,other],{providerGroup})).toEqual([row]);
+ expect(filterBillingWorkItems([row,other],{providerGroup:'unlicensed'})).toEqual([]);
+ for (const search of ['HQ','Mentor','Tester','Pre-licensed']) expect(filterBillingWorkItems([row,other],{search})).toEqual([row]);
+ expect(filterBillingWorkItems([row,other],{sortBy:'modifiers',direction:'asc'})).toEqual([other,row]);
+ expect(()=>filterBillingWorkItems([row],{providerGroup:'guess'})).toThrow(/provider group/);
+});

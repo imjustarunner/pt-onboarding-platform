@@ -45,3 +45,18 @@ it('labels another provider’s exact saved workspace draft in the medical recor
  m.clinical.mockImplementation(async sql=>sql.includes('FROM clinical_sessions cs')?[[{id:91,agency_id:2,client_id:5,provider_user_id:8,scheduled_start_at:'2026-11-01 15:00:00',scheduled_end_at:'2026-11-01 16:00:00',service_code:'H0004',appointment_id:12}]]:[[]]);
  const rows=await listClientMedicalRecordRows({agencyId:2,clientId:5});expect(rows).toContainEqual(expect.objectContaining({clinical_session_id:91,note_status:'draft',draft_id:77,draft_owner_user_id:8}));
 });
+
+it('gets signed clinical fields from the approved note with users in a separate database',async()=>{
+ m.main.mockImplementation(async sql=>sql.includes('SELECT timezone')?[[{timezone:'America/Denver'}]]:sql.includes('FROM users')?[[{id:8,first_name:'Synthetic',last_name:'Clinician'}]]:sql.includes('FROM clinical_note_drafts')?[[{id:77,user_id:8,agency_id:2,client_id:5,clinical_session_id:91}]]:[[]]);
+ m.clinical.mockImplementation(async sql=>{
+   if(sql.includes('JOIN users'))throw new Error('users belongs to the application database');
+   if(sql.includes('FROM clinical_notes n'))return [[{id:19,agency_id:2,client_id:5,clinical_session_id:91,provider_signed_at:'2026-12-08',provider_signed_by_user_id:8,
+     metadata_json:{structuredChart:{diagnoses:[{code:'OLD'}]}},effective_revision_id:10,signed_chart:{diagnoses:[{icd10Code:'F41.1'},{icd10_code:'F43.21'}]},signed_encounter:{locationLabel:'Synthetic office',placeOfService:'11'}}]];
+   if(sql.includes('FROM clinical_sessions cs'))return [[{id:91,client_id:5,agency_id:2,provider_user_id:8,scheduled_start_at:'2026-01-01 12:00:00',service_code:'90791',place_of_service:null}]];
+   if(sql.includes('FROM clinical_claims'))return [[{id:3,clinical_session_id:91,agency_id:2,client_id:5,place_of_service:'10'}]];
+   return [[]];
+ });
+ const [record]=await listClientMedicalRecordRows({agencyId:2,clientId:5});
+ expect(record).toMatchObject({clinical_note_id:19,note_status:'signed',service_location_label:'Synthetic office',place_of_service:'11',diagnosis_text:'F41.1; F43.21',clinical_claim_id:3,provider_last_name:'Clinician'});
+ expect(record).not.toHaveProperty('draft_id');
+});

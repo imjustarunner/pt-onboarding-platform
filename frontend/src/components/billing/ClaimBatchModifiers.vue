@@ -1,5 +1,5 @@
 <template>
-  <form class="batch-modifiers" aria-label="Bulk claim modifiers" @submit.prevent="save">
+  <form class="batch-modifiers" :aria-label="single ? 'Claim line modifier' : 'Bulk claim modifiers'" @submit.prevent="save">
     <h3>Add a claim modifier</h3>
     <label>Modifier action
       <select v-model="mode" :disabled="busy">
@@ -21,7 +21,7 @@
     <div class="batch-lines" tabindex="0" role="region" aria-label="Selected claims’ service lines">
       <label v-for="line in visibleLines" :key="line.key">
         <input v-model="selected" type="checkbox" :value="line.key" :disabled="busy" />
-        <span>{{ line.reference }} · {{ line.payer }} · {{ line.code }} · Line {{ line.lineNumber }} · {{ line.modifiers }}</span>
+        <span>{{ line.reference }} · {{ line.date }}<template v-if="line.client"> · {{ line.client }}</template> · Rendering: {{ line.rendering }} · Supervisor: {{ line.supervisor }} · {{ line.payer }} · {{ line.code }} · Line {{ line.lineNumber }} · {{ line.modifiers }}</span>
       </label>
       <p v-if="!visibleLines.length">No service lines match.</p>
     </div>
@@ -45,13 +45,22 @@
 import { computed, ref, watch } from 'vue';
 import { diagnosisList, workClaimId } from '../../utils/billingWorkspace.js';
 
-const props = defineProps({ items: { type: Array, required: true }, busy: Boolean });
+const props = defineProps({ items: { type: Array, required: true }, busy: Boolean, clientDisplay: String, single: Boolean });
 const emit = defineEmits(['save', 'close']);
 const mode = ref('manual'), modifier = ref(''), serviceCode = ref(''), reason = ref('');
 const attested = ref(false), selected = ref([]);
+function clientLabel(item) {
+  const chart = item.client_id ? 'Chart #' + item.client_id : null;
+  if (props.clientDisplay === 'initials') return item.client_initials || chart;
+  if (props.clientDisplay === 'chart') return chart;
+  return item.client_name || chart;
+}
 const lines = computed(() => props.items.flatMap(item => (item.service_lines || []).map(line => ({
   key: `${workClaimId(item)}:${line.lineNumber}`, claimId: workClaimId(item),
   revision: Number(item.billing_revision ?? 0), reference: item.claim_reference || `Claim #${workClaimId(item)}`,
+  date: item.date_of_service || 'Date unrecorded',
+  client: props.clientDisplay === 'hidden' ? null : item.client_label || clientLabel(item),
+  rendering: item.rendering_provider_name || 'Unrecorded', supervisor: item.supervisor_name || item.assigned_supervisor_names || 'Unrecorded',
   payer: item.payer_name || 'Payer unrecorded', code: line.procedureCode,
   lineNumber: Number(line.lineNumber), modifiers: diagnosisList(line.modifiers) || 'No modifiers'
 }))));

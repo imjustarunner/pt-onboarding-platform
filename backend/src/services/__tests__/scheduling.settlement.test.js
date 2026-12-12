@@ -71,3 +71,15 @@ it('keeps a zero-fee demo policy free instead of restoring the session price', a
   expect(await settleAppointmentOutcome(72,{outcome:'no_show'})).toMatchObject({feeCents:0,paymentStatus:'waived'});
   expect(Appointment.upsertBilling).toHaveBeenLastCalledWith(72,expect.objectContaining({amountCents:0}));
 });
+
+it('uses the booked no-show terms for ordinary self-pay counseling instead of the visit price',async()=>{
+ Appointment.findById.mockResolvedValue({id:75,agencyId:27,businessType:'mental_health',serviceCode:'90832',clinicalSessionId:121,createdAt:'2026-10-01'});
+ Appointment.getBilling.mockResolvedValue({paymentStatus:'none',settlementMode:'self_pay_only',amountCents:17500});
+ Appointment.listParticipants.mockResolvedValue([{clientId:21}]);
+ qaAttendancePolicy.mockResolvedValue(null);
+ const {resolvePolicyForAppointmentContext}=await import('../bookingCancellationPolicy.service.js');
+ resolvePolicyForAppointmentContext.mockResolvedValueOnce({policy:{noShowFeeCents:10000}});
+ expect(await settleAppointmentOutcome(75,{outcome:'no_show'})).toMatchObject({feeCents:10000,paymentStatus:'fee_pending'});
+ expect(resolvePolicyForAppointmentContext).toHaveBeenCalledWith(expect.objectContaining({agencyId:27,payerType:'self_pay',policyAsOf:'2026-10-01'}));
+ expect(Appointment.upsertBilling).toHaveBeenCalledWith(75,expect.objectContaining({amountCents:10000}));
+});

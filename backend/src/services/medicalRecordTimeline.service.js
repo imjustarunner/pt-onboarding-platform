@@ -1,3 +1,5 @@
+import { documentedServiceLocation } from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
+
 /**
  * Merge billing encounters, clinical sessions, office appointments, and
  * authored clinical notes into one medical-record timeline. Same client + date +
@@ -32,14 +34,39 @@ function dateCodeKey(clientId, date, code) {
 }
 
 
-/** Diagnose from this note's snapshot or its explicitly linked diagnosis, never the current chart diagnosis. */
+function storedObject(value) {
+  if (!value) return {};
+  if (typeof value === 'object') return value;
+  try { return JSON.parse(value) || {}; } catch { return {}; }
+}
+
+function clinicalRecordMetadata(note) {
+  if (note.effective_revision_id) return {structuredChart:storedObject(note.signed_chart)};
+  return storedObject(note.metadata_json);
+}
+
+/** Use the effective signed list, retaining order and explicitly reviewed empty lists. */
 export function recordedNoteDiagnosis(note = {}) {
-  let meta = note.metadata_json || {};
-  if (typeof meta === 'string') try { meta = JSON.parse(meta); } catch { meta = {}; }
-  const chart = meta.structuredChart || {};
-  const rows = Array.isArray(chart.diagnoses) && chart.diagnoses.length ? chart.diagnoses : Array.isArray(chart.intakeDiagnoses) ? chart.intakeDiagnoses : [];
-  const labels = rows.map(row => [row.icd10_code || row.icd10Code || row.code, row.description].filter(Boolean).join(' — ')).filter(Boolean);
-  return labels.length ? labels.join('; ') : note.diagnosis_text || [note.note_diagnosis_code, note.note_diagnosis_description].filter(Boolean).join(' — ') || null;
+  const chart = clinicalRecordMetadata(note).structuredChart || {};
+  const reviewed = chart.intakeDiagnosisSelectionReviewed === true || chart.progressDiagnosisSelectionReviewed === true;
+  const rows = Array.isArray(chart.diagnoses) && (chart.diagnoses.length || reviewed)
+    ? chart.diagnoses : Array.isArray(chart.intakeDiagnoses) ? chart.intakeDiagnoses : [];
+  const labels = rows.filter(Boolean).map(row => [row.icd10_code || row.icd10Code || row.code, row.description].filter(Boolean).join(' — ')).filter(Boolean);
+  if (labels.length || reviewed) return labels.join('; ') || null;
+  return note.diagnosis_text || [note.note_diagnosis_code, note.note_diagnosis_description].filter(Boolean).join(' — ') || null;
+}
+
+function sameChart(left, right) {
+  return !!right && ['agency_id','client_id'].every(key => !left[key] || !right[key] || Number(left[key]) === Number(right[key]));
+}
+
+function recordNoteFields(note, session) {
+  const metadata = clinicalRecordMetadata(note);
+  // Use the approved snapshot when it exists. A live claim, billing import or
+  // subsequent scheduling edit cannot supply a missing signed clinical value.
+  const location = documentedServiceLocation(metadata, note.effective_revision_id ? {} : session, storedObject(note.signed_encounter));
+  return {diagnosis_text:recordedNoteDiagnosis(note),place_of_service:location.placeOfService || null,
+    service_location_label:location.locationLabel || null};
 }
 
 function classifyRecord(row, timeZone, now) {
@@ -122,6 +149,7 @@ export function mergeMedicalRecordSources({
     rememberAliases(row, [
       recordKey,
       cs ? `cs:${cs}` : null,
+      be.clinical_note_id ? `cn:${be.clinical_note_id}` : null,
       date && code ? dateCodeKey(be.client_id, date, code) : null
     ]);
   }
@@ -135,9 +163,10 @@ export function mergeMedicalRecordSources({
     const code = codeKey(cs.service_code || cs.effective_service_code) || 'SESSION';
     const beId = Number(cs.billing_encounter_id || 0);
     const oeId = Number(cs.office_event_id || 0);
+    const dateCandidate = date && code ? byKey.get(dateCodeKey(cs.client_id,date,code)) : null;
     const existing = byKey.get(`cs:${sid}`)
       || (beId ? byKey.get(`be:${beId}`) : null)
-      || (date && code ? byKey.get(dateCodeKey(cs.client_id, date, code)) : null);
+      || (dateCandidate && !dateCandidate.clinical_session_id && dateCandidate.source === 'billing' ? dateCandidate : null);
     if (existing) {
       attachSchedule(existing, cs);
       if (screening) Object.assign(existing, { note_kind: 'h0002_screening', note_status: cs.screening_note_status || 'not_started', clinical_note_id: cs.screening_note_id || null });
@@ -160,7 +189,7 @@ export function mergeMedicalRecordSources({
       office_event_id: oeId || null,
       agency_id: cs.agency_id,
       client_id: cs.client_id,
-      provider_user_id: cs.provider_user_id || cs.rendering_provider_user_id || null,
+      provider_user_id: cs.rendering_provider_user_id || cs.provider_user_id || null,
       provider_first_name: cs.provider_first_name || null,
       provider_last_name: cs.provider_last_name || null,
       scheduled_start_at: cs.scheduled_start_at || cs.start_at || null,
@@ -351,6 +380,7 @@ export function mergeMedicalRecordSources({
     rememberAliases(row, [recordKey, dateCodeKey(pse.client_id, date, code)]);
   }
 
+  const sessionById = new Map((sessions || []).map(session => [Number(session.id),session]));
   for (const note of notes || []) {
     const nid = Number(note.id || 0);
     if (!nid || (!note.provider_signed_at && !note.clinical_session_id)) continue;
@@ -359,11 +389,15 @@ export function mergeMedicalRecordSources({
     const sid = Number(note.clinical_session_id || 0);
     const date = note.service_date ? scheduledDate(note.service_date, timeZone) : scheduledDate(note.provider_signed_at || note.created_at, timeZone);
     const code = codeKey(note.service_code || note.session_service_code || note.note_type) || 'DOC';
-    if (sid) {
-      const existing = byKey.get(`cs:${sid}`);
-      if (existing) {
-        if (existing.clinical_note_id && ['signed', 'draft'].includes(existing.note_status)) continue;
-        existing.diagnosis_text = recordedNoteDiagnosis(note) || existing.diagnosis_text;
+    const session = sessionById.get(sid);
+    const sessionMatches = !session || sameChart(note,session);
+    const fields = recordNoteFields(note,sessionMatches && session ? session : {});
+    const trustedNoteRow = byKey.get(`cn:${nid}`);
+    if ((sid && sessionMatches) || trustedNoteRow) {
+      const existing = trustedNoteRow || byKey.get(`cs:${sid}`);
+      if (sameChart(note,existing)) {
+        if (existing.clinical_note_id && Number(existing.clinical_note_id)!==nid && ['signed', 'draft'].includes(existing.note_status)) continue;
+        Object.assign(existing,fields);
         existing.clinical_note_id = nid;
         existing.note_status = noteStatus;
         existing.note_title = note.title || existing.note_title || null;
@@ -375,9 +409,9 @@ export function mergeMedicalRecordSources({
     }
     if (!date) continue;
     const dc = dateCodeKey(note.client_id, date, code);
-    const existingDc = code !== 'DOC' ? byKey.get(dc) : null;
-    if (existingDc && !existingDc.clinical_note_id) {
-      existingDc.diagnosis_text = recordedNoteDiagnosis(note) || existingDc.diagnosis_text;
+    const existingDc = !sid && !note.provider_signed_at && code !== 'DOC' ? byKey.get(dc) : null;
+    if (sameChart(note,existingDc) && !existingDc.clinical_note_id) {
+      Object.assign(existingDc,fields);
       existingDc.clinical_note_id = nid;
       existingDc.note_status = noteStatus;
       existingDc.note_title = note.title || null;
@@ -391,7 +425,7 @@ export function mergeMedicalRecordSources({
       id: nid,
       record_key: recordKey,
       billing_encounter_id: null,
-      clinical_session_id: sid || null,
+      clinical_session_id: sessionMatches && sid ? sid : null,
       clinical_note_id: nid,
       office_event_id: null,
       agency_id: note.agency_id,
@@ -407,10 +441,10 @@ export function mergeMedicalRecordSources({
       note_status: noteStatus,
       note_title: note.title || null,
       provider_signed_at: note.provider_signed_at,
-      diagnosis_text: recordedNoteDiagnosis(note),
+      ...fields,
       source: 'signed_note'
     });
-    rememberAliases(row, [recordKey, sid ? `cs:${sid}` : null]);
+    rememberAliases(row, [recordKey, sessionMatches && sid ? `cs:${sid}` : null]);
   }
 
   for (const claim of claims || []) {
@@ -420,7 +454,7 @@ export function mergeMedicalRecordSources({
     const noteId = Number(claim.clinical_note_id || 0);
     const existing = (sid ? byKey.get(`cs:${sid}`) : null)
       || (noteId ? byKey.get(`cn:${noteId}`) : null);
-    if (existing) {
+    if (sameChart(claim,existing)) {
       existing.billing_attached = true;
       existing.clinical_claim_id = existing.clinical_claim_id || claimId;
     }

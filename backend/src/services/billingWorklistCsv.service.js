@@ -10,6 +10,14 @@ const fields = {
   client_name: 'Client',
   service_code: 'Service',
   provider_name: 'Provider',
+  rendering_provider_name: 'Rendering provider',
+  modifiers: 'Modifiers by service line',
+  claim_reference: 'Claim reference',
+  provider_credential: 'Provider credential',
+  license_status: 'License status',
+  provider_billing_mode: 'Provider billing setting',
+  service_location_name: 'Service location',
+  recorded_minutes: 'Recorded minutes',
   billing_provider_name: 'Billed as provider',
   supervisor_name: 'Supervisor on record',
   assigned_supervisor_names: 'Assigned clinical supervisor',
@@ -55,6 +63,8 @@ export function worklistCsv(rows, organizations, query) {
   const names = new Map(organizations.map((o) => [Number(o.id), o.name]));
   function value(row, key) {
     switch (key) {
+      case 'claim_reference':
+        return row.claim_reference || row.claim_number || (row.claimId ? 'Claim #'+row.claimId : '');
       case 'client_name':
         return worklistClientLabel(row, display);
       case 'organization':

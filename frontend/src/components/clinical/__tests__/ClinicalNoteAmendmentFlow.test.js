@@ -101,3 +101,15 @@ it('reopens the two documented dates and the precipitating month from the signed
  expect(view.text()).toContain('Precipitating event month and year: 2026-09');
  expect(view.text()).toContain('Synthetic contemporaneous rationale');
 });
+
+it.each([false,true])('shows authorized claim data in the signed note, compact=%s',compact=>{
+ const sample={...props.note,canViewClaimData:true,providerSigner:{name:'Synthetic signer',npi:'1200000003'},
+   linkedClaim:{id:3,reference:'450-2026-12-003',linkSource:'encounter',billingNpi:'1200000001',renderingNpi:'1200000002'}};
+ const view=mount(ClinicalNoteReadOnlyView,{props:{note:sample,compact}});
+ const block=view.get('[aria-label="Signature and claim audit"]');
+ for(const value of ['450-2026-12-003','1200000001','1200000002','1200000003'])expect(block.text()).toContain(value);
+ view.unmount();
+ const restricted=mount(ClinicalNoteReadOnlyView,{props:{note:{...sample,canViewClaimData:false},compact}});
+ expect(restricted.find('[aria-label="Signature and claim audit"]').exists()).toBe(false);
+ restricted.unmount();
+});

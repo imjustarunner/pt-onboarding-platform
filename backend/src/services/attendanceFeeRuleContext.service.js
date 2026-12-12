@@ -10,7 +10,7 @@ export function attendanceFeeRuleMatches(rule,context={}) {
   return true;
 }
 export function attendanceFeeSpecificity(rule) {
-  return ['businessType','serviceCode','payerType','providerCategory','providerLevel','customerTierId','modality'].filter(key=>rule[key]!=null&&rule[key]!=='').length+(rule.payerType&&rule.payerType!=='insurance'?0.25:0);
+  return ['businessType','serviceCode','payerType','providerCategory','providerLevel','customerTierId','modality'].filter(key=>rule[key]!=null&&rule[key]!=='').length+(rule.payerType&&rule.payerType!=='insurance'?0.25:0)+(rule.serviceCode?0.1:0);
 }
 export async function attendanceFundingType({payerType,clientId,businessType}) {
   if(payerType==='self_pay'||businessType==='tutoring'||businessType==='learning')return 'self_pay';

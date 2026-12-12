@@ -32,3 +32,25 @@ it('audits treatment-plan reading only after agency/client ownership is verified
   const denied = response(); await getTreatmentPlanById(req, denied, vi.fn());
   expect(denied.status).toHaveBeenCalledWith(404); expect(logNoteAidChartEvent).not.toHaveBeenCalled();
 });
+
+it('exposes recorded claim NPIs and the canonical reference only after agency billing authorization',async()=>{
+  const {default:clinical}=await import('../../config/clinicalDatabase.js');
+  const {hasSchedulingBillingAccess}=await import('../../services/schedulingBillingAccess.service.js');
+  Note.findById.mockResolvedValueOnce({id:444,client_id:2297,agency_id:450,clinical_session_id:167,provider_signed_at:'2026-12-08 17:00:00',
+    note_type:'INTAKE',metadata_json:{serviceCode:'90791'}});
+  clinical.execute.mockImplementation(async sql=>{
+    if(sql.includes('FROM clinical_sessions'))return [[{id:167,agency_id:450,client_id:2297}]];
+    if(sql.includes('FROM clinical_claims c WHERE c.agency_id'))return [[{id:3,agency_id:450,claim_status:'ready',payer_sequence:1,link_rank:3,billing_npi:'1200000001',rendering_npi:'1200000002'}]];
+    if(sql.includes('WITH RECURSIVE lineage'))return [[{agency_id:450,clinical_claim_id:3,root_claim_id:3,public_reference:'450-2026-12-003'}]];
+    return [[]];
+  });
+  hasSchedulingBillingAccess.mockResolvedValueOnce(true);
+  const req={user:{id:88,role:'staff'},params:{noteId:'444'},query:{agencyId:'450'}},res=response(),next=vi.fn();
+  await getClinicalNoteById(req,res,next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json.mock.calls[0][0].note).toMatchObject({canViewClaimData:true,linkedClaim:{id:3,reference:'450-2026-12-003',linkSource:'encounter',billingNpi:'1200000001',renderingNpi:'1200000002'}});
+  clinical.execute.mockClear();const clinician=response();
+  await getClinicalNoteById({...req,user:{id:1439,role:'provider'}},clinician,vi.fn());
+  expect(clinician.json.mock.calls[0][0].note).toMatchObject({canViewClaimData:false,linkedClaim:null});
+  expect(clinical.execute.mock.calls.some(([sql])=>sql.includes('FROM clinical_claims c'))).toBe(false);
+});

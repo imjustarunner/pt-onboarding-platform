@@ -450,7 +450,7 @@ async function createLockedAppointment({
       businessType,
       tenantServiceId,
       packageEntitlementId,
-      cancellationPolicyId,clientId:participants?.[0]?.clientId||null,serviceCode:service?.serviceCode,providerUserId,modality:modality||service?.modality,startAt:start,timeZone:timeZone||'America/Denver',payerType:selfPayOnly||businessType==='tutoring'||String(billing?.settlementMode||service?.billingMethod||'').startsWith('self_pay')?'self_pay':'insurance'
+      cancellationPolicyId,clientId:participants?.[0]?.clientId||null,serviceCode:serviceCode || service?.serviceCode,providerUserId,modality:modality||service?.modality,startAt:start,timeZone:timeZone||'America/Denver',payerType:selfPayOnly||businessType==='tutoring'||String(billing?.settlementMode||service?.billingMethod||'').startsWith('self_pay')?'self_pay':'insurance'
     });
     bookedAttendancePolicy = resolved.policy;
     if (resolved.policy?.id) cancellationPolicyId = resolved.policy.id;

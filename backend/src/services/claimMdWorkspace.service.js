@@ -98,6 +98,8 @@ export async function billingWorkspace(user, query = {}, deps = dependencies) {
     return {batchClaims:filtered.filter(row => row.batchEditable && !row.administrativeArchive && !syntheticBillingRow(row))
       .map(row => ({id:row.claimId,claimId:row.claimId,agency_id:row.agency_id,claim_reference:row.claim_reference,
         batchInitial:row.batchInitial,batchEditable:true,billing_revision:row.billing_revision,payer_name:row.payer_name,
+        client_label:worklistClientLabel(row,query.clientDisplay),date_of_service:row.date_of_service,
+        rendering_provider_name:row.rendering_provider_name,assigned_supervisor_names:row.assigned_supervisor_names,supervisor_name:row.supervisor_name,
         service_lines:row.service_lines.map(({lineNumber,procedureCode,modifiers})=>({lineNumber,procedureCode,modifiers}))}))};
   }
   try {

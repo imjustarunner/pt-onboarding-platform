@@ -23,6 +23,7 @@ import {medicalServiceCatalogRead} from '../services/medicalServiceCatalogRead.s
 import { assessmentFirstSource, planIntakeStatus, readPlanIntakeStatus } from '../services/treatmentPlanIntakeStatus.service.js';
 import { isReviewedStarterPlan } from '../services/starterTreatmentPlanReview.service.js';
 import { collapseClaimAttempts } from '../services/claimFamily.service.js';
+import { visitsWithoutClaim } from '../services/chartClaimVisits.service.js';
 import { attachClaimReferences } from '../services/clinicalClaimReferences.service.js';
 import { getCanonicalFeeSchedule } from '../services/feeSchedule.service.js';
 import { priceNewClaimLines } from '../services/newClaimFees.service.js';
@@ -1819,16 +1820,16 @@ export const getClinicalNoteById = async (req, res, next) => {
         const [dxRows] = await clinicalPool.execute(
           `SELECT id, icd10_code, description, is_primary, justification
            FROM clinical_diagnoses
-           WHERE id = ?
+           WHERE id=? AND agency_id=? AND client_id=?
            LIMIT 1`,
-          [Number(dxId)]
+          [Number(dxId),note.agency_id,note.client_id]
         );
         primaryDiagnosis = dxRows?.[0] || null;
       } catch {
         primaryDiagnosis = null;
       }
     }
-    if (!primaryDiagnosis && note.client_id) {
+    if (!primaryDiagnosis && note.client_id && !note.provider_signed_at) {
       try {
         primaryDiagnosis = await getPrimaryClinicalDiagnosis({
           agencyId: note.agency_id,
@@ -1874,9 +1875,10 @@ export const getClinicalNoteById = async (req, res, next) => {
     const treatingId = serviceDetailSession.provider_user_id || signerId;
     const treatingClinician = await loadNoteClinician(treatingId);
     const signer = Number(treatingId) === Number(signerId) ? treatingClinician : await loadNoteClinician(signerId);
-    const providerSigner = signer ? {
+    const billingAccess = await hasSchedulingBillingAccess(req.user, note.agency_id);
+    const providerSigner = signer && billingAccess ? {
       ...signer, npi: await providerBillingNpi({ agencyId: note.agency_id, userId: signer.id }).catch(() => null)
-    } : null;
+    } : signer;
 
     let sessionTiming = null;
     if (clinicalSessionId || note.clinical_version_encounter_context) {
@@ -1903,15 +1905,14 @@ export const getClinicalNoteById = async (req, res, next) => {
       }
     }
 
-    const billingAccess = await hasSchedulingBillingAccess(req.user, note.agency_id);
     let linkedClaim = null;
     let claimLookupUnavailable = false;
+    let claimLookupAmbiguous = false;
     try {
-      const [claimRows] = billingAccess ? await clinicalPool.execute(`SELECT id, claim_lifecycle AS claim_status, billing_npi, rendering_npi
-        FROM clinical_claims WHERE clinical_note_id = ? AND agency_id = ? AND is_deleted = 0 ORDER BY id DESC LIMIT 1`,
-        [note.id, note.agency_id]) : [[]];
-      const claimRow = claimRows[0] || null;
-      if (claimRow) {
+      const {readNoteClaimRecord} = await import('../services/noteClaimConfiguration.service.js');
+      const claimRow = billingAccess ? await readNoteClaimRecord(note) : null;
+      claimLookupAmbiguous = claimRow?.ambiguous === true;
+      if (claimRow && !claimLookupAmbiguous) {
         const raw = String(
           claimRow.claim_status || claimRow.claim_md_status || claimRow.billing_status || claimRow.status || ''
         ).toLowerCase();
@@ -1922,6 +1923,9 @@ export const getClinicalNoteById = async (req, res, next) => {
         else if (/pend|wait|draft|ready|queue/.test(raw)) statusKey = 'waiting';
         linkedClaim = {
           id: claimRow.id,
+          placeOfService: claimRow.place_of_service || null,
+          reference: claimRow.claim_reference || claimRow.claim_number || `Claim #${claimRow.id}`,
+          linkSource: Number(claimRow.link_rank)===3 ? 'encounter' : 'note',
           statusKey,
           statusLabel:
             statusKey === 'submitted' ? 'Submitted'
@@ -2073,7 +2077,8 @@ export const getClinicalNoteById = async (req, res, next) => {
         treatingClinician,
         providerSigner,
         linkedClaim,
-        ...(billingAccess ? {claimConfiguration, claimLookupUnavailable} : {}),
+        canViewClaimData: billingAccess,
+        ...(billingAccess ? {claimConfiguration, claimLookupUnavailable, claimLookupAmbiguous} : {}),
         clientPayer,
         locationLabel: serviceDetailView.locationLabel,
         startTime: serviceDetailView.startTime,
@@ -3435,16 +3440,17 @@ export const listMedicalClaims = async (req, res, next) => {
        ORDER BY created_at DESC`,
       clientId ? [agencyId, clientId] : [agencyId]
     );
+    await attachClaimReferences(rows,clinicalPool);
     if (clientId && req.query.view === 'chart') {
+      const visits = await visitsWithoutClaim(agencyId,clientId,pool,clinicalPool);
       const latest = collapseClaimAttempts(await visibleClinicalWork(rows, {db:pool})).sort((a,b) => Number(b.id) - Number(a.id));
-      return res.set('Cache-Control','no-store').json({claims:latest.slice(0,200).map(row => ({
+      return res.set('Cache-Control','no-store').json({visitsWithoutClaim:visits,claims:latest.map(row => ({
         id:row.id, dateOfService:row.date_of_service, status:row.claim_lifecycle || row.claim_status || null,
-        number:row.claim_number || null, payerSequence:row.payer_sequence || 1
+        number:row.claim_reference || row.claim_number || null, payerSequence:row.payer_sequence || 1
       }))});
     }
     const [responsibilities]=await pool.execute("SELECT r.source_key,r.id,r.amount_cents,r.status,COALESCE(SUM(a.paid_cents),0) AS paid_cents FROM family_receivables r LEFT JOIN family_receivable_allocations a ON a.receivable_id=r.id WHERE r.agency_id=? AND r.source_type='claim_responsibility' GROUP BY r.id",[agencyId]);
     const byClaim=new Map(responsibilities.map(r=>[String(r.source_key),r]));
-    await attachClaimReferences(rows,clinicalPool);
     const claims=collapseClaimAttempts(await visibleClinicalWork(rows, { db: pool })).sort((a,b)=>Number(b.id)-Number(a.id)).slice(0,200);
     return res.json({ claims: claims.map(claim=>{const {metadata_json,...visible}=claim;return {...visible,familyResponsibility:byClaim.get(String(claim.id))||null,familyResponsibilities:claim.attempt_ids.map((id,index)=>{const balance=byClaim.get(String(id));return balance?{...balance,attemptNumber:index+1}:null;}).filter(Boolean)};}) });
   } catch (e) {

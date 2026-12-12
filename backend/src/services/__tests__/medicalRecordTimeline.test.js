@@ -170,3 +170,27 @@ it('resolves a billing note reference to its actual signed status', () => {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].note_status, 'signed');
 });
+
+it('keeps the signed diagnoses and setting on the correct encounter when two visits share a date and code', () => {
+  const session={agency_id:14,client_id:3,scheduled_start_at:'2025-12-08 18:00:00',service_code:'90791'};
+  const note={agency_id:14,client_id:3,provider_signed_at:'2025-12-08 22:00:00'};
+  const rows=mergeMedicalRecordSources({
+    sessions:[{...session,id:15},{...session,id:16}],
+    notes:[{...note,id:70,clinical_session_id:15,metadata_json:{structuredChart:{intakeDiagnoses:[{code:'A'}],locationLabel:'Site A',placeOfService:'11'}}},
+      {...note,id:71,clinical_session_id:16,metadata_json:{structuredChart:{diagnoses:[],intakeDiagnosisSelectionReviewed:true,intakeDiagnoses:[{code:'Unselected'}]}}}],
+    claims:[{id:8,clinical_session_id:16,place_of_service:'02'}]
+  });
+  assert.equal(rows.length,2);
+  assert.equal(rows.find(r=>r.clinical_note_id===70).service_location_label,'Site A');
+  const second=rows.find(r=>r.clinical_note_id===71);
+  assert.equal(second.diagnosis_text,null);assert.equal(second.place_of_service,null);
+});
+
+it('does not apply a standalone or different chart’s signed evidence to a same-day encounter',()=>{
+  const session={id:91,client_id:8,agency_id:2,scheduled_start_at:'2025-12-08 18:00:00',service_code:'90791'};
+  const note={agency_id:2,provider_signed_at:'2025-12-08 19:00:00',service_code:'90791',metadata_json:{structuredChart:{placeOfService:'11'}}};
+  const rows=mergeMedicalRecordSources({sessions:[session],notes:[{...note,id:21,client_id:8},{...note,id:22,client_id:9,clinical_session_id:91}]});
+  assert.equal(rows.length,3);
+  assert.equal(rows.find(r=>r.record_key==='cs:91').clinical_note_id,undefined);
+  assert.equal(rows.find(r=>r.record_key==='cn:22').clinical_session_id,null);
+});

@@ -1,3 +1,4 @@
+import { determineLicenseStatus, isBachelorsCredentialText } from '../utils/credentialNormalization.js';
 import { isInitialClaimForBatch, isUnsentClaimForBatch } from './claimBatchPolicy.js';
 import { decryptFamilyBilling } from './familyBillingEncryption.service.js';
 import { utcDateToZonedYmd, utcMysqlToIso } from '../utils/zonedWallTime.util.js';
@@ -71,7 +72,11 @@ export function normalizeBillingWorkItem(row) {
   const lines = object(row.claim_lines_json);
   if (Array.isArray(lines)) lines.sort((a,b) => Number(a.lineNumber || 0)-Number(b.lineNumber || 0));
   const primaryLine = Array.isArray(lines) ? lines[0] : null;
-  const item = { ...row, claimId: id(row.claimId), id: id(row.claimId), agency_id: id(row.agency_id), client_id: id(row.client_id),
+  const modifierLines = (Array.isArray(lines) ? lines : []).map(line => {
+    const modifiers = typeof line.modifiers === 'string' ? object(line.modifiers) : line.modifiers;
+    return Array.isArray(modifiers) && modifiers.length ? `${line.procedureCode || 'Line '+line.lineNumber}: ${modifiers.join(', ')}` : null;
+  }).filter(Boolean);
+  const item = { ...row, modifiers:modifierLines.join(' · ') || null, claimId: id(row.claimId), id: id(row.claimId), agency_id: id(row.agency_id), client_id: id(row.client_id),
     clinical_note_id: id(row.clinical_note_id), clinical_session_id: id(row.clinical_session_id), draft_id: id(row.draft_id),
     date_of_service: date(row.date_of_service || context.dateOfService || row.service_date) || encounterDate(row),
     service_code: primaryLine?.procedureCode || context.serviceCode || row.service_code || null,
@@ -87,7 +92,7 @@ export function normalizeBillingWorkItem(row) {
     diagnosis_codes: Array.isArray(codes) ? codes.map(code => typeof code === 'string' ? code : code.code || code.icd10_code || code.icd10Code || code.diagnosisCode).filter(Boolean) : [], service_lines: Array.isArray(lines) ? lines : [],
     provider_user_id: id(row.provider_user_id),
     billing_provider_user_id: id(metadata.billingUserId || row.billing_provider_user_id),
-    rendering_provider_user_id: id(metadata.renderingUserId || row.provider_user_id),
+    rendering_provider_user_id: id(metadata.renderingUserId || (!row.claimId && (row.rendering_provider_user_id || row.provider_user_id))),
     supervisor_user_id: id(row.supervisor_user_id),
     amount_cents: row.amount_cents == null ? null : Number(row.amount_cents), currency_code: row.currency_code || 'USD' };
   item.hiddenFromQueue = metadata.hiddenFromQueue === true;
@@ -128,7 +133,7 @@ export async function loadBillingWorkItems(agencyIds, deps) {
     FROM clinical_claims c LEFT JOIN clinical_sessions s ON s.id=c.clinical_session_id AND s.agency_id=c.agency_id
     LEFT JOIN clinical_notes n ON n.id=c.clinical_note_id AND n.agency_id=c.agency_id ${versionJoins}
     WHERE c.agency_id IN (${scope}) AND c.is_deleted=0 AND c.client_id IS NOT NULL`, agencyIds);
-  const [sessions] = await deps.clinical.execute(`SELECT s.id AS clinical_session_id,s.agency_id,s.client_id,s.appointment_id,s.office_event_id,s.provider_user_id,s.service_code,s.place_of_service,s.duration_minutes,s.service_location_id,s.updated_at,s.scheduled_start_at,s.source_timezone,
+  const [sessions] = await deps.clinical.execute(`SELECT s.id AS clinical_session_id,s.agency_id,s.client_id,s.appointment_id,s.office_event_id,s.provider_user_id,s.rendering_provider_user_id,s.service_code,s.place_of_service,s.duration_minutes,s.service_location_id,s.updated_at,s.scheduled_start_at,s.source_timezone,
     COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.snapshot_json,'$.encounterContext.dateOfService')),JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.dateOfService')),JSON_UNQUOTE(JSON_EXTRACT(s.metadata_json,'$.serviceDate'))) AS date_of_service,
     COALESCE(JSON_EXTRACT(r.snapshot_json,'$.metadataJson.diagnosisCodes'),
       JSON_EXTRACT(r.snapshot_json,'$.encounterContext.diagnosisCodes'),
@@ -206,7 +211,7 @@ export async function attachAssignedClinicalSupervisors(items, agencyIds, db) {
 export async function enrichBillingWorkNames(items, agencyIds, deps) {
   const clientIds = [...new Set(items.map(row => row.client_id).filter(Boolean))];
   const userIds = [...new Set(items.flatMap(row => [row.provider_user_id, row.billing_provider_user_id, row.rendering_provider_user_id, row.supervisor_user_id, row.posted_by_user_id,row.closed_by_user_id]).filter(Boolean))];
-  const clients = new Map(), users = new Map(), locations = new Map();
+  const clients = new Map(), users = new Map(), modes = new Map(), locations = new Map();
   const locationIds = [...new Set(items.map(row => row.service_location_id).filter(Boolean))];
   for (let start = 0; start < locationIds.length; start += 500) {
     const batch = locationIds.slice(start, start + 500);
@@ -220,8 +225,10 @@ export async function enrichBillingWorkNames(items, agencyIds, deps) {
   }
   for (let start = 0; start < userIds.length; start += 500) {
     const batch = userIds.slice(start, start + 500);
-    const [rows] = await deps.main.execute(`SELECT id,CONCAT_WS(' ',first_name,last_name) AS name FROM users WHERE id IN (${marks(batch)})`, batch);
-    for (const user of rows) users.set(Number(user.id), user.name);
+    const [rows] = await deps.main.execute(`SELECT id,CONCAT_WS(' ',first_name,last_name) AS name,credential,role,title FROM users WHERE id IN (${marks(batch)})`, batch);
+    for (const user of rows) users.set(Number(user.id), user);
+    const [memberships] = await deps.main.execute(`SELECT agency_id,user_id,claim_billing_mode FROM user_agencies WHERE agency_id IN (${marks(agencyIds)}) AND user_id IN (${marks(batch)})`,[...agencyIds,...batch]);
+    for (const membership of memberships) modes.set(`${membership.agency_id}:${membership.user_id}`,membership.claim_billing_mode);
   }
   for (const row of items) {
     const client = clients.get(`${row.agency_id}:${row.client_id}`);
@@ -231,7 +238,15 @@ export async function enrichBillingWorkNames(items, agencyIds, deps) {
     row.client_name = client?.full_name || client?.initials || (row.client_id ? `Client #${row.client_id}` : 'Client not linked');
     row.is_demo_client = Number(client?.is_demo) === 1;
     row.service_location_name = locations.get(`${row.agency_id}:${row.service_location_id}`) || null;
-    for (const type of ['provider', 'billing_provider', 'rendering_provider', 'supervisor', 'posted_by','closed_by']) row[`${type}_name`] = users.get(row[`${type}_user_id`]) || null;
+    for (const type of ['provider', 'billing_provider', 'rendering_provider', 'supervisor', 'posted_by','closed_by']) row[`${type}_name`] = users.get(row[`${type}_user_id`])?.name || null;
+    if (!row.rendering_provider_name && row.claimId && row.rendering_npi) row.rendering_provider_name = 'NPI ' + row.rendering_npi;
+    const provider = users.get(row.provider_user_id);
+    row.provider_credential = provider?.credential || null;
+    const license = determineLicenseStatus(provider || {}).status;
+    row.license_status = ({licensed:'Licensed',prelicensed:'Pre-licensed',unlicensed:'Unlicensed'})[license] || 'Unrecorded';
+    row.bachelors = isBachelorsCredentialText(row.provider_credential);
+    const mode = modes.get(`${row.agency_id}:${row.provider_user_id}`);
+    row.provider_billing_mode = mode === 'self' ? 'Self billing' : mode === 'billing_supervisor' ? 'Billing supervisor' : null;
     if (!row.payer_name && client?.billing_insurance_payload) {
       try { row.payer_name = decryptFamilyBilling(client.billing_insurance_payload, `client-insurance:${row.agency_id}:${row.client_id}`)?.primary?.insurerName || null; }
       catch { row.insuranceUnavailable = true; }
@@ -248,6 +263,17 @@ export function worklistClientLabel(row, display = 'name') {
   return row.client_name || chart;
 }
 
+const queueColumns = ['organization','date_of_service','claimmd_submitted_at','client_name','service_code','provider_name','billing_provider_name','supervisor_name','assigned_supervisor_names','payer_name','amount_cents','place_of_service','diagnosis_codes','units','stage','submission_type','claim_reference','modifiers','rendering_provider_name','provider_credential','license_status','provider_billing_mode','service_location_name','recorded_minutes'];
+const providerGroups = {
+  bachelors: row => row.bachelors,
+  unlicensed: row => row.license_status === 'Unlicensed',
+  prelicensed: row => row.license_status === 'Pre-licensed',
+  licensed: row => row.license_status === 'Licensed',
+  supervised: row => !!row.assigned_supervisor_names,
+  self: row => row.provider_billing_mode === 'Self billing',
+  billing_supervisor: row => row.provider_billing_mode === 'Billing supervisor'
+};
+
 export function filterBillingWorkItems(items, query = {}, organizations = []) {
   items = filterClinicalWorkArchiveStatus(items, query.archiveStatus || 'active');
   const status = stageAliases[query.status] || query.status || 'all';
@@ -256,23 +282,36 @@ export function filterBillingWorkItems(items, query = {}, organizations = []) {
   const recordKind=query.recordKind || 'all';
   if(!['all','claim','service'].includes(recordKind)) throw Object.assign(new Error('Choose a valid work item type.'),{status:400});
   const {clinicianId,serviceFrom,serviceTo}=parseTransactionFilters({clinicianId:query.providerId,serviceFrom:query.serviceFrom,serviceTo:query.serviceTo});
+  const group = query.providerGroup || 'all';
+  if (group !== 'all' && !Object.hasOwn(providerGroups,group)) throw Object.assign(new Error('Invalid provider group.'),{status:400});
   const org = new Map(organizations.map(a => [Number(a.id), a.name]));
   const search = String(query.search || '').trim().slice(0, 100).toLowerCase();
-  let rows = items.filter(row => id(row.client_id) && row.client_link_verified !== false && (includesDemoBilling(query) || !syntheticBillingRow(row)) && (!query.clientId || Number(row.client_id) === Number(query.clientId)) &&
+  function columnValue(row, key) {
+    switch (key) {
+      case 'client_name': return worklistClientLabel(row,query.clientDisplay);
+      case 'organization': return org.get(row.agency_id);
+      case 'submission_type': return billingWorkSubmissionType(row);
+      case 'claim_reference': return row.claim_reference || row.claim_number || (row.claimId ? 'Claim #'+row.claimId : '');
+      default: return row[key];
+    }
+  }
+  let rows = items.filter(row => (group === 'all' || providerGroups[group](row)) && id(row.client_id) && row.client_link_verified !== false && (includesDemoBilling(query) || !syntheticBillingRow(row)) && (!query.clientId || Number(row.client_id) === Number(query.clientId)) &&
     (recordKind==='all' || (recordKind==='claim' ? Boolean(id(row.claimId)) : !id(row.claimId))) &&
     (!clinicianId || Number(row.provider_user_id)===clinicianId) &&
     (!serviceFrom || (row.date_of_service && row.date_of_service>=serviceFrom)) &&
     (!serviceTo || (row.date_of_service && row.date_of_service<=serviceTo)) &&
     matchesClaimQueue(row,status) &&
-    (!search || [row.key,row.claim_reference,row.claim_number,row.claimId,row.client_id,row.clinical_note_id,row.draft_id,row.clinical_session_id,row.appointment_id,worklistClientLabel(row,query.clientDisplay),row.client_initials,row.provider_name,row.billing_provider_name,row.assigned_supervisor_names,row.supervisor_name,row.payer_name,row.service_code,org.get(row.agency_id),...(row.claim_aliases||[]),...(row.diagnosis_codes || [])].some(value => String(value || '').toLowerCase().includes(search))));
-  const allowed = ['organization','date_of_service','claimmd_submitted_at','client_name','service_code','provider_name','billing_provider_name','supervisor_name','assigned_supervisor_names','payer_name','amount_cents','place_of_service','diagnosis_codes','units','stage','submission_type'];
+    (!search || [...queueColumns.map(key=>columnValue(row,key)),row.stageLabel,
+      row.amount_cents == null ? null : (row.amount_cents/100).toFixed(2),row.key,row.claim_number,row.claimId,row.client_id,
+      row.clinical_note_id,row.draft_id,row.clinical_session_id,row.appointment_id,...(row.claim_aliases||[]),
+      ...(row.service_lines||[]).map(line=>line.procedureCode)].some(value => String(value ?? '').toLowerCase().includes(search))));
+
   const sort = query.sortBy || 'date_of_service', direction = query.direction === 'asc' ? 1 : -1;
-  if (!allowed.includes(sort)) throw Object.assign(new Error('Invalid claim sort column.'), { status: 400 });
+  if (!queueColumns.includes(sort)) throw Object.assign(new Error('Invalid claim sort column.'), { status: 400 });
   rows.sort((a,b) => {
-    const value = row => sort === 'client_name' ? worklistClientLabel(row,query.clientDisplay) : sort === 'organization' ? org.get(row.agency_id) : sort === 'submission_type' ? billingWorkSubmissionType(row) : row[sort];
-    const av = value(a), bv = value(b);
+    const av = columnValue(a,sort), bv = columnValue(b,sort);
     if (av == null && bv != null) return 1; if (bv == null && av != null) return -1;
-    const comparison = ['amount_cents','units'].includes(sort) ? Number(av || 0)-Number(bv || 0) : String(av || '').localeCompare(String(bv || ''), undefined, { numeric: true, sensitivity: 'base' });
+    const comparison = ['amount_cents','units','recorded_minutes'].includes(sort) ? Number(av || 0)-Number(bv || 0) : String(av || '').localeCompare(String(bv || ''), undefined, { numeric: true, sensitivity: 'base' });
     return comparison * direction || a.key.localeCompare(b.key);
   });
   return rows;

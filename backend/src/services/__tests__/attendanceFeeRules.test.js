@@ -45,3 +45,11 @@ it('uses purchased package terms even if the catalog entry was removed or later 
  const {policy}=await resolvePolicyForAppointmentContext({agencyId:453,packageEntitlementId:1114});
  expect(policy).toMatchObject({scopeLevel:'package',noShowFeeCents:100,lateFeeCents:0,noticeHours:12,latePackageAction:'release'});
 });
+
+it('prefers a practice procedure price to the general counseling price while other procedures inherit',async()=>{
+ m.list.mockResolvedValue([{id:1,scopeLevel:'platform',businessType:'mental_health',lateFeeCents:8000,noShowFeeCents:10000},
+  {id:2,scopeLevel:'tenant',serviceCode:'90834',lateFeeCents:5500,noShowFeeCents:7000}]);
+ const choose=async serviceCode=>(await resolvePolicyForAppointmentContext({agencyId:453,businessType:'mental_health',serviceCode})).policy;
+ expect(await choose('90834')).toMatchObject({lateFeeCents:5500,noShowFeeCents:7000});
+ expect(await choose('90832')).toMatchObject({lateFeeCents:8000,noShowFeeCents:10000});
+});

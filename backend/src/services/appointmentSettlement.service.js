@@ -147,6 +147,9 @@ export async function settleAppointmentOutcome(appointmentId, {
     }
   }
 
+  const counselingSelfPay = ['self_pay','self_pay_only'].includes(billing?.settlementMode)
+    && (appointment.businessType === 'mental_health' || ['90832','90834','90837'].includes(appointment.serviceCode));
+  const useAttendanceFee = counselingSelfPay || (Number(agencyId) === 450 && billing?.settlementMode === 'self_pay_only');
   if (status === 'no_show') {
     if (packageEntitlementId) {
       try {
@@ -185,16 +188,16 @@ export async function settleAppointmentOutcome(appointmentId, {
 
     if (!packageEntitlementId && !results.practitionerPackage?.applied) {
       let amountCents = billing?.amountCents != null ? Number(billing.amountCents) : null;
-      // The isolated self-pay pilot uses its disclosed no-show policy, not the session price.
-      if (Number(appointment.agencyId) === 450 && billing?.settlementMode === 'self_pay_only') {
+      // Use the attendance terms in effect at booking for a missed counseling service.
+      if (useAttendanceFee) {
         const policy = await qaAttendancePolicy(appointment)
-          || (await resolvePolicyForAppointmentContext(appointment)).policy;
-        amountCents = Number(policy?.noShowFeeCents || 0);
+          || (await resolvePolicyForAppointmentContext({...appointment,clientId,policyAsOf:appointment.createdAt,payerType:'self_pay'})).policy;
+        amountCents = Number(policy?.noShowFeeCents ?? policy?.lateFeeCents ?? 0);
       }
       if (amountCents > 0) {
         results.paymentStatus = 'fee_pending';
         results.feeCents = amountCents;
-      } else if (Number(appointment.agencyId) === 450 && billing?.settlementMode === 'self_pay_only') {
+      } else if (useAttendanceFee) {
         results.paymentStatus = 'waived';
         results.feeCents = 0;
       }
@@ -208,7 +211,7 @@ export async function settleAppointmentOutcome(appointmentId, {
         : (billing?.settlementMode || 'self_pay'),
       responsiblePartyType: billing?.responsiblePartyType || 'client',
       responsibleClientId: clientId || billing?.responsibleClientId || null,
-      amountCents: (status === 'no_show' && Number(appointment.agencyId) === 450 && billing?.settlementMode === 'self_pay_only') || results.feeCents > 0
+      amountCents: (status === 'no_show' && useAttendanceFee && !packageEntitlementId && !results.practitionerPackage?.applied) || results.feeCents > 0
         ? results.feeCents
         : (billing?.amountCents ?? null),
       packageEntitlementId: packageEntitlementId || billing?.packageEntitlementId || null,
