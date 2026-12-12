@@ -1,6 +1,6 @@
 // Run against a disposable local MySQL socket. All employees, encounters and amounts are synthetic.
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import mysql from 'mysql2/promise';
 process.env.SKIP_DB_CONNECT = '1';
@@ -16,6 +16,9 @@ const {
   assertReviewed,
   serviceNoteStatus,
 } = await import('../src/services/auricwellPayrollReview.service.js');
+const {payrollPostServices}=await import('../src/services/payrollPostServices.service.js');
+const {encryptFamilyBilling}=await import('../src/services/familyBillingEncryption.service.js');
+process.env.FAMILY_BILLING_ENCRYPTION_KEY_BASE64=randomBytes(32).toString('base64');
 const socketPath = process.env.BILLING_TEST_MYSQL_SOCKET;
 assert(
   socketPath?.startsWith('/private/tmp/') || socketPath?.startsWith('/tmp/'),
@@ -106,7 +109,7 @@ try {
     INSERT INTO payroll_periods(id,agency_id,period_start,period_end,status) VALUES(50,2,'2026-11-21','2026-12-04','staged'),(51,2,'2026-12-05','2026-12-18','staged'),(60,6,'2026-11-21','2026-12-04','staged');
     INSERT INTO payroll_imports VALUES(30,2,50,NOW());
     INSERT INTO payroll_import_rows VALUES(303,2,50,30,90,'2026-12-02','90834',1,'FINALIZED',0,10);
-    INSERT INTO billing_client_profile_observations VALUES(2,30,10,203,'matched');`);
+    INSERT INTO billing_client_profile_observations(agency_id,payroll_import_id,source_row_number,client_id,match_status) VALUES(2,30,10,203,'matched');`);
   for (const [id, aid, date, status] of [
     [1, 2, '2026-11-30', 'scheduled'],
     [2, 2, '2026-12-01', 'completed'],
@@ -159,6 +162,39 @@ try {
   assert.equal(staged[0].finalizedUnits, 1);
   assert.equal(staged[0].auricwellPaidUnits, undefined);
   await assert.rejects(save(main, auto, 'pay', { units: 1 }), /skips this draft/);
+  await db.query('ALTER TABLE clinical_claims ADD claim_number VARCHAR(60), ADD payer_name VARCHAR(60), ADD destination_payer_id VARCHAR(60), ADD payer_sequence INT, ADD claim_lifecycle VARCHAR(32)');
+  await db.query(`ALTER TABLE clinical_sessions ADD claim_blocked_reason VARCHAR(150);
+    ALTER TABLE billing_client_profile_observations ADD observed_fields_payload JSON, ADD row_fingerprint VARCHAR(64);
+    CREATE TABLE family_receivables(id INT PRIMARY KEY,agency_id INT,client_id INT,source_key VARCHAR(100),status VARCHAR(16),amount_cents INT,source_type VARCHAR(32));
+    CREATE TABLE family_receivable_allocations(receivable_id INT,amount_cents INT,paid_cents INT);
+    CREATE TABLE client_billing_readiness(agency_id INT,client_id INT,coverage_mode VARCHAR(20));
+    ALTER TABLE clients ADD primary_insurer_name VARCHAR(80);
+    UPDATE clients SET primary_insurer_name='Self Pay' WHERE id=204;
+    INSERT INTO client_billing_readiness VALUES(2,204,'unknown');
+    CREATE TABLE client_billing_account_events(agency_id INT,client_id INT,id INT,action VARCHAR(40),created_at DATETIME);
+    CREATE TABLE appointment_billing(appointment_id INT,responsible_client_id INT,settlement_mode VARCHAR(20),amount_cents INT,payment_status VARCHAR(20));
+    INSERT INTO family_receivables VALUES(911,2,202,'2','open',6500,'clinical_self_pay');
+    INSERT INTO family_receivable_allocations VALUES(911,6500,1000);
+    UPDATE clinical_claims SET claim_number='SYN-A',payer_name='Synthetic Primary',payer_sequence=1 WHERE id=70;
+    UPDATE clinical_claims SET claim_number='SYN-B',payer_name='Synthetic Secondary',payer_sequence=2 WHERE id=71`);
+  await db.execute("UPDATE billing_client_profile_observations SET row_fingerprint='SYN',observed_fields_payload=? WHERE agency_id=2 AND source_row_number=10",
+    [encryptFamilyBilling({fields:{primaryPayer:'Synthetic Report Payer',reportedClaimNumber:'TN-SYN',explicitMemberId:'NEVER-DISPLAY'}},'billing-client-profile-observation:2:30:10:SYN')]);
+  const sourceReview=await read(main);
+  await db.execute('INSERT INTO payroll_summaries VALUES(50,2,90,0,?)',[JSON.stringify({__auricwellReview:sourceReceipts(sourceReview).get(90),__auricwellSourceImportId:30})]);
+  const preview=await payrollPostServices(main,90,true,deps);
+  assert.equal(preview.pinned,true);assert.equal(preview.receiptMatches,true);
+  const linked=preview.rows.filter(r=>r.sessionId===1);
+  assert.equal(linked.length,1);assert.equal(linked[0].source,'TherapyNotes');
+  assert.deepEqual(linked[0].claims.sort(),['Claim SYN-A · Synthetic Primary','Claim SYN-B · Synthetic Secondary (secondary)']);
+  assert(preview.rows.find(r=>r.sessionId===2).claims.some(c=>c.includes('Self-pay balance #911 · open · $55.00 outstanding')));
+  assert(preview.rows.find(r=>r.sessionId===4).claims.includes('Current self-pay setting · no posted service balance'));
+  assert(preview.rows.find(r=>r.importRow===10).claims.includes('TherapyNotes claim TN-SYN'));
+  assert(!JSON.stringify(preview).includes('NEVER-DISPLAY'));
+  const limited=await payrollPostServices(main,90,false,deps);
+  assert(limited.rows.every(r=>!r.claims.length));
+  assert.deepEqual((await payrollPostServices(main,123,true,deps)).rows,[]);
+  await db.execute('DELETE FROM payroll_summaries WHERE payroll_period_id=50');
+  console.log('PASS provider preview: run import, matched service counted once, primary and secondary claims, self-pay balance, protected import payer and limited role');
   const report = await payrollServiceReport(main, deps);
   assert.equal(report.details.filter((s) => s.sessionId === 1 && s.hasClaim).length, 1);
   assert.equal(report.details.find((s) => s.sessionId === 8).noteStatus, 'No note');
@@ -535,7 +571,7 @@ try {
   await assert.rejects(save(encounterPeriod, conflict, 'pay', { units: 1, confirmOneVisit: true }), /Hold the service/);
   await assert.rejects(save(encounterPeriod, conflict, 'defer', { confirmDistinct: false }), /held unpaid/);
   await db.query(insertImport + " VALUES(910,91,91,91,90,'2026-12-03','90834',1,'FINALIZED',0,910)");
-  await db.query("INSERT INTO billing_client_profile_observations VALUES(91,91,910,910,'matched')");
+  await db.query("INSERT INTO billing_client_profile_observations(agency_id,payroll_import_id,source_row_number,client_id,match_status) VALUES(91,91,910,910,'matched')");
   const duplicate = await encounter(encounterPeriod);
   assert.equal(duplicate.needsBillingLink,true);
   await assert.rejects(save(encounterPeriod, duplicate, 'defer'), /Link the matching session/);
