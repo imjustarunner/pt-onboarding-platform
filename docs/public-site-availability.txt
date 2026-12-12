@@ -1,0 +1,151 @@
+PUBLIC WEBSITE AVAILABILITY — IMPLEMENTATION AND RELEASE CONTRACT
+
+Purpose
+Catch public pages that return HTTP 200 while their actual application files,
+API content or rendering fail. Covers marketing sites, public employer careers
+pages on Plotline and public agency/provider pages on AuricWell. This is an
+implementation handoff; production repair and activation belong to the owner's
+separate release coordinator.
+
+Incident evidence (December 11, 2026 / America/Denver)
+The public www.itsco.health careers/home HTML named main-Bye3Otao.js and
+index-V_DPHHy1.js while the current application named main-JQI6i9HN.js and
+index-BC5dIPHy.js. The old careers/support/editor module names returned 404,
+matching the supplied screenshot; their current replacements returned 200.
+Even a new query-string page read returned the older public shell. Later reads
+also found public version metadata behind the backend during another release.
+Version IDs and checkpoints must therefore be recorded at the actual retest time.
+This chat did not change serving revisions, caches, routing, or production data.
+
+Files and safeguards
+- frontend/scripts/verify-built-assets.mjs now runs at the END of the normal
+  frontend build, after all public site generators. It rejects missing local
+  JS/CSS references in every generated HTML file and missing lazy-module/CSS
+  references in hashed Vite chunks. Public SPA HTML must name the same main
+  entry as index.html even when older files are retained. An empty build cannot
+  pass. It does not change or repair clinical/backend data.
+- Generated public SPA HTML and public version manifests use no-store,
+  no-cache, must-revalidate. Static legal documents keep their existing policy.
+  These headers prevent future storage; they do not retroactively invalidate
+  an already cached response or repair stale files inside a serving image.
+- scripts/public-sites/catalog.mjs derives product pages from the actual public
+  page registries and includes known agency sites and hosted tenant surfaces.
+  tenantSurfaces lists published customer directories/careers. New customer
+  public pages MUST enter this watchlist before publication. The current list
+  is not an automatic private-tenant database export.
+- export.mjs writes PUBLIC-URLS.txt/JSON. export-live.mjs adds current published
+  jobs and providers through public APIs. Provider discovery uses the existing
+  view=directory read, avoiding unnecessary appointment-availability work.
+- monitor.mjs checks HTML status/type, same-origin script/style availability,
+  paired frontend/backend readiness on the three main app hosts and, with
+  --browser, actual visible page rendering, failed app resources, startup API
+  failures, and uncaught runtime errors. Public job/provider links and records
+  can be discovered with --discover, including button-based cards.
+- Browser contexts are new and anonymous. Form writes and all other non-GET/
+  HEAD/OPTIONS requests are aborted. Service workers and WebSockets are blocked.
+  No account, login, application identity, booking, application submission,
+  client record or clinical signature is used. Reports retain public URLs and
+  bounded failure metadata, not page bodies, input values or credentials.
+- A timed-out/incomplete scan is not a PASS. Dynamic-discovery failures remain
+  failures. The runner bounds discovery and execution time; report timestamps
+  matter. HTTP-only passes are not claimed as interaction acceptance.
+
+Release-blocking public-page gates
+1. Reconcile the feature with actual current main and the serving application.
+   Do not deploy this branch alone if that would remove other released work.
+2. Run the normal complete frontend build. Do not bypass the new asset verifier
+   by reusing unverified partial output or copying a new index into old public
+   HTML. Reuse build output only when source and all runtime inputs match.
+3. Validate the candidate's generated host configs with the real Nginx binary.
+   Run public HTTP/file checks and browser checks for every published tenant
+   careers/provider entry and affected public site. Stage checks must exercise
+   the correct hostname routing. Version endpoint equality is insufficient.
+4. Check older open-page compatibility before promotion. A browser or CDN can
+   still hold a previous HTML/entry bundle. Retain previously advertised hashed
+   files for the supported cache/session window, or use the established bounded
+   update flow before removing them. No old-hash-to-new-code substitution and
+   no endless automatic reload loop. This branch does not provision an asset
+   archive or define an unlimited older-client support window; the coordinator
+   must verify the concrete retention/cache-clearing condition.
+5. For the present incident, compare actual origin public HTML with the current
+   packaged root/modules. If the origin artifact is mixed, rebuild/repair it
+   before promotion. If only the edge copy is stale, invalidate the precise
+   affected host/page cache paths through the established operational process.
+   Do not blindly roll back clinical/billing state to repair a website cache.
+6. After promotion, rerun fresh anonymous checks on real public domains, not only
+   preview URLs. Retain initial failures and distinguish observations by build.
+   Confirm jobs/profiles and an actual useful empty state where appropriate.
+7. Include all public/customer origins in release evidence. A new employer or
+   practice cannot be considered publicly launched until its entry, published
+   record URLs and browser checks are in the monitor registry and passing.
+   Private, signed, invitation/token and authenticated routes require separate
+   approved QA fixtures; they are deliberately not crawled anonymously.
+
+Commands (use existing dependencies, no postinstall build duplication)
+ node --test frontend/scripts/verify-built-assets.test.mjs scripts/public-sites/monitor.test.mjs
+ node scripts/public-sites/export.mjs <output-directory>
+ node scripts/public-sites/export-live.mjs <output-directory>
+ node scripts/public-sites/monitor.mjs --scope critical --browser --out <output-directory>
+ node scripts/public-sites/monitor.mjs --scope all --browser --discover --out <output-directory>
+ node scripts/public-sites/browser-fixtures.mjs
+
+The local fixture browser can use PUBLIC_MONITOR_CHROME_PATH for an existing
+Chrome executable. The fixture test intercepts every response and proves that
+an HTTP 200 page with a lazy-module 404 fails, while attempted writes are blocked.
+The real monitor never opens a personal browser profile. CI installs only root
+Playwright dependencies, without frontend postinstall or deployment steps.
+
+Alert activation — release coordinator, not performed here
+Requested recipient: admin@plottwistco.com.
+The read-only Monitoring API lookup found no existing email channel for it.
+The workflow is disabled until PUBLIC_SITE_MONITOR_ENABLED is set to true.
+It has no production software deployment or database operation.
+
+Prepared native Google Cloud Monitoring configuration:
+ scripts/public-sites/email-channel.json
+ scripts/public-sites/alert-policy.template.json
+ scripts/public-sites/heartbeat-metric.json
+ scripts/public-sites/heartbeat-policy.template.json
+
+Use the established project (currently ptonboard-dev) and a scoped GitHub
+Workload Identity service account with only log-writing access. Do not copy a
+human application session or use a deployment credential just for monitoring.
+Create/reuse the email channel through native Monitoring, and replace PROJECT_ID
+and CHANNEL_ID in the two policies and metric. Verify the channel if required.
+Create the log-based failure alert plus the heartbeat metric/absence alert.
+The latter alerts if the checker stops reporting for two hours; silence is not
+health. Keep only the requested email audience. Inspect quota/cost before
+activation; no paid service or identity was provisioned by this implementation.
+
+Set repository variables through the designated release workflow:
+ PUBLIC_SITE_MONITOR_PROJECT
+ PUBLIC_SITE_MONITOR_WORKLOAD_IDENTITY_PROVIDER
+ PUBLIC_SITE_MONITOR_SERVICE_ACCOUNT
+ PUBLIC_SITE_MONITOR_ENABLED=true (last, after configuration/verification)
+
+The workflow runs critical entries every 15 minutes and a full discovery/render
+sweep daily at 09:00 UTC. It retries failures once after 30 seconds and preserves
+both attempt reports. Full sweeps do not block the critical lane. It writes only
+bounded status/public URLs to public-site-availability in Cloud Logging. Native
+Monitoring owns the email transport; no agency SMTP alias or ad hoc sender is
+used. Failure email is rate-limited to once per hour. Monitor configuration,
+runner/auth failures and heartbeat silence need their own operational response.
+
+After configuration, perform one clearly labeled test alert to the approved
+admin mailbox and verify actual receipt, then verify a passing and failing
+public-page check. Do not claim email delivery from a submitted log event alone.
+A log incident auto-closing is not evidence that the page was repaired.
+
+Known validation limits
+Unit tests, generated-config fixture checks and isolated browser fixtures are
+retained in the task evidence directory. Live reads are read-only observations,
+not deployments or comprehensive feature acceptance. No full application build,
+Docker/Nginx runtime execution, alert policy/channel creation, Workload Identity
+setup, scheduled job activation or real email delivery was performed here.
+The separate release chat must perform those activation and combined-source
+checks and preserve prior production workers, data and compatibility.
+
+Primary references
+https://docs.cloud.google.com/cdn/docs/caching
+https://docs.cloud.google.com/logging/docs/alerting/log-based-alerts
+https://docs.cloud.google.com/monitoring/alerts/using-channels-api
