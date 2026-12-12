@@ -140,7 +140,6 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const clientUploadDDL=await readFile(new URL('../../../../database/migrations/127_bulk_client_upload_foundation.sql',import.meta.url),'utf8');
   await state.pool.query(clientUploadDDL.match(/CREATE TABLE IF NOT EXISTS paperwork_statuses[\s\S]*?;/)[0]);
   await state.pool.query(clientUploadDDL.match(/CREATE TABLE IF NOT EXISTS insurance_types[\s\S]*?;/)[0]);
-  await state.pool.query('ALTER TABLE clients ADD insurance_type_id INT NULL REFERENCES insurance_types(id)');
   await state.pool.query(await readFile(new URL('../../../../database/migrations/273_create_client_paperwork_items.sql',import.meta.url),'utf8'));
   for(const file of ['540_client_school_staff_roi_access.sql','542_client_school_staff_roi_access_add_docs_level.sql','549_client_school_staff_roi_access_add_limited_level.sql'])
    await state.pool.query(await readFile(new URL('../../../../database/migrations/'+file,import.meta.url),'utf8'));

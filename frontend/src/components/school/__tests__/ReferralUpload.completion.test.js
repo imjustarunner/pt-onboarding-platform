@@ -7,7 +7,7 @@ it('clearly requires attachment to the existing chart without creating another c
  expect(w.text()).toContain('Click Attach packet to this client');
  expect(w.text()).not.toContain('Submit Client');
  api.post.mockResolvedValue({data:{client:{id:2456},attachedExisting:true}});
- await w.findAll('button').find(b=>b.text()==='Attach packet to this client').trigger('click');await flushPromises();
+ await w.findAll('button').find(b=>b.text()==='Attach packet to existing client').trigger('click');await flushPromises();
  expect(api.post).toHaveBeenLastCalledWith('/organizations/qa-school/upload-referral/93/submit',expect.objectContaining({existingClientId:2456,reviewOnly:false}));
  expect(w.emitted('submitted')).toHaveLength(1);w.unmount();
 });
