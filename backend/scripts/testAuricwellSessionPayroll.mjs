@@ -83,7 +83,7 @@ try {
     CREATE TABLE clinical_note_revision_heads(clinical_note_id INT,agency_id INT,effective_revision_id INT,pending_revision_id INT);
     CREATE TABLE clinical_note_revisions(id INT,agency_id INT,requires_supervisor_cosign INT,snapshot_json JSON);
     CREATE TABLE clinical_note_revision_approvals(agency_id INT,revision_id INT,approved_at DATETIME);
-    CREATE TABLE clinical_notes(id INT PRIMARY KEY,agency_id INT,client_id INT,clinical_session_id INT,provider_signed_at DATETIME,supervisor_cosigned_at DATETIME,provider_signed_by_user_id INT,covering_rendered_by_user_id INT,created_by_user_id INT,note_type VARCHAR(32),metadata_json JSON,note_payload TEXT,is_deleted INT DEFAULT 0);
+    CREATE TABLE clinical_notes(id INT PRIMARY KEY,agency_id INT,client_id INT,clinical_session_id INT,provider_signed_at DATETIME,supervisor_cosigned_at DATETIME,provider_signed_by_user_id INT,covering_rendered_by_user_id INT,created_by_user_id INT,note_type VARCHAR(32),metadata_json JSON,note_payload TEXT,is_billable TINYINT DEFAULT 1,is_deleted INT DEFAULT 0);
     CREATE TABLE clinical_note_drafts(id INT PRIMARY KEY,agency_id INT,user_id INT,client_id INT,clinical_session_id INT,office_event_id INT,service_code VARCHAR(32),date_of_service DATE,archived_at DATETIME,input_text TEXT,output_json TEXT);
     CREATE TABLE appointments(id INT,agency_id INT,status VARCHAR(32));
     CREATE TABLE clinical_work_archives(id INT,restored_at DATETIME,archived_at DATETIME);
@@ -491,6 +491,76 @@ try {
   console.log(
     'PASS policy receipts, 43-minute supplemental preview, no note and cosign on stub, pinned posted import and no repeated quantity',
   );
+  const encounterPeriod = { ...main, id: 91, agency_id: 91 };
+  const followingPeriod = { ...next, id: 92, agency_id: 91 };
+  await db.query(`INSERT INTO agencies VALUES(91,'itsco');
+    INSERT INTO user_agencies VALUES(91,90);
+    INSERT INTO payroll_periods(id,agency_id,period_start,period_end,status) VALUES
+      (91,91,'2026-11-21','2026-12-04','staged'),(92,91,'2026-12-05','2026-12-18','staged');
+    INSERT INTO payroll_imports VALUES(91,91,91,NOW()),(92,91,92,NOW());
+    INSERT INTO clients(id,agency_id,initials) VALUES(910,91,'TeQa');
+    INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,scheduled_start_at,source_timezone,service_code)
+      VALUES(910,91,910,90,'2026-12-03 17:00:00','America/Denver','90834');
+    INSERT INTO payroll_stage_carryovers VALUES(91,91,90,'90834',8,NOW());
+    INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id,provider_signed_at,provider_signed_by_user_id,note_type,metadata_json)
+      VALUES(910,91,910,910,NOW(),90,'PROGRESS_NOTE',JSON_OBJECT('requiresSupervisorCosign',false,'dateOfService','2026-12-03','serviceCode','90834')),
+            (911,91,910,910,NOW(),90,'PROGRESS_NOTE',JSON_OBJECT('requiresSupervisorCosign',false,'dateOfService','2026-12-03','serviceCode','90834'))`);
+  const encounter = async p => (await read(p)).items.find(r => r.sessionId === 910);
+  await db.query('UPDATE clinical_notes SET is_billable=0 WHERE id=910');
+  const nonbillable = await encounter(encounterPeriod);
+  assert.equal(nonbillable.noteReview.canVerifyOneVisit, false);
+  await assert.rejects(save(encounterPeriod, nonbillable, 'pay', { units: 1, confirmOneVisit: true }), /Hold the service/);
+  await db.query('UPDATE clinical_notes SET is_billable=1 WHERE id=910');
+  const flagged = await encounter(encounterPeriod);
+  assert.equal(flagged.needsAttention, true);
+  assert.equal(flagged.decision, null);
+  assert.equal(flagged.canHoldForReview, true);
+  assert.equal(flagged.noteReview.canVerifyOneVisit, true);
+  assert.equal(Number(flagged.otherPay[0].quantity), 8);
+  await assert.rejects(save(encounterPeriod, flagged, 'pay', { units: 1 }), /all listed notes/);
+  await assert.rejects(save(encounterPeriod, flagged, 'pay', { units: 2, confirmOneVisit: true }), /one payroll unit/);
+  await save(encounterPeriod, flagged, 'pay', { units: 1, confirmOneVisit: true });
+  const verified = await encounter(encounterPeriod);
+  assert.equal(verified.units, 1);
+  assert.equal(verified.needsAttention, false);
+  assert.deepEqual(verified.serviceContext.verifiedNoteIds, [910,911]);
+
+  // Only the other note qualifies the session by date, but this sibling must still prevent paying it.
+  await db.query("UPDATE clinical_sessions SET scheduled_start_at='2026-11-25 17:00:00' WHERE id=910");
+  await db.query("UPDATE clinical_notes SET metadata_json=JSON_SET(metadata_json,'$.serviceCode','90837','$.dateOfService','2026-12-05') WHERE id=910");
+  await assert.rejects(save(encounterPeriod, verified, 'pay', { units: 1, confirmOneVisit: true }), /changed/);
+  const conflict = await encounter(encounterPeriod);
+  assert.equal(conflict.noteReview.canVerifyOneVisit, false);
+  assert.equal(conflict.needsAttention, true);
+  await assert.rejects(save(encounterPeriod, conflict, 'pay', { units: 1, confirmOneVisit: true }), /Hold the service/);
+  await assert.rejects(save(encounterPeriod, conflict, 'defer', { confirmDistinct: false }), /held unpaid/);
+  await db.query(insertImport + " VALUES(910,91,91,91,90,'2026-12-03','90834',1,'FINALIZED',0,910)");
+  await db.query("INSERT INTO billing_client_profile_observations VALUES(91,91,910,910,'matched')");
+  const duplicate = await encounter(encounterPeriod);
+  assert.equal(duplicate.needsBillingLink,true);
+  await assert.rejects(save(encounterPeriod, duplicate, 'defer'), /Link the matching session/);
+  await db.query('DELETE FROM payroll_import_rows WHERE id=910');
+  await save(encounterPeriod, conflict, 'defer');
+  const held = await read(encounterPeriod);
+  assert.equal(held.items[0].needsAttention, false);
+  assert.equal(held.items[0].serviceContext.payrollHoldReason, 'service_review');
+  assert.equal(sourceStubLines(held.items,91,{})[0].units, 0);
+  assert.equal((await supplementalServiceReport(encounterPeriod,deps)).rows[0].outcome,'Held unpaid');
+  await runFixture(encounterPeriod, held);
+  await postWithSourceReview(encounterPeriod,700,deps);
+  const allocationCount = async () => Number((await db.query('SELECT COUNT(*) AS n FROM payroll_session_allocations WHERE agency_id=91 AND clinical_session_id=910'))[0][0].n);
+  assert.equal(await allocationCount(),0);
+  // Once the source is resolved, the earlier financial hold still requires manual review.
+  await db.query("UPDATE clinical_notes SET is_deleted=1 WHERE id=910");
+  const carried = await encounter(followingPeriod);
+  assert.equal(carried.heldForReviewSincePeriod,91);
+  assert.equal(carried.decision,null);
+  assert.equal(carried.needsAttention,true);
+  await save(followingPeriod,carried,'pay',{units:1});
+  await runFixture(followingPeriod,await read(followingPeriod));
+  await postWithSourceReview(followingPeriod,700,deps);
+  assert.equal(await allocationCount(),1);
+  console.log('PASS finalized multi-note encounter, eight-unit carryover, explicit one-visit review, stale/conflicting evidence, unpaid hold through posting and later single allocation');
   await db.query('DROP TABLE clinical_claim_sessions');
   const primaryOnly = await payrollServiceReport(main, deps);
   assert.equal(primaryOnly.groupLinksAvailable, false);
