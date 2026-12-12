@@ -103,6 +103,7 @@ export function buildNoteAidQuery(ctx = {}) {
   if (noteType) query.noteType = noteType;
   if (templateVersion) query.templateVersion = templateVersion;
   if (launchIntent) query.launchIntent = launchIntent;
+  if (launchIntent === 'cosign' && cleanId(ctx.treatmentPlanId)) query.treatmentPlanId = String(cleanId(ctx.treatmentPlanId));
   if (launchIntent === 'cosign' && ctx.quickSignRequested === true) query.quickSign = '1';
   if (noteAid) query.noteAid = noteAid;
 

@@ -152,8 +152,14 @@
           :office-event-id="sessionOfficeEventId || bookingContext.officeEventId || null"
           :date-of-service="dateOfService || ''" :read-only="!!(chartNoteReadOnly || signedNoteViewerId)"
           @blocked="appointmentAlertBlocked = $event" />
+        <section v-if="supervisorReviewItem?.treatmentPlanId" class="na-supervisor-review">
+          <button type="button" class="na-btn-outline" @click="closeSupervisorReview">Back to my work</button>
+          <SupervisionDocumentationPanel :key="supervisorReviewItem.id" mode="queue" :agency-id="supervisorReviewItem.agencyId"
+            :provider-id="supervisorReviewItem.providerId" :initial-plan-id="supervisorReviewItem.treatmentPlanId"
+            @plan-reviewed="closeSupervisorReview(); loadCosignQueue()" />
+        </section>
         <ClinicalNoteSupervisorReview
-          v-if="supervisorReviewItem"
+          v-else-if="supervisorReviewItem"
           :key="`${supervisorReviewItem.agencyId}-${supervisorReviewItem.clinicalNoteId}`"
           :note-id="supervisorReviewItem.clinicalNoteId"
           :revision-id="supervisorReviewItem.clinicalRevisionId || null"
@@ -1578,6 +1584,7 @@
                   : 'Complete the required clinical assessment above before signing'
               }}
             </label>
+            <IntakeEventWarning v-model="intakeUnknownAcknowledged" :codes="intakeUnknownCodes" can-focus @enter="focusDiagnosisEventMonth" />
             <label class="na-sign-check">
               <input v-model="attestAccurateAndComplete" type="checkbox" />
               I reviewed every section of this final note and approve it as accurate and complete.
@@ -1847,6 +1854,7 @@ import { clinicalReturnPath } from '../../utils/clinicalWorkspace';
 import {clinicalClientPresent,clinicalServiceRequirements,clinicalLocationIssues,isDocumentedLocation} from '../../utils/clinicalEncounterRequirements.js';
 import {encounterConsentStatement,progressContextSections} from '../../utils/narrivaProgressContext.js';
 import { THERAPY_NOTES_QUICK_COPY_TITLE, therapyNotesQuickGeneratorPath } from '../../config/therapyNotesQuickGenerator.js';
+import SupervisionDocumentationPanel from '../../components/supervision/SupervisionDocumentationPanel.vue';
 import ClinicalNoteSupervisorReview from '../../components/clinical/ClinicalNoteSupervisorReview.vue';
 import ClientAlertDialog from '../../components/clients/ClientAlertDialog.vue';
 import ClinicalNoteReviewRequests from '../../components/clinical/ClinicalNoteReviewRequests.vue';
@@ -1869,7 +1877,9 @@ import { createClinicalDraftRecovery } from '../../utils/clinicalDraftRecovery.j
 import { DURATION_PRESETS, durationLabel, projectedDurationMonths, setObjectiveCompletionTime } from '../../utils/treatmentPlanDuration';
 import NarrivaSourceComparison from '../../components/clinical/NarrivaSourceComparison.vue';
 import { narrivaIdentifierMatches } from '../../utils/narrivaIdentifierMatches.js';
-import { diagnosesMissingEventMonth, intakeSection, intakeDiagnoses, intakeAssessments, mergeGeneratedAssessment, generatedTreatmentPlan, intakeSectionsForRecord } from '../../utils/noteAidIntakeIntegration';
+import IntakeEventWarning from '../../components/clinical/IntakeEventWarning.vue';
+import {unknownIntakeEventCodes} from '../../utils/intakeEventAcknowledgment.js';
+import { diagnosisEventMonth, diagnosesMissingEventMonth, intakeSection, intakeDiagnoses, intakeAssessments, mergeGeneratedAssessment, generatedTreatmentPlan, intakeSectionsForRecord } from '../../utils/noteAidIntakeIntegration';
 import { splitTreatmentPlanSections } from '../../utils/treatmentPlanSections.js';
 import { DEFAULT_RENEWAL_POLICY, treatmentPlanRenewalStatus } from '../../utils/treatmentPlanRenewal.js';
 import TerminationTreatmentHistory from '../../components/clinical/TerminationTreatmentHistory.vue';
@@ -3721,8 +3731,12 @@ const structuredChartDiagnoses = computed(() => {
 });
 const canRecordProgressEventMonth = computed(() => isProgressAid.value && !!effectiveClientId.value
   && !chartNoteReadOnly.value && !signedNoteViewerId.value);
+const intakeUnknownAcknowledged = ref(false);
+const intakeUnknownCodes = computed(() => isIntakeOutput.value ? unknownIntakeEventCodes(structuredChartDiagnoses.value) : []);
+const unresolvedEventMonths = computed(() => diagnosesMissingEventMonth(structuredChartDiagnoses.value,dateOfService.value)
+  .filter(row => !(isIntakeOutput.value && intakeUnknownAcknowledged.value && !diagnosisEventMonth(row))));
 const missingDiagnosisEventMonth = computed(() => (isIntakeOutput.value || canRecordProgressEventMonth.value)
-  && diagnosesMissingEventMonth(structuredChartDiagnoses.value, dateOfService.value).length > 0);
+  && unresolvedEventMonths.value.length > 0);
 function updateNoteDiagnosisFields(rows) {
   if (isIntakeOutput.value) return updateIntakeDiagnoses(rows);
   if (!canRecordProgressEventMonth.value) return;
@@ -3905,7 +3919,7 @@ const noteSigningIssues = computed(() => {
   if (isIntakeOutput.value) intakeDiagnosisRecommendations.value.forEach((row,index)=>{
     if(!String(row.justification || '').trim()) add('intake_justification',`${row.icd10_code || row.code || `Diagnosis ${index+1}`}: add the clinical justification.`,'Diagnoses','justification',{icd10Code:row.icd10_code || row.code,diagnosisIndex:index});
   });
-  if (missingDiagnosisEventMonth.value) diagnosesMissingEventMonth(structuredChartDiagnoses.value,dateOfService.value).forEach(row=>add('event_month',`${row.icd10_code || row.code}: enter the precipitating event month and year.`,'Diagnoses','stressorEventMonth',{icd10Code:row.icd10_code || row.code}));
+  if (missingDiagnosisEventMonth.value) unresolvedEventMonths.value.forEach(row=>add('event_month',`${row.icd10_code || row.code}: enter the precipitating event month and year.`,'Diagnoses','stressorEventMonth',{icd10Code:row.icd10_code || row.code}));
   if (!isClientChartAid.value && !isReviewOnlyAid.value && !isTreatmentSummaryAid.value && actualServiceCode.value) {
     issues.push(...clinicalLocationIssues({ ...sessionLocationModel.value, clientPresent: sessionClientPresent.value }));
   }
@@ -8947,6 +8961,7 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
           {
             agencyId: Number(noteAidAgencyId.value || currentAgencyId.value || 0),
             signingToken: createdNote?.signingToken,
+            acknowledgedEventMonths: intakeUnknownAcknowledged.value ? intakeUnknownCodes.value : [],
             confirmDiagnosisUpdate: isProgressAid.value && progressDiagnosisChange.value?.publish===true,
             accurateAndComplete: true,
             ...(planExceptionAccepted.value ? { acknowledgePlanException: true } : {}),
@@ -10190,12 +10205,12 @@ async function loadCosignQueue() {
   cosignQueueLoading.value = true;
   cosignQueueError.value = '';
   try {
-    const { data } = await api.get('/me/notes-to-sign', { skipGlobalLoading: true });
+    const { data } = await api.get('/me/notes-to-sign', { params:{includePlans:true}, skipGlobalLoading: true });
     if (seq !== cosignQueueLoadSeq) return;
     const notes = Array.isArray(data?.notes) ? data.notes : [];
     if (data?.isSupervisor != null) canSuperviseCosign.value = !!data.isSupervisor;
     else if (notes.length) canSuperviseCosign.value = true;
-    cosignQueueItems.value = normalizeCosignQueueItems(notes);
+    cosignQueueItems.value = [...normalizeCosignQueueItems(notes), ...(data?.plans || [])];
   } catch (e) {
     if (seq === cosignQueueLoadSeq) cosignQueueError.value = e.response?.data?.error?.message || 'Could not refresh notes to cosign. Refresh to retry.';
   } finally {
@@ -10223,7 +10238,7 @@ async function activateNoteReviewItem(item) {
 }
 
 function activateCosignQueueItem(item, { fullPage = false } = {}) {
-  if (!item?.clinicalNoteId || !item.agencyId) return;
+  if ((!item?.clinicalNoteId && !item?.treatmentPlanId) || !item.agencyId) return;
   supervisorReviewSelectionSeq++;
   clientHydrateSeq++;
   activeCosignQueueId.value = item.id;
@@ -10243,7 +10258,7 @@ function closeSupervisorReview() {
   activeCosignQueueId.value = null;
   if (String(route.query?.launchIntent || '') === 'cosign') {
     const query = { ...route.query };
-    for (const key of ['noteId', 'clinicalNoteId', 'clinical_note_id', 'launchIntent']) delete query[key];
+    for (const key of ['noteId', 'clinicalNoteId', 'clinical_note_id', 'launchIntent', 'treatmentPlanId']) delete query[key];
     router.replace({ query }).catch(() => {});
   }
 }
@@ -10389,6 +10404,24 @@ async function activateWorkQueueItem(item, { navigationApproval = null } = {}) {
       sidebarTab.value = DOC_STATUS.SIGNED;
       activeWorkQueueItemId.value = item.id;
       await openSignedClinicalNote(existingSignedId, { agencyId: item.agencyId, preserveWorkQueueId: item.id });
+    } finally { endWorkspaceHydration(); }
+    return;
+  }
+  if (item.sourceIntakeNoteId) {
+    beginWorkspaceHydration();
+    try {
+      resetNewNoteWorkspace();
+      collapseSidebarsForNote();
+      showAidPicker.value = false;
+      showProgressSessionPicker.value = false;
+      activeWorkQueueItemId.value = item.id;
+      sidebarTab.value = incomingStatus;
+      selectedQueueAgencyId.value = Number(item.agencyId);
+      selectedClientId.value = Number(item.clientId);
+      selectedClient.value = { id: Number(item.clientId), agency_id: Number(item.agencyId), full_name: item.clientName };
+      dateOfService.value = toWorkQueueDateOnly(item.date) || '';
+      await syncWorkQueueRouteQuery(item);
+      if (activationRequest === workQueueActivateSeq && !item.treatmentPlanPrepared) await openIntakePlanWork(item);
     } finally { endWorkspaceHydration(); }
     return;
   }
@@ -10600,14 +10633,6 @@ async function activateWorkQueueItem(item, { navigationApproval = null } = {}) {
       resetClientClinicalContext();
       initials.value = deriveInitialsFromNameSafe(item.clientName || item.initials);
     }
-  }
-
-  if (item.sourceIntakeNoteId) {
-    await router.replace({ query: { ...route.query, workQueueId: item.id } });
-    if (seq !== workQueueActivateSeq) return;
-    selectedAidId.value = '';
-    if (!item.treatmentPlanPrepared) await openIntakePlanWork(item);
-    return;
   }
 
   if (item.noteKind === 'intake') {
@@ -10941,6 +10966,10 @@ function syncWorkQueueRouteQuery(item) {
   } else {
     delete nextQuery.clientId;
     delete nextQuery.client_id;
+  }
+  if (item?.sourceIntakeNoteId) {
+    nextQuery.workQueueId = item.id;
+    return router.replace({ query: nextQuery }).catch(() => {});
   }
   if (item?.draftId && !resolveSignedClinicalNoteId(item)) nextQuery.draftId = String(item.draftId);
   if (item?.officeEventId) nextQuery.officeEventId = String(item.officeEventId);
@@ -12203,6 +12232,14 @@ async function openWorkspaceRouteSelection({ navigationApproval = null } = {}) {
   if (navigationApproval) navigationApproval = workspaceRouteApproval(route.fullPath);
   const launchIntent = String(route.query?.launchIntent || route.query?.launch_intent || '').trim().toLowerCase();
   const launchAid = String(route.query?.noteAid || route.query?.note_aid || '').trim();
+  if (launchIntent === 'cosign' && Number(route.query?.treatmentPlanId)) {
+    await loadCosignQueue();
+    if (!isCurrentSelection()) return;
+    const pending = cosignQueueItems.value.find(item => Number(item.treatmentPlanId) === Number(route.query.treatmentPlanId) && Number(item.agencyId) === qAgency);
+    if (pending) activateCosignQueueItem(pending, {fullPage:true});
+    else approvalError.value = 'This treatment plan is no longer awaiting your review.';
+    return;
+  }
   if (launchIntent === 'update_treatment_plan' || (!route.query?.workQueueId && launchAid === 'psychotherapy_plan')) {
     await openRoutedTreatmentPlan();
     return;
@@ -12447,6 +12484,8 @@ onMounted(() => {
   });
 });
 
+watch(() => JSON.stringify([effectiveClientId.value,activeWorkQueueItemId.value,sessionClinicalSessionId.value,dateOfService.value,intakeDiagnosisFingerprint.value]),
+  () => { intakeUnknownAcknowledged.value=false; }, {flush:'sync'});
 onBeforeUnmount(() => {
   workspaceDisposed = true;
   recoveryMounted = false; recoveryCaptureSequence++; recoveryLoadSequence++;

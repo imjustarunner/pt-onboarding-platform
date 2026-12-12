@@ -495,6 +495,21 @@ export const getTreatmentPlanById = async (req, res, next) => {
         const { providerApproved, providerSignedAt, supervisorRequired, supervisorUserId, changesRequested } = await getTreatmentPlanApproval(plan);
         Object.assign(plan, { providerApproved, providerSignedAt, supervisorRequired, supervisorUserId, changesRequested });
         plan.chartDraft=await readChartRecord({agencyId,clientId},`plan_edit_${planId}`,0);
+        const source = plan.recordsImportSource;
+        if (source?.text && !plan.providerApproved && !source.parsed?.dateReview) {
+          const {parseTreatmentPlanText} = await import('../services/treatmentPlanImport.service.js');
+          const parsed = parseTreatmentPlanText(source.text, {preserveGrouping:true});
+          source.parsed = {...source.parsed, dateReview:parsed.dateReview, effectiveDate:parsed.effectiveDate};
+          if (!plan.chartDraft.value) {
+            for (const goal of plan.goals || []) {
+              const original = parsed.goals.find(item => item.goalText === goal.goal_text);
+              for (const obj of goal.objectives || []) {
+                const matches = original?.objectives.filter(item => item.objectiveText === obj.objective_text);
+                if (!obj.projected_completion && matches?.length === 1) obj.projected_completion = matches[0].projectedCompletion || null;
+              }
+            }
+          }
+        }
         if (plan.recordsImportSource && !plan.providerApproved && !plan.chartDraft.value) {
           const { applyImportedPlanRatingReview } = await import('../services/clientClinicalRecordsImport.service.js');
           applyImportedPlanRatingReview(plan, plan.recordsImportSource);
@@ -588,6 +603,7 @@ async function saveTreatmentPlanRequest(req,res,next) {
     const finalizeRequested = req.body.finalize === true || req.body.finalize === 1
       || requestedStatus === 'active' || requestedStatus === 'final';
     const chartDraftPlanId = req.body.narrivaChartDraft===true ? parseIntValue(req.body.chartDraftPlanId) : null;
+    let importedChartDraft = false;
     if (req.body.narrivaChartDraft===true) {
       if (!chartDraftPlanId || !finalizeRequested) return res.status(400).json({error:{message:'Open the saved draft before preparing this version for review.'}});
       const sourcePlan = await verifyNarrivaPlanEditor(req,agencyId,clientId,chartDraftPlanId);
@@ -600,9 +616,10 @@ async function saveTreatmentPlanRequest(req,res,next) {
       if (sessionId || req.body.officeEventId || req.body.clinicalNoteId) {
         return res.status(400).json({error:{message:'A chart treatment plan draft is prepared without a billing or appointment link.'}});
       }
+      importedChartDraft = String(sourcePlan.source_tool_id || '').startsWith('client_records_import:');
       const normalized = normalizeNarrivaPlanDraft(saved.value, {
         finalize: true,
-        importedReview: String(sourcePlan.source_tool_id || '').startsWith('client_records_import:')
+        importedReview: importedChartDraft
       });
       const primary=normalized.diagnoses.find(d=>d.isPrimary) || normalized.diagnoses[0];
       Object.assign(req.body, normalized,{sourceToolId:'narriva_chart_plan',primaryDiagnosisId:null,
@@ -627,6 +644,19 @@ async function saveTreatmentPlanRequest(req,res,next) {
       const { clientAccess } = await import('../services/safetyPlans/access.js');
       const client = await clientAccess(req.user, clientId, {write: !['admin','super_admin'].includes(req.user.role)});
       if (Number(client.agency_id) !== agencyId) return res.status(403).json({error:{message:'Client not found in this agency.'}});
+    }
+    if (finalizeRequested && (sourceDraftPlanId || importedChartDraft)) {
+      const {readChartRecord} = await import('../services/clientChartRecordRead.service.js');
+      const source = await readChartRecord({agencyId,clientId}, 'plan_source_' + (chartDraftPlanId || sourceDraftPlanId), 0);
+      if (source.value?.text) {
+        const {parseTreatmentPlanText} = await import('../services/treatmentPlanImport.service.js');
+        const {dateReview} = parseTreatmentPlanText(source.value.text, {preserveGrouping:true});
+        const targets = (req.body.goals || []).flatMap(goal=>goal.objectives || []);
+        const unresolved = dateReview.objectiveConflicts.some(conflict => targets.some(obj =>
+          obj.objectiveText === conflict.objectiveText && (!obj.projectedCompletion || obj.projectedCompletion < req.body.effectiveDate)));
+        if (unresolved || (dateReview.warnings.length && (!req.body.effectiveDate || req.body.reviewedSourceEffectiveDate !== req.body.effectiveDate)))
+          return res.status(422).json({error:{message:'Review the conflicting source dates and confirm the effective date and objective targets before signing.'}});
+      }
     }
     const assessmentFirst = req.body.assessmentFirst === true;
     if (assessmentFirst && finalizeRequested && !chartDraftPlanId && req.body.planAuthoring !== true && req.body.narrivaRevision !== true) {
@@ -2540,7 +2570,13 @@ export const signClinicalNote = async (req, res, next) => {
     };
     const documentationPolicy = await resolveNoteDocumentationPolicy(note,pool,signingDb);
     const nonBillable = isNonBillableDocument(note);
-    if (!nonBillable) await assertClientDiagnosisPolicy({ progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.covering_rendered_by_user_id || note.provider_signed_by_user_id || note.created_by_user_id || lockedSession?.provider_user_id, serviceCode: lockedSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(lockedSession?.metadata_json).serviceDate, note });
+    delete meta.attestation.unknownIntakeEvent;
+    if (!nonBillable) {
+      const policy = await assertClientDiagnosisPolicy({ intakeAcknowledgedCodes:req.body?.acknowledgedEventMonths, progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.covering_rendered_by_user_id || note.provider_signed_by_user_id || note.created_by_user_id || lockedSession?.provider_user_id, serviceCode: lockedSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(lockedSession?.metadata_json).serviceDate, note });
+      if (policy?.acknowledgedCodes?.length) meta.attestation.unknownIntakeEvent = {
+        codes:policy.acknowledgedCodes, acknowledgedByUserId:req.user.id, acknowledgedAt:signedAtIso
+      };
+    }
     if (!nonBillable && isProgressClinicalNote(note,meta)) {
       if (meta.structuredChart?.diagnosisChange?.publish) {
         await requireStaffCareEligibility(req.user.id,note.agency_id);
@@ -2794,7 +2830,7 @@ export const cosignClinicalNote = async (req, res, next) => {
     if (!nonBillable) {
       assertSigningLocation(note, reviewSession || {});
       assertServiceDetailsComplete(note, reviewSession || {});
-      await assertClientDiagnosisPolicy({ progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.covering_rendered_by_user_id || note.provider_signed_by_user_id || note.created_by_user_id || reviewSession?.provider_user_id, serviceCode: reviewSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(reviewSession?.metadata_json).serviceDate, note });
+      await assertClientDiagnosisPolicy({ intakeAcknowledgedCodes:meta.attestation?.unknownIntakeEvent?.codes, progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.covering_rendered_by_user_id || note.provider_signed_by_user_id || note.created_by_user_id || reviewSession?.provider_user_id, serviceCode: reviewSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(reviewSession?.metadata_json).serviceDate, note });
     }
     const cosignedAtIso = new Date().toISOString();
     const approvalPurpose = nonBillable ? 'clinical documentation' : 'clinical documentation and documented services for billing review';

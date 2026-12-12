@@ -1,3 +1,5 @@
+import {matchesUnknownCodes, unknownIntakeEventCodes} from '../../../frontend/src/utils/intakeEventAcknowledgment.js';
+
 import { enrollmentClinicalSource } from '../utils/enrollmentClinicalSource.js';
 import { screeningSourceFields } from '../services/h0002SourceEvidence.js';
 import { readIntakeAmendments } from '../services/intakeSectionAmendment.service.js';
@@ -1029,12 +1031,15 @@ export const generateClientIntakeNote = async (req, res, next) => {
   }
 };
 
-function validateIntakeEventMonths(diagnoses, intakeDate, months = {}) {
+function validateIntakeEventMonths(diagnoses, intakeDate, months = {}, acknowledgedCodes = []) {
+  const missing = unknownIntakeEventCodes(diagnoses.map(row => ({...row,stressorEventMonth:months?.[row.code] ?? row.stressorEventMonth})));
+  const acknowledged = matchesUnknownCodes(acknowledgedCodes, missing);
   const maximum = (treatmentPlanDate(intakeDate) || new Date().toISOString()).slice(0, 7);
   return diagnoses.map(row => {
     const code = row.code.toUpperCase();
     if (!/^F43\.2/.test(code)) return row;
     const month = String(months?.[code] ?? row.stressorEventMonth ?? '').trim();
+    if (!month && acknowledged) return {...row,stressorEventMonth:null};
     if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month > maximum) {
       throw Object.assign(new Error(`${code}: enter the documented precipitating event month and year before confirming the diagnosis.`), {
         status: 400, code: 'ADJUSTMENT_EVENT_MONTH_REQUIRED'
@@ -1125,7 +1130,7 @@ export const confirmClientIntakeDiagnosis = async (req, res, next) => {
 
       if (action !== 'remain' && confirmedDx) {
         const reviewed = validateIntakeEventMonths(intakeDiagnoses(confirmedDx),
-          intakeDraftChartSummary(draft).date_of_service, req.body.stressorEventMonths);
+          intakeDraftChartSummary(draft).date_of_service, req.body.stressorEventMonths, req.body.acknowledgedEventMonths);
         confirmedDx = { ...reviewed[0], diagnoses: reviewed };
       }
       const comment = req.body?.comment ? String(req.body.comment).trim() : null;
@@ -1218,12 +1223,14 @@ export const finalizeClientIntakeNote = async (req, res, next) => {
             (!['confirmed','updated'].includes(draft.diagnosis_action) || !intakeDiagnoses(draft.confirmed_dx_json).length)) {
           return res.status(409).json({ error: { message: 'Review the diagnosis in the imported intake before finalizing the note.' } });
         }
-        validateIntakeEventMonths(intakeDiagnoses(draft.confirmed_dx_json), intakeDraftChartSummary(draft).date_of_service);
+        const verifiedDiagnoses = validateIntakeEventMonths(intakeDiagnoses(draft.confirmed_dx_json), intakeDraftChartSummary(draft).date_of_service, {}, req.body?.acknowledgedEventMonths);
+        const unknown = unknownIntakeEventCodes(verifiedDiagnoses);
         const reviewedAt = new Date();
         const reviewed = await ClientIntakeNoteDraft.updateContent({
           draftId, status: 'final', finalizedAt: reviewedAt,
           sessionContextEnc: maybeEncryptNotePayload(JSON.stringify({
             ...context, nonBillable:true, clinicalSessionId:null, appointmentId:null, officeEventId:null,
+            unknownIntakeEvent:unknown.length ? {codes:unknown,acknowledgedByUserId:req.user.id,acknowledgedAt:reviewedAt.toISOString()} : null,
             sourceReview: { fingerprint:review.fingerprint, reviewedAt:reviewedAt.toISOString(),
               reviewedByUserId:req.user.id, sectionKeys:sections.map(section=>section.key), sourceCompared:true, unsupportedClaimsRemoved:true }
           }))
@@ -1284,8 +1291,11 @@ export const finalizeClientIntakeNote = async (req, res, next) => {
 
       const reviewedDiagnosis = JSON.parse(draftNow.confirmed_dx_json || draftNow.suggested_dx_json || '{}');
       const reviewedDiagnoses = reviewedDiagnosis.diagnoses?.length ? reviewedDiagnosis.diagnoses : reviewedDiagnosis.code ? [reviewedDiagnosis] : [];
-      await assertClientDiagnosisPolicy({agencyId,clientId,providerUserId:draftNow.provider_user_id || req.user.id,serviceCode:draftNow.service_code || '90791',dateOfService:reviewedContext?.dateOfService,diagnoses:reviewedDiagnoses});
+      const intakePolicy = await assertClientDiagnosisPolicy({intakeAcknowledgedCodes:req.body?.acknowledgedEventMonths,agencyId,clientId,providerUserId:draftNow.provider_user_id || req.user.id,serviceCode:draftNow.service_code || '90791',dateOfService:reviewedContext?.dateOfService,diagnoses:reviewedDiagnoses});
 
+      reviewedContext.unknownIntakeEvent = intakePolicy?.acknowledgedCodes?.length ? {
+        codes:intakePolicy.acknowledgedCodes, acknowledgedByUserId:req.user.id, acknowledgedAt:new Date().toISOString()
+      } : null;
       await ClientIntakeNoteDraft.updateContent({ draftId, sessionContextEnc: maybeEncryptNotePayload(JSON.stringify(reviewedContext)) });
 
       // Build treatment plan goals from request or extract from note sections

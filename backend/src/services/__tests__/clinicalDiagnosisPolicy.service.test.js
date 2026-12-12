@@ -81,3 +81,18 @@ it.each([{primary:{programType:'commercial'}},{primary:{programType:'medicaid',t
  const result=await evaluateClientDiagnosisPolicy({agencyId:2,clientId:3,providerUserId:9,serviceCode:'H0004',dateOfService:'2026-12-06'});
  expect(result.issues).toContainEqual(expect.objectContaining({code:'diagnosis_non_f_medicaid_only'}));
 });
+
+it.each(['90791','H0031'])('binds unknown-month acknowledgment to the reviewed %s diagnoses',async serviceCode=>{
+  const args={agencyId:2,clientId:3,providerUserId:9,serviceCode,dateOfService:'2026-12-09'};
+  const diagnosis={code:'F43.22',justification:'Synthetic evidence of impairment.'};
+  const evaluate=(row,codes,extra={})=>evaluateClientDiagnosisPolicy({...args,...extra,diagnoses:[row],intakeAcknowledgedCodes:codes});
+  expect((await evaluate(diagnosis,[])).ready).toBe(false);
+  expect(await evaluate(diagnosis,['F43.22'])).toMatchObject({ready:true,acknowledgedCodes:['F43.22']});
+  expect((await evaluate({...diagnosis,stressorEventMonth:'2026-11'},[])).ready).toBe(true);
+  for(const row of [{...diagnosis,stressorEventMonth:'2027-01'},{...diagnosis,stressorEventMonth:'unknown'}]){
+    await expect(evaluate(row,['F43.22'])).rejects.toMatchObject({status:409});
+  }
+  await expect(evaluate(diagnosis,['F43.21'])).rejects.toMatchObject({status:409});
+  expect((await evaluate({...diagnosis,justification:''},['F43.22'])).ready).toBe(false);
+  expect((await evaluate(diagnosis,['F43.22'],{serviceCode:'90837'})).ready).toBe(false);
+});

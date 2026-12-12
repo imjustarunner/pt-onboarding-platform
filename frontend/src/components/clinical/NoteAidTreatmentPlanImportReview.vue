@@ -119,12 +119,23 @@
         <section v-show="!guidedItem" class="na-plan-section na-plan-overview" :class="{ 'na-plan-incomplete': (guidedPlanReview || manualOnly) && issuesBySection.overview?.length }" :id="sectionId('overview')" tabindex="-1">
           <h2>Plan overview</h2>
           <p class="hint hint-block">Sign the plan before sharing it for client acknowledgment. A supervisor signs when clinical supervision is required.</p>
-          <label class="na-label">
-            Effective date
+          <div class="na-label">
+            <label :for="sectionId('effective-date')">Effective date</label>
             <input v-model="model.effectiveDate" :id="sectionId('effective-date')" type="date" class="na-input" :aria-invalid="!model.effectiveDate" required />
+            <div v-if="sourceDates" class="hint">
+              <div v-if="sourceDates.signatureDates?.length">Source signature dates · {{ sourceDates.signatureDates.join(', ') }}</div>
+              <div v-if="sourceDates.warnings?.length" role="alert">
+                <p v-for="warning in sourceDates.warnings" :key="warning">{{ warning }}</p>
+                <label v-for="item in conflictingTargets" :key="item.objective.editorKey" class="na-label">
+                  Target date for objective {{ item.number }}
+                  <input type="date" v-model="item.objective.projectedCompletion" :min="model.effectiveDate" @input="markEdited(item.objective)" />
+                </label>
+                <label><input v-model="datesReviewed" type="checkbox" /> I reviewed the source dates and confirm the selected effective date and objective targets.</label>
+              </div>
+            </div>
             <span v-if="!model.effectiveDate" class="na-field-error">Choose an effective date.</span>
             <span v-if="importedDraftId || importedSourceText" class="hint">Choose the effective date for the plan being finalized. <button type="button" class="na-btn-outline" @click="model.effectiveDate=todayIsoDate()">Use today</button><button v-if="sourceEffectiveDate" type="button" class="na-btn-outline" @click="model.effectiveDate=sourceEffectiveDate">Keep source date ({{ sourceEffectiveDate }})</button></span>
-          </label>
+          </div>
           <p v-if="renewalPolicy" class="hint hint-block" data-plan-review-policy>
             Agency review interval: {{ renewalPolicy.renewAfterDays }} days.
             <template v-if="renewalPolicy.flagEnabled">Review reminder after {{ renewalPolicy.flagAfterDays }} days.</template>
@@ -956,7 +967,7 @@ function onGoalDurationChange(goal) {
   if (!Number(goal.durationMonths)) return;
   for (const objective of goal.objectives || []) {
     if (planAuthoring.value) {
-      if (!objective.projectedCompletion || objective.projectedCompletion === previousCompletion) {
+      if (!objective.targetDateNeedsReview && (!objective.projectedCompletion || objective.projectedCompletion === previousCompletion)) {
         objective.projectedCompletion = goal.projectedCompletion;
       }
       continue;
@@ -1006,7 +1017,8 @@ function mapGoal(g, effectiveDate, { deriveScores = true } = {}) {
         editorKey: ++editorKey,
         id: o.id, status: o.status, superseded_at: o.superseded_at, scaleEdited: !deriveScores,
         reviewStatus: o.reviewStatus || ((o.aiGenerated || g.aiGenerated) ? 'pending' : null),
-        projectedCompletion: String(o.projectedCompletion || o.projected_completion || (usesChartDraft.value ? stored : '')).slice(0,10),
+        targetDateNeedsReview: o.targetDateNeedsReview || sourceDates.value?.objectiveConflicts?.some(conflict => conflict.objectiveText === (o.objectiveText || o.objective_text)),
+        projectedCompletion: String(o.projectedCompletion || o.projected_completion || (usesChartDraft.value && !sourceDates.value ? stored : '')).slice(0,10),
         durationMonths: objectiveDurationMonths(o, effectiveDate),
         skipScale: o.skipScale === true || !!o.scaleExemption || String(o.measurement_method || '').startsWith('Alternate measure:'),
         scaleExemption: o.scaleExemption || String(o.measurement_method || '').match(/^Alternate measure:\s*(.+)$/)?.[1] || '',
@@ -1034,6 +1046,12 @@ function mapGoal(g, effectiveDate, { deriveScores = true } = {}) {
 }
 
 const sourceEffectiveDate=ref('');
+const sourceDates=ref(null), datesReviewed=ref(false);
+const conflictingTargets=computed(()=>(model.value?.goals || []).flatMap((goal,gi)=>goal.objectives.flatMap((objective,oi)=>
+  objective.targetDateNeedsReview ? [{objective,number:(gi+1)+'.'+(oi+1)}] : [])));
+watch(() => [model.value?.effectiveDate, ...(model.value?.goals || []).flatMap(g=>g.objectives.map(o=>o.projectedCompletion))], (next,prev) => {
+  if (JSON.stringify(next)!==JSON.stringify(prev)) datesReviewed.value=false;
+});
 function applyPlanRecord(plan) {
   if (!plan) return;
   plan = plan.workingRevision || plan;
@@ -1041,6 +1059,9 @@ function applyPlanRecord(plan) {
   sourceEffectiveDate.value=(plan.effective_date||plan.effectiveDate||'').toString().slice(0,10);
   importedSourceText.value = plan.recordsImportSource?.text || '';
   const sourceParsed = plan.recordsImportSource?.parsed || {};
+  sourceDates.value = sourceParsed.dateReview || null;
+  if (!sourceEffectiveDate.value) sourceEffectiveDate.value = sourceParsed.effectiveDate || '';
+  datesReviewed.value = false;
   const sourceDiagnoses = sourceParsed.diagnoses?.length ? sourceParsed.diagnoses : plan.diagnoses || [];
   loadedPlanId.value = plan.id || null;
   usesChartDraft.value = props.embedded || !!(plan.status === 'draft' && (plan.chartDraft || props.sourceIntakeNoteId) && !plan.providerApproved);
@@ -1059,7 +1080,7 @@ function applyPlanRecord(plan) {
     assessmentFirst,
     diagnosisDeferralReason: assessmentFirst && !linkedDiagnoses.length ? sharedJustification : '',
     planAidId: plan.plan_aid_id || plan.planAidId || treatmentPlanPathway({ sourceToolId: plan.source_tool_id || plan.sourceToolId || '', credentialTier: props.credentialTier }).id,
-    effectiveDate: String(plan.source_tool_id||'').startsWith('client_records_import:') ? todayIsoDate() : (plan.effective_date || plan.effectiveDate || '').toString().slice(0, 10) || todayIsoDate(),
+    effectiveDate: sourceEffectiveDate.value || sourceParsed.effectiveDate || (importedDraftId.value ? '' : todayIsoDate()),
     presentingProblem: plan.presenting_problem || presentMatch?.[1]?.trim() || plan.presentingProblem || '',
     prescribedFrequency: plan.prescribedFrequency ?? plan.prescribed_frequency ?? freqMatch?.[1]?.trim() ?? '',
     dischargePlan: withoutReviewPreamble(discMatch?.[1]?.trim() || plan.dischargePlan || (!presentMatch && !freqMatch ? discharge : '')),
@@ -1279,7 +1300,7 @@ function draftPayload(goals = model.value.goals) {
       goalText:goal.goalText, durationMonths:goal.durationMonths, projectedCompletion:goal.projectedCompletion, reviewStatus:goal.reviewStatus,
       objectives:goal.objectives.map(o=>({
         objectiveText:o.objectiveText, scaleCurrent:o.scaleCurrent ?? null, scaleTarget:o.scaleTarget ?? null, scaleDirection:o.scaleDirection,
-        skipScale:o.skipScale, scaleExemption:o.skipScale?o.scaleExemption:'', projectedCompletion:o.projectedCompletion || goal.projectedCompletion || null,
+        skipScale:o.skipScale, scaleExemption:o.skipScale?o.scaleExemption:'', projectedCompletion:o.projectedCompletion || (o.targetDateNeedsReview ? null : goal.projectedCompletion) || null,
         durationMonths:o.durationMonths, kioskPrompt:o.kioskPrompt, kioskPromptOther:planAuthoring.value && !includeOtherQuestions.value ? '' : o.kioskPromptOther,
         interventions:o.interventions, reviewStatus:o.reviewStatus
       }))
@@ -1345,7 +1366,7 @@ async function runNarrivaPlan(gi, oi, revisionInstructions = '') {
         o.scaleEdited = true;
         onScaleEdit(o);
       }
-      if (!o.projectedCompletion) {
+      if (!o.projectedCompletion && !o.targetDateNeedsReview) {
         o.durationMonths ||= goal.durationMonths || suggestion.durationMonths;
         o.projectedCompletion = goal.projectedCompletion || completionDateFromDurationMonths(o.durationMonths, working.effectiveDate) || '';
       }
@@ -1431,12 +1452,14 @@ async function parseText(text) {
       { skipGlobalLoading: true }
     );
     const parsed = res?.data?.parsed || {};
+    sourceDates.value = parsed.dateReview || null;
+    datesReviewed.value = false;
     const diagnoses = parsed.diagnoses?.map((row, index) => ({ ...row, isPrimary: index === (parsed.primaryDiagnosisIndex || 0) })) || [];
     const diagnosisFields = diagnoses.length ? planDiagnosisFields(diagnoses, parsed.diagnosticJustification, { imported: true }) :
       { diagnoses: model.value?.diagnoses || [], legacyDiagnosisNarrative: parsed.diagnosticJustification || model.value?.legacyDiagnosisNarrative || '' };
     model.value = reactive({
       planAidId: model.value?.planAidId,
-      effectiveDate: parsed.effectiveDate || model.value?.effectiveDate || todayIsoDate(),
+      effectiveDate: parsed.effectiveDate || '',
       sourceReviewSchedule: parsed.sourceReviewSchedule || null,
       presentingProblem: parsed.presentingProblem || model.value?.presentingProblem || '',
       prescribedFrequency: parsed.prescribedFrequency || model.value?.prescribedFrequency || '',
@@ -1445,9 +1468,6 @@ async function parseText(text) {
       goals: (parsed.goals || []).map(g => mapGoal(g, parsed.effectiveDate || model.value?.effectiveDate || todayIsoDate()))
     });
     if (!model.value.goals.length) addGoal();
-    if (!String(model.value.effectiveDate || '').trim()) {
-      model.value.effectiveDate = todayIsoDate();
-    }
     if (!String(model.value.dischargePlan || '').trim()) {
       error.value = 'Discharge criteria / planning is missing — use Suggest discharge criteria before saving.';
     }
@@ -1827,6 +1847,11 @@ const finalizationIssues = computed(() => {
   const draft = draftPayload();
   const issues = [];
   const add = (section, message, field = section) => issues.push({ section, message, field });
+  for (const {objective,number} of conflictingTargets.value) {
+    if (!objective.projectedCompletion || objective.projectedCompletion < draft.effectiveDate)
+      add('overview', 'Choose the target date for objective '+number+'.', 'effective-date');
+  }
+  if (sourceDates.value?.warnings?.length && !datesReviewed.value) add('overview','Review and confirm the source dates.','effective-date');
   if (!draft.effectiveDate) add('overview', 'Choose an effective date.', 'effective-date');
   if (planAuthoring.value && !draft.presentingProblem.trim()) add('overview', 'Enter the presenting problem.', 'presenting-problem');
   if (planAuthoring.value && !draft.diagnoses.length) {
@@ -1938,6 +1963,7 @@ async function save({ finalize = true, autosave = false, acknowledge = false } =
       ...draftPayload(),
       ...(usesChartDraft.value ? {narrivaChartDraft:true,chartDraftPlanId:loadedPlanId.value,draftRevision:draftRevision.value} :
         importedDraftId.value && !asDraft ? {sourceDraftPlanId:importedDraftId.value} : {}),
+      reviewedSourceEffectiveDate: datesReviewed.value ? model.value.effectiveDate : null,
       effectiveDate: model.value.effectiveDate || null,
       dischargePlan: model.value.dischargePlan || null,
       presentingProblem: model.value.presentingProblem || null,

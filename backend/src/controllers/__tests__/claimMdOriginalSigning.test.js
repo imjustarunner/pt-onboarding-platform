@@ -176,3 +176,22 @@ it('rejects a billing code without a documented service site before writing any 
   expect(m.original).not.toHaveBeenCalled();
   expect(db.execute.mock.calls.some(([sql]) => /^(UPDATE|INSERT|DELETE)/.test(sql))).toBe(false);
 });
+
+it('binds an approved intake date acknowledgment to the actual signer and signed revision',async()=>{
+ const session={id:10,appointment_id:84,agency_id:450,client_id:2297,provider_user_id:7,service_code:'90791',
+   source_timezone:'America/Denver',scheduled_start_at:new Date('2026-12-09T20:00:00Z')};
+ const metadata={serviceCode:'90791',dateOfService:'2026-12-09',locationLabel:'Synthetic clinic',
+   attestation:{unknownIntakeEvent:{acknowledgedByUserId:77}},structuredChart:{diagnoses:[{icd10_code:'F43.22',justification:'Synthetic rationale'}]}};
+ Object.assign(note,{clinical_session_id:10,note_type:'INTAKE',is_billable:1,metadata_json:metadata});
+ const execute=db.execute.getMockImplementation();
+ db.execute.mockImplementation((sql,args)=>sql.startsWith('SELECT clinical_session_id') ? [[{clinical_session_id:10,agency_id:450}]] :
+   sql.startsWith('SELECT * FROM clinical_sessions') ? [[session]] : execute(sql,args));
+ m.diagnosisPolicy.mockResolvedValue({acknowledgedCodes:['F43.22']});
+ const req=request();Object.assign(req.body,{medicalNecessityAttested:true,acknowledgedEventMonths:['F43.22'],signingToken:clinicalNoteSnapshotHash(note,session)});
+ const next=vi.fn();await signClinicalNote(req,response(),next);
+ expect(next).not.toHaveBeenCalled();
+ expect(m.diagnosisPolicy).toHaveBeenCalledWith(expect.objectContaining({intakeAcknowledgedCodes:['F43.22']}));
+ expect(note.metadata_json.attestation.unknownIntakeEvent).toEqual({codes:['F43.22'],acknowledgedByUserId:7,acknowledgedAt:note.metadata_json.attestation.attestedAt});
+ expect(Date.parse(note.metadata_json.attestation.attestedAt)).toBeGreaterThan(0);
+ expect(events).toContain('version_signature_audit');
+});

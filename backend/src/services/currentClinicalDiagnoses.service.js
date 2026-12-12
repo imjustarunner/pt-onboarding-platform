@@ -54,6 +54,15 @@ export async function loadCurrentClinicalDiagnoses(scope,options={}) {
   const source=result.source;
   if (source.kind==='intake') source.reference=(intake.sourceIntakeNoteId?'signed_intake:':'approved_import:')+source.id;
   if (source.kind==='treatment_plan') source.reference='plan:'+source.id;
+  if (source.kind === 'intake') {
+    source.serviceDate = intake.serviceDate || null;
+    source.actorUserId = intake.intakeSignerId || null;
+  }
+  if (source.kind === 'treatment_plan') {
+    const plan = plans.find(row => row && Number(row.id) === Number(source.id));
+    source.effectiveDate = day(plan?.effective_date || plan?.effectiveDate) || null;
+    source.signedAt = plan?.approval?.providerSignedAt || plan?.providerSignedAt || null;
+  }
   const saved=source.reference
     ? await documentedDiagnosisSet(scope,source.reference,clinical)
     : await latestChartDiagnosisSet(scope,clinical);
@@ -70,7 +79,17 @@ export async function loadCurrentClinicalDiagnoses(scope,options={}) {
   if (diagnosisFingerprint(projected)===diagnosisFingerprint(saved.diagnoses)) {
     result.diagnoses=projected;
     source.setId=saved.id;
-    if (source.kind==='chart') source.reference=saved.changes?.event?.source || saved.selectedFrom;
+    source.effectiveDate = saved.effectiveDate || source.effectiveDate || null;
+    if (source.kind==='chart') {
+      source.reference=saved.changes?.event?.source || saved.selectedFrom;
+      source.recordedAt=saved.recordedAt;
+      source.actorUserId=saved.actorUserId;
+      const intakeRef=intake && (intake.sourceIntakeNoteId?'signed_intake:'+intake.sourceIntakeNoteId:'approved_import:'+intake.sourceImportedIntakeId);
+      if (intakeRef && source.reference===intakeRef) {
+        source.serviceDate=intake.serviceDate || null;
+        source.intakeApprovedAt=intake.diagnosisApprovedAt || null;
+      }
+    }
   }
   return result;
 }

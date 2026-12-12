@@ -35,7 +35,9 @@ import SessionSupportingMaterials from '../components/clinical/SessionSupporting
 import ConfidentialClinicalEntries from '../components/clinical/ConfidentialClinicalEntries.vue';
 import ClinicalDiagnosisSearch from '../components/clinical/ClinicalDiagnosisSearch.vue';
 import ClinicalDiagnosisFields from '../components/clinical/ClinicalDiagnosisFields.vue';
-import {diagnosesMissingEventMonth,intakeDiagnoses,intakeSectionsForRecord} from '../utils/noteAidIntakeIntegration.js';
+import IntakeEventWarning from '../components/clinical/IntakeEventWarning.vue';
+import {unknownIntakeEventCodes} from '../utils/intakeEventAcknowledgment.js';
+import {diagnosisEventMonth,diagnosesMissingEventMonth,intakeDiagnoses,intakeSectionsForRecord} from '../utils/noteAidIntakeIntegration.js';
 import {clinicalClientPresent,clinicalServiceRequirements} from '../utils/clinicalEncounterRequirements.js';
 import {encounterConsentStatement,progressContextSections} from '../utils/narrivaProgressContext.js';
 import {participantChoice,encounterMethod,currentGenerationReceipt} from './noteWorkflow.js';
@@ -214,6 +216,11 @@ const displayedSections=computed(()=>hasRatingSummary.value
 const showProviderSign=computed(()=>!readOnly.value && hasContent.value && prepared.value && (mode.value==='manual' ? !manualBlocked.value && encounter.consentConfirmed && !assessmentPending.value : true));
 const notePanel=ref(null);
 const editingNoteSection=ref('');
+function focusIntakeMonth() {
+  document.querySelector('.diagnosis-timing input[aria-invalid="true"]')?.focus();
+}
+const intakeUnknownAcknowledged=ref(false);
+const intakeUnknownCodes=computed(()=>aidKind(encounterAid.value)==='intake' ? unknownIntakeEventCodes(clinicalDiagnoses.value) : []);
 const blockingAlerts=computed(()=>(context.value?.alerts || []).filter(item=>item.blocking));
 const selectionKey=()=>JSON.stringify(selection.value);
 
@@ -416,7 +423,7 @@ async function sign(){
   if (aidKind(encounterAid.value)==='intake' && clinicalDiagnoses.value.some(d => !String(d.justification || '').trim())) {
     error.value='Enter a clinical justification for each intake diagnosis before signing.';return;
   }
-  if (aidKind(encounterAid.value) === 'intake' && diagnosesMissingEventMonth(clinicalDiagnoses.value, encounter.dateOfService).length) {
+  if (aidKind(encounterAid.value) === 'intake' && diagnosesMissingEventMonth(clinicalDiagnoses.value, encounter.dateOfService).some(row=>diagnosisEventMonth(row) || !intakeUnknownAcknowledged.value)) {
     error.value = 'Enter the precipitating event month and year in Diagnoses before signing.';
     document.querySelector('.diagnosis-timing input[aria-invalid="true"]')?.focus();
     return;
@@ -466,7 +473,7 @@ async function sign(){
       return;
     }
     const signed=await api.value.post(`/notes/${note.id}/sign`,{
-      agencyId:agencyId.value,signingToken,accurateAndComplete:true,medicalNecessityAttested:true,contentReviewConfirmed:true,...(planExceptionAccepted.value?{acknowledgePlanException:true}:{})
+      agencyId:agencyId.value,signingToken,acknowledgedEventMonths:intakeUnknownAcknowledged.value ? intakeUnknownCodes.value : [],accurateAndComplete:true,medicalNecessityAttested:true,contentReviewConfirmed:true,...(planExceptionAccepted.value?{acknowledgePlanException:true}:{})
     });
     if(current!==generation)return;
     if(!signed.data.signedAt)throw new Error('Signature was not confirmed');
@@ -629,6 +636,7 @@ onBeforeRouteUpdate(async(to,from)=>{if(to.fullPath!==from.fullPath && dirty.val
 onBeforeRouteLeave(async()=>!dirty.value || await save());
 onMounted(()=>{document.addEventListener('visibilitychange',beforeHidden);window.addEventListener('pagehide',pageHidden);window.addEventListener('beforeunload',beforeUnload);});
 onBeforeUnmount(()=>{stashRecovery();disposed=true;generation++;clearTimeout(saveTimer);clearTimeout(completionTimer);invalidate();document.removeEventListener('visibilitychange',beforeHidden);window.removeEventListener('pagehide',pageHidden);window.removeEventListener('beforeunload',beforeUnload);});
+watch(()=>JSON.stringify([context.value?.session?.id,context.value?.client?.id,encounter.dateOfService,clinicalDiagnoses.value]),()=>{intakeUnknownAcknowledged.value=false;},{flush:'sync'});
 </script>
 
 <template>
@@ -722,7 +730,7 @@ onBeforeUnmount(()=>{stashRecovery();disposed=true;generation++;clearTimeout(sav
         <label v-if="clientPresent !== false && (riskIncluded || requiredRisk)" class="mn-check"><input v-model="riskCompleted" :disabled="!riskDomainComplete" type="checkbox" /> I completed and reviewed this risk assessment.</label>
       </section>
       <label v-if="assessmentContext?.requiresDiagnosisConfirmation && !readOnly" class="mn-check"><input v-model="diagnosesConfirmed" type="checkbox" /> I reviewed and confirm the carried diagnoses and clinical justifications, including any updates.</label>
-      <section v-if="showProviderSign && !canCosign" class="mn-card mn-sign" data-note-section="Signature"><h2>Review &amp; sign</h2><NarrivaSessionConfirmations v-if="finalizedNarriva" consent-only :client-present="clientPresent" :location="encounter" v-model:consent="encounter.consentConfirmed" /><ClinicalNoteChartPreview :sections="chartRecordSections" :encounter="Object.fromEntries(encounterSummary)" /><p v-if="assessmentPending">Complete the assessment above to sign.</p><p v-if="signing" role="status">Finishing your signature request…</p><p v-if="error" role="alert">{{error}}</p><label class="mn-check"><input v-model="accurate" type="checkbox" />I reviewed every section of this final note and approve it as accurate and complete.</label><label class="mn-check"><input v-model="necessary" type="checkbox" />I attest that this service was medically necessary.</label><p v-if="!context.session?.id">An authorized encounter must be linked before chart signing.</p><button class="mn-sign-submit" type="button" :disabled="signing || saving || manualBlocked || serviceChanged || !!serviceVerificationError || !encounter.consentConfirmed || clientPresent!==false && encounter.placeOfService==='02' && !encounter.clientLocationDescription.trim() || !accurate || !necessary || !hasContent || !context.session?.id || context.note?.canSignClinicalNote === false || blockingAlerts.length>0 || assessmentPending" @click="sign">{{ signing ? 'Signing & saving…' : 'Sign & save to chart' }}</button></section>
+      <section v-if="showProviderSign && !canCosign" class="mn-card mn-sign" data-note-section="Signature"><h2>Review &amp; sign</h2><IntakeEventWarning v-model="intakeUnknownAcknowledged" :codes="intakeUnknownCodes" can-focus @enter="focusIntakeMonth" /><NarrivaSessionConfirmations v-if="finalizedNarriva" consent-only :client-present="clientPresent" :location="encounter" v-model:consent="encounter.consentConfirmed" /><ClinicalNoteChartPreview :sections="chartRecordSections" :encounter="Object.fromEntries(encounterSummary)" /><p v-if="assessmentPending">Complete the assessment above to sign.</p><p v-if="signing" role="status">Finishing your signature request…</p><p v-if="error" role="alert">{{error}}</p><label class="mn-check"><input v-model="accurate" type="checkbox" />I reviewed every section of this final note and approve it as accurate and complete.</label><label class="mn-check"><input v-model="necessary" type="checkbox" />I attest that this service was medically necessary.</label><p v-if="!context.session?.id">An authorized encounter must be linked before chart signing.</p><button class="mn-sign-submit" type="button" :disabled="signing || saving || manualBlocked || serviceChanged || !!serviceVerificationError || !encounter.consentConfirmed || clientPresent!==false && encounter.placeOfService==='02' && !encounter.clientLocationDescription.trim() || !accurate || !necessary || !hasContent || !context.session?.id || context.note?.canSignClinicalNote === false || blockingAlerts.length>0 || assessmentPending" @click="sign">{{ signing ? 'Signing & saving…' : 'Sign & save to chart' }}</button></section>
       <SessionSupportingMaterials v-if="context.session?.id && !readOnly" :clinical-session-id="context.session.id" :transport="api" base-path="" />
       <ConfidentialClinicalEntries data-note-section="Confidential addendums" v-if="context.session?.id && context.client?.id && !readOnly" attached :agency-id="agencyId" :client-id="context.client.id" :session-id="context.session.id" :draft-id="draftId" :ensure-draft="async () => await save(true) && draftId" :transport="api" base-path="" />
       <InternalDiagnosticCriteriaReview v-if="readOnly || canCosign" :agency-id="agencyId" :client-id="context.client?.id" :note-id="context.note?.id || undefined" :transport="api" />

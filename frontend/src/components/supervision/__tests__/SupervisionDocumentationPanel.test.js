@@ -119,3 +119,22 @@ describe('separate supervision workspace tabs', () => {
     w.unmount();
   });
 });
+
+it('opens the selected signed plan and submits the reviewed version after explicit attestation',async()=>{
+  api.get.mockImplementation(url=>Promise.resolve({data:url.endsWith('/documentation-policy') ?
+    {...settings,canReview:true} : url.endsWith('/treatment_plan/24') ?
+    {type:'treatment_plan',id:24,content:'Synthetic treatment plan',contentHash:'reviewed-plan-24',canReviewPlan:true} : {documents:[]}}));
+  api.post.mockResolvedValue({data:{}});
+  const wrapper=mount(SupervisionDocumentationPanel,{props:{mode:'queue',initialPlanId:24,agencyId:1,providerId:7}});
+  await flushPromises();
+  const approval=wrapper.findAll('button').find(button=>button.text()==='Approve and sign treatment plan');
+  expect(approval.element.disabled).toBe(true);
+  await wrapper.get('.review-queue form input[type=checkbox]').setValue(true);
+  await wrapper.get('.review-queue form').trigger('submit');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/supervision/supervisee/7/document-reviews',expect.objectContaining({
+    documentType:'treatment_plan',documentId:24,contentHash:'reviewed-plan-24',outcome:'approved',attested:true
+  }));
+  expect(wrapper.emitted('plan-reviewed')).toHaveLength(1);
+  wrapper.unmount();
+});

@@ -370,3 +370,28 @@ it('carries all approved diagnoses into a new manual or generated plan, keeping 
   }
   expect(api.post).not.toHaveBeenCalled();
 });
+
+it('shows a historical signature separately and requires a choice for the conflicting objective target',async()=>{
+ const objectiveText='Practice a synthetic skill.';
+ const original={id:44,status:'draft',source_tool_id:'client_records_import:test',effective_date:'2026-12-09',
+   recordsImportSource:{text:'Synthetic source',parsed:{effectiveDate:'2026-12-09',dateReview:{
+     objectiveConflicts:[{objectiveIndex:0,goalIndex:0,objectiveText}],signatureDates:['2026-12-05'],warnings:['Review the objective dates.']}}},
+   goals:[{goal_text:'Practice',projected_completion:'2027-03-09',objectives:[{objective_text:objectiveText}]}]};
+ api.get.mockImplementation(async url=>({data:url.endsWith('/44')?{plan:original}:{policy:{renewAfterDays:90}}}));
+ const wrapper=shallowMount(Review,{props:{open:false,agencyId:2,clientId:42,mode:'draft',planId:44}});
+ await wrapper.setProps({open:true});await flushPromises();
+ const review=wrapper.get('.na-plan-overview');
+ expect(review.text()).toContain('Source signature dates · 2026-12-05');
+ const target=review.get('label.na-label input[type=date]');
+ expect(target.element.value).toBe('');
+ const checkbox=review.get('[role=alert] input[type=checkbox]');
+ await checkbox.setValue(true);
+ const state=wrapper.vm.$.setupState;
+ expect(state.finalizationIssues.some(issue=>issue.message.includes('Choose the target date'))).toBe(true);
+ await target.setValue('2027-06-09');
+ expect(checkbox.element.checked).toBe(false);
+ await checkbox.setValue(true);
+ expect(state.draftPayload().goals[0].objectives[0].projectedCompletion).toBe('2027-06-09');
+ expect(state.finalizationIssues.some(issue=>/Choose the target date|confirm the source dates/.test(issue.message))).toBe(false);
+ wrapper.unmount();
+});

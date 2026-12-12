@@ -211,8 +211,8 @@
         >
           <button type="button" class="na-wq-item-btn" @click="$emit('select-cosign', item)">
             <div class="na-wq-item-top">
-              <strong>{{ item.clientName || `Note #${item.clinicalNoteId}` }}</strong>
-              <span>Co-sign</span>
+              <strong>{{ item.clientName || (item.treatmentPlanId ? 'Treatment plan' : `Note #${item.clinicalNoteId}`) }}</strong>
+              <span>{{ item.treatmentPlanId ? 'Treatment plan' : 'Co-sign' }}</span>
             </div>
             <div class="na-wq-item-meta">
               {{ item.providerName || 'Provider' }}
@@ -223,7 +223,7 @@
               <span v-if="item.importedFromEhr && Number(item.agencyId) === 377 && item.clinicalSessionId && ['progress','intake'].includes(item.noteKind)"> · Claim preparation linked</span>
             </div>
           </button>
-          <NoteReviewActions :item="item" allow-quick-sign @open-note="$emit('select-cosign',item)" @quick-sign="$emit('quick-sign',item)"/>
+          <NoteReviewActions v-if="!item.treatmentPlanId" :item="item" allow-quick-sign @open-note="$emit('select-cosign',item)" @quick-sign="$emit('quick-sign',item)"/>
         </li>
       </ul>
     </template>

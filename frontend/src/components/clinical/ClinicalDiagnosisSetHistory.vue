@@ -1,6 +1,7 @@
 <template>
-  <section aria-label="Diagnoses on file" class="diagnosis-history">
+  <section ref="panel" aria-label="Diagnoses on file" class="diagnosis-history">
     <header><h3>Diagnoses on file</h3><div class="actions">
+      <button v-if="chart?.canSetCurrent" type="button" @click="addDiagnosis">Add diagnosis</button>
       <button v-if="chart?.canSetCurrent" type="button" :aria-expanded="editOpen" @click="toggleEditor">Edit current set</button>
       <button type="button" :aria-expanded="showHistory" @click="showHistory=!showHistory">History</button>
     </div></header>
@@ -8,9 +9,9 @@
     <p v-if="busy" role="status">Updating diagnoses…</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <template v-if="chart">
-      <p v-if="chart.diagnosisSource"><small>{{ sourceLabel(currentReference) }} · {{ chart.diagnosisSource.documentedAt }} <template v-if="currentVersion?.actorUserId">· Staff #{{ currentVersion.actorUserId }}</template> <a v-if="sourceHref(currentReference)" :href="sourceHref(currentReference)">Open source document</a></small></p>
+      <p v-if="chart.diagnosisSource"><small>{{ sourceLabel(currentReference) }} · {{ diagnosisHistoryDates({...chart.diagnosisSource,...currentVersion}) }} <template v-if="currentAuthorId">· {{ author(currentAuthorId) }}</template> <a v-if="sourceHref(currentReference)" :href="sourceHref(currentReference)">Open source document</a></small></p>
       <p v-if="!chart.diagnoses.length">No confirmed current diagnoses.</p>
-      <ClientClinicalContextEditor v-if="editOpen && chart.canSetCurrent" :key="editorVersion" :client-id="clientId" :agency-id="agencyId" mode="diagnoses" chart-set @saved="afterEdit" @dirty="editing=$event" />
+      <ClientClinicalContextEditor v-if="editOpen && chart.canSetCurrent" :key="editorVersion" :client-id="clientId" :agency-id="agencyId" mode="diagnoses" chart-set @loaded="focusSearch" @saved="afterEdit" @dirty="editing=$event" />
       <template v-else>
         <details v-for="(row,index) in chart.diagnoses" :key="row.id || index">
           <summary>{{ row.icd10_code }} · {{ row.description }} <small>{{ row.is_primary ? 'Primary' : 'Secondary' }}{{ row.justification ? '' : ' · Needs justification' }} · {{ currentLineage(row)?.added ? describe(currentLineage(row).added) : 'Date added unknown' }}</small></summary>
@@ -29,12 +30,12 @@
         <h4>Last 10 dated diagnosis sets</h4>
         <p v-if="!chart.diagnosisSets.length">No dated diagnosis sets on file.</p>
         <details v-for="set in chart.diagnosisSets" :key="set.key">
-          <summary>{{ set.recordedAt.slice(0,10) }} · {{ sourceLabel(set.changes?.event?.source || set.source) }} · {{ set.diagnoses.length }} diagnoses</summary>
-          <p v-if="set.actorUserId">Recorded by staff #{{ set.actorUserId }}</p>
+          <summary>{{ diagnosisHistoryDates(set) }} · {{ sourceLabel(set.changes?.event?.source || set.source) }} · {{ set.diagnoses.length }} diagnoses</summary>
+          <p v-if="set.actorUserId">Recorded by {{ author(set.actorUserId) }}</p>
           <a v-if="sourceHref(set.changes?.event?.source || set.source+':'+set.id)" :href="sourceHref(set.changes?.event?.source || set.source+':'+set.id)">Open source document</a>
           <dl><template v-for="(row,i) in set.diagnoses" :key="i"><dt>{{ row.icd10Code }} · {{ row.description }} <small>{{ row.isPrimary ? 'Primary' : 'Secondary' }}</small></dt>
             <dd>{{ row.justification || 'No justification on file' }}</dd></template></dl>
-          <p v-for="row in set.changes?.removed" :key="row.entryId || row.icd10Code">Removed {{ row.icd10Code }} · {{ set.recordedAt.slice(0,10) }} · {{ row.reason || 'Reason unavailable' }}</p>
+          <p v-for="row in set.changes?.removed" :key="row.entryId || row.icd10Code">Removed {{ row.icd10Code }} · {{ formatAuditTimestamp(set.recordedAt) }} · {{ row.reason || 'Reason unavailable' }}</p>
           <p v-if="!set.diagnoses.length">Recorded with no diagnoses.</p>
           <button v-if="chart.canSetCurrent && set.selectable" :disabled="busy || editing" @click="select(set)">Set as current</button>
         </details>
@@ -43,7 +44,9 @@
   </section>
 </template>
 <script setup>
-import { computed, ref, watch, onBeforeUnmount } from 'vue';
+import {diagnosisHistoryDates} from '../../utils/diagnosisHistoryDates.js';
+import {formatAuditTimestamp} from '../../utils/formatDate.js';
+import { computed, ref, watch, onBeforeUnmount, nextTick } from 'vue';
 import DiagnosisEvidenceEditor from './DiagnosisEvidenceEditor.vue';
 import { useRoute, useRouter } from 'vue-router';
 import {noteAidPath,intakeDraftEditorQuery,treatmentPlanUpdaterQuery} from '../../utils/noteAidLaunch.js';
@@ -73,10 +76,24 @@ const currentReference=computed(()=>{
   return source?.reference || (source?.kind==='treatment_plan' ? 'plan:'+source.id : source?.kind);
 });
 const currentVersion=computed(()=>chart.value?.diagnosisSets.find(set=>set.source==='chart' && set.id===chart.value?.diagnosisSource?.setId));
+const currentAuthorId = computed(() => currentVersion.value?.actorUserId || chart.value?.diagnosisSource?.actorUserId);
 function currentLineage(row) {
   return currentVersion.value?.changes?.lineage?.[row.icd10_code];
 }
-const describe = event => [sourceLabel(event.source),event.at?.slice(0,10) || 'Date unknown',event.actorUserId ? 'Staff #'+event.actorUserId : ''].filter(Boolean).join(' · ');
+const author = id => chart.value?.authors?.[id] || 'Name unavailable';
+const describe = event => [sourceLabel(event.source),formatAuditTimestamp(event.at) || 'Date unknown',event.actorUserId ? author(event.actorUserId) : ''].filter(Boolean).join(' · ');
+const panel = ref(null);
+let searchRequested = false;
+async function focusSearch() {
+  await nextTick();
+  const input = panel.value?.querySelector('input[role="combobox"]');
+  if (searchRequested && input) { searchRequested = false; input.focus(); }
+}
+function addDiagnosis() {
+  searchRequested = true;
+  editOpen.value = true;
+  void focusSearch();
+}
 function toggleEditor() {
   if (editOpen.value && editing.value && !window.confirm('Discard unsaved diagnosis edits?')) return;
   editOpen.value=!editOpen.value; editing.value=false; evidenceId.value=null;
@@ -122,7 +139,7 @@ onBeforeUnmount(() => version++);
 .diagnosis-history {max-width:64rem;margin:1rem 0;color:var(--text-primary, #1d3745)}
 h3 {font-size:1.05rem;margin:.8rem 0 .4rem}
 article {border-top:1px solid #cbd6da;padding:.55rem 0}
-header {display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+header {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem}
 dl {margin:.3rem 0} dt {font-weight:600} dd {margin:.1rem 0 .5rem;white-space:pre-wrap}
-details {border-top:1px solid #d3dfe5;padding:.45rem 0} summary{cursor:pointer;font-weight:600} .actions{display:flex;gap:.4rem} button {font:inherit;cursor:pointer} small {font-weight:normal}
+details {border-top:1px solid #d3dfe5;padding:.45rem 0} summary{cursor:pointer;font-weight:600} .actions{display:flex;flex-wrap:wrap;gap:.4rem} button {font:inherit;cursor:pointer} small {font-weight:normal}
 </style>

@@ -1,5 +1,6 @@
 import { loadClientDiagnosesWithReviews } from '../services/clinicalDiagnosisPolicy.service.js';
 import {loadCurrentClinicalDiagnoses} from '../services/currentClinicalDiagnoses.service.js';
+import { diagnosisHistoryAuthors } from '../services/diagnosisHistoryAuthors.service.js';
 import { requireNarrivaClient } from '../services/narrivaAccess.service.js';
 import { readClientClinicalContext, saveClientClinicalContext } from '../services/clientClinicalContext.service.js';
 import { diagnosisFingerprint, diagnosisSetHistory } from "../services/clinicalDiagnosisSets.service.js";
@@ -22,6 +23,7 @@ export async function clientClinicalContext(req,res,next) {
       const history = {};
       if (req.query.diagnosisHistory === '1') {
         history.diagnosisSets = await diagnosisSetHistory(scope);
+        history.authors = await diagnosisHistoryAuthors(agencyId, [...history.diagnosisSets, current.source || {}]);
         history.canSetCurrent = (await readStaffCareEligibility(req.user.id, agencyId)).canProvideCare;
       }
       return res.set('Cache-Control','no-store').json({...context, diagnoses:current.diagnoses,

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mysql from 'mysql2/promise';
 import { readFile } from 'node:fs/promises';
 import crypto from 'node:crypto';
+import {disposableSigningConnection} from './helpers/aqc29Mysql.js';
 
 const state = vi.hoisted(() => ({ connection: null }));
 vi.mock('../../config/database.js', () => ({ default: {}, onTableWrite: vi.fn() }));
@@ -17,14 +18,16 @@ vi.mock('../../models/clinical/ClinicalTreatmentPlan.model.js', () => ({ default
 vi.mock('../clinicalDiagnosisPolicy.service.js', () => ({ validateDiagnosisWrite: vi.fn(), saveDiagnosisReview: vi.fn() }));
 import { mayPublishChartDiagnoses, upsertClinicalDiagnosis } from '../clinicalDiagnosisAttach.service.js';
 import ClinicalTreatmentPlan from '../../models/clinical/ClinicalTreatmentPlan.model.js';
-import { enterPlanEventMonths, finalizeTreatmentPlanProviderSignature, supervisorReviewablePlans, completeTreatmentPlanSupervisorApproval, treatmentPlanContentHash } from '../treatmentPlanApproval.service.js';
+import { pendingTreatmentPlanReviews } from '../pendingTreatmentPlanReviews.service.js';
+import { getTreatmentPlanApproval, enterPlanEventMonths, finalizeTreatmentPlanProviderSignature, supervisorReviewablePlans, completeTreatmentPlanSupervisorApproval, treatmentPlanContentHash } from '../treatmentPlanApproval.service.js';
 
-describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVIDER_REFERRAL_TEST_SOCKET)('treatment-plan approval on disposable MySQL', () => {
+const disposable = disposableSigningConnection();
+describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!disposable)('treatment-plan approval on disposable MySQL', () => {
   let plan, hash, approved, failActivation;
   const localDatabase=`provider_plans_${crypto.randomBytes(5).toString('hex')}`;
   beforeAll(async () => {
-    if(process.env.PROVIDER_REFERRAL_TEST_SOCKET){
-      state.connection=await mysql.createConnection({socketPath:process.env.PROVIDER_REFERRAL_TEST_SOCKET,user:'root',multipleStatements:true,timezone:'Z'});
+    if(disposable){
+      state.connection=await mysql.createConnection({...disposable, multipleStatements:true});
       await state.connection.query(`CREATE DATABASE ${localDatabase}`);await state.connection.query(`USE ${localDatabase}`);
     }else{
     expect(process.env.DB_HOST).toBe('127.0.0.1');
@@ -36,26 +39,42 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
     }
     const ddl = await readFile(new URL('../../../../database/clinical_migrations/002_medical_billing_foundations.sql', import.meta.url), 'utf8');
     await state.connection.query(ddl.match(/CREATE TABLE IF NOT EXISTS clinical_treatment_plans\b[\s\S]*?;/)[0]
-      .replace('CREATE TABLE IF NOT EXISTS',process.env.PROVIDER_REFERRAL_TEST_SOCKET?'CREATE TABLE':'CREATE TEMPORARY TABLE'));
+      .replace('CREATE TABLE IF NOT EXISTS',disposable?'CREATE TABLE':'CREATE TEMPORARY TABLE'));
     await state.connection.query(ddl.match(/CREATE TABLE IF NOT EXISTS clinical_diagnoses\b[\s\S]*?;/)[0]
-      .replace('CREATE TABLE IF NOT EXISTS', process.env.PROVIDER_REFERRAL_TEST_SOCKET ? 'CREATE TABLE' : 'CREATE TEMPORARY TABLE'));
+      .replace('CREATE TABLE IF NOT EXISTS', disposable ? 'CREATE TABLE' : 'CREATE TEMPORARY TABLE'));
     await state.connection.query("ALTER TABLE clinical_diagnoses ADD concern_kind VARCHAR(32) NOT NULL DEFAULT 'clinical', ADD justification TEXT NULL");
-    const table = process.env.PROVIDER_REFERRAL_TEST_SOCKET ? 'TABLE' : 'TEMPORARY TABLE';
+    const table = disposable ? 'TABLE' : 'TEMPORARY TABLE';
     await state.connection.query(`CREATE ${table} clinical_treatment_plan_diagnoses (id INT PRIMARY KEY, treatment_plan_id INT, icd10_code VARCHAR(10), description VARCHAR(128), stressor_event_month VARCHAR(7))`);
     const signoffs = await readFile(new URL('../../../../database/migrations/1846_narriva_plan_provider_signoffs.sql', import.meta.url), 'utf8');
     await state.connection.query(signoffs.replace('TABLE IF NOT EXISTS', table));
-    await state.connection.query(`CREATE ${table} clinical_document_reviews (id INT PRIMARY KEY, agency_id INT, document_type VARCHAR(40), document_id INT)`);
+    await state.connection.query(`CREATE ${table} clinical_document_reviews (id INT PRIMARY KEY, agency_id INT, document_type VARCHAR(40), document_id INT, provider_user_id INT, supervisor_user_id INT, outcome VARCHAR(32), content_hash VARCHAR(64), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+    if (disposable) {
+      vi.stubEnv('CLIENT_CHAT_ENCRYPTION_KEY_BASE64',crypto.randomBytes(32).toString('base64'));
+      for (const migration of ['045_current_clinical_context','050_clinical_diagnosis_sets']) {
+        await state.connection.query(await readFile(new URL('../../../../database/clinical_migrations/'+migration+'.sql',import.meta.url),'utf8'));
+      }
+      await state.connection.query('CREATE TABLE clinical_diagnosis_reviews (id INT PRIMARY KEY)');
+      await state.connection.query(await readFile(new URL('../../../../database/clinical_migrations/056_diagnosis_set_provenance.sql',import.meta.url),'utf8'));
+      await state.connection.query(`CREATE TABLE users (id INT, first_name VARCHAR(40), last_name VARCHAR(40));
+        CREATE TABLE clients (id INT, agency_id INT, initials VARCHAR(8));
+        CREATE TABLE user_agencies (user_id INT, agency_id INT, is_active BOOLEAN);
+        CREATE TABLE supervisor_assignments (supervisor_id INT, supervisee_id INT, agency_id INT, supervisor_type VARCHAR(32));
+        INSERT INTO users VALUES (7,\'Test\',\'Provider\'); INSERT INTO clients VALUES (2297,450,\'QA\');
+        INSERT INTO user_agencies VALUES (9,450,1),(7,450,1);
+        INSERT INTO supervisor_assignments VALUES (9,7,450,\'clinical\')`);
+    }
     const diagnosisMigration = await readFile(new URL('../../../../database/clinical_migrations/044_diagnosis_documentation_date.sql', import.meta.url), 'utf8');
     await state.connection.query(diagnosisMigration);
     // Relevant additive columns from clinical migrations 007 and 011.
     await state.connection.query('ALTER TABLE clinical_treatment_plans ADD effective_date DATE NULL, ADD client_ack_status VARCHAR(32) NULL');
     await state.connection.query('ALTER TABLE clinical_treatment_plans ADD was_active BOOLEAN NOT NULL DEFAULT FALSE');
     let assignments=await readFile(new URL('../../../../database/clinical_migrations/043_provider_treatment_plan_assignments.sql',import.meta.url),'utf8');
-    if(!process.env.PROVIDER_REFERRAL_TEST_SOCKET)assignments=assignments.replace('CREATE TABLE IF NOT EXISTS','CREATE TEMPORARY TABLE').replace(/,\s*FOREIGN KEY[^;]+?(?=\n\))/,'');
+    if(!disposable)assignments=assignments.replace('CREATE TABLE IF NOT EXISTS','CREATE TEMPORARY TABLE').replace(/,\s*FOREIGN KEY[^;]+?(?=\n\))/,'');
     await state.connection.query(assignments);
   });
-  afterAll(async () => {if(process.env.PROVIDER_REFERRAL_TEST_SOCKET&&state.connection)await state.connection.query(`DROP DATABASE ${localDatabase}`); await state.connection?.end(); state.connection = null; });
+  afterAll(async () => {if(disposable&&state.connection)await state.connection.query(`DROP DATABASE ${localDatabase}`); await state.connection?.end(); state.connection = null; vi.unstubAllEnvs(); });
   beforeEach(async () => {
+    await state.connection.execute('DELETE FROM clinical_document_reviews');
     await state.connection.execute('DELETE FROM clinical_treatment_plan_diagnoses');
     await state.connection.execute('DELETE FROM clinical_treatment_plan_provider_signoffs');
     await state.connection.execute('DELETE FROM clinical_diagnoses');
@@ -123,6 +142,17 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
     expect(receipt.content_hash).toBe(await treatmentPlanContentHash(reopened));
     expect(receipt.statement.includes('unknown for F43.22')).toBe(path === 'acknowledge');
     expect((await supervisorReviewablePlans([reopened],scope,db)).map(item=>item.id)).toEqual([20]);
+    if (disposable) {
+      const queue = (id, agencies) => pendingTreatmentPlanReviews(id, agencies, {
+        database: db, clinical: db, model: ClinicalTreatmentPlan, approvalFor: row => getTreatmentPlanApproval(row, deps)
+      });
+      expect(await queue(9,[450])).toMatchObject([{treatmentPlanId:20, providerName:'Test Provider', quickSignEligible:false}]);
+      expect(await queue(8,[450])).toEqual([]);
+      expect(await queue(9,[451])).toEqual([]);
+      await db.execute("INSERT INTO clinical_document_reviews (id, agency_id, document_type, document_id, provider_user_id, supervisor_user_id, outcome, content_hash) VALUES (1,450,'treatment_plan',20,7,9,'approved',?)", [receipt.content_hash]);
+      expect((await completeTreatmentPlanSupervisorApproval(reopened, deps)).status).toBe('active');
+      expect(await queue(9,[450])).toEqual([]);
+    }
   });
   const statuses = async () => {
     const [rows] = await state.connection.execute('SELECT id,status FROM clinical_treatment_plans ORDER BY id');

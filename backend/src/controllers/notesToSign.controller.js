@@ -139,9 +139,12 @@ export const listNotesToSign = async (req, res, next) => {
       }
     }
 
+    const includePlans = req.query?.includePlans === 'true';
+    const plans = includePlans ? await (await import('../services/pendingTreatmentPlanReviews.service.js')).pendingTreatmentPlanReviews(userId, agencyIds) : [];
     res.json({
+      ...(includePlans ? {plans} : {}),
       notes: rows || [],
-      count: (rows || []).length,
+      count: (rows || []).length + plans.length,
       isSupervisor: true
     });
   } catch (err) {
