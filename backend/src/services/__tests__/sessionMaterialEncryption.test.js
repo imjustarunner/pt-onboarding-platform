@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // KMS wrapping is replaced locally; AES-GCM and authenticated data are real.
+const { mockInitialize } = vi.hoisted(() => ({
+  mockInitialize: vi.fn(async () => ({}))
+}));
 vi.mock('@google-cloud/kms', () => ({ KeyManagementServiceClient: class {
+  initialize() { return mockInitialize(); }
   async encrypt({ plaintext }) { return [{ ciphertext: Buffer.from(plaintext) }]; }
   async decrypt({ ciphertext }) { return [{ plaintext: Buffer.from(ciphertext) }]; }
 } }));
 import DocumentEncryptionService from '../documentEncryption.service.js';
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); mockInitialize.mockReset().mockResolvedValue({}); });
 describe('session material encryption compatibility', () => {
   it('round-trips the same encrypted file for staff and portal paths, while binding client, agency and filename', async () => {
     vi.stubEnv('DOCUMENTS_KMS_KEY', 'local-test-key'); vi.stubEnv('REFERRAL_KMS_KEY', '');
@@ -43,4 +47,19 @@ it.each(['private_client_medical_history','session_supporting_material'])('keeps
  expect(await DocumentEncryptionService.decryptPhiDocumentBuffer({...doc,client_id:3},encrypted.encryptedBuffer)).toEqual(content);
  await expect(DocumentEncryptionService.decryptPhiDocumentBuffer({...doc,encryption_source_client_id:null},encrypted.encryptedBuffer)).rejects.toThrow();
  await expect(DocumentEncryptionService.decryptPhiDocumentBuffer({...doc,agency_id:999},encrypted.encryptedBuffer)).rejects.toThrow();
+});
+
+it('fails closed without plaintext fallback when KMS initialization fails, and recovers once initialization succeeds', async () => {
+  vi.stubEnv('DOCUMENTS_KMS_KEY', 'local-test-key');
+  vi.stubEnv('REFERRAL_KMS_KEY', '');
+  vi.resetModules();
+  mockInitialize.mockRejectedValueOnce(new Error('Could not load the default credentials'));
+  const { default: FreshDocumentEncryptionService } = await import('../documentEncryption.service.js');
+  await expect(FreshDocumentEncryptionService.encryptBuffer(Buffer.from('Synthetic PHI'))).rejects.toMatchObject({
+    status: 503,
+    code: 'DOCUMENT_ENCRYPTION_UNAVAILABLE'
+  });
+  const recovered = await FreshDocumentEncryptionService.encryptBuffer(Buffer.from('Synthetic PHI'));
+  expect(recovered.encryptedBuffer).not.toEqual(Buffer.from('Synthetic PHI'));
+  expect(mockInitialize).toHaveBeenCalledTimes(2);
 });
