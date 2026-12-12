@@ -108,6 +108,8 @@ jobs:
           NODE_OPTIONS: --experimental-sqlite
           SKIP_DB_CONNECT: '1'
           SKIP_CLINICAL_DB_CONNECT: '1'
+          WORKFLOW_MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+          WORKFLOW_MYSQL_ASSIGNED_PORT: '33326'
           RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
           RECOVERY_TEST_MYSQL_PORT: '33326'
         run: frontend/node_modules/.bin/vitest run --config backend/vitest.chart-import.config.js clientEnrollmentStatus clientProgramRemoval --maxWorkers=1
