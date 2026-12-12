@@ -25,12 +25,13 @@ describe.skipIf(!socketPath&&!recoveryHost)('enrollment lifecycle and program re
    CREATE TABLE users(id INT PRIMARY KEY,is_active INT,email VARCHAR(80),personal_email VARCHAR(80),work_email VARCHAR(80));
    CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active INT);
    CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,organization_id INT,provider_id INT,
-    client_type VARCHAR(30),client_status_id INT,status VARCHAR(30),service_day VARCHAR(20),terminated_at DATETIME,
+    client_type VARCHAR(30),client_status_id INT,insurance_type_id INT,status VARCHAR(30),service_day VARCHAR(20),terminated_at DATETIME,
     staff_onboarding_completed_at DATETIME,services_started_at DATE,agency_intake_json JSON,onboarding_docs_json JSON,updated_by_user_id INT,last_activity_at DATETIME,
     initials VARCHAR(8),full_name VARCHAR(80),identifier_code VARCHAR(20),contact_phone VARCHAR(20),submission_date DATE,
     source VARCHAR(80),intake_preferences_json JSON,adaptive_intake_meta_json JSON,created_at DATETIME,date_of_birth DATE,
     created_via_dev_fill INT,enrollment_reopened_at DATETIME,enrollment_reopened_source VARCHAR(80),is_demo INT,email VARCHAR(80));
    CREATE TABLE client_statuses(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,status_key VARCHAR(50),label VARCHAR(80),is_active INT,UNIQUE(agency_id,status_key));
+   CREATE TABLE insurance_types(id INT PRIMARY KEY,agency_id INT,insurance_key VARCHAR(50),label VARCHAR(80),is_active INT);
    CREATE TABLE client_service_enrollments(id INT PRIMARY KEY,client_id INT,agency_id INT,organization_id INT,
     provider_user_id INT,service_kind VARCHAR(30),is_active INT,service_status VARCHAR(30),updated_by_user_id INT,
     UNIQUE(client_id,agency_id,organization_id,provider_user_id,service_kind));

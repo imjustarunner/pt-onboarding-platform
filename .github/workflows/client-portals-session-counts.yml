@@ -17,16 +17,29 @@ jobs:
         image: mysql:8.0
         env:
           MYSQL_ROOT_PASSWORD: session-count-test
-        ports: ['3306:3306']
+        ports: ['3306/tcp']
         options: >-
           --health-cmd="mysqladmin ping -psession-count-test"
           --health-interval=10s --health-timeout=5s --health-retries=10
     env:
       TZ: America/Denver
       PUPPETEER_SKIP_DOWNLOAD: 'true'
-      SCHEDULING_TEST_MYSQL_PORT: '3306'
       SESSION_COUNT_TEST_MYSQL_PASSWORD: session-count-test
     steps:
+      - name: Configure isolated MySQL test port
+        env:
+          ASSIGNED_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+        run: |
+          python3 - <<'PYPORT'
+          import os
+          port = os.environ['ASSIGNED_MYSQL_PORT']
+          assert port.isdigit() and 0 < int(port) < 65536
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write('WORKFLOW_MYSQL_SERVICE_ID=' + os.environ['MYSQL_SERVICE_ID'] + '\n')
+              env.write('WORKFLOW_MYSQL_ASSIGNED_PORT=' + port + '\n')
+              env.write('SCHEDULING_TEST_MYSQL_PORT=' + port + '\n')
+          PYPORT
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
