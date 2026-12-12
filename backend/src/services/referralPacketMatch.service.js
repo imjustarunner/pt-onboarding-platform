@@ -23,6 +23,7 @@ export async function referralPacketMatch({ agencyId, organizationId, firstName,
   const cleanLast = String(lastName || '').trim();
   const name = [cleanFirst, cleanLast].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
   const cleanInitials = String(initials || '').trim();
+  const escapeLike = (val) => String(val || '').replace(/[\\%_]/g, '\\$&');
   const hasFirstAndLast = cleanFirst.length >= 2 && cleanLast.length >= 2;
   const [rows] = await db.execute(
     `SELECT id, full_name, initials, identifier_code, date_of_birth FROM clients
@@ -39,8 +40,8 @@ export async function referralPacketMatch({ agencyId, organizationId, firstName,
       name || '__no_name__',
       cleanInitials || '__no_initials__',
       hasFirstAndLast ? 1 : 0,
-      cleanFirst || '__no_first__',
-      cleanLast || '__no_last__',
+      escapeLike(cleanFirst) || '__no_first__',
+      escapeLike(cleanLast) || '__no_last__',
       Number(existingClientId) || 0
     ]
   );

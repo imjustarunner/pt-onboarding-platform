@@ -631,17 +631,24 @@
               <label class="epw-field">
                 <span>Signature status</span>
                 <select v-model="consents.roiStatus" class="epw-input">
-                  <option value="present">Signed on paper</option>
-                  <option value="missing">Missing / unsigned</option>
-                  <option value="unclear">Unclear — needs follow-up</option>
+                  <option value="present">Verified paper signature</option>
+                  <option value="missing_signature">Missing / unsigned (no school ROI access)</option>
+                  <option value="declined_optional_authorization">Declined optional school ROI (no school access)</option>
+                  <option value="uncertain_signature">Uncertain — hold for review</option>
                 </select>
               </label>
               <label v-if="consents.roiStatus === 'present'" class="epw-field">
                 <span>Paper signed date *</span>
                 <input v-model="consents.roiSignedDate" type="date" class="epw-input" />
               </label>
+              <p v-else-if="consents.roiStatus === 'uncertain_signature'" class="epw-muted" style="margin: 6px 0 0; font-size: 12px; color: #b91c1c;">
+                Uncertain signatures must be resolved or sent to Follow-up before completing this step.
+              </p>
+              <p v-else-if="consents.roiStatus === 'declined_optional_authorization'" class="epw-muted" style="margin: 6px 0 0; font-size: 12px;">
+                Optional school ROI declined — enrollment can continue, and <strong>no school-staff ROI access</strong> will be granted.
+              </p>
               <p v-else class="epw-muted" style="margin: 6px 0 0; font-size: 12px;">
-                No date needed — packet will process as <strong>Pending Corrections</strong> and create a pending task for document signature / provider verbal acknowledgment.
+                No date needed — enrollment can continue as <strong>Pending Corrections</strong> with <strong>no school-staff ROI access granted</strong>. Verbal acknowledgment cannot satisfy a signed school ROI.
               </p>
             </div>
 
@@ -650,17 +657,21 @@
               <label class="epw-field">
                 <span>Signature status</span>
                 <select v-model="consents.disclosureStatus" class="epw-input">
-                  <option value="present">Signed on paper</option>
-                  <option value="missing">Missing / unsigned</option>
-                  <option value="unclear">Unclear — needs follow-up</option>
+                  <option value="present">Verified paper signature</option>
+                  <option value="missing_signature">Missing / unsigned (required authorization pending)</option>
+                  <option value="verbal_acknowledgment">Verbal acknowledgment recorded (written signature still required)</option>
+                  <option value="uncertain_signature">Uncertain — hold for review</option>
                 </select>
               </label>
               <label v-if="consents.disclosureStatus === 'present'" class="epw-field">
                 <span>Paper signed date *</span>
                 <input v-model="consents.disclosureSignedDate" type="date" class="epw-input" />
               </label>
+              <p v-else-if="consents.disclosureStatus === 'uncertain_signature'" class="epw-muted" style="margin: 6px 0 0; font-size: 12px; color: #b91c1c;">
+                Uncertain signatures must be resolved or sent to Follow-up before completing this step.
+              </p>
               <p v-else class="epw-muted" style="margin: 6px 0 0; font-size: 12px;">
-                No date needed — packet will process as <strong>Pending Corrections</strong> and create a pending task for document signature / provider verbal acknowledgment.
+                No date needed — enrollment can continue as <strong>Pending Corrections</strong> with written packet consent marked outstanding.
               </p>
             </div>
           </div>
@@ -1636,20 +1647,23 @@ async function saveConsentsStep() {
         throw new Error('Save the school staff ROI selections before continuing.');
       }
     }
-    const staffChanges = roiEditorRef.value?.getPendingChanges
+    const roiIsVerified = consents.roiStatus === 'present';
+    const disclosureIsVerified = consents.disclosureStatus === 'present';
+    const allSignaturesVerified = roiIsVerified && disclosureIsVerified;
+    const rawStaffChanges = roiEditorRef.value?.getPendingChanges
       ? (roiEditorRef.value.getPendingChanges() || [])
       : staffRoster.value.map((member) => ({
           schoolStaffUserId: Number(member.school_staff_user_id),
           nextState: staffSelections[member.school_staff_user_id] || 'roi'
         }));
+    const staffChanges = roiIsVerified
+      ? rawStaffChanges
+      : rawStaffChanges.filter((c) => String(c.nextState || '').toLowerCase() === 'packet');
     const res = await api.put(`/clients/${props.clientId}/paper-packet-processing`, {
       step: 'consents',
       data: {
-        signaturesConfirmed: Boolean(
-          consents.sourceViewed &&
-          ['present', 'missing', 'unclear'].includes(consents.roiStatus) &&
-          ['present', 'missing', 'unclear'].includes(consents.disclosureStatus)
-        ),
+        signaturesConfirmed: allSignaturesVerified,
+        allowIncompleteAuthorization: !allSignaturesVerified,
         staffRoiConfirmed: consents.denyReviewed,
         staffChanges,
         remindersAndLocation: {
@@ -1704,14 +1718,18 @@ async function completeProcessing() {
   errorMessage.value = '';
   saveStatusLabel.value = 'Completing…';
   try {
+    const allSignaturesVerified = consents.roiStatus === 'present' && consents.disclosureStatus === 'present';
     const res = await api.post(`/clients/${props.clientId}/paper-packet-processing/complete`, {
-      signaturesConfirmed: true,
+      signaturesConfirmed: allSignaturesVerified,
+      ...(allSignaturesVerified ? {} : { allowIncompleteAuthorization: true }),
       staffRoiConfirmed: true,
       sendInvitations: sendPortalInvitations.value
     });
     state.value = res.data?.state || state.value;
     saveStatusLabel.value = 'Completed';
-    statusMessage.value = 'Packet processed. Client moved to In Process and routed for insurance verification.';
+    statusMessage.value = allSignaturesVerified
+      ? 'Packet processed. Client moved to Needs Day Assignment and routed for insurance verification.'
+      : 'Enrollment completed with outstanding authorization(s). Client moved to Pending Corrections with no unauthorized school-staff ROI access granted.';
     emit('completed', { clientId: Number(props.clientId), state: state.value, nextPacketClientId: props.nextPacketClientId });
     if (props.nextPacketClientId) {
       emit('open-next', Number(props.nextPacketClientId));

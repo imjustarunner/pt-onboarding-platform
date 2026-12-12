@@ -21,11 +21,11 @@ describe('new enrollment saved preferences', () => {
     }));
     const wrapper = mount(Panel, { global: { stubs: { QuickPostClientToExchange: true, ClientDisplayModeToggle: true, RouterLink: true } } });
     await flushPromises();
-    expect(wrapper.findAll('.oiq-card')).toHaveLength(1);
+    expect(wrapper.findAll('.oiq-tr, .oiq-card')).toHaveLength(1);
     expect(wrapper.emitted('count').at(-1)).toEqual([1]);
     await wrapper.get('[aria-label="Enrollment demos"]').setValue('all');
     await flushPromises();
-    expect(wrapper.findAll('.oiq-card')).toHaveLength(2);
+    expect(wrapper.findAll('.oiq-tr, .oiq-card')).toHaveLength(2);
     expect(wrapper.emitted('count').at(-1)).toEqual([2]);
     wrapper.unmount();
   });
@@ -40,7 +40,7 @@ describe('new enrollment saved preferences', () => {
     m.get.mockImplementation(async url => ({ data: url.endsWith('pending-office-clients') ? { clients: [client] } : url === '/users' || url.endsWith('/notes') ? [] : {} }));
     const wrapper = mount(Panel, { global: { stubs: { QuickPostClientToExchange: true, ClientDisplayModeToggle: true, RouterLink: true } } });
     await flushPromises();
-    await wrapper.find('.oiq-card').trigger('click');
+    await wrapper.find('.oiq-tr, .oiq-card').trigger('click');
     await flushPromises();
     const field = wrapper.findAll('.oiq-detail-label').find(label => label.text() === 'For').element.parentElement;
     expect(field.querySelector('.oiq-detail-value').textContent).toBe(expected);
@@ -52,7 +52,7 @@ describe('new enrollment saved preferences', () => {
     m.get.mockImplementation(async url => ({ data: url.endsWith('pending-office-clients') ? { clients: [client] } : url === '/users' || url.endsWith('/notes') ? [] : {} }));
     const w = mount(Panel, { global: { stubs: { QuickPostClientToExchange: true, ClientDisplayModeToggle: true, RouterLink: true } } });
     await flushPromises();
-    await w.find('.oiq-card').trigger('click');
+    await w.find('.oiq-tr, .oiq-card').trigger('click');
     await flushPromises();
     expect(w.text()).toContain(`Preferred times: ${displayed}`);
     expect(w.text()).toContain('Days: Monday');
@@ -67,7 +67,7 @@ describe('new enrollment saved preferences', () => {
     m.get.mockImplementation(async url => ({ data: url.endsWith('pending-office-clients') ? { clients: [client] } : url === '/users' || url.endsWith('/notes') ? [] : {} }));
     const w = mount(Panel, { global: { stubs: { QuickPostClientToExchange: true, ClientDisplayModeToggle: true, RouterLink: true } } });
     await flushPromises();
-    await w.find('.oiq-card').trigger('click');
+    await w.find('.oiq-tr, .oiq-card').trigger('click');
     await flushPromises();
     expect(w.text()).toContain('Apr 4, 1990');
     expect(w.text()).not.toContain('1990-04-04T');

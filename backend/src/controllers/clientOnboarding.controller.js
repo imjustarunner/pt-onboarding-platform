@@ -82,7 +82,7 @@ const paperProcessingHandler = action => async (req, res, next) => {
     }
     const sendInvitations = req.body?.sendInvitations === undefined ? true : Boolean(req.body.sendInvitations);
     const state = action === 'complete'
-      ? await completePaperProcessing({clientId,actorId,signaturesConfirmed:req.body?.signaturesConfirmed,staffRoiConfirmed:req.body?.staffRoiConfirmed,sendInvitations})
+      ? await completePaperProcessing({clientId,actorId,signaturesConfirmed:req.body?.signaturesConfirmed,staffRoiConfirmed:req.body?.staffRoiConfirmed,sendInvitations,...(req.body?.allowIncompleteAuthorization===true?{allowIncompleteAuthorization:true}:{})})
       : await savePaperProcessingStep({clientId,actorId,step:req.body?.step,data:req.body?.data});
     if (action === 'complete') await completePaperPacketTask({ clientId, state });
     await logAuditEvent(req,{actionType:action==='complete'?'paper_packet_processed':'paper_packet_processing_step',agencyId:access.client.agency_id,

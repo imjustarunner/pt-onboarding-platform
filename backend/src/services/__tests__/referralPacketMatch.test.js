@@ -10,7 +10,14 @@ it('requires review before creating another matching client and attaches only an
  await expect(referralPacketMatch({...scope,existingClientId:999},db)).rejects.toMatchObject({status:400});
  expect(await referralPacketMatch({...scope,reviewedMatchIds:[2438]},db)).toMatchObject({existingClientId:null});
  expect(await referralPacketMatch({...scope,reviewedMatchIds:[999]},db)).toMatchObject({requiresReview:true});
- expect(db.execute.mock.calls[0][1]).toEqual([450,451,'Synthetic Child','SynChi',0]);
+ expect(db.execute.mock.calls[0][0]).toContain('WHERE agency_id=? AND organization_id=? AND (');
+ expect(db.execute.mock.calls[0][1]).toEqual([450,451,'Synthetic Child','SynChi',1,'Synthetic','Child',0]);
+});
+it('escapes SQL LIKE wildcards while preserving agency and school isolation',async()=>{
+ const db={execute:vi.fn(async()=>[[]])};
+ await referralPacketMatch({...scope,firstName:'Syn%thetic',lastName:'Chi_ld'},db);
+ expect(db.execute.mock.calls[0][0]).toContain('WHERE agency_id=? AND organization_id=? AND (');
+ expect(db.execute.mock.calls[0][1]).toEqual([450,451,'Syn%thetic Chi_ld','SynChi',1,'Syn\\%thetic','Chi\\_ld',0]);
 });
 it('limits support to their agency and school staff to their own school and upload',async()=>{
  const users={getAgencies:vi.fn(async()=>[{id:450}])};
